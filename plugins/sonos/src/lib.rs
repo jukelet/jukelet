@@ -27,7 +27,7 @@ use jukelet_plugin_api::output::{
 };
 use jukelet_plugin_api::types::{Encoding, Error, PlayableForm};
 use speaker::Description;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -373,6 +373,11 @@ pub struct Sonos {
     /// Whether each speaker last made a request of Jukelet's, or what someone else plays, audible as playing or as
     /// paused; a speaker that transitions in between keeps what it was, as the core does.
     audible: BTreeMap<String, Transport>,
+    /// The speakers told to play, pause or go on whose worker has not yet taken the command. What it says meanwhile
+    /// of what someone else plays there was learnt before the command, and is passed over: once a request starts it
+    /// would show the other's playback again after the request's end, and after a pause it would not answer it
+    /// (contract 0.12).
+    waiting: BTreeSet<String>,
     log: Vec<String>,
     /// Whether the household's speakers play items of the Spotify service.
     spotify: bool,
@@ -414,6 +419,7 @@ impl Sonos {
             runner,
             volumes: BTreeMap::new(),
             audible: BTreeMap::new(),
+            waiting: BTreeSet::new(),
             host,
             speakers: Vec::new(),
             log: Vec::new(),
@@ -489,6 +495,7 @@ impl Sonos {
                     self.host.volume_changed(device, percent);
                 }
                 // What someone else plays may be paused and go on as a request of Jukelet's (D196).
+                Report::Foreign { device, .. } if self.waiting.contains(&device) => {}
                 Report::Foreign { device, playing } => {
                     match playing.as_ref().map(|foreign| foreign.state) {
                         Some(state @ (Transport::Playing | Transport::Paused)) => {
@@ -499,6 +506,9 @@ impl Sonos {
                         }
                     }
                     self.host.foreign_changed(device, playing);
+                }
+                Report::Took { device } => {
+                    self.waiting.remove(&device);
                 }
                 Report::Log(line) => self.log.push(line),
             }
@@ -566,6 +576,7 @@ impl Output for Sonos {
             }
             _ => return Err(Error::NotSupported),
         };
+        self.waiting.insert(device.clone());
         let command = Command::Play {
             device,
             play: request.play,
@@ -594,6 +605,7 @@ impl Output for Sonos {
         }
         // Until the speaker says what came of it, another pause or going on would ask again.
         self.audible.remove(&device);
+        self.waiting.insert(device.clone());
         self.runner
             .send(Message::Command(Command::Pause { device }), Instant::now());
         Ok(())
@@ -606,6 +618,7 @@ impl Output for Sonos {
             return Err(Error::NotPlayable("the speaker has nothing paused".into()));
         }
         self.audible.remove(&device);
+        self.waiting.insert(device.clone());
         self.runner
             .send(Message::Command(Command::Resume { device }), Instant::now());
         Ok(())
@@ -633,6 +646,7 @@ impl Output for Sonos {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jukelet_plugin_api::output::{Foreign, NowPlaying};
 
     fn named(room: &str) -> Description {
         Description {
@@ -661,5 +675,129 @@ mod tests {
         assert_eq!(device_id(&named("Gyerekszoba Ő")), "gyerekszoba-o");
         assert_eq!(device_id(&named("Źródło Żółwia")), "zrodlo-zolwia");
         assert_eq!(device_id(&named("寝室")), "rincon-000e58a0b1c201400");
+    }
+
+    /// A worker on a thread of its own, as [`Threads`] runs it: what it reports reaches the plugin in the order the
+    /// worker said it, and the plugin's commands reach the worker only after what it said before them.
+    #[derive(Default)]
+    struct Scripted {
+        said: std::rc::Rc<std::cell::RefCell<Vec<Report>>>,
+        sent: std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+    }
+
+    impl Runner for Scripted {
+        fn send(&mut self, message: Message, _: Instant) {
+            if let Message::Command(Command::Play { device, .. } | Command::Pause { device }) =
+                message
+            {
+                self.sent.borrow_mut().push(device);
+            }
+        }
+
+        fn take(&mut self, _: Instant) -> Vec<Report> {
+            std::mem::take(&mut self.said.borrow_mut())
+        }
+    }
+
+    fn playing_elsewhere(state: Transport) -> Report {
+        Report::Foreign {
+            device: "salon".into(),
+            playing: Some(Foreign {
+                state,
+                metadata: NowPlaying::default(),
+                position: None,
+            }),
+        }
+    }
+
+    /// What the worker said of someone else's playback before it took a command to play or to pause is passed over:
+    /// after the request it would show the other's playback again, and it would come before the pause's answer
+    /// (contract 0.12). What it says after it took the command is the host's.
+    #[test]
+    fn what_was_said_of_someone_else_before_a_command_was_taken_is_passed_over() {
+        let runner = Scripted::default();
+        let (said, sent) = (runner.said.clone(), runner.sent.clone());
+        let host = jukelet_sdk::Recorder::new();
+        let mut plugin = Sonos::with(Box::new(runner), Box::new(host.clone()));
+        let speaker = Found {
+            host: "192.0.2.38".into(),
+            description: named("Salon"),
+            coordinator: "192.0.2.38".into(),
+            coordinator_udn: "RINCON_000E58A0B1C201400".into(),
+        };
+        said.borrow_mut().push(Report::Speakers(vec![speaker]));
+        said.borrow_mut()
+            .push(playing_elsewhere(Transport::Playing));
+        plugin.poll_at(Instant::now());
+        host.take();
+
+        // Paused: a report of the speaker playing, learnt before the worker took the pause, comes first.
+        plugin.pause("salon".into()).unwrap();
+        said.borrow_mut().extend([
+            playing_elsewhere(Transport::Playing),
+            Report::Took {
+                device: "salon".into(),
+            },
+            playing_elsewhere(Transport::Playing),
+        ]);
+        plugin.poll_at(Instant::now());
+        let states: Vec<Option<Transport>> = (host.take().into_iter())
+            .filter_map(|reported| match reported {
+                jukelet_sdk::Reported::ForeignChanged { playing, .. } => {
+                    Some(playing.map(|foreign| foreign.state))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            states,
+            [Some(Transport::Playing)],
+            "only the answer, a refusal"
+        );
+
+        // A request: what was learnt before it is passed over, and what comes after its end is said.
+        plugin
+            .play(
+                "salon".into(),
+                PlayRequest {
+                    play: 1,
+                    form: PlayableForm::HttpStream(jukelet_plugin_api::types::HttpStream {
+                        url: "http://192.0.2.1/stream.mp3".into(),
+                        encoding: Encoding {
+                            container: Some("mp3".into()),
+                            codec: Some("mp3".into()),
+                        },
+                        live: false,
+                    }),
+                    title: "A story".into(),
+                    start_ms: 0,
+                },
+            )
+            .unwrap();
+        said.borrow_mut().extend([
+            playing_elsewhere(Transport::Playing),
+            Report::Took {
+                device: "salon".into(),
+            },
+            Report::Transport {
+                device: "salon".into(),
+                play: 1,
+                state: Transport::Stopped,
+            },
+            playing_elsewhere(Transport::Playing),
+        ]);
+        plugin.poll_at(Instant::now());
+        let reported = host.take();
+        assert!(
+            matches!(
+                reported.as_slice(),
+                [
+                    jukelet_sdk::Reported::TransportChanged { .. },
+                    jukelet_sdk::Reported::ForeignChanged { .. }
+                ]
+            ),
+            "{reported:?}"
+        );
+        assert_eq!(*sent.borrow(), ["salon", "salon"]);
     }
 }
