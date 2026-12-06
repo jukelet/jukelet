@@ -28,6 +28,12 @@ pub const VOLUME_ASK: Duration = Duration::from_secs(30);
 /// How long after a subscription that a speaker refused it is asked for again.
 pub const SUBSCRIBE_AGAIN: Duration = Duration::from_secs(60);
 
+/// How long a speaker's answer that it offers no Spotify service is kept before it is asked again, at the next item
+/// of the service. A household may add the service while the node runs, and whoever added it tries a press again
+/// within minutes; asking costs one short call at a press, and a speaker without the service is handed nothing
+/// meanwhile.
+pub const NO_SPOTIFY_KEPT: Duration = Duration::from_secs(60);
+
 /// What the plugin needs of the network. The plugin uses [`Lan`]; tests put speakers of their own in its place.
 pub trait Network: Send + Sync + 'static {
     /// The addresses of the speakers that answer a search.
@@ -436,8 +442,8 @@ pub struct Worker {
     /// Whether the groups changed since the last search.
     regrouped: bool,
     /// The type each speaker has for the Spotify service, by its host, once it said; none for one that offers no
-    /// such service.
-    spotify_types: BTreeMap<String, Option<u32>>,
+    /// such service, with when it said so.
+    spotify_types: BTreeMap<String, (Option<u32>, Instant)>,
     /// The speakers that did not say what they offer, of which the log said so.
     spotify_unsaid: BTreeSet<String>,
 }
@@ -498,7 +504,7 @@ impl Worker {
             .retain(|device, _| speakers.contains_key(device));
         self.refused
             .retain(|device, _| speakers.contains_key(device));
-        // What a speaker offers is asked anew of one that left, or whose group changed.
+        // What a speaker offers is asked anew of one that no longer coordinates a group.
         let coordinators: BTreeSet<&String> =
             speakers.values().map(|found| &found.coordinator).collect();
         self.spotify_types
@@ -548,14 +554,14 @@ impl Worker {
                 // not answer about is not: the speaker may still be doing what it was asked, and a second hand-over
                 // beside the first would leave its queue with both.
                 let service = matches!(handed, Handed::Spotify { .. });
-                let mut taken = self.hand(&device, &host, &handed, &title);
+                let mut taken = self.hand(&device, &host, &handed, &title, now);
                 let mut emptied = taken.as_ref().is_err_and(|unhanded| unhanded.emptied);
                 let again = service
                     && taken
                         .as_ref()
                         .is_err_and(|unhanded| unhanded.failed.refused);
                 if again {
-                    taken = self.hand(&device, &host, &handed, &title);
+                    taken = self.hand(&device, &host, &handed, &title, now);
                     emptied |= taken.as_ref().is_err_and(|unhanded| unhanded.emptied);
                 }
                 match taken {
@@ -864,6 +870,7 @@ impl Worker {
         host: &str,
         handed: &Handed,
         title: &str,
+        now: Instant,
     ) -> Result<(String, Option<String>), Unhanded> {
         let before = |failed| Unhanded {
             failed,
@@ -881,7 +888,7 @@ impl Worker {
                     .ok_or_else(|| {
                         before(Failed::new(format!("the speaker '{device}' is gone")))
                     })?;
-                let service_type = self.spotify_type(device, host).map_err(before)?;
+                let service_type = self.spotify_type(device, host, now).map_err(before)?;
                 let queued = speaker::spotify_item(uri, service_type, title).ok_or_else(|| {
                     before(Failed::new(format!(
                         "'{uri}' is nothing a speaker plays of the service"
@@ -907,15 +914,19 @@ impl Worker {
         }
     }
 
-    /// The type the speaker at `host` has for the Spotify service: what it says, kept once it said. A speaker that
-    /// offers no such service plays nothing of it. One that does not say is handed the item with
-    /// [`speaker::SPOTIFY_TYPE`], is asked again at the next item, and the log says so once.
-    fn spotify_type(&mut self, device: &str, host: &str) -> Result<u32, Failed> {
-        let said = match self.spotify_types.get(host) {
-            Some(known) => *known,
+    /// The type the speaker at `host` has for the Spotify service: what it says, kept while it coordinates a group.
+    /// A speaker that offers no such service plays nothing of it; that is kept for [`NO_SPOTIFY_KEPT`] only. One
+    /// that does not say is handed the item with [`speaker::SPOTIFY_TYPE`], is asked again at the next item, and the
+    /// log says so once.
+    fn spotify_type(&mut self, device: &str, host: &str, now: Instant) -> Result<u32, Failed> {
+        let kept = (self.spotify_types.get(host)).filter(|(said, when)| {
+            said.is_some() || now.saturating_duration_since(*when) < NO_SPOTIFY_KEPT
+        });
+        let said = match kept {
+            Some((known, _)) => *known,
             None => match self.network.spotify_type(host) {
                 Ok(said) => {
-                    self.spotify_types.insert(host.to_owned(), said);
+                    self.spotify_types.insert(host.to_owned(), (said, now));
                     self.spotify_unsaid.remove(host);
                     said
                 }
@@ -998,7 +1009,7 @@ impl Worker {
                 && matches!(state.as_str(), "STOPPED" | "NO_MEDIA_PRESENT")
             {
                 let (handed, title) = (active.handed.clone(), active.title.clone());
-                let taken = self.hand(&device, &host, &handed, &title);
+                let taken = self.hand(&device, &host, &handed, &title, now);
                 self.reports.push(Report::Log(format!(
                     "the speaker '{device}' did not begin within {} s and was handed the request once more",
                     OPENING.as_secs()
