@@ -184,6 +184,22 @@ impl Machine {
         }
         reported
     }
+
+    /// As [`settle`](Self::settle), after waiting until `play` is reported in `state`, up to a bound no machine comes
+    /// near. A report that follows a stretch in which the player says nothing (a decoder that starts or fails, the tail
+    /// the device is let play after the last sound) comes as late as the machine is slow, and the quiet window of
+    /// `settle` alone may close before it; what comes after it is still seen.
+    fn settle_until(&mut self, play: u64, state: Transport) -> Vec<Reported> {
+        let mut reported = Vec::new();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !transport(&reported).contains(&(play, state)) && Instant::now() < until {
+            self.output.poll();
+            reported.extend(self.host.take());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        reported.extend(self.settle());
+        reported
+    }
 }
 
 fn transport(reported: &[Reported]) -> Vec<(u64, Transport)> {
@@ -271,7 +287,7 @@ fn a_file_plays_to_its_end_with_its_length() {
         .output
         .play(DEVICE.into(), request(1, file(&wav("end.wav", 1.0))))
         .unwrap();
-    let reported = machine.settle();
+    let reported = machine.settle_until(1, Transport::Playing);
     assert_eq!(
         transport(&reported),
         [(1, Transport::Transitioning), (1, Transport::Playing)]
@@ -294,7 +310,7 @@ fn a_file_plays_to_its_end_with_its_length() {
         "the length is known from the file"
     );
     machine.ear.listen(Duration::from_secs(1));
-    let reported = machine.settle();
+    let reported = machine.settle_until(1, Transport::Stopped);
     assert_eq!(transport(&reported), [(1, Transport::Stopped)]);
 }
 
@@ -306,7 +322,7 @@ fn a_file_starts_where_it_was_left() {
     let mut later = request(1, file(&wav("later.wav", 3.0)));
     later.start_ms = 2000;
     machine.output.play(DEVICE.into(), later).unwrap();
-    let reported = machine.settle();
+    let reported = machine.settle_until(1, Transport::Playing);
     let first = (reported.iter()).find_map(|report| match report {
         Reported::PositionChanged { position, .. } => Some(*position),
         _ => None,
@@ -334,7 +350,7 @@ fn a_file_that_is_not_sound_does_not_start_and_the_log_says_why() {
         .output
         .play(DEVICE.into(), request(2, file(&path)))
         .unwrap();
-    let reported = machine.settle();
+    let reported = machine.settle_until(2, Transport::Stopped);
     assert_eq!(
         transport(&reported),
         [(2, Transport::Transitioning), (2, Transport::Stopped)]
@@ -377,7 +393,7 @@ fn a_radio_station_plays_and_says_what_it_plays() {
         .output
         .play(DEVICE.into(), request(3, stream))
         .unwrap();
-    let reported = machine.settle();
+    let reported = machine.settle_until(3, Transport::Playing);
     server.join().unwrap();
     assert!(
         !reported
@@ -461,7 +477,7 @@ fn a_device_that_fails_ends_what_plays_and_leaves() {
         .output
         .play(DEVICE.into(), request(4, file(&wav("unplugged.wav", 5.0))))
         .unwrap();
-    machine.settle();
+    machine.settle_until(4, Transport::Playing);
     machine.ear.0.lock().unwrap().broken = Some("the device was unplugged".into());
     let reported = machine.settle();
     assert_eq!(transport(&reported), [(4, Transport::Stopped)]);
@@ -508,7 +524,7 @@ fn a_station_whose_stream_ends_is_opened_again_a_few_times() {
     machine.settle();
     assert_eq!(server.join().unwrap(), 3, "opened three times");
     machine.ear.listen(Duration::from_secs(1));
-    let reported = machine.settle();
+    let reported = machine.settle_until(5, Transport::Stopped);
     assert_eq!(transport(&reported), [(5, Transport::Stopped)]);
     let log = machine.output.take_log();
     assert!(
@@ -531,7 +547,7 @@ fn a_file_is_paused_and_goes_on() {
         .output
         .play(DEVICE.into(), request(4, file(&wav("pause.wav", 2.0))))
         .unwrap();
-    machine.settle();
+    machine.settle_until(4, Transport::Playing);
     machine.ear.listen(Duration::from_millis(500));
     machine.output.pause(DEVICE.into()).unwrap();
     let reported = machine.settle();
@@ -802,7 +818,7 @@ fn a_clip_is_heard_over_what_plays_which_is_lowered_and_raised_again() {
         .output
         .play(DEVICE.into(), request(4, file(&wav("under.wav", 30.0))))
         .unwrap();
-    machine.settle();
+    machine.settle_until(4, Transport::Playing);
     let full = amplitude(40);
     assert_eq!(machine.ear.amplitudes().0, full);
 
@@ -811,7 +827,7 @@ fn a_clip_is_heard_over_what_plays_which_is_lowered_and_raised_again() {
         .output
         .announce(DEVICE.into(), clip(9, said), Overlay::Duck)
         .unwrap();
-    let reported = machine.settle();
+    let reported = machine.settle_until(9, Transport::Playing);
     assert_eq!(
         transport(&reported),
         [(9, Transport::Transitioning), (9, Transport::Playing)]
@@ -827,7 +843,7 @@ fn a_clip_is_heard_over_what_plays_which_is_lowered_and_raised_again() {
     assert_eq!(over, amplitude(50));
 
     machine.ear.listen_to_clip();
-    let reported = machine.settle();
+    let reported = machine.settle_until(9, Transport::Stopped);
     assert_eq!(transport(&reported), [(9, Transport::Stopped)]);
     assert_eq!(
         machine.ear.amplitudes().0,
@@ -852,7 +868,7 @@ fn a_stop_ends_the_clip_and_a_second_replaces_the_first() {
             request(4, file(&wav("under-stop.wav", 30.0))),
         )
         .unwrap();
-    machine.settle();
+    machine.settle_until(4, Transport::Playing);
     let said = file(&wav("clip-stop.wav", 1.0));
     assert_eq!(
         machine
@@ -864,13 +880,13 @@ fn a_stop_ends_the_clip_and_a_second_replaces_the_first() {
         .output
         .announce(DEVICE.into(), clip(9, said.clone()), Overlay::Duck)
         .unwrap();
-    machine.settle();
+    machine.settle_until(9, Transport::Playing);
     machine
         .output
         .announce(DEVICE.into(), clip(10, said), Overlay::Duck)
         .unwrap();
     assert_eq!(
-        transport(&machine.settle()),
+        transport(&machine.settle_until(10, Transport::Playing)),
         [
             (9, Transport::Stopped),
             (10, Transport::Transitioning),
@@ -903,7 +919,7 @@ fn a_clip_that_fails_or_sounds_over_silence_ends_and_a_live_one_is_refused() {
         .output
         .announce(DEVICE.into(), clip(9, file(&noise)), Overlay::Duck)
         .unwrap();
-    let reported = machine.settle();
+    let reported = machine.settle_until(9, Transport::Stopped);
     assert_eq!(
         transport(&reported),
         [(9, Transport::Transitioning), (9, Transport::Stopped)]
@@ -919,9 +935,9 @@ fn a_clip_that_fails_or_sounds_over_silence_ends_and_a_live_one_is_refused() {
         .output
         .announce(DEVICE.into(), clip(10, said), Overlay::Duck)
         .unwrap();
-    machine.settle();
+    machine.settle_until(10, Transport::Playing);
     machine.ear.listen_to_clip();
-    let reported = machine.settle();
+    let reported = machine.settle_until(10, Transport::Stopped);
     assert_eq!(transport(&reported), [(10, Transport::Stopped)]);
     assert_eq!(machine.ear.amplitudes().0, amplitude(40));
 
