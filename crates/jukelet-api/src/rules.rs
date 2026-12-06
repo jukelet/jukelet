@@ -380,4 +380,6 @@ pub enum Restricted {
     Explore { node: String },
     /// To open the screen of the library, whose items the rule's limit all denies.
     Open { screen: String },
+    /// To go on with what someone else plays on the output, which the rule denies as it denies everything that plays.
+    Resume { output: String },
 }

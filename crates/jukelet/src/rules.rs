@@ -141,6 +141,9 @@ fn what(what: &RuleDid) -> String {
             Restricted::Open { screen } => {
                 format!("{station}: the rule {rule} refused to open the screen {screen}")
             }
+            Restricted::Resume { output } => format!(
+                "{station}: the rule {rule} refused to go on with what someone else plays on {output}"
+            ),
         },
         RuleDid::RequestDone {
             rule,

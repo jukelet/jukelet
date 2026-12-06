@@ -668,6 +668,22 @@ impl Rules {
             })
     }
 
+    /// The rule `play: deny` that refuses anything played in the context: one that names no item and no type, so
+    /// selects every item. What someone else plays on an output is no item the household knows, and only such a
+    /// restriction can say that it is denied, as a quiet hour or a used-up time limit does (F-SES-2, F-SES-3).
+    pub fn denial_of_anything(&self, facts: &Facts<'_>) -> Option<Denial> {
+        self.applying(facts)
+            .find_map(|(rule, restriction)| match &restriction.limit {
+                Limit::PlayDeny(filter) if filter.items.is_empty() && filter.types.is_empty() => {
+                    Some(Denial {
+                        rule: rule.key.clone(),
+                        feedback: restriction.feedback.clone(),
+                    })
+                }
+                _ => None,
+            })
+    }
+
     /// What `play: deny` says in the context: the restrictions that apply, with their rules, which the keys of a
     /// station show before a press (D145).
     pub fn play_denials(&self, facts: &Facts<'_>) -> PlayDenials {

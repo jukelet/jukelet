@@ -1215,6 +1215,10 @@ export interface components {
             /** @constant */
             command: "open";
             screen: string;
+        } | {
+            /** @constant */
+            command: "resume";
+            output: string;
         };
         /** @description What a rule did, or what was done to it. */
         RuleDid: {
