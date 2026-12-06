@@ -3401,6 +3401,19 @@ impl Node {
                                 "the rule '{rule}' closes the screen '{screen}' now; the key was refused ({badge})"
                             ))
                         }
+                        // Going on with what someone else plays, which a rule denies now, names the rule too.
+                        Event::ResumeRefused {
+                            output,
+                            rule,
+                            feedback,
+                            ..
+                        } => {
+                            let badge = feedback.badge.as_str();
+                            self.log.push(format!(
+                                "the rule '{rule}' does not let what someone else plays on '{output}' go on now; \
+                                 the key was refused ({badge})"
+                            ))
+                        }
                         Event::RuleFired { rule, station } => self.log.push(format!(
                             "the rule '{rule}' fired on the station '{station}'"
                         )),

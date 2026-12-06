@@ -1943,6 +1943,15 @@ fn a_profile_denied_everything_pauses_what_someone_else_plays_and_cannot_go_on()
         foreign(),
         Some(jukelet_plugin_api::output::Transport::Paused)
     );
+    let log = node.take_log();
+    assert!(
+        log.contains(
+            &"the rule 'mia-sleeps' does not let what someone else plays on 'browser/tab' go on now; the key \
+              was refused (limit)"
+                .to_string()
+        ),
+        "the node's log names the rule: {log:?}"
+    );
     let toggle = &node
         .screen(&Screen {
             surface: "deck".parse().unwrap(),
