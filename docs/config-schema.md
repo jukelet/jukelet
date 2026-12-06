@@ -678,13 +678,14 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   that a higher layer can switch a screen's template or opt it out with one value. These choices were decided by the
   owner on 2026-12-01 (`plan-0.1.md`, section 1, D10).
 - A slot with an `action` or a `widget` takes the `label` and the `icon` a placement takes, read and checked as a
-  placement's are (an `icon` has an `emoji`, a `file`, or both), and its key shows them as a placement's key would:
-  the icon stands in for the one its action shows and the label is written under it (`oops: { anchor: "row 1, column
-  -2", action: playback.oops, icon: { emoji: "🙊" } }` shows 🙊 in place of ⏪), and a widget shows both while it has
-  nothing to show. Without them the key is as before. Where a placement refuses an icon, so does a slot: `playback.play-pause` and
-  `favourite.toggle` show their state and take none. A slot with `nav.previous-page` or `nav.next-page` takes neither,
-  since its key shows an arrow or holds content. The picture of a slot's `file` is read and watched as a placement's
-  is. The owner asked for this on 2026-12-06, to give the key of `playback.oops` an icon of the household's.
+  placement's are (an `icon` has an `emoji`, a `file`, or both), and its key shows them as a placement's key would: the
+  icon stands in for the one its action shows and the label is written under it (`oops: { anchor: "row 1, column -2",
+  action: playback.oops, icon: { emoji: "🙊" } }` shows 🙊 in place of ⏪), and a widget shows both while it has nothing to
+  show; the active-profile widget always has something to show, the active profile, and shows neither, as on a
+  placement. Without them the key is as before. Where a placement refuses an icon, so does a slot: `playback.play-pause`
+  and `favourite.toggle` show their state and take none. A slot with `nav.previous-page` or `nav.next-page` takes
+  neither, since its key shows an arrow or holds content. The picture of a slot's `file` is read and watched as a
+  placement's is. The owner asked for this on 2026-12-06, to give the key of `playback.oops` an icon of the household's.
 - The now-playing widget (milestone 0.1, row B5; F-ACT-6) is written `widget: now-playing`: in a slot in the place of
   its `action`, or on a placement in the place of its `item`, `screen` or `action`. The draft had no way of writing a
   widget; its `child` template has a slot `what` with the action `say.now-playing`, which says what plays (row D4 of
@@ -703,8 +704,8 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   D13), apart from the words a key gives assistive technology, which the owner left open, and the badge of row D1.
 - The active-profile widget (milestone 0.2, row A1; F-PRF-7) is written `widget: active-profile`, where
   `now-playing` may be written. It shows the name and the icon of the station's active profile, whatever its placement
-  gives, since a station always has a profile; a press on it does nothing. Its words for assistive technology are
-  "profile, Mia".
+  or its slot gives, since a station always has a profile; a press on it does nothing. Its words for assistive
+  technology are "profile, Mia".
 - A station starts with its default profile. Another profile of its `selectable-profiles` is made active with a key
   (`profile.switch`) or through the API (`station.switch-profile`); every surface of the station then goes to the
   first page of that profile's home and forgets its history, and so does every surface that left, for when it comes
