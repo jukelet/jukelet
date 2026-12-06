@@ -2021,6 +2021,48 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     });
 }
 
+/// A household whose speakers have no Spotify service says so in the settings: then no speaker says that it plays
+/// the service's items, so the host knows before a press, and none is handed one.
+#[test]
+fn the_speakers_of_a_household_without_the_service_do_not_say_they_play_it() {
+    let speakers = Arc::new(Speakers::default());
+    speakers.add("192.168.1.38", "Salon");
+    let mut with = Sonos::on(
+        speakers.clone(),
+        vec![],
+        Some(41234),
+        Box::new(Recorder::new()),
+    );
+    with.poll_at(Instant::now());
+    assert_eq!(with.devices().unwrap()[0].accepts.services, ["spotify"]);
+
+    let mut without = Sonos::on(
+        speakers.clone(),
+        vec![],
+        Some(41234),
+        Box::new(Recorder::new()),
+    )
+    .without_spotify();
+    without.poll_at(Instant::now());
+    let devices = without.devices().unwrap();
+    assert!(devices[0].accepts.services.is_empty());
+    assert_eq!(
+        devices[0].accepts.http_schemes,
+        ["http"],
+        "the rest it plays as before"
+    );
+    assert_eq!(
+        without.play(
+            "salon".into(),
+            request(1, spotify("spotify:track:madeUpTrack1"))
+        ),
+        Err(Error::NotSupported)
+    );
+    speakers.with("192.168.1.38", |speaker| {
+        assert_eq!((speaker.emptied, speaker.asked_services), (0, 0));
+    });
+}
+
 /// The queue is that of the speaker the commands go to. A speaker the settings name by a host name is known to its
 /// household by an address, and one in a group plays through its coordinator: in both the queue is found.
 #[test]

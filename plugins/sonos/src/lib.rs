@@ -7,10 +7,11 @@
 //!
 //! A speaker is named by its room, as a word (see [`device_id`]). It plays HTTP streams with the scheme `http`: a
 //! live one as a radio station, any other as a track. It plays an item of the Spotify service with its own client
-//! of the service: the item is put into the speaker's queue in the speaker's form and the queue is played, which
-//! replaces what the queue held. The account is the one the speaker holds at the service, whoever listens; the
-//! plugin asks the service nothing. A speaker whose household has not added the service refuses the item, and the
-//! request ends.
+//! of the service: the item is put into the speaker's queue in the speaker's form and the queue is played once, in
+//! its order, which replaces what the queue held and the play mode the household had set (shuffle, repeat). The
+//! account is the one the speaker holds at the service, whoever listens; the plugin asks the service nothing. A
+//! speaker whose household has not added the service refuses the item, and the request ends; a household without
+//! the service says so with [`Sonos::without_spotify`], and then no speaker says that it plays such items.
 
 pub mod events;
 pub mod http;
@@ -114,12 +115,16 @@ pub fn check_host(text: &str) -> Result<(), String> {
     }
 }
 
-/// What every speaker accepts. A speaker does not say whether its household has added the Spotify service to it,
-/// so every speaker is taken to play the service's items; one that cannot refuses the item when it is handed over.
-fn accepted() -> AcceptedForms {
+/// What every speaker accepts. A speaker does not say whether its household has added the Spotify service, so the
+/// speakers are taken to play the service's items unless the settings say that the household has none (`spotify`);
+/// one that cannot refuses the item when it is handed over.
+fn accepted(spotify: bool) -> AcceptedForms {
     let words = |list: &[&str]| list.iter().map(|word| String::from(*word)).collect();
     AcceptedForms {
-        services: vec![speaker::SPOTIFY.into()],
+        services: match spotify {
+            true => vec![speaker::SPOTIFY.into()],
+            false => Vec::new(),
+        },
         http_schemes: vec!["http".into()],
         local_files: false,
         containers: words(&CONTAINERS),
@@ -364,6 +369,8 @@ pub struct Sonos {
     /// transitions in between keeps what it was, as the core does.
     audible: BTreeMap<String, Transport>,
     log: Vec<String>,
+    /// Whether the household's speakers play items of the Spotify service.
+    spotify: bool,
 }
 
 impl Sonos {
@@ -404,7 +411,16 @@ impl Sonos {
             host,
             speakers: Vec::new(),
             log: Vec::new(),
+            spotify: true,
         }
+    }
+
+    /// The plugin for a household whose speakers have no Spotify service: no speaker says that it plays the
+    /// service's items, and none is handed one.
+    #[must_use]
+    pub fn without_spotify(mut self) -> Self {
+        self.spotify = false;
+        self
     }
 
     /// Hands the host what the speakers did since the last call.
@@ -493,7 +509,7 @@ impl Output for Sonos {
         let device = |found: &Found| Device {
             id: device_id(&found.description),
             name: found.description.room.clone(),
-            accepts: accepted(),
+            accepts: accepted(self.spotify),
             volume: true,
             // The core plays a clip as a request, which the speaker fetches from the node. Its own announcement
             // (`audioClip`) waits for D40.
@@ -521,7 +537,8 @@ impl Output for Sonos {
             }
             // What the speaker takes of the service is decided here, whatever its type of the service is.
             PlayableForm::ServiceUri(item)
-                if item.service == speaker::SPOTIFY
+                if self.spotify
+                    && item.service == speaker::SPOTIFY
                     && speaker::spotify_item(&item.uri, speaker::SPOTIFY_TYPE, "").is_some() =>
             {
                 let handed = Handed::Spotify {
