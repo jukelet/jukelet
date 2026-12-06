@@ -352,3 +352,27 @@ fn nothing_of_what_someone_else_plays_is_recorded() {
     );
     assert_eq!(session(&core), None);
 }
+
+/// A report of what someone else played that the output sent before a request of Jukelet's took it, and that comes
+/// after the request, is passed over: when the request ends, the widget is empty and the key plays it again, rather
+/// than showing and pausing what was over (found by the review of row D4).
+#[test]
+fn a_report_of_someone_else_that_comes_after_jukelet_s_request_is_passed_over() {
+    let mut core = start(vec![family()]);
+    core.step(plays_elsewhere());
+    let story = play(&mut core);
+    core.step(plays_elsewhere());
+    core.step(report(story, Transport::Playing));
+    core.step(plays_elsewhere());
+    let outputs = core.step(report(story, Transport::Stopped));
+    let shown = widget(&outputs).expect("the widget changed");
+    assert_eq!((shown.label.as_str(), shown.live), ("", Live::Idle));
+    let outputs = core.step(press(1));
+    assert!(
+        asked_to_play(&outputs),
+        "the story plays again: {outputs:?}"
+    );
+    assert!(!outputs.contains(&Output::Effect(Effect::Pause {
+        output: key("speaker")
+    })));
+}
