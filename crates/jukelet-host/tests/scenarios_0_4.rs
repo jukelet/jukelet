@@ -1090,7 +1090,9 @@ fn the_picture_of_a_listed_entry_is_asked_for_with_the_account_it_was_listed_for
     switch_to(&mut node, "mia");
     press(&mut node, &plugins, SONGS);
     assert_eq!(listed(&node), ["Anthem", "Lullaby"]);
-    let plain = key(&plugins, (0, 2));
+    // The tile without its cover, as it is drawn before the picture comes: the picture is read on a thread of its
+    // own, and may already have come while the press was pumped (found by a run under load).
+    let plain = drawn(None, "Lullaby", Live::Idle);
     node.wait_for_pictures(Duration::from_secs(10));
     assert_ne!(key(&plugins, (0, 2)), plain, "the tile has its cover");
     let log = node.take_log();
@@ -1446,6 +1448,8 @@ fn s_06_find_an_artist_without_a_phone() {
                 .to_vec()
         )
     );
+    // The covers come after the labels, from a thread of their own, however soon.
+    node.wait_for_pictures(Duration::from_secs(10));
     assert_eq!(
         image(&deck, at(&node, "Thelonious Monk")),
         covered("Thelonious Monk")
