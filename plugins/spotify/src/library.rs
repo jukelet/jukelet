@@ -13,11 +13,12 @@
 //!   (`/audiobooks/{id}/chapters`). A track and an episode are played by their URI, as a service URI (ADR 0015); a
 //!   chapter is an episode to the service and has an episode's URI.
 //!
-//! What the service does not give is not shown as if it were there: the entries of a playlist come only for a
-//! playlist the account owns or collaborates on, so any other playlist is an item that cannot be opened, and a
-//! refusal (403) of a playlist's entries is an empty list. A track or an episode the service marks as not playable,
-//! or as restricted, is listed and is not playable. An entry without an identifier, as a file of the listener's own
-//! in a playlist, and an entry without a name, as an album that was taken down, are left out. A track a playlist
+//! What an item is does not depend on the account that asks (D183, D194): every playlist can be opened and every
+//! track and episode is playable, as the thing it is. What the service does not let an account do is refused when
+//! it is tried: the entries of a playlist come only for an account that owns it or collaborates on it, and the
+//! service's refusal (403) of them is the answer of the listing; a track the service will not play for an account is
+//! refused by whatever plays it. An entry without an identifier, as a file of the listener's own in a playlist, and
+//! an entry without a name, as an album that was taken down, are left out. A track a playlist
 //! holds many times is listed where it is first, whichever page is asked for: when the source does not remember the
 //! entries before a page, it reads them again, a few requests at each try, and answers `timeout` until it has them
 //! (D178).
@@ -228,14 +229,6 @@ fn names(value: &Value, list: &str) -> Option<String> {
     (!names.is_empty()).then(|| names.join(", "))
 }
 
-/// Whether the service lets the account play a track or an episode: it is not marked as not playable, and has no
-/// restriction.
-fn plays(value: &Value) -> bool {
-    let restricted =
-        matches!(value.get("restrictions"), Some(restrictions) if !restrictions.is_null());
-    value.get("is_playable").and_then(Value::as_bool) != Some(false) && !restricted
-}
-
 fn number(value: &Value, name: &str) -> Option<u32> {
     (value.get(name)?.as_u64()).and_then(|number| u32::try_from(number).ok())
 }
@@ -315,21 +308,15 @@ fn audiobook(value: &Value) -> Option<Item> {
     })
 }
 
-/// A playlist. Its entries come only when the account owns it or collaborates on it, so only then can it be
-/// opened; `user` is the account's user as the service names an owner, and when that is not known every playlist is
-/// tried.
-fn playlist(value: &Value, user: Option<&str>) -> Option<Item> {
-    let owner = value.get("owner");
-    let owned = match (user, owner.and_then(|owner| text(owner, "id"))) {
-        (Some(user), Some(owner)) => user == owner,
-        _ => true,
-    };
-    let collaborative = value.get("collaborative").and_then(Value::as_bool) == Some(true);
+/// A playlist. It can be opened as every playlist can; whether the service gives its entries to the account that
+/// asks is found when they are asked for.
+fn playlist(value: &Value) -> Option<Item> {
     Some(Item {
-        subtitle: (owner.and_then(|owner| text(owner, "display_name")))
+        subtitle: (value.get("owner"))
+            .and_then(|owner| text(owner, "display_name"))
             .filter(|name| !name.trim().is_empty())
             .map(str::to_owned),
-        has_children: owned || collaborative,
+        has_children: true,
         ..item(Thing::Playlist, value, ItemKind::Playlist)?
     })
 }
@@ -362,7 +349,7 @@ fn track(value: &Value, given: Option<&Parent>) -> Option<Item> {
         subtitle: names(value, "artists"),
         duration_ms: value.get("duration_ms").and_then(Value::as_u64),
         artwork: parent.and_then(|album| album.artwork.clone()),
-        playable: plays(value),
+        playable: true,
         number: number(value, "track_number")
             .filter(|track| *track > 0)
             .map(|track| ItemNumber {
@@ -383,7 +370,7 @@ fn part(value: &Value, parent: Option<&Parent>, kind: ItemKind) -> Option<Item> 
         duration_ms: value.get("duration_ms").and_then(Value::as_u64),
         artwork: (base.artwork.clone())
             .or_else(|| parent.and_then(|parent| parent.artwork.clone())),
-        playable: plays(value),
+        playable: true,
         number: number(value, "chapter_number").map(|track| ItemNumber { disc: None, track }),
         released: released(value),
         ancestors: parent
@@ -415,6 +402,15 @@ fn entry(value: &Value) -> Option<Item> {
     }
 }
 
+/// That the service does not give the account that asks the entries of a playlist: it gives them only to an
+/// account that owns the playlist or collaborates on it.
+fn not_given() -> Error {
+    Error::Other(
+        "the service gives the entries of a playlist only to an account that owns it or collaborates on it"
+            .into(),
+    )
+}
+
 /// The failure as the contract says it; an answer that the thing asked for is not there is `not-found`.
 fn unknown(failure: Failure) -> Error {
     match failure {
@@ -439,8 +435,6 @@ pub(crate) struct Library {
     client: Client,
     /// The generation of the client what is remembered was learnt under.
     generation: u64,
-    /// The account's user as the service names an owner, once asked: none if the service did not say.
-    user: Option<Option<String>>,
     /// The albums, shows and audiobooks asked for, by URI, with the time they were asked at.
     parents: HashMap<String, (u64, Parent)>,
     /// The entries of playlists, by the playlist's URI.
@@ -454,7 +448,6 @@ impl Library {
         Self {
             generation: client.generation(),
             client,
-            user: None,
             parents: HashMap::new(),
             listed: HashMap::new(),
             tries: HashMap::new(),
@@ -466,7 +459,6 @@ impl Library {
     pub(crate) fn of(&mut self, generation: u64) {
         if self.generation != generation {
             self.generation = generation;
-            self.user = None;
             self.parents.clear();
             self.listed.clear();
             self.tries.clear();
@@ -498,21 +490,13 @@ impl Library {
         (self.client.clock())()
     }
 
-    /// The account's user, asked once.
-    fn user(&mut self) -> Result<Option<String>, Error> {
-        if self.user.is_none() {
-            self.user = Some(self.client.who(Urgency::Exploration)?.user);
-        }
-        Ok(self.user.clone().flatten())
-    }
-
     /// One object of the service, as `/albums/<id>`; what is kept of it as a container is remembered.
     fn one(&mut self, thing: Thing, key: &str) -> Result<Value, Error> {
         let path = match thing {
             // Without its entries, which are asked for in pages of their own.
-            Thing::Playlist => format!(
-                "/playlists/{key}?fields=id,name,images,collaborative,owner(id,display_name)"
-            ),
+            Thing::Playlist => {
+                format!("/playlists/{key}?fields=id,name,images,owner(display_name)")
+            }
             thing => format!("/{}s/{key}", thing.word()),
         };
         let value = self.ask(&path).map_err(unknown)?;
@@ -549,10 +533,7 @@ impl Library {
             Thing::Show => show(&self.one(thing, key)?),
             Thing::Audiobook => audiobook(&self.one(thing, key)?),
             Thing::Track => track(&self.one(thing, key)?, None),
-            Thing::Playlist => {
-                let user = self.user()?;
-                playlist(&self.one(thing, key)?, user.as_deref())
-            }
+            Thing::Playlist => playlist(&self.one(thing, key)?),
             // A chapter of an audiobook has an episode's URI, and is asked for as a chapter when the service
             // has no such episode.
             Thing::Episode => match self.one(thing, key) {
@@ -593,10 +574,7 @@ impl Library {
                     self.pages("/me/audiobooks?", cursor, limit, MOST, false, &audiobook)
                 }
                 Shelf::Playlists => {
-                    let user = self.user()?;
-                    self.pages("/me/playlists?", cursor, limit, MOST, false, &|listed| {
-                        playlist(listed, user.as_deref())
-                    })
+                    self.pages("/me/playlists?", cursor, limit, MOST, false, &playlist)
                 }
                 Shelf::Artists => self.followed(cursor, limit),
             };
@@ -718,7 +696,7 @@ impl Library {
             let value = match self.ask(&asked(key, most, listed.ids.len())) {
                 Ok(value) => value,
                 Err(Failure::NotAllowed(_)) => {
-                    answer = Some(Ok(nothing()));
+                    answer = Some(Err(not_given()));
                     break;
                 }
                 Err(failure) => {
@@ -748,7 +726,7 @@ impl Library {
                 Ok(value) => value,
                 // The entries of a playlist the account neither owns nor collaborates on are not given.
                 Err(Failure::NotAllowed(_)) => {
-                    answer = Some(Ok(nothing()));
+                    answer = Some(Err(not_given()));
                     break;
                 }
                 Err(failure) => {
@@ -896,13 +874,5 @@ mod tests {
             assert_eq!(day(written), None, "{written}");
         }
         assert_eq!(released(&json!({})), None);
-    }
-
-    #[test]
-    fn what_is_restricted_or_marked_so_does_not_play() {
-        assert!(plays(&json!({})));
-        assert!(plays(&json!({ "is_playable": true, "restrictions": null })));
-        assert!(!plays(&json!({ "is_playable": false })));
-        assert!(!plays(&json!({ "restrictions": { "reason": "market" } })));
     }
 }
