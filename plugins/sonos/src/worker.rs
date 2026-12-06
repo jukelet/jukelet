@@ -1111,6 +1111,13 @@ impl Worker {
         }
     }
 
+    /// Whether the plugin holds a subscription to the events of the transport of the speaker at `host`.
+    fn evented(&self, host: &str) -> bool {
+        (self.subscriptions.values()).any(|subscription| {
+            subscription.service == Service::Transport && subscription.host == host
+        })
+    }
+
     /// Whether the coordinator at `host` plays, from `uri`, a request of Jukelet's on another speaker of its group:
     /// that is no one else's.
     fn jukelet_s(&self, host: &str, uri: &str) -> bool {
@@ -1127,6 +1134,17 @@ impl Worker {
     fn ask_watched(&mut self, now: Instant) {
         self.regroup_watched(now);
         self.late.retain(|_, late| now < late.until);
+        // A paused group waits for its coordinator's events. One whose subscription lapsed and was not had again is
+        // asked at once, and then once in [`SUBSCRIBE_AGAIN`] as one that never sent any.
+        let lapsed: Vec<String> = (self.watched.iter())
+            .filter(|(host, watched)| watched.next.is_none() && !self.evented(host))
+            .map(|(host, _)| host.clone())
+            .collect();
+        for host in lapsed {
+            if let Some(watched) = self.watched.get_mut(&host) {
+                watched.next = Some(now);
+            }
+        }
         let due: Vec<String> = (self.watched.iter())
             .filter(|(_, watched)| watched.next.is_some_and(|next| next <= now))
             .map(|(host, _)| host.clone())
@@ -1167,9 +1185,7 @@ impl Worker {
                 self.unwatch_group(&host);
                 continue;
             }
-            let evented = (self.subscriptions.values()).any(|subscription| {
-                subscription.service == Service::Transport && subscription.host == host
-            });
+            let evented = self.evented(&host);
             let Some(watched) = self.watched.get_mut(&host) else {
                 continue;
             };
