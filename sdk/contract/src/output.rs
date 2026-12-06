@@ -331,6 +331,19 @@ fn check_foreign(harness: &mut dyn Harness, device: &Device) {
         }
     }
 
+    // A stop is the host's of its own requests: what someone else plays is left alone.
+    assert_eq!(
+        harness.output().stop(id.clone()),
+        Ok(()),
+        "'{id}' takes a stop while someone else plays"
+    );
+    harness.settle();
+    let states = foreign_of(&harness.reported(), id);
+    assert!(
+        !states.contains(&Transport::Stopped),
+        "'{id}' leaves what someone else plays alone on a stop: {states:?}"
+    );
+
     let request = PlayRequest {
         play: 5,
         form: harness.playable(device),

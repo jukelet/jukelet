@@ -287,17 +287,14 @@ impl Output for SimulatedOutput {
         Ok(())
     }
 
-    /// Ends the request, the clip over it, or what someone else plays, and reports each.
+    /// Ends the request and the clip over it, and reports each; what someone else plays is left alone.
     fn stop(&mut self, device: String) -> Result<(), Error> {
         let simulated = self.find(&device)?;
         simulated.pending.clear();
         let clip = simulated.clip.take();
-        let foreign = simulated.foreign.take();
+        // What someone else plays is left alone: a stop is the host's of its own requests.
         if let Some(play) = simulated.current.take() {
             (self.host).transport_changed(device.clone(), play, Transport::Stopped);
-        }
-        if foreign.is_some() {
-            self.host.foreign_changed(device.clone(), None);
         }
         // A stop ends a clip played over the request as well.
         if let Some((clip, _)) = clip {
