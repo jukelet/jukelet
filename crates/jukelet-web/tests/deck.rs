@@ -105,12 +105,55 @@ fn the_tree_opens_to_a_tune_and_the_next_follows_it() {
 
     // The player says how long the tune is and that it ended: the folder's queue goes on, to a file at an address of
     // its own.
-    node.played(14_000.0, Some(14_400.0));
-    node.ended();
+    let play = handed["play"].as_f64().expect("a number for what plays");
+    assert!(node.played(play, 14_000.0, Some(14_400.0)));
+    assert!(node.ended(play));
     settle(&mut node);
     let next = json(&node.device());
     assert_eq!(next["url"], "https://cdn.example/canon.mp3", "{next}");
     assert!(node.log().is_empty());
+
+    // A late word of the player about the first tune changes nothing of the second.
+    assert!(!node.ended(play));
+    assert!(!node.played(play, 1_000.0, None));
+    settle(&mut node);
+    assert_eq!(json(&node.device()), next);
+}
+
+#[test]
+fn time_that_is_no_time_lets_none_pass() {
+    let mut node = started();
+    for elapsed in [f64::INFINITY, f64::NAN, -5.0, f64::MAX] {
+        assert_eq!(node.tick(elapsed), "[]");
+    }
+}
+
+#[test]
+fn a_file_is_found_from_the_page_and_its_site() {
+    let catalogue = |file: &str| {
+        format!(
+            r#"{{ "library": [ {{ "id": "music", "title": "Music", "entries": [ {{ "id": "music/a", "title": "A", "file": "{file}" }} ] }} ] }}"#
+        )
+    };
+    for (file, url) in [
+        ("tunes/a.wav", "https://example.test/demo/tunes/a.wav"),
+        ("/a.wav", "https://example.test/a.wav"),
+        ("//cdn.example/a.wav", "https://cdn.example/a.wav"),
+    ] {
+        let mut node = WebNode::new("https://example.test/demo/", HOUSEHOLD, &catalogue(file))
+            .expect("the node starts");
+        press(&mut node, 0);
+        press(&mut node, 0);
+        settle(&mut node);
+        assert_eq!(json(&node.device())["url"], url, "{file}");
+    }
+    let refused = WebNode::new(
+        "https://example.test/",
+        HOUSEHOLD,
+        &catalogue("data:audio/wav;base64,AAAA"),
+    )
+    .err();
+    assert!(refused.is_some_and(|said| said.contains("not an address of the web")));
 }
 
 #[test]
@@ -126,4 +169,34 @@ fn a_station_plays_its_stream() {
 fn a_catalogue_that_is_not_one_is_said() {
     let refused = WebNode::new("https://example.test/", HOUSEHOLD, "{ \"library\": 3 }").err();
     assert!(refused.is_some_and(|said| said.starts_with("the catalogue:")));
+
+    let twice = r#"{ "library": [ { "id": "a", "title": "A" }, { "id": "a", "title": "B" } ] }"#;
+    let refused = WebNode::new("https://example.test/", HOUSEHOLD, twice).err();
+    assert!(
+        refused
+            .as_ref()
+            .is_some_and(|said| said.contains("'a' is used twice")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_household_the_browser_cannot_take_is_said() {
+    let with_items = format!("{HOUSEHOLD}items: {{}}\n");
+    let refused = WebNode::new("https://example.test/", &with_items, CATALOGUE).err();
+    assert!(
+        refused
+            .as_ref()
+            .is_some_and(|said| said.contains("`items`")),
+        "{refused:?}"
+    );
+
+    let too_many = HOUSEHOLD.replace("rows: 3", "rows: 260");
+    let refused = WebNode::new("https://example.test/", &too_many, CATALOGUE).err();
+    assert!(
+        refused
+            .as_ref()
+            .is_some_and(|said| said.contains("'rows' is between 1 and 16")),
+        "{refused:?}"
+    );
 }
