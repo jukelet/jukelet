@@ -1919,8 +1919,9 @@ fn a_start_of_an_item_of_the_service_that_does_not_begin_is_tried_once_more() {
 
 /// A speaker that refuses the item is handed it once more at once; one that refuses it again does not play the
 /// service, as one whose household has not added it, and the log says why. A speaker that offers no such service
-/// is not handed anything, and is not asked again; one that does not say what it offers is handed the item with
-/// the type of the service's usual identifier, the log says so once, and it is asked again at the next item.
+/// is not handed anything, and is not asked again for a minute, after which a service added meanwhile is found; one
+/// that does not say what it offers is handed the item with the type of the service's usual identifier, the log
+/// says so once, and it is asked again at the next item.
 #[test]
 fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     let mut room = room(&[]);
@@ -2024,6 +2025,47 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
         assert_eq!(speaker.asked_services, 3, "what it said is kept");
         // The request of play 10 that play 11 replaced is stopped; play 12 replaced nothing and touched nothing.
         assert_eq!(speaker.stops, stops + 1);
+    });
+
+    // The household adds the service: a minute after the speaker said it had none, it is asked again and plays.
+    room.speakers
+        .with("192.168.1.40", |speaker| speaker.spotify = Some(9));
+    for _ in 0..57 {
+        room.tick();
+    }
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(13, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.tick();
+    assert_eq!(
+        room.plugin.take_log(),
+        [
+            "the speaker 'pokoj-mii' did not take the request: 192.168.1.40: the speaker offers no Spotify \
+             service"
+        ],
+        "not within the minute"
+    );
+    room.tick();
+    room.host.take();
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(14, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    assert!(
+        transports(&room.host.take()).contains(&Transport::Playing),
+        "{:?}",
+        room.plugin.take_log()
+    );
+    room.speakers.with("192.168.1.40", |speaker| {
+        assert_eq!(speaker.asked_services, 4)
     });
 }
 
