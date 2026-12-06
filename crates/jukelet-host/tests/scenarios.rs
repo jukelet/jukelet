@@ -219,7 +219,7 @@ fn s_01_continue_a_series() {
         })
         .expect("the series is listed");
     assert_eq!(entries.entries.len(), 70);
-    // A series of 70 episodes in mode next with 11 finished for Mia, as a parent sets them through the API.
+    // A series of 70 episodes in mode next with 11 finished for Mia, as a user sets them through the API.
     for n in 1..=11 {
         (room.node)
             .finish_progress(&Finish {

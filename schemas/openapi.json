@@ -358,7 +358,7 @@
       },
       "CountersReset": {
         "additionalProperties": false,
-        "description": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108).\nRefused for a counter or a profile the household does not have.",
+        "description": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108).\nRefused for a counter or a profile the household does not have.",
         "properties": {
           "counter": {
             "type": "string"
@@ -3141,7 +3141,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108). Refused for a counter or a profile the household does not have"
+        "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108). Refused for a counter or a profile the household does not have"
       }
     },
     "/api/v1/commands/favourite.set": {

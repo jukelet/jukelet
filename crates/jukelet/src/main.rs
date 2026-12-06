@@ -42,8 +42,8 @@ Usage: jukelet config check <configuration> [--managed <file>]
   matrix         Ask a running node which of the items it knows of its sources each of its outputs
                  plays, and why not where it plays none or only some. The outputs are as their plugins
                  declare; of a source it shows the items placed and listed, not all the source has.
-  counters reset Set a profile's count of a counter to 0 for today on a running node, as when a parent
-                 gives one more story.
+  counters reset Set a profile's count of a counter to 0 for today on a running node, as when a user
+                 allows one more story.
   rules log      Print what the rules of a running node did, oldest first: what fired, what each action came
                  to, the schedules skipped and the presses a rule restricted, of one station or rule if asked.
   accounts notices

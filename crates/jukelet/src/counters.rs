@@ -1,4 +1,4 @@
-//! `jukelet counters reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does
+//! `jukelet counters reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does
 //! (F-RULE-1, D108), through the command `counters.reset` of a running node.
 
 use crate::Said;

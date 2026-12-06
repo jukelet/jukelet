@@ -238,7 +238,7 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
         profile: family.clone(),
     })
     .expect("it restarts");
-    // The source lists other episodes now: the first is lost, and a parent may still mark it finished (ADR 0012).
+    // The source lists other episodes now: the first is lost, and a user may still mark it finished (ADR 0012).
     plugins.changed.set(Some(seasons));
     node.refresh_series(&Refresh {
         series: sam.clone(),

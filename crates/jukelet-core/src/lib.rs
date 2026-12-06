@@ -224,7 +224,7 @@ pub enum Input {
     },
     /// The node is about to stop: where every session is in its item is kept, as a pause would keep it (ADR 0012).
     ShuttingDown,
-    /// Sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108). The host checks
+    /// Sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108). The host checks
     /// that the counter exists; one that does not changes nothing.
     ResetCounter { profile: ConfigKey, counter: Slug },
     /// The configuration changed, and this is what the node is set up with from now on (ADR 0005). It takes
@@ -385,9 +385,9 @@ pub enum Input {
     SeriesNotListed { series: ConfigKey },
     /// Someone asked for a series to be listed now (D63): the host is asked, unless it was and has not answered.
     RefreshSeries { series: ConfigKey },
-    /// A parent marked an item finished for a profile (`progress.finish`, F-PRG-5, D65). Its position stays.
+    /// A user marked an item finished for a profile (`progress.finish`, F-PRG-5, D65). Its position stays.
     FinishProgress { profile: ConfigKey, item: ItemId },
-    /// A parent stepped a profile back in a series (`series.step-back`, D65): the last entry of the series' list, in
+    /// A user stepped a profile back in a series (`series.step-back`, D65): the last entry of the series' list, in
     /// its order, that the profile finished is unfinished and starts from its beginning. "Continue series" plays it
     /// next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it
     /// resumes first. The list is the household's: an entry a station's output cannot play or that is hidden for the
@@ -396,7 +396,7 @@ pub enum Input {
         series: ConfigKey,
         profile: ConfigKey,
     },
-    /// A parent started a series again for a profile (`series.restart`, D65): every record the profile has of an entry
+    /// A user started a series again for a profile (`series.restart`, D65): every record the profile has of an entry
     /// of the series starts from its beginning, unfinished, with its reset generation raised (ADR 0012).
     RestartSeries {
         series: ConfigKey,
@@ -2392,7 +2392,7 @@ impl Core {
         self.stations.iter().map(|station| &station.key)
     }
 
-    /// Whether a profile can be chosen on some station of the node: one whose progress a parent may correct.
+    /// Whether a profile can be chosen on some station of the node: one whose progress a user may correct.
     pub fn knows_profile(&self, profile: &ConfigKey) -> bool {
         (self.stations.iter()).any(|station| station.profiles.get(profile).is_some())
     }
@@ -5471,7 +5471,7 @@ impl Core {
         let gesture = match gesture {
             Gesture::LongPress if !binds.long_press => match self.long_press(s, surface, key) {
                 LongPress::AsAPress => Gesture::Press,
-                // The long press does nothing, so that a child who holds a key does not start it.
+                // The long press does nothing, so that a listener who holds a key does not start it.
                 LongPress::Nothing => return Vec::new(),
                 LongPress::SpeakName => return self.say_tile_name(s, surface, key),
             },
