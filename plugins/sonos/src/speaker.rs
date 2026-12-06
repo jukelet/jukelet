@@ -2,6 +2,7 @@
 
 use crate::http::{self, Failed, Reply, Request};
 use crate::xml;
+use jukelet_plugin_api::output::NowPlaying;
 
 /// The port every speaker serves its description and its services on.
 pub const PORT: u16 = 1400;
@@ -74,6 +75,8 @@ pub struct PositionInfo {
     /// The URI of the track the speaker plays, which for an entry of its queue is the entry's and not the queue's;
     /// none when the speaker names none.
     pub track_uri: Option<String>,
+    /// What the track is, as the speaker names it: of what someone else plays, what the host is told it is.
+    pub track: NowPlaying,
 }
 
 pub fn position_info(host: &str) -> Result<PositionInfo, Failed> {
@@ -86,7 +89,42 @@ pub fn position_info(host: &str) -> Result<PositionInfo, Failed> {
             .and_then(millis)
             .filter(|duration| *duration > 0),
         track_uri: field("TrackURI").filter(|uri| !uri.is_empty()),
+        track: field("TrackMetaData")
+            .as_deref()
+            .map(track_of)
+            .unwrap_or_default(),
     })
+}
+
+/// What a track is, from the DIDL-Lite a speaker describes it with. A radio station says what it plays in its
+/// stream, usually as `Artist - Title`; the fields of its track are the speaker's own and name the station's address,
+/// so they are used only when the stream says nothing. A speaker writes `NOT_IMPLEMENTED` where it has no metadata.
+pub fn track_of(didl: &str) -> NowPlaying {
+    let field = |name: &str| {
+        (xml::find(didl, name))
+            .map(|element| element.text())
+            .filter(|text| !text.is_empty())
+    };
+    let streamed = field("streamContent").filter(|content| !content.starts_with("ZPSTR_"));
+    if let Some(content) = streamed {
+        return match content.split_once(" - ") {
+            Some((artist, title)) => NowPlaying {
+                title: Some(title.trim().to_owned()),
+                artist: Some(artist.trim().to_owned()),
+                album: None,
+            },
+            None => NowPlaying {
+                title: Some(content),
+                artist: None,
+                album: None,
+            },
+        };
+    }
+    NowPlaying {
+        title: field("title"),
+        artist: field("creator"),
+        album: field("album"),
+    }
 }
 
 /// Hands the speaker a URI with its DIDL-Lite metadata and starts it. A speaker that cannot open the stream
@@ -582,6 +620,27 @@ mod tests {
             answered("192.0.2.38", "Play", 200, "<ok/>".into()),
             Ok("<ok/>".into())
         );
+    }
+
+    #[test]
+    fn a_track_is_named_by_its_fields_and_a_station_by_its_stream() {
+        let track = "<DIDL-Lite><item><dc:title>Blue in Green</dc:title><dc:creator>Miles Davis</dc:creator>\
+                     <upnp:album>Kind of Blue</upnp:album></item></DIDL-Lite>";
+        assert_eq!(
+            track_of(track),
+            NowPlaying {
+                title: Some("Blue in Green".into()),
+                artist: Some("Miles Davis".into()),
+                album: Some("Kind of Blue".into()),
+            }
+        );
+        let station = "<DIDL-Lite><item><dc:title>x-rincon-mp3radio://radio.example/stream.mp3</dc:title>\
+                       <r:streamContent>Kult - Arahja</r:streamContent></item></DIDL-Lite>";
+        assert_eq!(
+            (track_of(station).artist, track_of(station).title),
+            (Some("Kult".into()), Some("Arahja".into()))
+        );
+        assert_eq!(track_of("NOT_IMPLEMENTED"), NowPlaying::default());
     }
 
     #[test]

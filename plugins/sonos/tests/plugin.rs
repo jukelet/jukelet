@@ -55,6 +55,8 @@ struct Speaker {
     emptied: usize,
     /// The URI of the track it plays, as it says it; none while it plays a stream.
     track_uri: Option<String>,
+    /// What it says the track it plays is.
+    track: NowPlaying,
     /// The identifier it lists the Spotify service with, if it offers the service.
     spotify: Option<u32>,
     /// Whether it says which services it offers.
@@ -133,6 +135,7 @@ impl Speakers {
             queue: Vec::new(),
             emptied: 0,
             track_uri: None,
+            track: NowPlaying::default(),
             spotify: Some(9),
             lists_services: true,
             answers_services: true,
@@ -468,6 +471,7 @@ impl Network for Speakers {
             elapsed_ms: Some(speaker.elapsed_ms),
             duration_ms: None,
             track_uri: speaker.track_uri,
+            track: speaker.track,
         })
     }
 }
@@ -557,6 +561,10 @@ impl output::Harness for Room {
         self.speakers.with(&host, |speaker| {
             speaker.uri = "x-sonos-spotify:track".into();
             speaker.state = "PLAYING".into();
+            speaker.track = NowPlaying {
+                title: Some("Something else".into()),
+                ..NowPlaying::default()
+            };
         });
         true
     }
@@ -829,6 +837,33 @@ fn a_request_is_paused_and_goes_on() {
     );
 }
 
+/// What the host is told of what someone else plays on the salon's speaker.
+fn elsewhere(reported: Vec<Reported>) -> Vec<Option<(Transport, Option<String>)>> {
+    (reported.into_iter())
+        .map(|reported| match reported {
+            Reported::ForeignChanged { device, playing } if device == "salon" => {
+                playing.map(|foreign| (foreign.state, foreign.metadata.title))
+            }
+            other => panic!("only what someone else plays is reported, not {other:?}"),
+        })
+        .collect()
+}
+
+/// Someone plays on the salon's speaker from the Sonos app, as from a track of a service.
+fn someone_plays(room: &Room, state: &str) {
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.uri = "x-sonos-spotify:track".into();
+        speaker.state = state.into();
+        speaker.track = NowPlaying {
+            title: Some("Blue in Green".into()),
+            artist: Some("Miles Davis".into()),
+            album: None,
+        };
+    });
+}
+
+/// A speaker that someone else gives another stream ends Jukelet's request, and what it plays then is reported as
+/// someone else's, after the request's end, until it is over (contract 0.12).
 #[test]
 fn a_speaker_that_someone_else_gives_another_stream_ends_jukelet_s_request() {
     let mut room = room(&[]);
@@ -841,21 +876,214 @@ fn a_speaker_that_someone_else_gives_another_stream_ends_jukelet_s_request() {
     room.tick();
     room.tick();
     room.host.take();
-    // Someone plays something from the Sonos app.
-    room.speakers.with("192.168.1.38", |speaker| {
-        speaker.uri = "x-sonos-spotify:track".into()
-    });
+    someone_plays(&room, "PLAYING");
     room.tick();
+    let mut reported = room.host.take();
     assert_eq!(
-        room.host.take(),
-        [Reported::TransportChanged {
+        reported.remove(0),
+        Reported::TransportChanged {
             device: "salon".into(),
             play: 1,
             state: Transport::Stopped
-        }]
+        }
     );
+    let playing = Some((Transport::Playing, Some("Blue in Green".into())));
+    assert_eq!(elsewhere(reported), std::slice::from_ref(&playing));
+    // Where it is is said at each question while it plays, and nothing else changes.
+    room.tick();
+    assert_eq!(elsewhere(room.host.take()), [playing]);
+    // It is over when the speaker stops.
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.state = "STOPPED".into());
+    room.tick();
+    assert_eq!(elsewhere(room.host.take()), [None]);
     room.tick();
     assert_eq!(room.host.take(), [], "and nothing more is said of it");
+}
+
+/// What someone else plays is paused and goes on as a request of Jukelet's (D196), and a stop, which is Jukelet's of
+/// its own requests, leaves it alone.
+#[test]
+fn what_someone_else_plays_is_paused_and_goes_on_and_is_not_stopped() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.tick();
+    someone_plays(&room, "PLAYING");
+    room.tick();
+    room.host.take();
+    let stops = room.speakers.with("192.168.1.38", |speaker| speaker.stops);
+    room.plugin.stop("salon".into()).unwrap();
+    room.tick();
+    assert_eq!(
+        room.speakers.with("192.168.1.38", |speaker| (
+            speaker.stops,
+            speaker.state.clone()
+        )),
+        (stops, "PLAYING".into())
+    );
+    room.host.take();
+
+    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.poll_at(room.now);
+    let paused = Some((Transport::Paused, Some("Blue in Green".into())));
+    assert_eq!(
+        elsewhere(room.host.take()),
+        std::slice::from_ref(&paused),
+        "said at once"
+    );
+    assert!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
+    );
+    assert!(matches!(
+        room.plugin.pause("salon".into()),
+        Err(jukelet_plugin_api::types::Error::NotPlayable(_))
+    ));
+    room.tick();
+    assert_eq!(
+        elsewhere(room.host.take()),
+        [],
+        "and not again while it stays paused"
+    );
+    room.plugin.resume("salon".into()).unwrap();
+    room.plugin.poll_at(room.now);
+    let reported = elsewhere(room.host.take());
+    assert_eq!(
+        reported[0],
+        Some((Transport::Playing, Some("Blue in Green".into())))
+    );
+    assert!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state == "PLAYING")
+    );
+}
+
+/// A speaker told to pause a radio station that someone else plays stops it, keeping its URI: that is a pause until
+/// it plays again, and among the first answers after going on, a stop is from before.
+#[test]
+fn a_station_someone_else_plays_stays_paused_while_the_speaker_says_it_stopped() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.tick();
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.uri = "x-rincon-mp3radio://radio.example/other.mp3".into();
+        speaker.track = NowPlaying::default();
+    });
+    room.tick();
+    room.host.take();
+    room.plugin.pause("salon".into()).unwrap();
+    for _ in 0..5 {
+        room.tick();
+    }
+    let states: Vec<Option<Transport>> = (elsewhere(room.host.take()).into_iter())
+        .map(|reported| reported.map(|(state, _)| state))
+        .collect();
+    assert_eq!(states, [Some(Transport::Paused)]);
+    assert!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state == "STOPPED")
+    );
+    room.plugin.resume("salon".into()).unwrap();
+    for _ in 0..3 {
+        room.tick();
+    }
+    let states: Vec<Option<Transport>> = (elsewhere(room.host.take()).into_iter())
+        .map(|reported| reported.map(|(state, _)| state))
+        .collect();
+    assert_eq!(
+        states.first(),
+        Some(&Some(Transport::Playing)),
+        "{states:?}"
+    );
+    assert!(!states.contains(&None), "{states:?}");
+    assert_eq!(states.last(), Some(&Some(Transport::Playing)), "{states:?}");
+}
+
+/// A speaker that does not pause what someone else plays is said to play on, so that the host learns that the press
+/// changed nothing.
+#[test]
+fn a_pause_of_what_someone_else_plays_that_the_speaker_refuses_says_it_plays_on() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(1, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.tick();
+    someone_plays(&room, "PLAYING");
+    room.tick();
+    room.host.take();
+    room.plugin.take_log();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.answers = false);
+    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.poll_at(room.now);
+    assert_eq!(
+        elsewhere(room.host.take()),
+        [Some((Transport::Playing, Some("Blue in Green".into())))]
+    );
+    assert!(
+        (room.plugin.take_log().iter())
+            .any(|line| line
+                .starts_with("the speaker 'salon' did not pause what someone else plays")),
+    );
+}
+
+/// A speaker that plays no request of Jukelet's and begins to play, as its event says, is watched: what it plays is
+/// reported until it is over, and a request of Jukelet's takes the speaker without another word of it.
+#[test]
+fn what_someone_else_begins_on_an_idle_speaker_is_reported_from_its_event() {
+    let mut room = room(&[]);
+    room.host.take();
+    someone_plays(&room, "PLAYING");
+    // Without an event the plugin does not ask a speaker that plays nothing of Jukelet's.
+    room.tick();
+    assert_eq!(room.host.take(), []);
+    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let playing =
+        r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/></InstanceID></Event>"#;
+    room.plugin
+        .deliver(event("192.168.1.38", sid.clone(), playing));
+    room.tick();
+    assert_eq!(
+        elsewhere(room.host.take()),
+        [Some((Transport::Playing, Some("Blue in Green".into())))]
+    );
+    room.plugin
+        .play(
+            "salon".into(),
+            request(2, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.tick();
+    let reported = room.host.take();
+    assert!(
+        !(reported.iter()).any(|reported| matches!(reported, Reported::ForeignChanged { .. })),
+        "{reported:?}"
+    );
+    // An event that came late, of the request's own playing, is no one else's.
+    room.plugin.stop("salon".into()).unwrap();
+    room.tick();
+    room.host.take();
+    room.plugin.deliver(event("192.168.1.38", sid, playing));
+    room.tick();
+    room.tick();
+    assert_eq!(room.host.take(), []);
 }
 
 #[test]
