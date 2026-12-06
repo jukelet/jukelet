@@ -39,12 +39,12 @@ the highest of all `docs/plan-*.md`, as section 2 of `plan-0.3.md` says.
 
 | No. | Decision | Recommendation | Needed by | State |
 |---|---|---|---|---|
-| D198 | Accept ADR 0037 (the same `Node` in the browser, a feature `native` in `jukelet-host`, a crate `jukelet-web`) | Accept | A1 | open |
-| D199 | How the WebUI reaches the node in the page: (1) a transport interface in the WebUI with an HTTP and WebSocket implementation and one that calls the module, chosen by the build; (2) a Service Worker that answers `/api/...` from the module, the WebUI unchanged | (1): a Service Worker cannot answer a WebSocket, so the stream would need a second path anyway, and (1) keeps the module out of the pages a node serves | B1 | open |
-| D200 | Where the demo's tunes come from: (1) WAV files on the website, made by the build with the generator of `cargo demo` and offered as stations of the `radio` source, as in the spike; (2) a source of files held in the page's memory, made at start, with the paths of `cargo demo`, played from `blob:` addresses | (1) first: it ran in the spike and keeps the demo's configuration apart from the site only in its source; (2) when the demo has series or progress worth showing, which a station does not have | A2 | open |
-| D201 | Whether the page's node keeps its state between visits (favourites, progress) in the browser's storage | Not at first: a reload starts the demo afresh, as `cargo demo` does | — | open |
-| D202 | Where the website gets the module and the WebUI built with it: (1) the website's build builds them from the checkout of `docs-revision.txt`, with the tools pinned; (2) this repository's CI publishes them as an artifact of a release | (1): the documentation is built that way already, and nothing has to be published from here before a release exists | C1 | open |
-| D203 | What the website's demo plays from others: (1) streams and recordings whose publishers allow other players, played by the visitor's browser straight from them: Radio Paradise and KEXP, LibriVox recordings (public domain), Hacker Public Radio (CC BY-SA 4.0), each named and linked under the panel; (2) only what the website synthesises itself | (1), after a line of consent from Radio Paradise and KEXP, whose terms speak of players but not of other websites. Not the BBC without its written permission: its terms (checked 2026-12-06) ask permission for any non-personal use, non-profit included, its podcasts need a licence, and its live stations are HLS, which Firefox does not play in an `<audio>` element. Not SomaFM, whose terms forbid third-party players | C1 | open |
+| D198 | Accept ADR 0037 (the same `Node` in the browser, a feature `native` in `jukelet-host`, a crate `jukelet-web`) | Accept | A1 | decided by the owner on 2026-12-06: as recommended |
+| D199 | How the WebUI reaches the node in the page: (1) a transport interface in the WebUI with an HTTP and WebSocket implementation and one that calls the module, chosen by the build; (2) a Service Worker that answers `/api/...` from the module, the WebUI unchanged | (1): a Service Worker cannot answer a WebSocket, so the stream would need a second path anyway, and (1) keeps the module out of the pages a node serves | B1 | decided by the owner on 2026-12-06: as recommended |
+| D200 | Where the demo's tunes come from: (1) WAV files on the website, made by the build with the generator of `cargo demo` and offered as stations of the `radio` source, as in the spike; (2) a source of files held in the page's memory, made at start, with the paths of `cargo demo`, played from `blob:` addresses | (1) first: it ran in the spike and keeps the demo's configuration apart from the site only in its source; (2) when the demo has series or progress worth showing, which a station does not have | A2 | decided by the owner on 2026-12-06: (1), as the website built it: WAV files made by the website's build (its `scripts/tunes.mjs`, 22 public-domain melodies), offered by the page's library source rather than as stations |
+| D201 | Whether the page's node keeps its state between visits (favourites, progress) in the browser's storage | Not at first: a reload starts the demo afresh, as `cargo demo` does | — | decided by the owner on 2026-12-06: as recommended |
+| D202 | Where the website gets the module and the WebUI built with it: (1) the website's build builds them from the checkout of `docs-revision.txt`, with the tools pinned; (2) this repository's CI publishes them as an artifact of a release | (1): the documentation is built that way already, and nothing has to be published from here before a release exists | C1 | decided by the owner on 2026-12-06: as recommended |
+| D203 | What the website's demo plays from others: (1) streams and recordings whose publishers allow other players, played by the visitor's browser straight from them: Radio Paradise and KEXP, LibriVox recordings (public domain), Hacker Public Radio (CC BY-SA 4.0), each named and linked under the panel; (2) only what the website synthesises itself | (1), after a line of consent from Radio Paradise and KEXP, whose terms speak of players but not of other websites. Not the BBC without its written permission: its terms (checked 2026-12-06) ask permission for any non-personal use, non-profit included, its podcasts need a licence, and its live stations are HLS, which Firefox does not play in an `<audio>` element. Not SomaFM, whose terms forbid third-party players | C1 | decided by the owner on 2026-12-06: as recommended; the consent of Radio Paradise and KEXP is still to be asked before the site is published |
 
 ## 3. Stages
 
@@ -58,10 +58,15 @@ Rows are finished in order inside a stage; B can start when A1 is merged.
   part of `jukelet-host`'s), a test of `jukelet-web` on the native target that starts its node, presses a key and
   reads what plays; CI builds `jukelet-host` without `native` and `jukelet-web` for `wasm32-unknown-unknown`, and
   runs `cargo deny check`. No thread is started on the browser's path: what does (the picture reader, HTTP actions,
-  speech, the connectivity probe) is listed with what keeps it off that path. Open.
+  speech, the connectivity probe) is listed with what keeps it off that path. In part, in jukelet#205 (merged
+  2026-12-06): the feature `native`, taken by the crates that need it; `web-time`; `crates/jukelet-web` with tests
+  on the native target; CI's lint of it for `wasm32-unknown-unknown`, which builds the host without `native`.
+  Left: the shared dispatch (`jukelet-web` still repeats four operations), the HTTPS client's absence said, and
+  the list of threads.
 - **A2** The tunes as D200 decides, and the configuration of the browser's demo shared with `cargo demo` where it can
-  be (the screens, the profile, the surface). The website's branch synthesises 22 public-domain melodies at its
-  build (`scripts/tunes.mjs`), which D200 does not list yet. Open.
+  be (the screens, the profile, the surface). The tunes are done as D200 decided, in jukelet.org#3 (merged
+  2026-12-06). Left: the website's household (`src/assets/node/household.yaml` there) is its own, not shared with
+  `cargo demo`.
 - **A3** The size of the module: release profile for size (`opt-level`, LTO, `wasm-opt`), measured and recorded here
   with the browser's start time. Open.
 
@@ -77,7 +82,8 @@ Rows are finished in order inside a stage; B can start when A1 is merged.
 - **C1** The website's build (repository `jukelet.org`) builds the module and the WebUI as D202 decides and serves
   them under one path, with the tunes; its browser tests press a key and see the tune start. The website's
   headers keep working for WebAssembly (a `Content-Security-Policy`, if one is added, needs `'wasm-unsafe-eval'`).
-  Open.
+  The module, the tunes and the home page's panel on it: jukelet.org#3 (merged 2026-12-06). Left: the WebUI, after
+  stage B.
 - **C2** The page "Try the local demo" links to the demo in the page, and says what differs from a node at home.
   Open.
 
