@@ -2087,8 +2087,9 @@ impl Node {
                 .collect()
         };
         let hidden = edges(&self.config) != edges(config);
-        // The shift changes what the devices are sent, not what is drawn or served.
-        let sent_elsewhere = hidden || shifts(&self.config) != shifts(config) || !placed.is_empty();
+        // The shift changes what the devices are sent, and where a picture shown as given is drawn on its tile.
+        let shifted = shifts(&self.config) != shifts(config);
+        let sent_elsewhere = hidden || shifted || !placed.is_empty();
         self.config = config.clone();
         self.ahead_due = true;
         if let Some(zone) = zone {
@@ -2096,8 +2097,8 @@ impl Node {
             self.zone = zone;
             self.read_clock_in = Duration::ZERO;
         }
-        if hidden {
-            // Tiles drawn for another edge would only take memory.
+        if hidden || shifted {
+            // Tiles drawn for another edge or another shift would only take memory.
             (self.rendered).retain(|(_, profile, _), _| {
                 (config.stations.iter())
                     .any(|station| *profile == profile_of(station, profile.size))
