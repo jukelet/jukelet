@@ -3191,6 +3191,7 @@ impl Node {
     fn carry_out(&mut self, outputs: Vec<CoreOutput>, tell: bool) {
         let mut failed = Vec::new();
         let mut checked = Vec::new();
+        let mut pins = Vec::new();
         let mut blocked = Vec::new();
         for output in outputs {
             match output {
@@ -3711,6 +3712,14 @@ impl Node {
                         checked.push(answer);
                     }
                 }
+                CoreOutput::Effect(Effect::Pin {
+                    surface,
+                    key,
+                    item,
+                    screen,
+                    placement,
+                    order,
+                }) => pins.push((surface, key, item, screen, placement, order)),
                 CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
                     self.list_entries(surface, item, Duration::ZERO);
                 }
@@ -3779,10 +3788,69 @@ impl Node {
             let answer = self.core.step(answer);
             self.carry_out(answer, tell);
         }
+        // A pin changes the configuration, which is applied before the core hears what came of it.
+        for (surface, key, item, screen, placement, order) in pins {
+            let placed = self.pin(item, &screen, &placement, order);
+            let answer = self.core.step(Input::Pinned {
+                surface,
+                key,
+                item,
+                screen,
+                placed,
+            });
+            self.carry_out(answer, tell);
+        }
         if tell {
             for reason in failed {
                 let answer = self.core.step(Input::StoreFailed { reason });
                 self.carry_out(answer, false);
+            }
+        }
+    }
+
+    /// Places an item on a screen of the library, as a change of the managed layer of the configuration (ADR 0005,
+    /// F-EXP-6): the placement `placement` of `screen`, with this order and the item as its source names it. Whether
+    /// it was placed; why not is said in the log.
+    fn pin(&mut self, item: ItemId, screen: &ConfigKey, placement: &Slug, order: i32) -> bool {
+        let at = (self.config.items.iter())
+            .find(|known| known.id == item)
+            .map(|known| (known.source.clone(), known.external.clone()))
+            .or_else(|| self.entries_at.get(&item).cloned());
+        let Some((source, external)) = at else {
+            self.log.push(format!(
+                "the node does not know where the item {item} is at its source any more; it was not pinned to \
+                 '{screen}'"
+            ));
+            return false;
+        };
+        let path = [
+            "screens",
+            &screen.to_string(),
+            "placements",
+            placement.as_str(),
+        ]
+        .map(String::from)
+        .to_vec();
+        let value = serde_json::json!({
+            "order": order,
+            "item": { "source": source.to_string(), "path": external },
+        });
+        let change = jukelet_api::config::Change {
+            edits: vec![jukelet_api::config::Edit::Set { path, value }],
+        };
+        match self.change_configuration(&change) {
+            Ok(()) => {
+                self.log.push(format!(
+                    "the item '{external}' of the source '{source}' was pinned to the screen '{screen}'"
+                ));
+                true
+            }
+            Err(error) => {
+                self.log.push(format!(
+                    "the item '{external}' of the source '{source}' was not pinned to the screen '{screen}': {}",
+                    error.message
+                ));
+                false
             }
         }
     }

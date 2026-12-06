@@ -299,6 +299,15 @@ pub enum Input {
         request: ConfigKey,
         outcome: RequestOutcome,
     },
+    /// What came of the [`Effect::Pin`] of `item` to `screen` that a press on the key `key` of `surface` asked for:
+    /// whether the configuration has the placement now.
+    Pinned {
+        surface: SurfaceId,
+        key: usize,
+        item: ItemId,
+        screen: ConfigKey,
+        placed: bool,
+    },
     /// What came of the [`Effect::CheckPin`] with the number `check`.
     PinChecked {
         profile: ConfigKey,
@@ -687,6 +696,20 @@ pub enum Event {
     FavouriteRefused {
         surface: SurfaceId,
         output: ConfigKey,
+    },
+    /// An item was pinned from exploration: the library screen has a placement of it now (F-EXP-6).
+    ItemPinned {
+        surface: SurfaceId,
+        item: ItemId,
+        screen: ConfigKey,
+    },
+    /// A press that would pin an item did not: the screen has the item already, or the change of the configuration
+    /// was not made, which the host's log says more of. The key is marked as refused.
+    ItemNotPinned {
+        surface: SurfaceId,
+        item: ItemId,
+        screen: ConfigKey,
+        why: NotPinned,
     },
     /// A press that says something had nothing to say (F-ACT-8, F-ACT-9): "what's this song?" while the station's
     /// output plays and holds paused nothing of Jukelet's, or "what's this?" on a key drawn without words. The key is
@@ -1101,6 +1124,17 @@ pub enum Effect {
     /// which keeps, say, a journal entry and the record it changes in step when the power is cut (NF-REL-2). A store
     /// that does not take them is answered with [`Input::StoreFailed`].
     Store { batch: Vec<storage::Write> },
+    /// Place `item` on the library screen `screen` as the placement `placement` with this `order`, as a change of the
+    /// configuration that is kept where the program keeps its own (ADR 0005), and answer with [`Input::Pinned`]
+    /// (F-EXP-6). The host knows where the item is at its source.
+    Pin {
+        surface: SurfaceId,
+        key: usize,
+        item: ItemId,
+        screen: ConfigKey,
+        placement: Slug,
+        order: i32,
+    },
     /// Check whether `pin` is the PIN of the profile, kept as the host keeps it (D26), and answer with
     /// [`Input::PinChecked`]. A profile without a PIN kept is answered [`PinOutcome::NotSet`], which does not count
     /// towards the lockout.
@@ -1490,6 +1524,18 @@ pub const NOW_PLAYING_KIND: &str = "now-playing";
 
 /// The kind of the announcement of "what's this?" (F-ACT-9): a newer long press replaces one that waits.
 pub const TILE_NAME_KIND: &str = "tile-name";
+
+/// The kind of the announcement that says where an item was pinned (F-EXP-6).
+pub const PINNED_KIND: &str = "pinned";
+
+/// Why a press that would pin an item did not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotPinned {
+    /// The screen has a placement of the item already.
+    AlreadyThere,
+    /// The change of the configuration was not made: the node keeps none, or what results is not valid.
+    NotKept,
+}
 
 /// The kind of the announcement of "what time is it?" (F-ACT-10): a newer press replaces one that waits.
 pub const TIME_KIND: &str = "time";
@@ -3255,6 +3301,12 @@ impl Core {
             Pressed::SayTileName => self.say_tile_name(s, surface, key),
             Pressed::SayTime => self.say_time(s, surface),
             Pressed::SayProfile => self.say_profile(s, surface),
+            Pressed::ItemName => self.say_item_name(s, surface, key),
+            Pressed::ItemPin => self.pin_item(s, surface, key),
+            Pressed::PinTo { screen } => match self.menu_shown(s, surface) {
+                Some(item) => self.pin_to(s, surface, key, item, screen),
+                None => Vec::new(),
+            },
             Pressed::Favourite => {
                 // What the station's output plays or holds paused, also while it starts: the item of its session,
                 // which for a queue is the entry, not its container (D66).
@@ -4705,7 +4757,11 @@ impl Core {
                 }
                 ScreenId::Found(search) => self.found_screen(s, search),
                 ScreenId::Series(series) => self.series_screen(s, series),
-                ScreenId::Library(_) | ScreenId::Profiles | ScreenId::Pin(_) => continue,
+                ScreenId::Library(_)
+                | ScreenId::Profiles
+                | ScreenId::Pin(_)
+                | ScreenId::Menu(_)
+                | ScreenId::PinTo(_) => continue,
             };
             self.stations[s].navigation.remake(&id, screen);
         }
@@ -5067,7 +5123,9 @@ impl Core {
                 | ScreenId::Tree(_)
                 | ScreenId::Letters(..)
                 | ScreenId::Found(_)
-                | ScreenId::Series(_) => {}
+                | ScreenId::Series(_)
+                | ScreenId::Menu(_)
+                | ScreenId::PinTo(_) => {}
             }
         }
     }
@@ -5392,6 +5450,14 @@ impl Core {
     /// says where the key is (D57), and for a double press what a press does (D60).
     fn act(&mut self, s: usize, surface: SurfaceId, key: usize, gesture: Gesture) -> Vec<Output> {
         let binds = self.stations[s].navigation.binds(surface, key);
+        // In exploration a long press on an item's tile opens the item's menu for a profile that may pin (D170);
+        // for every other profile, and everywhere else, it does what `core.gesture.long-press` says.
+        if gesture == Gesture::LongPress
+            && !binds.long_press
+            && let Some(item) = self.menu_of(s, surface, key)
+        {
+            return self.open_menu(s, surface, key, item);
+        }
         let gesture = match gesture {
             Gesture::LongPress if !binds.long_press => match self.long_press(s, surface, key) {
                 LongPress::AsAPress => Gesture::Press,
@@ -5403,6 +5469,219 @@ impl Core {
             gesture => gesture,
         };
         self.press(s, surface, key, gesture)
+    }
+
+    /// The item whose menu a long press on the key opens: the key is an item's tile on a screen of exploration (a
+    /// node of a tree, what a search found, the entries of a container), and the station's active profile may pin
+    /// (F-EXP-6, D170). Nothing for any other key, screen or profile.
+    fn menu_of(&self, s: usize, surface: SurfaceId, key: usize) -> Option<ItemId> {
+        let station = &self.stations[s];
+        if !station.active_profile().pin_items {
+            return None;
+        }
+        let (screen, _) = station.navigation.at(surface)?;
+        match screen {
+            ScreenId::Tree(_) | ScreenId::Found(_) | ScreenId::Children(_) => {}
+            ScreenId::Library(_)
+            | ScreenId::Profiles
+            | ScreenId::Pin(_)
+            | ScreenId::Letters(..)
+            | ScreenId::Series(_)
+            | ScreenId::Menu(_)
+            | ScreenId::PinTo(_) => return None,
+        }
+        let (_, _, item) = station.navigation.place(surface, key)?;
+        item
+    }
+
+    /// Opens the menu of `item` on the surface, named as the key that was held is drawn, or as the item is.
+    fn open_menu(&mut self, s: usize, surface: SurfaceId, key: usize, item: ItemId) -> Vec<Output> {
+        let name = (self.stations[s].navigation.tile_name(surface, key))
+            .or_else(|| self.playback.title(item))
+            .map(String::from)
+            .unwrap_or_default();
+        let slots = self.slots_of(s);
+        let screen = menu_screen(&name, &slots);
+        (self.stations[s].navigation).open(surface, ScreenId::Menu(item), screen)
+    }
+
+    /// The item whose menu, or whose choice of a screen, the surface shows.
+    fn menu_shown(&self, s: usize, surface: SurfaceId) -> Option<ItemId> {
+        match self.stations[s].navigation.at(surface)? {
+            (ScreenId::Menu(item) | ScreenId::PinTo(item), _) => Some(item),
+            _ => None,
+        }
+    }
+
+    /// "What's this?" on the menu of an item: the name the menu has, said as a key's name is (F-ACT-9).
+    fn say_item_name(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let name = (self.menu_shown(s, surface))
+            .and_then(|item| self.stations[s].navigation.screen(&ScreenId::Menu(item)))
+            .map(|screen| String::from(screen.name().trim()))
+            .filter(|name| !name.is_empty());
+        let Some(name) = name else {
+            self.stations[s].navigation.refuse(surface, key);
+            let output = self.stations[s].output.clone();
+            return vec![Output::Event(Event::SayRefused { surface, output })];
+        };
+        let message =
+            message::Message::new(message::TILE_NAME).with("name", message::Value::Text(name));
+        vec![self.speak(
+            s,
+            message,
+            TILE_NAME_KIND,
+            ANSWER_PRIORITY,
+            ANSWER_WITHIN_MS,
+            Some(surface),
+        )]
+    }
+
+    /// The screens of the library the station's active profile may pin to: its home, and the screens attached to it,
+    /// of those the library has.
+    fn pin_screens(&self, s: usize) -> Vec<ConfigKey> {
+        let station = &self.stations[s];
+        let profile = station.active_profile();
+        let attached = profile.screens.attached.iter().flatten();
+        let mut screens: Vec<ConfigKey> = Vec::new();
+        for key in core::iter::once(&profile.home).chain(attached) {
+            let there = (station.navigation)
+                .screen(&ScreenId::Library(key.clone()))
+                .is_some();
+            if there && !screens.contains(key) {
+                screens.push(key.clone());
+            }
+        }
+        screens
+    }
+
+    /// "Pin" on the menu of an item: with one screen to pin to, the item is pinned there; with several, the surface
+    /// shows them to choose from (F-EXP-6).
+    fn pin_item(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
+        let Some(item) = self.menu_shown(s, surface) else {
+            return Vec::new();
+        };
+        let screens = self.pin_screens(s);
+        match &screens[..] {
+            [] => {
+                self.stations[s].navigation.refuse(surface, key);
+                Vec::new()
+            }
+            [only] => self.pin_to(s, surface, key, item, only.clone()),
+            _ => {
+                let slots = self.slots_of(s);
+                let station = &mut self.stations[s];
+                let name = (station.navigation.screen(&ScreenId::Menu(item)))
+                    .map(|menu| String::from(menu.name()))
+                    .unwrap_or_default();
+                let screen = pin_to_screen(&name, &screens, &slots);
+                station
+                    .navigation
+                    .open(surface, ScreenId::PinTo(item), screen)
+            }
+        }
+    }
+
+    /// Pins `item` to the library screen `screen` for a press on `key`: the host is asked to place it after the
+    /// screen's last placement (F-SCR-4). A screen that has the item is not given it twice: the press is refused.
+    fn pin_to(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        item: ItemId,
+        screen: ConfigKey,
+    ) -> Vec<Output> {
+        let station = &mut self.stations[s];
+        let Some(library) = station
+            .navigation
+            .screen(&ScreenId::Library(screen.clone()))
+        else {
+            return Vec::new();
+        };
+        if library
+            .placements()
+            .iter()
+            .any(|placement| placement.item() == Some(item))
+        {
+            station.navigation.refuse(surface, key);
+            return vec![Output::Event(Event::ItemNotPinned {
+                surface,
+                item,
+                screen,
+                why: NotPinned::AlreadyThere,
+            })];
+        }
+        // Every screen takes a new tile at its end: the one rule of F-SCR-4 that is built.
+        let orders = library.placements().iter().map(|placement| placement.order);
+        let order = config::new_order(config::NewPlacement::End, orders);
+        // An item's identifier is `itm_` and letters and digits that a key may have.
+        let id = format!("{item}");
+        let name = id.strip_prefix("itm_").unwrap_or(&id);
+        let Ok(placement) = format!("pinned-{name}").parse::<Slug>() else {
+            return Vec::new();
+        };
+        vec![Output::Effect(Effect::Pin {
+            surface,
+            key,
+            item,
+            screen,
+            placement,
+            order,
+        })]
+    }
+
+    /// The host placed a pinned item, or could not. Placed, the surface that asked leaves the menu for the list it
+    /// was opened on, and the station says where the item is now, in the language and the voice of the profile if it
+    /// has a voice. Not placed, the key that
+    /// asked is marked as refused.
+    fn pinned(
+        &mut self,
+        surface: SurfaceId,
+        key: usize,
+        item: ItemId,
+        screen: ConfigKey,
+        placed: bool,
+    ) -> Vec<Output> {
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        if !placed {
+            self.stations[s].navigation.refuse(surface, key);
+            return vec![Output::Event(Event::ItemNotPinned {
+                surface,
+                item,
+                screen,
+                why: NotPinned::NotKept,
+            })];
+        }
+        let station = &mut self.stations[s];
+        let name = (station
+            .navigation
+            .screen(&ScreenId::Library(screen.clone())))
+        .map(|library| String::from(library.name()))
+        .unwrap_or_else(|| format!("{screen}"));
+        let mut outputs = vec![Output::Event(Event::ItemPinned {
+            surface,
+            item,
+            screen,
+        })];
+        outputs.extend(station.navigation.close(&ScreenId::PinTo(item)));
+        outputs.extend(station.navigation.close(&ScreenId::Menu(item)));
+        // Nobody asked to hear it: a profile without a voice gets no "cannot speak now" for a pin that was made.
+        if station.active_profile().voice.is_none() {
+            return outputs;
+        }
+        let message =
+            message::Message::new(message::PINNED).with("screen", message::Value::Text(name));
+        outputs.push(self.speak(
+            s,
+            message,
+            PINNED_KIND,
+            ANSWER_PRIORITY,
+            ANSWER_WITHIN_MS,
+            Some(surface),
+        ));
+        outputs
     }
 
     /// What a long press on a key without one of its own does (`core.gesture.long-press`), for the station's active
@@ -5763,6 +6042,13 @@ impl Core {
                 outcome,
                 check,
             } => self.pin_checked(profile, outcome, check),
+            Input::Pinned {
+                surface,
+                key,
+                item,
+                screen,
+                placed,
+            } => self.pinned(surface, key, item, screen, placed),
             Input::RequestDone {
                 rule,
                 station,
@@ -7071,6 +7357,44 @@ fn back_placement() -> Placement {
         target: Some(Target::Action(Action::Back)),
         gestures: Default::default(),
     }
+}
+
+/// The menu of an item, under the item's name: "what's this?", which says the name, and "pin" (F-EXP-6, D170), with
+/// the template of the profile. The keys are drawn by their signs alone, which need no language.
+fn menu_screen(name: &str, slots: &[Slot]) -> Screen {
+    let key = |key: &str, order: i32, action: Action| Placement {
+        key: key.parse().expect("a valid key"),
+        order,
+        label: String::new(),
+        icon: None,
+        target: Some(Target::Action(action)),
+        gestures: Default::default(),
+    };
+    let placements = [
+        back_placement(),
+        key("name", 1, Action::ItemName),
+        key("pin", 2, Action::ItemPin),
+    ];
+    Screen::new("menu".parse().expect("a valid key"), name, placements)
+        .expect("the keys of a menu are distinct")
+        .with_slots(slots.iter().cloned())
+}
+
+/// The screens of the library an item may be pinned to, each a key named as its screen that pins the item there,
+/// under the item's name (F-EXP-6).
+fn pin_to_screen(name: &str, screens: &[ConfigKey], slots: &[Slot]) -> Screen {
+    let keys = screens.iter().enumerate().map(|(order, screen)| Placement {
+        key: format!("screen-{order}").parse().expect("a valid key"),
+        order: order as i32 + 1,
+        label: String::new(),
+        icon: Some(Icon::Emoji("📌".into())),
+        target: Some(Target::PinTo(screen.clone())),
+        gestures: Default::default(),
+    });
+    let placements = [back_placement()].into_iter().chain(keys);
+    Screen::new("pin-to".parse().expect("a valid key"), name, placements)
+        .expect("the keys of the screens to pin to are distinct")
+        .with_slots(slots.iter().cloned())
 }
 
 /// The screen of the station's selectable profiles, each a key named and drawn as its profile that switches to it,
