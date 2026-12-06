@@ -482,6 +482,9 @@ pub struct Worker {
     /// The speakers the host has called for, which are its outputs: only they are watched. The contract names no
     /// outputs to a plugin, and Jukelet's host asks the volume of each output as it attaches it.
     named: BTreeSet<String>,
+    /// The URI of each speaker's last request that ended before it ever played: the host was told it stopped, and a
+    /// speaker that begins it later on plays Jukelet's, not someone else's.
+    late: BTreeMap<String, String>,
     reports: Vec<Report>,
     /// The port of the plugin's listener for events; without one, the speakers are only asked.
     listener: Option<u16>,
@@ -511,6 +514,7 @@ impl Worker {
             active: BTreeMap::new(),
             watched: BTreeMap::new(),
             named: BTreeSet::new(),
+            late: BTreeMap::new(),
             reports: Vec::new(),
             listener,
             volumes: BTreeMap::new(),
@@ -548,6 +552,7 @@ impl Worker {
         for device in gone {
             self.unwatch(&device, true);
         }
+        self.late.retain(|device, _| speakers.contains_key(device));
         // What is known of a speaker that left, or now answers at another address, is asked anew.
         let moved = |device: &String, host: &str| {
             speakers.get(device).is_none_or(|found| found.host != host)
@@ -615,6 +620,7 @@ impl Worker {
                 start_ms,
             } => {
                 // What played before is over: of a replaced request only its end is reported.
+                self.late.remove(&device);
                 let replaced = (self.active.get(&device)).is_some_and(|active| active.play != play);
                 if replaced {
                     self.end(&device, Transport::Stopped);
@@ -691,8 +697,20 @@ impl Worker {
                 let Some(host) = self.host(&device) else {
                     return self.end(&device, Transport::Stopped);
                 };
-                if self.watching(&device).is_some() && !self.active.contains_key(&device) {
-                    return;
+                // A request that ended before it played and began later on is Jukelet's, whoever the speaker
+                // seemed to play it for.
+                if let Some(watching) = self.watching(&device)
+                    && !self.active.contains_key(&device)
+                {
+                    let late = (self.late.get(&device)).zip(self.watched.get(&watching));
+                    if !late.is_some_and(|(uri, watched)| watched.uri.as_ref() == Some(uri)) {
+                        return;
+                    }
+                    self.late.remove(&device);
+                    self.unwatch_group(&watching);
+                }
+                if let Some(active) = (self.active.get(&device)).filter(|active| !active.moved) {
+                    self.late.insert(device.clone(), active.uri.clone());
                 }
                 match self.network.stop(&host) {
                     Ok(()) => self.end(&device, Transport::Stopped),
@@ -1085,6 +1103,30 @@ impl Worker {
                 Ok((state, uri, position))
             });
             let jukelet_s = (answer.as_ref()).is_ok_and(|(_, uri, _)| self.jukelet_s(&host, uri));
+            // A request the host was told had stopped before it played, and that the speaker began later on: it is
+            // stopped, as the host takes it to be, and is nobody's playback to report.
+            let late: Vec<String> = match (&answer, self.watched.get(&host)) {
+                (Ok((state, uri, _)), Some(watched)) if state != "STOPPED" => (watched.told.keys())
+                    .filter(|device| self.late.get(*device) == Some(uri))
+                    .cloned()
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !late.is_empty() {
+                for device in &late {
+                    self.late.remove(device);
+                }
+                let stopped = match self.network.stop(&host) {
+                    Ok(()) => String::new(),
+                    Err(Failed { reason, .. }) => format!(", and did not stop: {reason}"),
+                };
+                self.reports.push(Report::Log(format!(
+                    "the speaker '{}' began a request of Jukelet's after it had ended{stopped}",
+                    late.join("', '")
+                )));
+                self.unwatch_group(&host);
+                continue;
+            }
             let evented = (self.subscriptions.values()).any(|subscription| {
                 subscription.service == Service::Transport && subscription.host == host
             });
@@ -1389,6 +1431,10 @@ impl Worker {
                 _ => Transport::Transitioning,
             };
             if transport == Transport::Stopped {
+                // A speaker that never began the request may still begin it later on.
+                if !active.moved {
+                    self.late.insert(device.clone(), active.uri.clone());
+                }
                 self.end(&device, Transport::Stopped);
                 // What the other plays is watched from now on, and said after the request's end (contract 0.12).
                 if taken

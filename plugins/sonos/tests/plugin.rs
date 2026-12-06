@@ -1444,6 +1444,92 @@ fn a_stream_the_speaker_cannot_open_ends_after_a_while() {
     );
 }
 
+/// A request that ended before the speaker began it, given up by the plugin or stopped by the host, and that the
+/// speaker begins later on is Jukelet's, not someone else's: it is stopped, as the host takes it to be, and nothing
+/// of it is reported (the review of row D4 found it reported as someone else's, and a stop of it ignored).
+#[test]
+fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
+    let mut room = room(&[]);
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.opens = false);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(4, stream("http://stream.example/slow.mp3", true)),
+        )
+        .unwrap();
+    for _ in 0..6 {
+        room.tick();
+    }
+    let begins_late = |room: &mut Room| {
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state = "PLAYING".into());
+        let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+        let playing =
+            r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/></InstanceID></Event>"#;
+        room.plugin.deliver(event("192.168.1.38", sid, playing));
+        room.tick();
+        room.tick();
+    };
+    room.host.take();
+    room.plugin.take_log();
+    begins_late(&mut room);
+    let reported = room.host.take();
+    assert!(
+        !(reported.iter()).any(|reported| matches!(reported, Reported::ForeignChanged { .. })),
+        "{reported:?}"
+    );
+    assert_eq!(
+        room.speakers.with("192.168.1.38", |speaker| (
+            speaker.stops,
+            speaker.state.clone()
+        )),
+        (1, "STOPPED".into())
+    );
+    assert!(
+        (room.plugin.take_log().iter())
+            .any(|line| line.contains("began a request of Jukelet's after it had ended")),
+    );
+
+    // Stopped by the host while it starts, as after the core's time for a start ran out.
+    room.plugin
+        .play(
+            "salon".into(),
+            request(5, stream("http://stream.example/slow.mp3", true)),
+        )
+        .unwrap();
+    room.tick();
+    room.plugin.stop("salon".into()).unwrap();
+    room.tick();
+    room.host.take();
+    begins_late(&mut room);
+    let reported = room.host.take();
+    assert!(
+        !(reported.iter()).any(|reported| matches!(reported, Reported::ForeignChanged { .. })),
+        "{reported:?}"
+    );
+    assert_eq!(
+        room.speakers.with("192.168.1.38", |speaker| (
+            speaker.stops,
+            speaker.state.clone()
+        )),
+        (3, "STOPPED".into())
+    );
+
+    // Someone else's stream afterwards is someone else's.
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.uri = "x-rincon-mp3radio://radio.example/other.mp3".into()
+    });
+    begins_late(&mut room);
+    assert!((room.host.take().iter()).any(|reported| matches!(
+        reported,
+        Reported::ForeignChanged {
+            playing: Some(_),
+            ..
+        }
+    )));
+}
+
 #[test]
 fn a_room_with_a_stereo_pair_is_one_speaker() {
     let speakers = Arc::new(Speakers::default());
