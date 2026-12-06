@@ -1,7 +1,7 @@
 //! The contract suite for outputs.
 
 use crate::{NO_SUCH_DEVICE, Reported};
-use jukelet_plugin_api::output::{Clip, Device, Output, Overlay, PlayRequest, Transport};
+use jukelet_plugin_api::output::{Clip, Device, Foreign, Output, Overlay, PlayRequest, Transport};
 use jukelet_plugin_api::types::{Error, PlayableForm};
 use std::collections::BTreeSet;
 
@@ -44,7 +44,11 @@ pub trait Harness {
 /// - Pause what plays and report `paused`, and go on and report `playing`, for the request; answer `not-playable`
 ///   to a pause with nothing playing and to going on with nothing paused (contract 0.3).
 /// - Name a request's number only in reports about that request: when someone else plays on the device, report the
-///   request as `stopped`, once, and say nothing of what the other plays (contract 0.3).
+///   request as `stopped`, once, and nothing more of it (contract 0.3).
+/// - Report what someone else plays, if it can tell, only with `foreign-changed`, only after Jukelet's request is
+///   over, and never as stopped; pause it and go on with it, reporting each with `foreign-changed`; set the volume
+///   meanwhile; and give the device up to a new request, after which nothing more of the other is reported
+///   (contract 0.12). An output that cannot tell says nothing of it.
 /// - Answer `not-supported` to an announcement in a way the device does not declare, changing nothing (contract 0.7).
 /// - Answer `device-gone` for a device it does not have.
 pub fn check(harness: &mut dyn Harness) {
@@ -198,7 +202,8 @@ pub fn check(harness: &mut dyn Harness) {
 }
 
 /// Someone else plays on the device while request 4 plays. A report names a request's number only for the request
-/// it was handed: what the other plays is not Jukelet's, and taking it for request 4 would make the core stop it.
+/// it was handed: what the other plays is not Jukelet's, and taking it for request 4 would make the core stop it. An
+/// output that can tell reports it with `foreign-changed`, after request 4 is over (contract 0.12).
 fn check_taken_over(harness: &mut dyn Harness, device: &Device) {
     let id = &device.id;
     let request = PlayRequest {
@@ -222,26 +227,173 @@ fn check_taken_over(harness: &mut dyn Harness, device: &Device) {
         return;
     }
     harness.settle();
-    let states = transport_of(&harness.reported(), id, 4, &[]);
-    assert_eq!(
-        states,
-        [Transport::Stopped],
-        "'{id}' reports that someone else ended request 4, and nothing else of it"
-    );
+    let mut reported = harness.reported();
     harness.settle();
-    let reported: Vec<Reported> = (harness.reported().into_iter())
-        .filter(|report| {
+    reported.extend(harness.reported());
+    let (foreign, rest): (Vec<_>, Vec<_>) = (reported.iter())
+        .enumerate()
+        .filter(|(_, report)| {
             !matches!(
                 report,
                 Reported::VolumeChanged { .. } | Reported::DevicesChanged
             )
         })
-        .collect();
+        .partition(
+            |(_, report)| matches!(report, Reported::ForeignChanged { device: of, .. } if of == id),
+        );
+    let rest: Vec<Reported> = rest.into_iter().map(|(_, report)| report.clone()).collect();
+    let states = transport_of(&rest, id, 4, &[]);
     assert_eq!(
-        reported,
-        [],
-        "'{id}' reports nothing of what someone else plays"
+        states,
+        [Transport::Stopped],
+        "'{id}' reports that someone else ended request 4, and nothing else of it"
     );
+    let stopped = (reported.iter())
+        .position(|report| matches!(report, Reported::TransportChanged { play: 4, .. }))
+        .expect("request 4 was reported");
+    assert!(
+        foreign.iter().all(|(at, _)| *at > stopped),
+        "'{id}' reported what someone else plays before request 4 was over: {reported:?}"
+    );
+    let last = foreign.last().map(|(_, report)| match report {
+        Reported::ForeignChanged { playing, .. } => playing.clone(),
+        _ => unreachable!("only reports of what someone else plays"),
+    });
+    match last {
+        // The output cannot tell what someone else plays.
+        None => {
+            assert_eq!(harness.output().stop(id.clone()), Ok(()));
+            harness.settle();
+            harness.reported();
+        }
+        Some(None) => {
+            panic!("'{id}' reports that what someone else plays ended, though it plays on")
+        }
+        Some(Some(Foreign { state, .. })) => {
+            assert!(
+                matches!(state, Transport::Transitioning | Transport::Playing),
+                "'{id}' reports what someone else plays as {state:?}, where it plays"
+            );
+            check_foreign(harness, device);
+        }
+    }
+}
+
+/// What someone else plays on the device, which the output reported: paused and gone on with, its volume set, and
+/// then taken from it by request 5, after which nothing more of it is reported (contract 0.12).
+fn check_foreign(harness: &mut dyn Harness, device: &Device) {
+    let id = &device.id;
+    assert_eq!(
+        harness.output().pause(id.clone()),
+        Ok(()),
+        "'{id}' pauses what someone else plays"
+    );
+    harness.settle();
+    let states = settled(foreign_of(&harness.reported(), id));
+    assert_eq!(
+        states,
+        [Transport::Paused],
+        "'{id}' reports that what someone else plays paused"
+    );
+    assert_eq!(
+        harness.output().resume(id.clone()),
+        Ok(()),
+        "'{id}' goes on with what someone else plays"
+    );
+    harness.settle();
+    let states = settled(foreign_of(&harness.reported(), id));
+    assert_eq!(
+        states,
+        [Transport::Playing],
+        "'{id}' reports that what someone else plays plays again"
+    );
+    if device.volume {
+        let before = harness
+            .output()
+            .volume(id.clone())
+            .unwrap_or_else(|error| panic!("'{id}' tells its volume: {error:?}"));
+        for target in [if before >= 5 { before - 5 } else { before + 5 }, before] {
+            assert_eq!(
+                harness.output().set_volume(id.clone(), target),
+                Ok(()),
+                "'{id}' takes a volume of {target} while someone else plays"
+            );
+            harness.settle();
+            let reported = harness.reported();
+            foreign_of(&reported, id);
+            assert!(
+                (reported.iter()).any(|report| matches!(
+                    report,
+                    Reported::VolumeChanged { device: of, .. } if of == id
+                )),
+                "'{id}' reports the volume it took while someone else plays"
+            );
+        }
+    }
+
+    let request = PlayRequest {
+        play: 5,
+        form: harness.playable(device),
+        title: "Jukelet's contract suite".into(),
+        start_ms: 0,
+    };
+    assert_eq!(harness.output().play(id.clone(), request), Ok(()));
+    harness.settle();
+    let reported = harness.reported();
+    let mut own = Vec::new();
+    for report in &reported {
+        match report {
+            Reported::ForeignChanged {
+                device: of,
+                playing: Some(_),
+            } if of == id => {
+                panic!(
+                    "'{id}' reports what someone else plays after request 5 took the device: {reported:?}"
+                )
+            }
+            Reported::ForeignChanged { device: of, .. } if of == id => {}
+            other => own.push(other.clone()),
+        }
+    }
+    let states = transport_of(&own, id, 5, &[]);
+    assert_eq!(
+        states.last(),
+        Some(&Transport::Playing),
+        "'{id}' plays request 5 in the place of what someone else played: {states:?}"
+    );
+    assert_eq!(harness.output().stop(id.clone()), Ok(()));
+    harness.settle();
+    let states = transport_of(&harness.reported(), id, 5, &[]);
+    assert_eq!(states, [Transport::Stopped], "'{id}' stops request 5");
+}
+
+/// The states reported of what someone else plays on `device`, none when it ended. A report that names a request is
+/// a failure: nothing of Jukelet's plays. A volume may change at any time.
+fn foreign_of(reported: &[Reported], device: &str) -> Vec<Transport> {
+    let mut states = Vec::new();
+    for report in reported {
+        match report {
+            Reported::ForeignChanged {
+                device: of,
+                playing,
+            } if of == device => {
+                if let Some(foreign) = playing {
+                    assert!(
+                        foreign.state != Transport::Stopped,
+                        "'{device}' reports what someone else plays as stopped, not as none: {report:?}"
+                    );
+                }
+                states.push(
+                    playing
+                        .as_ref()
+                        .map_or(Transport::Stopped, |foreign| foreign.state),
+                );
+            }
+            Reported::DevicesChanged | Reported::VolumeChanged { .. } => {}
+            other => panic!("'{device}' plays what someone else started, and reported {other:?}"),
+        }
+    }
+    states
 }
 
 /// Pause and going on, while request 2 plays; it plays again at the end.
@@ -439,6 +591,9 @@ fn transport_of(
                     "'{device}' reported on request {number} while request {play} was current: {report:?}"
                 );
             }
+            Reported::ForeignChanged { device: of, .. } if of == device => panic!(
+                "'{device}' reported what someone else plays while request {play} was Jukelet's: {report:?}"
+            ),
             Reported::DevicesChanged | Reported::VolumeChanged { .. } => {}
             other => panic!("'{device}' was being tested and the output reported {other:?}"),
         }

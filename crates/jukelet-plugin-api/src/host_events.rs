@@ -1,7 +1,7 @@
 //! What a plugin reports to the host (`interface host-events`). These calls return at once; the core handles
 //! them later.
 
-use crate::output::{NowPlaying, Position, Transport};
+use crate::output::{Foreign, NowPlaying, Position, Transport};
 use alloc::string::String;
 
 pub trait HostEvents {
@@ -16,6 +16,12 @@ pub trait HostEvents {
     fn position_changed(&mut self, device: String, play: u64, position: Position);
     /// What the device says it plays within the request with this number, whenever that changes.
     fn metadata_changed(&mut self, device: String, play: u64, metadata: NowPlaying);
+    /// What the device plays that the host did not start (contract 0.12, F-SES-8): when it begins, whenever its
+    /// transport or what the device says of it changes, its position no more than once a second while it plays, and
+    /// none when it ends. It is reported only while no request of the host's plays or is paused on the device. A
+    /// request the host starts takes the device from it, and the host takes it for over then, whether or not none
+    /// comes. An output that cannot tell what someone else plays says nothing.
+    fn foreign_changed(&mut self, device: String, playing: Option<Foreign>);
     /// The device's volume, in per cent of its loudest: after every
     /// [`set_volume`](crate::output::Output::set_volume), and whenever it changed in another way, such as by the
     /// device's own buttons.

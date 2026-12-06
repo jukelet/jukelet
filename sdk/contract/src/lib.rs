@@ -16,7 +16,7 @@ pub mod surface;
 pub mod tree;
 
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::{NowPlaying, Position, Transport};
+use jukelet_plugin_api::output::{Foreign, NowPlaying, Position, Transport};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -52,6 +52,11 @@ pub enum Reported {
     VolumeChanged {
         device: String,
         percent: u8,
+    },
+    /// What the device plays that the host did not start (contract 0.12).
+    ForeignChanged {
+        device: String,
+        playing: Option<Foreign>,
     },
 }
 
@@ -121,6 +126,12 @@ impl HostEvents for Recorder {
         self.reported
             .borrow_mut()
             .push(Reported::VolumeChanged { device, percent });
+    }
+
+    fn foreign_changed(&mut self, device: String, playing: Option<Foreign>) {
+        self.reported
+            .borrow_mut()
+            .push(Reported::ForeignChanged { device, playing });
     }
 }
 

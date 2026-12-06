@@ -4,15 +4,15 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.11 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
+/// Version 0.12 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
 /// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
 /// which of its accounts are signed in (F-SRC-9), signs one in, and is asked for the account of whoever listens or
 /// looks (F-SRC-10); an output
-/// that plays one item, pauses and goes on, reports its position, what it plays and its volume, and declares how it
-/// makes an announcement heard (ADR 0021); a control surface with a key grid; and the events a plugin reports to the
-/// host. It is a subset of the draft in
+/// that plays one item, pauses and goes on, reports its position, what it plays and its volume, declares how it
+/// makes an announcement heard (ADR 0021), and reports what someone else plays on it (F-SES-8); a control surface
+/// with a key grid; and the events a plugin reports to the host. It is a subset of the draft in
 /// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.11.0;
+package jukelet:plugin@0.12.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -394,8 +394,8 @@ interface output {
     record play-request {
         /// The core's number for this request. Every report about it names the number, so that the end of an item
         /// that was replaced is not taken for the end of its replacement. A report names the number only for this
-        /// request: when someone else plays on the device, the request is reported `stopped`, and nothing is
-        /// reported of what the other plays.
+        /// request: when someone else plays on the device, the request is reported `stopped`, and what the other
+        /// plays is reported with `foreign-changed` (0.12).
         play: u64,
         /// A form the device accepts, after any transformer.
         form: playable-form,
@@ -422,16 +422,28 @@ interface output {
         album: option<string>,
     }
 
+    /// What a device plays that the host did not start: a session that someone else started on it, as from a
+    /// service's app on a phone (0.12, F-SES-8).
+    record foreign {
+        /// Its transport: `transitioning`, `playing` or `paused`. One that ended is reported as none.
+        state: transport,
+        /// What the device says it plays, as far as it says.
+        metadata: now-playing,
+        /// How far it has played, when the device says.
+        position: option<position>,
+    }
+
     devices: func() -> result<list<device>, error>;
     /// Starts the request, replacing what the device plays. Returns when the device has taken the request, not
     /// when sound comes out; progress is reported with `transport-changed`.
     play: func(device: string, request: play-request) -> result<_, error>;
     stop: func(device: string) -> result<_, error>;
     /// Pauses what the device plays, so that `resume` goes on from where it was. The device reports `paused` for the
-    /// request with `transport-changed`; a device that plays nothing answers `not-playable`.
+    /// request with `transport-changed`, or, for what someone else plays on it, with `foreign-changed` (0.12); a
+    /// device that plays nothing answers `not-playable`.
     pause: func(device: string) -> result<_, error>;
-    /// Goes on playing what the device paused, and reports `playing` for the request; a device that has nothing
-    /// paused answers `not-playable`.
+    /// Goes on playing what the device paused, its request or what someone else played on it (0.12), and reports
+    /// `playing` as `pause` reports `paused`; a device that has nothing paused answers `not-playable`.
     resume: func(device: string) -> result<_, error>;
     /// Plays the clip over what the device plays, with a strategy the device declared (0.7). The device reports the
     /// clip with `transport-changed` under its number: `playing` when it is heard, `stopped` when it is over or did
@@ -439,9 +451,10 @@ interface output {
     /// stopped. `stop` ends the clip too, which is then reported stopped. A device that declared neither strategy
     /// answers `not-supported`.
     announce: func(device: string, clip: clip, strategy: overlay) -> result<_, error>;
-    /// The device's volume, in per cent of its loudest.
+    /// The device's volume, in per cent of its loudest, whoever plays on it.
     volume: func(device: string) -> result<u8, error>;
-    /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports
+    /// Sets the device's volume, in per cent of its loudest, also while it plays nothing of the host's or what
+    /// someone else started; the host sends no more than 100. The device reports
     /// the volume it took with `volume-changed`, also when that is the volume it had.
     set-volume: func(device: string, percent: u8) -> result<_, error>;
 }
@@ -487,7 +500,7 @@ interface surface {
 
 /// What a plugin reports to the host. These calls return at once; the core handles them later.
 interface host-events {
-    use output.{transport, position, now-playing};
+    use output.{transport, position, now-playing, foreign};
 
     /// The answer of `devices` has changed: a device arrived, left or changed what it declares.
     devices-changed: func();
@@ -500,6 +513,12 @@ interface host-events {
     position-changed: func(device: string, play: u64, position: position);
     /// What the device says it plays within the request with this number, whenever that changes.
     metadata-changed: func(device: string, play: u64, metadata: now-playing);
+    /// What the device plays that the host did not start (0.12, F-SES-8): when it begins, whenever its transport or
+    /// what the device says of it changes, its position no more than once a second while it plays, and none when it
+    /// ends. It is reported only while no request of the host's plays or is paused on the device. A request the
+    /// host starts takes the device from it, and the host takes it for over then, whether or not `none` comes. An
+    /// output that cannot tell what someone else plays says nothing.
+    foreign-changed: func(device: string, playing: option<foreign>);
     /// The device's volume, in per cent of its loudest: after every `set-volume`, and whenever it changed in
     /// another way, such as by the device's own buttons.
     volume-changed: func(device: string, percent: u8);
