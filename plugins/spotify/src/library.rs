@@ -16,10 +16,10 @@
 //! What an item is does not depend on the account that asks (D183, D194): every playlist can be opened and every
 //! track and episode is playable, as the thing it is. What the service does not let an account do is refused when
 //! it is tried: the entries of a playlist come only for an account that owns it or collaborates on it, and the
-//! service's refusal (403) of them is the answer of the listing; a track the service will not play for an account is
-//! refused by whatever plays it. An entry without an identifier, as a file of the listener's own in a playlist, and
-//! an entry without a name, as an album that was taken down, are left out. A track a playlist
-//! holds many times is listed where it is first, whichever page is asked for: when the source does not remember the
+//! service's refusal (403) of them, with its words, is the answer of the listing; a track the service will not
+//! play for an account is refused by whatever plays it. An entry without an identifier, as a file of the
+//! listener's own in a playlist, and an entry without a name, as an album that was taken down, are left out. A
+//! track a playlist holds many times is listed where it is first, whichever page is asked for: when the source does not remember the
 //! entries before a page, it reads them again, a few requests at each try, and answers `timeout` until it has them
 //! (D178).
 //!
@@ -402,13 +402,16 @@ fn entry(value: &Value) -> Option<Item> {
     }
 }
 
-/// That the service does not give the account that asks the entries of a playlist: it gives them only to an
-/// account that owns the playlist or collaborates on it.
-fn not_given() -> Error {
-    Error::Other(
-        "the service gives the entries of a playlist only to an account that owns it or collaborates on it"
-            .into(),
-    )
+/// That the service refused (403) the account that asks the entries of a playlist, with the service's own words,
+/// as a refusal of the account is said. The likely cause is that the account neither owns the playlist nor
+/// collaborates on it, but a 403 does not say so, and may have another cause.
+fn not_given(said: &str) -> Error {
+    let likely = "the service refuses the account the entries of the playlist, likely because it neither owns \
+                  the playlist nor collaborates on it";
+    Error::Other(match said.is_empty() {
+        true => likely.into(),
+        false => format!("{likely}: {said}"),
+    })
 }
 
 /// The failure as the contract says it; an answer that the thing asked for is not there is `not-found`.
@@ -695,8 +698,8 @@ impl Library {
             let most = (start - listed.ids.len()).min(MOST as usize);
             let value = match self.ask(&asked(key, most, listed.ids.len())) {
                 Ok(value) => value,
-                Err(Failure::NotAllowed(_)) => {
-                    answer = Some(Err(not_given()));
+                Err(Failure::NotAllowed(said)) => {
+                    answer = Some(Err(not_given(&said)));
                     break;
                 }
                 Err(failure) => {
@@ -724,9 +727,9 @@ impl Library {
             rounds -= 1;
             let value = match self.ask(&asked(key, limit as usize, listed.ids.len())) {
                 Ok(value) => value,
-                // The entries of a playlist the account neither owns nor collaborates on are not given.
-                Err(Failure::NotAllowed(_)) => {
-                    answer = Some(Err(not_given()));
+                // The entries of a playlist the account likely neither owns nor collaborates on are refused.
+                Err(Failure::NotAllowed(said)) => {
+                    answer = Some(Err(not_given(&said)));
                     break;
                 }
                 Err(failure) => {
