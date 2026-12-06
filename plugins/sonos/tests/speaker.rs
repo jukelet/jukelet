@@ -444,8 +444,7 @@ fn a_real_speaker_plays_one_recording_after_another() {
 
 /// An item of the Spotify service on a real speaker, through the speaker's own client of the service (row D2 of
 /// 0.4): it is started at a position, paused, gone on with and stopped, at 3 % volume, and the times are printed.
-/// It makes sound for about ten seconds and replaces the speaker's queue, so it runs only by hand, and not on a
-/// speaker that plays: it gives up when the speaker plays something.
+/// It makes sound for about ten seconds and replaces the speaker's queue, so it runs only by hand.
 ///
 /// ```text
 /// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=salon JUKELET_SONOS_SPOTIFY_ITEM=spotify:track:… \
@@ -453,7 +452,15 @@ fn a_real_speaker_plays_one_recording_after_another() {
 /// ```
 ///
 /// `JUKELET_SONOS_SPOTIFY_START_S` is where to start, 30 seconds in unless said. The speaker's household must have
-/// added the service. The volume is put back afterwards, and the speaker is left stopped with an empty queue.
+/// added the service.
+///
+/// It runs only on a speaker that is stopped and alone in its group. One that plays is never taken. One that is
+/// paused or is opening something belongs to whoever paused or started it, and is taken only when
+/// `JUKELET_SONOS_TAKE_PAUSED=1` says so.
+///
+/// Afterwards the volume and the play mode are put back and the speaker is stopped. What it does not put back: the
+/// queue, which is left empty whatever it held, and what the transport pointed at, which is left at the speaker's
+/// own queue; a paused item cannot be gone on with.
 #[test]
 #[ignore = "makes sound on a real speaker and replaces its queue; run by hand as its comment says"]
 fn a_real_speaker_plays_an_item_of_the_spotify_service() {
@@ -466,11 +473,30 @@ fn a_real_speaker_plays_an_item_of_the_spotify_service() {
         .map_or(30, |seconds| seconds.parse::<u64>().expect("seconds"))
         * 1000;
     let state = speaker::transport_state(&address).expect("the speaker says its state");
-    assert_ne!(
-        state, "PLAYING",
-        "the speaker plays something: it is left alone"
+    let take_paused = std::env::var("JUKELET_SONOS_TAKE_PAUSED").is_ok_and(|said| said == "1");
+    match state.as_str() {
+        "STOPPED" | "NO_MEDIA_PRESENT" => {}
+        "PAUSED_PLAYBACK" | "TRANSITIONING" if take_paused => {}
+        _ => panic!("the speaker is {state}: it is left alone"),
+    }
+    let udn = speaker::describe(&address)
+        .expect("the speaker describes itself")
+        .udn;
+    let members =
+        jukelet_plugin_sonos::topology::read(&address).expect("the speaker says its groups");
+    let own = (members.iter())
+        .find(|member| member.udn == udn)
+        .expect("the speaker is in its household");
+    let others = (members.iter())
+        .filter(|member| member.coordinator == own.coordinator && !member.invisible)
+        .count();
+    assert!(
+        own.coordinator == udn && others == 1,
+        "the speaker is in a group with others: it is left alone"
     );
+    let mode = speaker::play_mode(&address).expect("the speaker says its play mode");
     let before = speaker::volume(&address).expect("the speaker says its volume");
+    println!("before: {state}, volume {before}, play mode {mode}");
     speaker::set_volume(&address, 3).expect("the speaker takes a volume");
     let host = Recorder::new();
     let mut plugin = Sonos::new(vec![address.clone()], Box::new(host.clone()));
@@ -551,11 +577,17 @@ fn a_real_speaker_plays_an_item_of_the_spotify_service() {
     }));
     let stopped = speaker::stop(&address);
     let emptied = speaker::empty_queue(&address);
+    println!(
+        "play mode while it played: {:?}",
+        speaker::play_mode(&address)
+    );
+    let mode_restored = speaker::set_play_mode(&address, &mode);
     let restored = speaker::set_volume(&address, before);
     if let Err(failure) = checked {
         std::panic::resume_unwind(failure);
     }
     stopped.expect("the speaker stops");
     emptied.expect("the queue is emptied");
+    mode_restored.expect("the play mode is put back");
     restored.expect("the volume is put back");
 }
