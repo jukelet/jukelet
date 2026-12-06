@@ -1,6 +1,6 @@
 # 0036. The user role Parent is named Member
 
-- Status: proposed
+- Status: accepted (2026-12-06, by the project owner)
 - Date: 2026-12-06
 - Requirements: F-USR-1; ADR 0013
 

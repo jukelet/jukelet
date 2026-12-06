@@ -17,7 +17,7 @@ project owner accepts them.
 | [0010](0010-behaviour-cascade.md) | Behaviour cascade | A fixed ladder over content and audience – **accepted** 2026-12-01 |
 | [0011](0011-screen-and-layout-model.md) | Screen and layout model | Ordered content plus a layout resolved against surface geometry – **accepted** 2026-11-29 |
 | [0012](0012-series-and-progress-model.md) | Series and progress model | Progress per profile and item; series position is derived – **accepted** 2026-12-01 |
-| [0013](0013-profile-and-user-model.md) | Profile and user model | Profile, station, mode and user as separate concepts – **accepted** 2026-12-01 |
+| [0013](0013-profile-and-user-model.md) | Profile and user model | Profile, station, mode and user as separate concepts – **accepted** 2026-12-01, its role Parent named Member by ADR 0036 |
 | [0014](0014-playback-session-model.md) | Playback session model | One owned session per output, suspended sessions, foreign sessions – **accepted** 2026-12-01 |
 | [0015](0015-playback-resolution.md) | Playback resolution and content policy | Playable forms matched to accepted forms, with transformers and policy flags – **accepted** 2026-11-29 |
 | [0016](0016-category-tree-source.md) | Category tree source | A tree provider port: source-native, configured, pack – **accepted** 2026-12-03 |
@@ -40,7 +40,7 @@ project owner accepts them.
 | [0033](0033-trusted-time-replaces-uncertain-time-ahead.md) | Trusted time replaces an uncertain time that is ahead of it | Once, with the household date; a time that was ever trusted never goes back; changes ADR 0018 – **accepted** 2026-12-03 |
 | [0034](0034-messages-formatted-on-hosts.md) | Messages are formatted on hosts | The core says a message key and its values; hosts format with Fluent; the Embedded variant formats only the core's own messages, without speech; changes ADR 0024 – **accepted** 2026-12-04 |
 | [0035](0035-steps-do-not-wait-for-a-failure.md) | Steps of a sequence do not wait for what fails later | A step that fails after it was handed to its device does not stop the steps after it; `on-error` stays unread; changes ADR 0009 – **accepted** 2026-12-04 |
-| [0036](0036-member-role.md) | The user role Parent is named Member | Administrator, Member, Guest; the permissions of ADR 0013 stay |
+| [0036](0036-member-role.md) | The user role Parent is named Member | Administrator, Member, Guest; the permissions of ADR 0013 stay – **accepted** 2026-12-06 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
