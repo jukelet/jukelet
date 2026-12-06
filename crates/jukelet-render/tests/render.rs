@@ -877,6 +877,7 @@ fn a_picture_as_given_gets_as_small_as_the_marks_and_the_label_leave() {
         Some((SQUARE_AT_72, SQUARE_AT_72))
     );
     assert_eq!(size_of(&own(90, 30), 72), Some(WIDE_AT_72));
-    // On a key too small for anything beside the marks the tile is drawn without its picture.
-    assert_eq!(size_of(&own(40, 40), 16), None);
+    // On a small key a single pixel is left of it, and on one smaller still the tile is drawn without its picture.
+    assert_eq!(size_of(&own(40, 40), 16), Some((1, 1)));
+    assert_eq!(size_of(&own(40, 40), 12), None);
 }
