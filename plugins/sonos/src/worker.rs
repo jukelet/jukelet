@@ -1569,6 +1569,12 @@ impl Worker {
             self.reports.push(Report::Log(format!(
                 "the speaker '{device}' plays nothing of Jukelet's to pause or to go on with"
             )));
+            // Nor anything of someone else's that is watched: the pause is answered that nothing plays there, in case
+            // the host still takes something to (contract 0.12). A host that knew of nothing learns nothing new.
+            self.reports.push(Report::Foreign {
+                device: device.into(),
+                playing: None,
+            });
             return;
         };
         let (done, state, verb) = match pause {
