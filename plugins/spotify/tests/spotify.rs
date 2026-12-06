@@ -6,7 +6,8 @@ mod common;
 
 use common::{ACCOUNT, Host, Reply, Seen, Shared, exchange, json};
 use jukelet_plugin_spotify::client::{
-    ACCESS_HOLDS, ACCESS_HOLDS_AT_LEAST, Client, Clock, Failure, Me, RENEW_BEFORE, SignedIn, Why,
+    ACCESS_HOLDS, ACCESS_HOLDS_AT_LEAST, Client, Clock, Failure, Me, NOT_TAKEN, RENEW_BEFORE,
+    SignedIn, Why,
 };
 use jukelet_plugin_spotify::limits::{Budget, Limits, Urgency, WAIT_LONGEST, WAIT_UNSAID, WINDOW};
 use jukelet_plugin_spotify::pkce;
@@ -765,10 +766,8 @@ fn renewed_tokens_outlive_a_store_that_fails() {
     world.api.will_say(me());
     // The request is answered with the new token, and the client says the tokens are not kept.
     assert_eq!(world.client.me(), Ok(made_up()));
-    assert_eq!(
-        world.client.not_kept().as_deref(),
-        Some("the made-up store is full")
-    );
+    // Without the store's words, which may name where on the node it keeps things.
+    assert_eq!(world.client.not_kept().as_deref(), Some(NOT_TAKEN));
     assert_eq!(world.store.kept().unwrap().refresh, "made-up-refresh-1");
 
     // The next renewal sends the refresh token the service gave last, not the one the store still has.
@@ -808,7 +807,7 @@ fn a_sign_in_the_store_does_not_take_is_a_sign_in_all_the_same() {
         world.client.finish(&pending, "made-up-code"),
         Ok(SignedIn {
             who: Ok(made_up()),
-            not_kept: Some("the made-up store is full".into()),
+            not_kept: Some(NOT_TAKEN.into()),
         })
     );
     assert_eq!(world.store.kept(), None);
