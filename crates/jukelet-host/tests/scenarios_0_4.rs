@@ -1368,7 +1368,7 @@ fn s_06_find_an_artist_without_a_phone() {
     let mut node = Node::start_in(&folder, &config, &plugins, None).expect("the node starts");
     let deck = plugins.surface.borrow().clone().unwrap();
     let speaker = plugins.output.borrow().clone().unwrap();
-    let (paged, asked) = (plugins.paged.clone(), plugins.asked.clone());
+    let calls = plugins.calls.clone();
     node.set_configuration(Box::new(Kept { managed, plugins }));
     node.take_log();
 
@@ -1492,19 +1492,57 @@ fn s_06_find_an_artist_without_a_phone() {
     );
     assert_eq!(shows(&node).0, monk.to_string(), "back on the list");
 
-    // Going back is immediate and asks the source nothing: every screen is as it was, covers too.
-    let (pages, items) = (paged.get(), asked.get());
-    tap(&mut node, &deck, (0, 0));
-    assert_eq!(shows(&node).0, "@found/M+O/streaming/library/artists");
-    assert_eq!(
-        image(&deck, at(&node, "Thelonious Monk")),
-        covered("Thelonious Monk")
-    );
-    while shows(&node).0 != "@tree/streaming/library/artists" {
+    // Going back is immediate and asks the source nothing: each of the five screens is as it was, covers too, and
+    // no call of any kind reaches the source on the way. Each artist's name is of more than one word, which no other
+    // key says, and each artist has a cover.
+    let before = calls.get();
+    let found = |letters: &str, artists: &[&'static str]| {
+        let mut keys = vec!["↩", "🔤"];
+        keys.extend_from_slice(artists);
+        (format!("@found/{letters}/streaming/library/artists"), keys)
+    };
+    let mut expected = vec![
+        found("M+O", &["Modern Jazz Quartet", "Thelonious Monk"]),
+        (
+            "@letters/M/streaming/library/artists".into(),
+            vec!["↩", "I", "O"],
+        ),
+        found(
+            "M",
+            &[
+                "Miles Davis",
+                "Charles Mingus",
+                "Modern Jazz Quartet",
+                "Thelonious Monk",
+            ],
+        ),
+        (
+            "@letters//streaming/library/artists".into(),
+            vec![
+                "↩", "AB", "CD", "EF", "G", "H", "J", "L", "M", "N", "P", "Q", "R", "S", "T",
+            ],
+        ),
+    ]
+    .into_iter();
+    for _ in 0..4 {
         tap(&mut node, &deck, (0, 0));
+        let (screen, keys) = expected.next().unwrap();
+        assert_eq!(
+            shows(&node),
+            (screen, keys.iter().map(|key| key.to_string()).collect())
+        );
+        for artist in keys.iter().filter(|key| key.contains(' ')) {
+            assert_eq!(image(&deck, at(&node, artist)), covered(artist), "{artist}");
+        }
     }
-    assert_eq!(image(&deck, (0, 2)), covered("Louis Armstrong"));
-    assert_eq!((paged.get(), asked.get()), (pages, items));
+    tap(&mut node, &deck, (0, 0));
+    let (screen, keys) = shows(&node);
+    assert_eq!(screen, "@tree/streaming/library/artists");
+    assert_eq!(keys[..4], ["↩", "🔍", "Louis Armstrong", "Chet Baker"]);
+    for artist in keys.iter().filter(|key| key.contains(' ')) {
+        assert_eq!(image(&deck, at(&node, artist)), covered(artist), "{artist}");
+    }
+    assert_eq!(calls.get(), before);
     assert_eq!(
         node.take_log(),
         ["the item 'album/monk-2' of the source 'streaming' was pinned to the screen 'jazz'"]
