@@ -2107,8 +2107,8 @@ fn today_whether_a_track_plays_and_a_playlist_opens_depends_on_the_account_that_
     );
 }
 
-/// Where the tokens are kept cannot be asked: that is no reason to sign in again, and is said as what it is, with
-/// the store's words, for a call and for the question which accounts are signed in. Nothing is asked of the
+/// Where the tokens are kept cannot be asked: that is no reason to sign in again, and is said as what it is,
+/// without the store's words, for a call and for the question which accounts are signed in. Nothing is asked of the
 /// service meanwhile, and the account is signed in as before once the store answers.
 #[test]
 fn a_store_that_cannot_be_read_is_said_so_and_is_not_a_sign_out() {
@@ -2117,8 +2117,7 @@ fn a_store_that_cannot_be_read_is_said_so_and_is_not_a_sign_out() {
     let mut source = of_three(&world, &kids);
     let signed_in = source.accounts().unwrap();
     world.store.cannot_be_read(true);
-    let said = "what is kept of the sign-in of the account 'family' could not be read: the made-up store cannot \
-                be read";
+    let said = "what is kept of the sign-in of the account 'family' could not be read";
     assert_eq!(
         Source::roots(&mut source, Some(ACCOUNT.into())),
         Err(Error::Other(said.into()))

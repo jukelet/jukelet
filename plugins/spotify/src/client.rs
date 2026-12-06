@@ -130,7 +130,10 @@ impl From<Failure> for jukelet_plugin_api::types::Error {
             Failure::Unexpected { status, said } => {
                 Error::Other(format!("the service answered {status} {said}"))
             }
-            Failure::Store(said) => Error::Other(said),
+            // Without the store's words, which may name where on the node it keeps things.
+            Failure::Store(_) => Error::Other(
+                "what is kept of the account's sign-in could not be read or kept".into(),
+            ),
         }
     }
 }
