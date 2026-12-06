@@ -48,16 +48,40 @@ impl Reply {
     }
 }
 
-/// Why a request got no reply, in words for a log.
+/// Why a request did not do what it asked, in words for a log, and whether the speaker refused it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Failed(pub String);
+pub struct Failed {
+    pub reason: String,
+    /// Whether the speaker answered that it will not do what it was asked, with an error of its service: only
+    /// then is it known that it did not do it. A request that got no answer, or one whose answer could not be
+    /// read, may have been done all the same.
+    pub refused: bool,
+}
+
+impl Failed {
+    /// A request that got no answer, or an answer that does not say what was asked.
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            refused: false,
+        }
+    }
+
+    /// A request the speaker answered with a refusal.
+    pub fn refusal(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            refused: true,
+        }
+    }
+}
 
 /// Sends the request and reads the reply.
 pub fn send(request: &Request) -> Result<Reply, Failed> {
     let address = resolve(request.host)?;
     let mut stream = TcpStream::connect_timeout(&address, PATIENCE)
-        .map_err(|error| Failed(format!("{}: {error}", request.host)))?;
-    let fail = |error: std::io::Error| Failed(format!("{}: {error}", request.host));
+        .map_err(|error| Failed::new(format!("{}: {error}", request.host)))?;
+    let fail = |error: std::io::Error| Failed::new(format!("{}: {error}", request.host));
     stream.set_read_timeout(Some(PATIENCE)).map_err(fail)?;
     stream.set_write_timeout(Some(PATIENCE)).map_err(fail)?;
     stream.write_all(&head(request)).map_err(fail)?;
@@ -75,10 +99,13 @@ pub fn send(request: &Request) -> Result<Reply, Failed> {
             Err(error) => return Err(fail(error)),
         }
         if received.len() > LARGEST_REPLY {
-            return Err(Failed(format!("{}: the reply is too long", request.host)));
+            return Err(Failed::new(format!(
+                "{}: the reply is too long",
+                request.host
+            )));
         }
     }
-    parse(&received).map_err(|reason| Failed(format!("{}: {reason}", request.host)))
+    parse(&received).map_err(|reason| Failed::new(format!("{}: {reason}", request.host)))
 }
 
 /// Whether what came so far is a whole reply, or a whole request: its headers and as much of its body as they
@@ -107,7 +134,7 @@ pub(crate) fn complete(received: &[u8]) -> bool {
 fn resolve(host: &str) -> Result<SocketAddr, Failed> {
     (host.to_socket_addrs().ok())
         .and_then(|mut addresses| addresses.next())
-        .ok_or_else(|| Failed(format!("'{host}' is not an address")))
+        .ok_or_else(|| Failed::new(format!("'{host}' is not an address")))
 }
 
 /// The request line and the headers. The connection is closed after the reply, so the reply ends with it.

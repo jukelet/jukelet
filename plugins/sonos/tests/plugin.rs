@@ -186,7 +186,7 @@ impl Speakers {
         let speakers = self.0.lock().unwrap();
         match speakers.get(&key) {
             Some(speaker) if speaker.answers => Ok(speaker.clone()),
-            _ => Err(Failed(format!("{host}:1400: connection refused"))),
+            _ => Err(Failed::new(format!("{host}:1400: connection refused"))),
         }
     }
 }
@@ -207,7 +207,7 @@ impl Network for Speakers {
     fn play_uri(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
         let speaker = self.answering(host)?;
         if speaker.refuses {
-            return Err(Failed(format!(
+            return Err(Failed::refusal(format!(
                 "{host}: SetAVTransportURI failed with UPnP error 714"
             )));
         }
@@ -245,7 +245,7 @@ impl Network for Speakers {
         self.with(host, |speaker| {
             if speaker.refuses_items > 0 {
                 speaker.refuses_items -= 1;
-                return Err(Failed(format!(
+                return Err(Failed::refusal(format!(
                     "{host}: AddURIToQueue failed with UPnP error 800"
                 )));
             }
@@ -253,7 +253,7 @@ impl Network for Speakers {
             // One that takes the item and whose answer does not come.
             if speaker.answers_late > 0 {
                 speaker.answers_late -= 1;
-                return Err(Failed(format!("{host}: timed out")));
+                return Err(Failed::new(format!("{host}: timed out")));
             }
             Ok(())
         })
@@ -285,7 +285,7 @@ impl Network for Speakers {
         self.with(host, |speaker| speaker.asked_services += 1);
         match speaker.lists_services {
             true => Ok(speaker.spotify.map(|id| id * 256 + 7)),
-            false => Err(Failed(format!(
+            false => Err(Failed::refusal(format!(
                 "{host}: ListAvailableServices failed with status 500"
             ))),
         }
@@ -319,14 +319,18 @@ impl Network for Speakers {
         self.with(host, |speaker| match speaker.state.as_str() {
             "PLAYING" | "PAUSED_PLAYBACK" if speaker.refuses_seeks > 0 => {
                 speaker.refuses_seeks -= 1;
-                Err(Failed(format!("{host}: Seek failed with UPnP error 701")))
+                Err(Failed::refusal(format!(
+                    "{host}: Seek failed with UPnP error 701"
+                )))
             }
             "PLAYING" | "PAUSED_PLAYBACK" => {
                 speaker.elapsed_ms = ms;
                 speaker.seeks.push(ms);
                 Ok(())
             }
-            _ => Err(Failed(format!("{host}: Seek failed with UPnP error 701"))),
+            _ => Err(Failed::refusal(format!(
+                "{host}: Seek failed with UPnP error 701"
+            ))),
         })
     }
 
@@ -426,7 +430,7 @@ impl Network for Speakers {
     ) -> Result<Granted, Failed> {
         let speaker = self.answering(host)?;
         if !speaker.subscribes {
-            return Err(Failed(format!("{host}: SUBSCRIBE answered 503")));
+            return Err(Failed::new(format!("{host}: SUBSCRIBE answered 503")));
         }
         let mut subscribed = self.2.lock().unwrap();
         let sid = sid.map_or_else(
