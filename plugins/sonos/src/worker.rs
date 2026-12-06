@@ -614,9 +614,7 @@ impl Worker {
                 title,
                 start_ms,
             } => {
-                // What played before is over: of a replaced request only its end is reported. What someone else
-                // played is taken over by the request and no longer watched; the host knows that without being told.
-                self.unwatch(&device, false);
+                // What played before is over: of a replaced request only its end is reported.
                 let replaced = (self.active.get(&device)).is_some_and(|active| active.play != play);
                 if replaced {
                     self.end(&device, Transport::Stopped);
@@ -637,6 +635,12 @@ impl Worker {
                 if again {
                     taken = self.hand(&device, &host, &handed, &title, now);
                     emptied |= taken.as_ref().is_err_and(|unhanded| unhanded.emptied);
+                }
+                // What someone else played is taken over by a request the speaker was handed, and is no longer
+                // watched; the host knows that without being told (contract 0.12).
+                let touched = replaced || emptied || taken.is_ok();
+                if touched {
+                    self.unwatch(&device, false);
                 }
                 match taken {
                     Ok((uri, track)) => {
@@ -666,7 +670,17 @@ impl Worker {
                         if replaced || emptied {
                             let _ = self.network.stop(&host);
                         }
-                        self.ended(device, play, failed.reason);
+                        self.ended(device.clone(), play, failed.reason);
+                        // A start that failed before it changed anything on the speaker left what someone else
+                        // plays there as it was, which the host took for over when it asked for the request: the
+                        // speaker is asked at once, and the host told again after the request's end.
+                        if !touched
+                            && let Some(watched) = (self.watching(&device))
+                                .and_then(|host| self.watched.get_mut(&host))
+                        {
+                            watched.told.insert(device, None);
+                            watched.next = Some(now);
+                        }
                     }
                 }
             }

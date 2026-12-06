@@ -415,3 +415,28 @@ fn a_report_of_someone_else_that_comes_after_jukelet_s_request_is_passed_over() 
         output: key("speaker")
     })));
 }
+
+/// A request the output refused before it changed anything there leaves what someone else plays as it was, and the
+/// output says so again after the request's end (contract 0.12): it is shown, and the key pauses it rather than
+/// playing the story again (found by the review of row D4).
+#[test]
+fn what_someone_else_plays_is_kept_again_after_a_start_that_failed() {
+    let mut core = start(vec![family()]);
+    core.step(plays_elsewhere());
+    let request = play(&mut core);
+    let outputs = core.step(report(request, Transport::Stopped));
+    assert!(outputs.contains(&Output::Event(Event::StartFailed {
+        output: key("speaker"),
+        item: story(),
+    })));
+    core.step(plays_elsewhere());
+    let outputs = core.step(press(1));
+    assert!(
+        effects(&outputs).contains(&&Effect::Pause {
+            output: key("speaker")
+        }),
+        "{outputs:?}"
+    );
+    let shown = widget(&outputs).expect("the widget changed");
+    assert_eq!(shown.label.as_str(), "Blue in Green");
+}
