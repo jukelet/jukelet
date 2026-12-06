@@ -296,6 +296,9 @@ pub struct Node {
     pub cache_for: Option<u32>,
     /// The account that alone can read the entry, if only one can ([`Node::only_for`]).
     pub only: Option<String>,
+    /// Whether the source's tree lists the entry as an entry of the node it is in, though it can only be opened
+    /// ([`Node::listed`]).
+    pub listed: bool,
 }
 
 impl Node {
@@ -311,6 +314,7 @@ impl Node {
             policy: ContentPolicy::default(),
             cache_for: None,
             only: None,
+            listed: false,
         }
     }
 
@@ -326,6 +330,7 @@ impl Node {
             policy: ContentPolicy::default(),
             cache_for: None,
             only: None,
+            listed: false,
         }
     }
 
@@ -337,6 +342,16 @@ impl Node {
     pub fn only_for(self, account: &str) -> Self {
         Self {
             only: Some(account.to_owned()),
+            ..self
+        }
+    }
+
+    /// The same entry as one that the source's tree lists among the entries of the node it is in, and not as a node of
+    /// its own, though it can only be opened: an artist or an album of a service's library, which the library lists
+    /// as items to enter. What it holds is what [`Source::children`] gives, as for any item.
+    pub fn listed(self) -> Self {
+        Self {
+            listed: true,
             ..self
         }
     }
@@ -446,7 +461,8 @@ impl Node {
 }
 
 /// A source with a fixed catalogue, and a tree of it (ADR 0032): every entry that can only be opened is a node,
-/// keyed by its identifier, with such entries inside it as its child nodes and the others as its entries.
+/// keyed by its identifier, with such entries inside it as its child nodes and the others as its entries, but for
+/// one that is [`listed`](Node::listed) as an entry.
 ///
 /// It has no accounts unless it is given some ([`with_accounts`](Self::with_accounts)). With accounts, it is a
 /// service that asks for a sign-in, and each account has a library: the catalogue without what is another account's
@@ -538,9 +554,10 @@ impl SimulatedSource {
 }
 
 impl Node {
-    /// Whether the entry is a node of the tree: it can only be opened.
+    /// Whether the entry is a node of the tree: it can only be opened, and is not listed as an entry
+    /// ([`Node::listed`]).
     fn is_branch(&self) -> bool {
-        self.forms.is_empty() && !self.children.is_empty()
+        !self.listed && self.forms.is_empty() && !self.children.is_empty()
     }
 
     fn tree_node(&self) -> TreeNode {
