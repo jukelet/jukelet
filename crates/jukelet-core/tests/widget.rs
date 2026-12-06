@@ -76,6 +76,8 @@ fn screens(sam_icon: Option<Icon>) -> BTreeMap<ConfigKey, Screen> {
         key: "now".parse().unwrap(),
         anchor: "bottom-right".parse().unwrap(),
         content: SlotContent::Widget(Widget::NowPlaying),
+        label: String::new(),
+        icon: None,
         gestures: Default::default(),
     };
     let stories = Screen::new(
@@ -449,6 +451,8 @@ fn the_widget_slot_is_on_every_page() {
         key: "now".parse().unwrap(),
         anchor: "bottom-right".parse().unwrap(),
         content: SlotContent::Widget(Widget::NowPlaying),
+        label: String::new(),
+        icon: None,
         gestures: Default::default(),
     };
     // Eight stations on a deck of six keys: two pages, the widget at the bottom right of both.

@@ -10,7 +10,7 @@ use jukelet_domain::screen::ScreenId;
 use jukelet_domain::screen::{
     Action, Layout, Placement, Screen, Slot, SlotContent, Target, Variant,
 };
-use jukelet_domain::tile::{Icon, Tile};
+use jukelet_domain::tile::{Icon, Tile, Widget};
 use std::collections::BTreeMap;
 
 const XL: SurfaceId = SurfaceId(1);
@@ -44,6 +44,8 @@ fn slot(key: &str, anchor: &str, content: SlotContent) -> Slot {
         key: key.parse().unwrap(),
         anchor: anchor.parse().unwrap(),
         content,
+        label: String::new(),
+        icon: None,
         gestures: Default::default(),
     }
 }
@@ -474,4 +476,70 @@ fn a_setup_that_validation_would_refuse_shows_every_story() {
     assert_eq!(keys, ["Story 1", "", "➡"]);
     let pages = every_page(&mut core, row, keys, 5, 2);
     assert_eq!(stories_on(&pages), all_stories(5));
+}
+
+/// A slot gives its key a label and an icon of its own, as a placement does: they stand in for those its action shows,
+/// and its widget shows them while nothing plays. A slot without them looks as before.
+#[test]
+fn a_slot_shows_its_own_label_and_icon_in_place_of_those_of_its_action() {
+    let own =
+        |key: &str, anchor: &str, content: SlotContent, label: &str, emoji: Option<&str>| Slot {
+            label: label.into(),
+            icon: emoji.map(|emoji| Icon::Emoji(emoji.into())),
+            ..slot(key, anchor, content)
+        };
+    let slots = vec![
+        own(
+            "oops",
+            "top-left",
+            SlotContent::Action(Action::Oops),
+            "",
+            Some("🙊"),
+        ),
+        own(
+            "what",
+            "row 1, column 2",
+            SlotContent::Action(Action::SayNowPlaying),
+            "Co gra?",
+            None,
+        ),
+        own(
+            "now",
+            "row 1, last",
+            SlotContent::Widget(Widget::NowPlaying),
+            "Cisza",
+            Some("🎵"),
+        ),
+        slot("undo", "bottom-left", SlotContent::Action(Action::Oops)),
+    ];
+    let mut core = Core::new(setup(library(1, Layout::Automatic, Vec::new(), slots)));
+    let start = core.step(attach(MINI, mini()));
+    let tiles = start
+        .iter()
+        .find_map(|output| match output {
+            Output::Effect(Effect::ShowTiles { surface, tiles, .. }) if *surface == MINI => {
+                Some(tiles.clone())
+            }
+            _ => None,
+        })
+        .expect("tiles are shown on the surface");
+    let looks: Vec<(Option<Icon>, &str)> = (tiles.iter())
+        .map(|tile| (tile.icon.clone(), tile.label.as_str()))
+        .collect();
+    let emoji = |emoji: &str| Some(Icon::Emoji(emoji.into()));
+    assert_eq!(
+        looks[..4],
+        [
+            // Its own icon in place of ⏪.
+            (emoji("🙊"), ""),
+            // Its own label, beside the icon of its action.
+            (emoji("🎵"), "Co gra?"),
+            // The widget, while nothing plays.
+            (emoji("🎵"), "Cisza"),
+            // Without either, as before.
+            (emoji("⏪"), ""),
+        ]
+    );
+    assert_eq!(tiles[2].widget, Some(Widget::NowPlaying));
+    assert_eq!(looks[4].1, "Stories");
 }

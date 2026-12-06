@@ -485,6 +485,8 @@ fn the_switcher_key_on_the_switcher_stays_where_it_is() {
         key: "who".parse().unwrap(),
         anchor: "bottom-right".parse().unwrap(),
         content: SlotContent::Action(Action::Switcher),
+        label: String::new(),
+        icon: None,
         gestures: Default::default(),
     }];
     let mut core = Core::new(setup);
