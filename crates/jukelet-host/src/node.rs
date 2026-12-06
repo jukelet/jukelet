@@ -908,6 +908,9 @@ pub struct Node {
     undrawable: BTreeSet<SurfaceId>,
     /// Why the output refused the request it was just handed, for the log line of the start that failed.
     refusal: Option<String>,
+    /// What someone else plays on each output, as its plugin last said, until a request of Jukelet's takes the output
+    /// from it.
+    elsewhere: BTreeMap<ConfigKey, jukelet_core::Foreign>,
     /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
     images: HashMap<String, Image>,
     /// The items of the configuration, as their sources described them when they were asked.
@@ -1223,6 +1226,7 @@ impl Node {
             taken: BTreeMap::new(),
             undrawable: BTreeSet::new(),
             refusal: None,
+            elsewhere: BTreeMap::new(),
             images: HashMap::new(),
             items: described,
             titles,
@@ -2811,6 +2815,10 @@ impl Node {
                         title: foreign.metadata.title,
                         artist: foreign.metadata.artist,
                     });
+                    match &playing {
+                        Some(foreign) => self.elsewhere.insert(key.clone(), foreign.clone()),
+                        None => self.elsewhere.remove(&key),
+                    };
                     self.step(Input::ForeignChanged {
                         output: key,
                         playing,
@@ -5554,9 +5562,11 @@ impl Node {
             }
             .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
         };
-        // An overlay plays beside the output's request, whose stream clients go on fetching.
+        // An overlay plays beside the output's request, whose stream clients go on fetching. A request the output took
+        // takes it from what someone else played there.
         if result.is_ok() && overlay.is_none() {
             self.handed(output, stream);
+            self.elsewhere.remove(output);
         }
         if let Err(reason) = result {
             // A start that failed may be the first to see the network go (ADR 0018); an overlay refused is the
@@ -5575,6 +5585,16 @@ impl Node {
             });
             if let Some(reason) = self.refusal.take() {
                 self.log.push(reason);
+            }
+            // The core took what someone else played there for over when it asked for the request (contract 0.12),
+            // but a request refused at once never reached the device, where it plays on: the core is told again.
+            if overlay.is_none()
+                && let Some(foreign) = self.elsewhere.get(output).cloned()
+            {
+                self.step(Input::ForeignChanged {
+                    output: output.clone(),
+                    playing: Some(foreign),
+                });
             }
         }
     }

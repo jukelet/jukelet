@@ -72,6 +72,36 @@ fn the_key_pauses_the_output_and_goes_on() {
     assert!(log.is_empty(), "{log:?}");
 }
 
+/// A request the output refuses at once never reached the device, where someone else plays on: the key pauses that
+/// rather than playing the radio again (found by the second reading of row D4).
+#[test]
+fn what_someone_else_plays_is_kept_after_a_request_refused_at_once() {
+    let household = HOUSEHOLD.replace("plugin: simulated-output", "plugin: fickle-output");
+    let config = parse(&household, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    state.borrow_mut().elsewhere(Some("Blue in Green"));
+    node.pump();
+    state.borrow_mut().refuses = true;
+    press(&mut node, &surface, 0);
+    state.borrow_mut().refuses = false;
+    node.take_log();
+    press(&mut node, &surface, 1);
+    assert_eq!(
+        state.borrow().played,
+        [] as [u64; 0],
+        "the radio is not played again"
+    );
+    let log = node.take_log();
+    assert!(
+        log.iter().any(|line| line.contains("did not pause")),
+        "the output is asked to pause what someone else plays: {log:?}"
+    );
+}
+
 /// An output that refuses to pause leaves the key marked as refused, and the log says why (found by the review of
 /// C9).
 #[test]
