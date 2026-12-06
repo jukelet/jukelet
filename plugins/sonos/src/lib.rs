@@ -378,6 +378,8 @@ pub struct Sonos {
     /// would show the other's playback again after the request's end, and after a pause it would not answer it
     /// (contract 0.12).
     waiting: BTreeSet<String>,
+    /// The speakers the host called for: its outputs, of which alone what someone else plays is watched.
+    named: BTreeSet<String>,
     log: Vec<String>,
     /// Whether the household's speakers play items of the Spotify service.
     spotify: bool,
@@ -420,6 +422,7 @@ impl Sonos {
             volumes: BTreeMap::new(),
             audible: BTreeMap::new(),
             waiting: BTreeSet::new(),
+            named: BTreeSet::new(),
             host,
             speakers: Vec::new(),
             log: Vec::new(),
@@ -520,6 +523,19 @@ impl Sonos {
         std::mem::take(&mut self.log)
     }
 
+    /// The host called for the speaker, which is then one of its outputs. The contract names no outputs to a plugin;
+    /// Jukelet's host asks the volume of each output as it attaches it, and calls for an output only. What someone
+    /// else plays on a speaker the host never called for is not watched, so that the speakers of a household that
+    /// are no outputs of the node are not asked about it.
+    fn name(&mut self, device: &str) {
+        if self.named.insert(device.into()) {
+            let command = Command::Name {
+                device: device.into(),
+            };
+            self.runner.send(Message::Command(command), Instant::now());
+        }
+    }
+
     fn known(&self, device: &str) -> Result<(), Error> {
         match self
             .speakers
@@ -552,6 +568,7 @@ impl Output for Sonos {
 
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
         self.known(&device)?;
+        self.name(&device);
         let (handed, start_ms) = match &request.form {
             PlayableForm::HttpStream(stream)
                 if stream.url.starts_with("http://") && plays(&stream.encoding) =>
@@ -590,6 +607,7 @@ impl Output for Sonos {
 
     fn stop(&mut self, device: String) -> Result<(), Error> {
         self.known(&device)?;
+        self.name(&device);
         self.runner
             .send(Message::Command(Command::Stop { device }), Instant::now());
         Ok(())
@@ -598,6 +616,7 @@ impl Output for Sonos {
     /// The speaker is told to pause a moment later, and says that it paused.
     fn pause(&mut self, device: String) -> Result<(), Error> {
         self.known(&device)?;
+        self.name(&device);
         if self.audible.get(&device) != Some(&Transport::Playing) {
             return Err(Error::NotPlayable(
                 "the speaker plays nothing to pause".into(),
@@ -614,6 +633,7 @@ impl Output for Sonos {
     /// The speaker is told to go on a moment later, and says that it plays.
     fn resume(&mut self, device: String) -> Result<(), Error> {
         self.known(&device)?;
+        self.name(&device);
         if self.audible.get(&device) != Some(&Transport::Paused) {
             return Err(Error::NotPlayable("the speaker has nothing paused".into()));
         }
@@ -627,6 +647,7 @@ impl Output for Sonos {
     /// The volume the speaker last said; a speaker found a moment ago may not have said it yet.
     fn volume(&mut self, device: String) -> Result<u8, Error> {
         self.known(&device)?;
+        self.name(&device);
         (self.volumes.get(&device).copied())
             .ok_or_else(|| Error::Unreachable("the speaker has not said its volume yet".into()))
     }
@@ -634,6 +655,7 @@ impl Output for Sonos {
     /// The speaker takes the volume a moment later and says what it took.
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.known(&device)?;
+        self.name(&device);
         let command = Command::SetVolume {
             device,
             percent: percent.min(100),

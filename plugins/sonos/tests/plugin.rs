@@ -483,7 +483,17 @@ struct Room {
     now: Instant,
 }
 
+/// The two speakers, both outputs of the host's, which asks their volumes as it attaches them.
 fn room(hosts: &[&str]) -> Room {
+    let mut room = unnamed_room(hosts);
+    for device in ["salon", "pokoj-mii"] {
+        let _ = room.plugin.volume(device.into());
+    }
+    room
+}
+
+/// The two speakers, before the host called for either.
+fn unnamed_room(hosts: &[&str]) -> Room {
     let speakers = Arc::new(Speakers::default());
     speakers.add("192.168.1.38", "Salon");
     speakers.add("192.168.1.40", "Pokój Mii");
@@ -1084,6 +1094,147 @@ fn what_someone_else_begins_on_an_idle_speaker_is_reported_from_its_event() {
     room.tick();
     room.tick();
     assert_eq!(room.host.take(), []);
+}
+
+/// Someone plays on the salon's speaker, and its coordinator's event says so.
+fn someone_plays_and_says_so(room: &mut Room, state: &str) {
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.uri = "x-sonos-spotify:track".into();
+        speaker.state = state.into();
+        speaker.track = NowPlaying {
+            title: Some("Blue in Green".into()),
+            artist: None,
+            album: None,
+        };
+    });
+    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let change = format!(
+        r#"<Event><InstanceID val="0"><TransportState val="{state}"/></InstanceID></Event>"#
+    );
+    room.plugin.deliver(event("192.168.1.38", sid, &change));
+}
+
+/// How often the speaker is asked over ten seconds, and what the host was told meanwhile.
+fn asked_over_ten_seconds(room: &mut Room, host: &str) -> (usize, Vec<Reported>) {
+    let before = room.speakers.asked(host);
+    for _ in 0..10 {
+        room.tick();
+    }
+    (room.speakers.asked(host) - before, room.host.take())
+}
+
+/// What someone else plays is asked about each second while it plays, for where it is; once paused, the speaker's
+/// events say when it changes, and it is not asked (the review of row D4 found it asked each second without end).
+/// Over ten seconds a speaker may be asked its volume once besides.
+#[test]
+fn what_someone_else_plays_is_asked_about_only_while_it_plays() {
+    let mut room = room(&[]);
+    room.host.take();
+    someone_plays_and_says_so(&mut room, "PLAYING");
+    room.tick();
+    assert_eq!(
+        elsewhere(room.host.take()),
+        [Some((Transport::Playing, Some("Blue in Green".into())))]
+    );
+    let (asked, _) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    assert!(asked >= 10, "asked {asked} times while it plays");
+
+    someone_plays_and_says_so(&mut room, "PAUSED_PLAYBACK");
+    room.tick();
+    assert_eq!(
+        elsewhere(room.host.take()),
+        [Some((Transport::Paused, Some("Blue in Green".into())))]
+    );
+    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    assert!(asked <= 1, "asked {asked} times while it is paused");
+    assert_eq!(reported, []);
+
+    // Paused by Jukelet, it is asked a few times while the speaker may still say its old state, then no more.
+    someone_plays_and_says_so(&mut room, "PLAYING");
+    room.tick();
+    room.host.take();
+    room.plugin.pause("salon".into()).unwrap();
+    room.tick();
+    room.host.take();
+    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    assert!(asked <= 4, "asked {asked} times after Jukelet paused it");
+    assert_eq!(reported, []);
+    // Someone goes on with it, which its event says, and later stops it: it is over.
+    someone_plays_and_says_so(&mut room, "PLAYING");
+    room.tick();
+    assert_eq!(
+        elsewhere(room.host.take()),
+        [Some((Transport::Playing, Some("Blue in Green".into())))]
+    );
+    someone_plays_and_says_so(&mut room, "STOPPED");
+    room.tick();
+    assert_eq!(elsewhere(room.host.take()), [None]);
+}
+
+/// A speaker the host never called for is no output of its: what someone else plays there is not watched, and the
+/// speaker is not asked about it.
+#[test]
+fn what_someone_else_plays_on_a_speaker_that_is_no_output_is_not_watched() {
+    let mut room = unnamed_room(&[]);
+    room.host.take();
+    someone_plays_and_says_so(&mut room, "PLAYING");
+    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    assert!(asked <= 1, "asked {asked} times");
+    assert!(
+        !(reported.iter()).any(|reported| matches!(reported, Reported::ForeignChanged { .. })),
+        "{reported:?}"
+    );
+}
+
+/// The speakers of a group are watched once, at the coordinator that plays for all of them: it is asked once a
+/// second, not once for each speaker, each speaker is told what it plays, and a pause on one is the group's.
+#[test]
+fn the_speakers_of_a_group_are_watched_once_at_its_coordinator() {
+    let mut room = room(&[]);
+    room.speakers.with("192.168.1.40", |speaker| {
+        speaker.coordinator = Some("192.168.1.38".into())
+    });
+    // The groups are read at the next search.
+    for _ in 0..60 {
+        room.tick();
+    }
+    room.host.take();
+    someone_plays_and_says_so(&mut room, "PLAYING");
+    room.tick();
+    let told = |reported: Vec<Reported>| -> Vec<(String, Option<Transport>)> {
+        (reported.into_iter())
+            .filter_map(|reported| match reported {
+                Reported::ForeignChanged { device, playing } => {
+                    Some((device, playing.map(|foreign| foreign.state)))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        told(room.host.take()),
+        [
+            ("pokoj-mii".into(), Some(Transport::Playing)),
+            ("salon".into(), Some(Transport::Playing))
+        ]
+    );
+    let (asked, _) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    assert!((10..=12).contains(&asked), "asked {asked} times");
+    assert!(room.speakers.asked("192.168.1.40") <= 2);
+
+    room.plugin.pause("pokoj-mii".into()).unwrap();
+    room.plugin.poll_at(room.now);
+    assert_eq!(
+        told(room.host.take()),
+        [
+            ("pokoj-mii".into(), Some(Transport::Paused)),
+            ("salon".into(), Some(Transport::Paused))
+        ]
+    );
+    assert!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
+    );
 }
 
 #[test]
