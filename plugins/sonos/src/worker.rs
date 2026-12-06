@@ -34,9 +34,12 @@ pub trait Network: Send + Sync + 'static {
     fn search(&self) -> Result<BTreeSet<String>, String>;
     fn describe(&self, host: &str) -> Result<Description, Failed>;
     fn play_uri(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed>;
-    /// Empties the queue of the speaker at `host`, whose UDN is `udn`, puts an item of a service into it and plays
-    /// the queue.
-    fn play_queue(&self, host: &str, udn: &str, uri: &str, metadata: &str) -> Result<(), Failed>;
+    fn empty_queue(&self, host: &str) -> Result<(), Failed>;
+    /// Puts an item of a service at the end of the queue of the speaker at `host`.
+    fn enqueue(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed>;
+    /// Points the transport of the speaker at `host`, whose UDN is `udn`, at the first entry of its own queue.
+    fn point_at_queue(&self, host: &str, udn: &str) -> Result<(), Failed>;
+    fn set_play_mode(&self, host: &str, mode: &str) -> Result<(), Failed>;
     /// The type the speaker has for the Spotify service; none when it offers no such service.
     fn spotify_type(&self, host: &str) -> Result<Option<u32>, Failed>;
     fn stop(&self, host: &str) -> Result<(), Failed>;
@@ -76,8 +79,17 @@ impl Network for Lan {
     fn play_uri(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
         speaker::play_uri(host, uri, metadata)
     }
-    fn play_queue(&self, host: &str, udn: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
-        speaker::play_queue(host, udn, uri, metadata)
+    fn empty_queue(&self, host: &str) -> Result<(), Failed> {
+        speaker::empty_queue(host)
+    }
+    fn enqueue(&self, host: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
+        speaker::enqueue(host, uri, metadata)
+    }
+    fn point_at_queue(&self, host: &str, udn: &str) -> Result<(), Failed> {
+        speaker::point_at_queue(host, udn)
+    }
+    fn set_play_mode(&self, host: &str, mode: &str) -> Result<(), Failed> {
+        speaker::set_play_mode(host, mode)
     }
     fn spotify_type(&self, host: &str) -> Result<Option<u32>, Failed> {
         speaker::spotify_type(host)
@@ -136,6 +148,8 @@ pub struct Found {
     pub host: String,
     pub description: Description,
     pub coordinator: String,
+    /// The UDN of that coordinator, whose queue the group plays; the speaker's own when it plays alone.
+    pub coordinator_udn: String,
 }
 
 /// How many searches in a row a speaker found before may miss before it is taken for gone: a speaker that is busy
@@ -201,18 +215,23 @@ impl Searcher {
                 let invisible = |udn: &str| {
                     (members.iter()).any(|member| member.udn == udn && member.invisible)
                 };
+                // A coordinator whose address the household does not say is not one to send commands to: the
+                // speaker is then taken to play alone.
                 let coordinator_of = |udn: &str| {
-                    (members.iter())
-                        .find(|member| member.udn == udn)
-                        .and_then(|member| host_of(&member.coordinator))
+                    let member = members.iter().find(|member| member.udn == udn)?;
+                    Some((host_of(&member.coordinator)?, member.coordinator.clone()))
                 };
                 (described.into_values())
                     .filter(|(_, description)| !invisible(&description.udn))
-                    .map(|(host, description)| Found {
-                        coordinator: coordinator_of(&description.udn)
-                            .unwrap_or_else(|| host.clone()),
-                        host,
-                        description,
+                    .map(|(host, description)| {
+                        let (coordinator, coordinator_udn) = coordinator_of(&description.udn)
+                            .unwrap_or_else(|| (host.clone(), description.udn.clone()));
+                        Found {
+                            coordinator,
+                            coordinator_udn,
+                            host,
+                            description,
+                        }
                     })
                     .collect()
             }
@@ -220,6 +239,7 @@ impl Searcher {
             None => (described.into_values())
                 .map(|(host, description)| Found {
                     coordinator: host.clone(),
+                    coordinator_udn: description.udn.clone(),
                     host,
                     description,
                 })
@@ -408,8 +428,11 @@ pub struct Worker {
     refused: BTreeMap<String, (Instant, u32)>,
     /// Whether the groups changed since the last search.
     regrouped: bool,
-    /// The type each speaker has for the Spotify service, by its host, once it said.
-    spotify_types: BTreeMap<String, u32>,
+    /// The type each speaker has for the Spotify service, by its host, once it said; none for one that offers no
+    /// such service.
+    spotify_types: BTreeMap<String, Option<u32>>,
+    /// The speakers that did not say what they offer, of which the log said so.
+    spotify_unsaid: BTreeSet<String>,
 }
 
 impl Worker {
@@ -427,6 +450,7 @@ impl Worker {
             refused: BTreeMap::new(),
             regrouped: false,
             spotify_types: BTreeMap::new(),
+            spotify_unsaid: BTreeSet::new(),
         }
     }
 
@@ -467,6 +491,13 @@ impl Worker {
             .retain(|device, _| speakers.contains_key(device));
         self.refused
             .retain(|device, _| speakers.contains_key(device));
+        // What a speaker offers is asked anew of one that left, or whose group changed.
+        let coordinators: BTreeSet<&String> =
+            speakers.values().map(|found| &found.coordinator).collect();
+        self.spotify_types
+            .retain(|host, _| coordinators.contains(host));
+        self.spotify_unsaid
+            .retain(|host| coordinators.contains(host));
         self.speakers = speakers;
         self.reports.push(Report::Speakers(found));
     }
@@ -499,21 +530,19 @@ impl Worker {
                 start_ms,
             } => {
                 // What played before is over: of a replaced request only its end is reported.
-                if self
-                    .active
-                    .get(&device)
-                    .is_some_and(|active| active.play != play)
-                {
+                let replaced = (self.active.get(&device)).is_some_and(|active| active.play != play);
+                if replaced {
                     self.end(&device, Transport::Stopped);
                 }
                 let Some(host) = self.host(&device) else {
                     return self.ended(device, play, "the speaker is gone".into());
                 };
-                // An item of a service that the speaker did not take is handed over once more, at once: a speaker
-                // that has just refused something may refuse what comes next.
+                // An item of a service that the speaker refused is handed over once more, at once. One that it did
+                // not answer about is not: the speaker may still be doing what it was asked, and a second hand-over
+                // beside the first would leave its queue with both.
                 let service = matches!(handed, Handed::Spotify { .. });
                 let mut taken = self.hand(&device, &host, &handed, &title);
-                let again = service && taken.is_err();
+                let again = service && taken.as_ref().is_err_and(speaker::refused);
                 if again {
                     taken = self.hand(&device, &host, &handed, &title);
                 }
@@ -537,7 +566,15 @@ impl Worker {
                         };
                         self.active.insert(device, active);
                     }
-                    Err(Failed(reason)) => self.ended(device, play, reason),
+                    Err(Failed(reason)) => {
+                        // The host was told that what Jukelet played before is over, and a queue that was
+                        // emptied plays nothing more: the speaker is told to stop, so that what it does is what
+                        // the host knows.
+                        if replaced || service {
+                            let _ = self.network.stop(&host);
+                        }
+                        self.ended(device, play, reason);
+                    }
                 }
             }
             // A speaker is told to stop also when no request of Jukelet's is known to play on it: one that took a
@@ -822,41 +859,50 @@ impl Worker {
             }
             Handed::Spotify { uri } => {
                 // The queue is that of the speaker that takes the transport's commands.
-                let udn = (self.speakers.values())
-                    .find(|found| found.host == host)
-                    .map(|found| found.description.udn.clone())
-                    .ok_or_else(|| {
-                        Failed(format!(
-                            "the coordinator of the group of '{device}' is not among the speakers found"
-                        ))
-                    })?;
-                let service_type = self.spotify_type(host)?;
+                let udn = (self.speakers.get(device))
+                    .map(|found| found.coordinator_udn.clone())
+                    .ok_or_else(|| Failed(format!("the speaker '{device}' is gone")))?;
+                let service_type = self.spotify_type(device, host)?;
                 let queued = speaker::spotify_item(uri, service_type, title).ok_or_else(|| {
                     Failed(format!("'{uri}' is nothing a speaker plays of the service"))
                 })?;
-                self.network
-                    .play_queue(host, &udn, &queued.uri, &queued.metadata)?;
+                self.network.empty_queue(host)?;
+                self.network.enqueue(host, &queued.uri, &queued.metadata)?;
+                self.network.point_at_queue(host, &udn)?;
+                // The queue is played once, in its order: in a mode that repeats, a queue would never end, and
+                // the request with it. The mode is the household's, and is left as it is set here.
+                self.network.set_play_mode(host, speaker::IN_ORDER)?;
+                self.network.resume(host)?;
                 Ok((speaker::queue_uri(&udn), queued.track))
             }
         }
     }
 
-    /// The type the speaker at `host` has for the Spotify service: what it says, kept once it said; the type of
-    /// most regions while it does not answer. A speaker that offers no such service plays nothing of it.
-    fn spotify_type(&mut self, host: &str) -> Result<u32, Failed> {
-        if let Some(known) = self.spotify_types.get(host) {
-            return Ok(*known);
-        }
-        match self.network.spotify_type(host) {
-            Ok(Some(said)) => {
-                self.spotify_types.insert(host.to_owned(), said);
-                Ok(said)
-            }
-            Ok(None) => Err(Failed(format!(
-                "{host}: the speaker offers no Spotify service"
-            ))),
-            Err(_) => Ok(speaker::SPOTIFY_TYPE),
-        }
+    /// The type the speaker at `host` has for the Spotify service: what it says, kept once it said. A speaker that
+    /// offers no such service plays nothing of it. One that does not say is handed the item with
+    /// [`speaker::SPOTIFY_TYPE`], is asked again at the next item, and the log says so once.
+    fn spotify_type(&mut self, device: &str, host: &str) -> Result<u32, Failed> {
+        let said = match self.spotify_types.get(host) {
+            Some(known) => *known,
+            None => match self.network.spotify_type(host) {
+                Ok(said) => {
+                    self.spotify_types.insert(host.to_owned(), said);
+                    self.spotify_unsaid.remove(host);
+                    said
+                }
+                Err(Failed(reason)) => {
+                    if self.spotify_unsaid.insert(host.to_owned()) {
+                        self.reports.push(Report::Log(format!(
+                            "the speaker '{device}' does not say which services it offers, and is handed the item \
+                             with the service's type {}: {reason}",
+                            speaker::SPOTIFY_TYPE
+                        )));
+                    }
+                    Some(speaker::SPOTIFY_TYPE)
+                }
+            },
+        };
+        said.ok_or_else(|| Failed(format!("{host}: the speaker offers no Spotify service")))
     }
 
     /// Asks the speakers that play Jukelet's requests how they are doing, each once in [`ASK`].
@@ -913,8 +959,8 @@ impl Worker {
             // it moved, or when it has not moved for longer than a stream takes to open.
             let settled = active.moved || now.saturating_duration_since(active.since) >= OPENING;
             // An item of a service that the speaker took and did not begin within that time is handed over once
-            // more: a speaker may take the commands of a start and stay stopped, and start at the next try. One that
-            // does not begin then either has ended.
+            // more, unless it was handed over twice already: a speaker may take the commands of a start and stay
+            // stopped. One that does not begin then either has ended.
             if settled
                 && !active.moved
                 && !active.again
@@ -937,6 +983,7 @@ impl Worker {
                     }
                     (Err(Failed(reason)), _) => {
                         self.active.remove(&device);
+                        let _ = self.network.stop(&host);
                         self.ended(device, play, reason);
                     }
                     (Ok(_), None) => {}

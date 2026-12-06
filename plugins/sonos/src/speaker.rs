@@ -105,9 +105,13 @@ pub fn play_uri(host: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
 pub const SPOTIFY: &str = "spotify";
 const SPOTIFY_LISTED: &str = "Spotify";
 
-/// The type a speaker has for the Spotify service where it does not say: that of most regions. A speaker lists the
-/// service with an identifier, and the type is that identifier times 256 plus 7.
+/// The type a speaker has for the Spotify service when it lists the service with the identifier 9: a speaker lists
+/// each service with an identifier, and the type is that identifier times 256 plus 7. It is used while a speaker
+/// does not say what it lists.
 pub const SPOTIFY_TYPE: u32 = 2311;
+
+/// The play mode in which a speaker plays its queue once, in its order.
+pub const IN_ORDER: &str = "NORMAL";
 
 /// An item of a service as a speaker takes it into its queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -187,10 +191,14 @@ pub fn is_track(track_uri: &str, track: &str) -> bool {
     plain(track_uri).contains(&plain(track))
 }
 
-/// Empties the speaker's queue, puts an item of a service into it and plays the queue from its first entry. `udn`
-/// is the speaker's own. A speaker that does not have the service, or no account at it, refuses the item.
-pub fn play_queue(host: &str, udn: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
-    empty_queue(host)?;
+/// Empties the speaker's queue.
+pub fn empty_queue(host: &str) -> Result<(), Failed> {
+    action(host, &AV_TRANSPORT, "RemoveAllTracksFromQueue", &[]).map(drop)
+}
+
+/// Puts an item of a service at the end of the speaker's queue. A speaker that does not have the service, or no
+/// account at it, refuses the item.
+pub fn enqueue(host: &str, uri: &str, metadata: &str) -> Result<(), Failed> {
     action(
         host,
         &AV_TRANSPORT,
@@ -201,7 +209,12 @@ pub fn play_queue(host: &str, udn: &str, uri: &str, metadata: &str) -> Result<()
             ("DesiredFirstTrackNumberEnqueued", "0"),
             ("EnqueueAsNext", "0"),
         ],
-    )?;
+    )
+    .map(drop)
+}
+
+/// Points the speaker's transport at its own queue, at the first entry. `udn` is the speaker's own.
+pub fn point_at_queue(host: &str, udn: &str) -> Result<(), Failed> {
     action(
         host,
         &AV_TRANSPORT,
@@ -213,13 +226,28 @@ pub fn play_queue(host: &str, udn: &str, uri: &str, metadata: &str) -> Result<()
         &AV_TRANSPORT,
         "Seek",
         &[("Unit", "TRACK_NR"), ("Target", "1")],
-    )?;
-    action(host, &AV_TRANSPORT, "Play", &[("Speed", "1")]).map(drop)
+    )
+    .map(drop)
 }
 
-/// Empties the speaker's queue, as a test on a real speaker does when it is done.
-pub fn empty_queue(host: &str) -> Result<(), Failed> {
-    action(host, &AV_TRANSPORT, "RemoveAllTracksFromQueue", &[]).map(drop)
+/// Sets how the speaker goes through its queue: [`IN_ORDER`], or a mode that repeats or shuffles. The mode is the
+/// household's, and stays as it is set.
+pub fn set_play_mode(host: &str, mode: &str) -> Result<(), Failed> {
+    action(host, &AV_TRANSPORT, "SetPlayMode", &[("NewPlayMode", mode)]).map(drop)
+}
+
+/// How the speaker goes through its queue.
+pub fn play_mode(host: &str) -> Result<String, Failed> {
+    let reply = action(host, &AV_TRANSPORT, "GetTransportSettings", &[])?;
+    xml::find(&reply, "PlayMode")
+        .map(|element| element.text())
+        .ok_or_else(|| Failed(format!("{host}: GetTransportSettings names no play mode")))
+}
+
+/// Whether a failure is the speaker's answer that it will not do what it was asked, as opposed to no answer: only
+/// then is it known that the speaker did not do it.
+pub fn refused(failed: &Failed) -> bool {
+    failed.0.contains(" failed with UPnP error ") || failed.0.contains(" failed with status ")
 }
 
 /// The type the speaker has for the Spotify service, from the services it lists; none when it lists no such
