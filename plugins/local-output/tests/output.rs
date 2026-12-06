@@ -149,6 +149,10 @@ fn request(play: u64, form: PlayableForm) -> PlayRequest {
     }
 }
 
+/// How soon a request is reported to begin or to end once the player has it: the player's tail after the last sound,
+/// 300 ms, and the time a decoder takes to open or to fail a file, many times over for a machine under load.
+const SOON: Duration = Duration::from_secs(3);
+
 struct Machine {
     output: LocalOutput,
     host: Recorder,
@@ -185,18 +189,23 @@ impl Machine {
         reported
     }
 
-    /// As [`settle`](Self::settle), after waiting until `play` is reported in `state`, up to a bound no machine comes
-    /// near. A report that follows a stretch in which the player says nothing (a decoder that starts or fails, the tail
-    /// the device is let play after the last sound) comes as late as the machine is slow, and the quiet window of
-    /// `settle` alone may close before it; what comes after it is still seen.
+    /// As [`settle`](Self::settle), after waiting until `play` is reported in `state`. A report that follows a stretch
+    /// in which the player says nothing (a decoder that starts or fails, the tail the device is let play after the
+    /// last sound) comes as late as the machine is slow, and the quiet window of `settle` alone may close before it;
+    /// what comes after it is still seen. It must come within [`SOON`]: a slow machine meets that, and a player that
+    /// waits seconds too long before it says an item ended or began does not.
     fn settle_until(&mut self, play: u64, state: Transport) -> Vec<Reported> {
         let mut reported = Vec::new();
-        let until = Instant::now() + Duration::from_secs(30);
-        while !transport(&reported).contains(&(play, state)) && Instant::now() < until {
+        let start = Instant::now();
+        while !transport(&reported).contains(&(play, state)) && start.elapsed() < SOON {
             self.output.poll();
             reported.extend(self.host.take());
             std::thread::sleep(Duration::from_millis(10));
         }
+        assert!(
+            transport(&reported).contains(&(play, state)),
+            "request {play} was not reported {state:?} within {SOON:?}: {reported:?}"
+        );
         reported.extend(self.settle());
         reported
     }
