@@ -64,7 +64,7 @@ native = ["dep:axum", "dep:rusqlite", "dep:ureq", "dep:rustls", "dep:futures-cor
 test-support = []
 
 [dev-dependencies]
-jukelet-host = { workspace = true, features = ["test-support"] }
+jukelet-host = { workspace = true, features = ["native", "test-support"] }
 # The error the renderer returns for a text it cannot shape, for the test of what the node does with it.
 harfrust = { workspace = true }
 # Writes JPEG pictures for the tests of icons.

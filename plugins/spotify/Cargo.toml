@@ -21,4 +21,4 @@ sha2 = { workspace = true }
 jukelet-sdk = { workspace = true }
 # The tests speak to a stand-in for the service on this machine through the node's own client (ADR 0031).
 jukelet-core = { workspace = true }
-jukelet-host = { workspace = true, features = ["test-support"] }
+jukelet-host = { workspace = true, features = ["native", "test-support"] }
