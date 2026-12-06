@@ -167,6 +167,20 @@ impl FickleState {
             .devices_changed();
     }
 
+    /// Makes the device report what someone else plays on it, as a speaker played from a service's app would.
+    pub fn elsewhere(&mut self, title: Option<&str>) {
+        let host = self.host.as_mut().expect("the plugin was created");
+        let playing = title.map(|title| jukelet_plugin_api::output::Foreign {
+            state: jukelet_plugin_api::output::Transport::Playing,
+            metadata: jukelet_plugin_api::output::NowPlaying {
+                title: Some(title.into()),
+                ..Default::default()
+            },
+            position: None,
+        });
+        host.foreign_changed("tab".into(), playing);
+    }
+
     /// Makes the device report the transport of a request, as a speaker's events would.
     pub fn report(&mut self, play: u64, state: jukelet_plugin_api::output::Transport) {
         let host = self.host.as_mut().expect("the plugin was created");
