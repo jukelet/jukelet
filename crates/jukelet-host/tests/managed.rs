@@ -4,12 +4,12 @@
 mod common;
 
 use common::*;
-use jukelet_api::config::{Change, Edit, Effect};
+use jukelet_api::config::{Edit, Effect};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_domain::tile::Live;
 use jukelet_host::config::Layers;
 use jukelet_host::config::managed::Managed;
-use jukelet_host::node::{Configuration, Node};
+use jukelet_host::node::Node;
 use jukelet_host::server::{Server, Tick};
 use jukelet_plugin_simulators::VirtualSurface;
 use serde_json::{Value, json};
@@ -281,23 +281,6 @@ fn a_managed_document_that_a_person_broke_is_not_written_over() {
         "{written}"
     );
     assert!(!written.contains("# mine"));
-}
-
-/// What a program gives its node so that the API can change the configuration.
-struct Kept {
-    managed: Managed,
-    plugins: Simulators,
-}
-
-impl Configuration for Kept {
-    fn change(&mut self, node: &mut Node, change: &Change) -> Result<(), Error> {
-        self.managed
-            .change(node, &self.plugins, &change.edits)
-            .map(|_| ())
-    }
-    fn overrides(&mut self, _: &Node) -> Result<jukelet_api::config::Overridden, Error> {
-        self.managed.overrides()
-    }
 }
 
 #[test]
