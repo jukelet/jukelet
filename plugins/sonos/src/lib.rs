@@ -338,14 +338,19 @@ struct Inline {
     searcher: Searcher,
     worker: Worker,
     next_search: Option<Instant>,
+    /// The time the test named at the last poll: what the plugin is asked between two polls is done then, so that
+    /// a test's time and the clock are not mixed.
+    polled: Option<Instant>,
 }
 
 impl Runner for Inline {
     fn send(&mut self, message: Message, now: Instant) {
+        let now = self.polled.map_or(now, |polled| polled.max(now));
         deliver(&mut self.worker, message, now);
     }
 
     fn take(&mut self, now: Instant) -> Vec<Report> {
+        self.polled = Some(now);
         if self.worker.take_regrouped() || self.next_search.is_none_or(|next| next <= now) {
             self.next_search = Some(now + SEARCH);
             let (speakers, log) = self.searcher.search(&*self.network);
@@ -394,6 +399,7 @@ impl Sonos {
             searcher: Searcher::new(hosts),
             worker,
             next_search: None,
+            polled: None,
         };
         Self::with(Box::new(runner), host)
     }
