@@ -111,7 +111,7 @@ Behaviours that section 2 of the requirements describes differently from what th
   not paged. F-PRG-1 and F-ACT-7 are new ground.
 - **The daily limit** survives a restart only if the saved date equals the system date, which is the failure
   NF-OFF-4 describes.
-- **The parent page** has no authentication.
+- **The limit page** has no authentication.
 
 ## 2. Decisions needed from the project owner
 
@@ -161,7 +161,7 @@ A headless device at `http://jukelet.local` cannot be a Spotify redirect target.
    terminal).
 2. A static page on `jukelet.org` receives the redirect over HTTPS and forwards the code to the device on the LAN.
    With PKCE the code is useless without the verifier held by the device. The page stores nothing.
-3. The device obtains a real HTTPS certificate – this needs a domain and DNS control, which the non-technical parent
+3. The device obtains a real HTTPS certificate – this needs a domain and DNS control, which a non-technical user
    does not have.
 
 Proposal: read V-2 as "no project-run service that stores or processes user data"; allow static pages (documentation,
@@ -201,7 +201,7 @@ Options:
 1. **Profile = who; add a mode.** A new concept, a *mode* (working name), is an overlay activated by a rule on a
    profile or surface: it restricts screens and adds rules ("Evening": lullabies only, lower volume). Identity,
    progress, limits and history stay with the profile.
-2. **Profiles inherit.** "Mia – Evening" is a child profile of "Mia" that shares her state.
+2. **Profiles inherit.** "Mia – Evening" is a sub-profile of "Mia" that shares her state.
 3. Keep the model and accept the consequence.
 
 Proposal: option 1. Scenario 4 becomes "the Evening mode starts on the device". "Party" and "Grandparents" remain
@@ -221,7 +221,7 @@ Proposal – two separate things:
 - **User remote**: a signed-in user who acts with their permissions and an *acting profile* that receives progress
   and history (Dad → "Dad"). Profile limits do not apply; output rules do (C-01).
 
-Question: is a tablet in a child's room that needs no sign-in a use you want in 1.0? It decides whether
+Question: is a tablet in a bedroom that needs no sign-in a use you want in 1.0? It decides whether
 unauthenticated virtual surfaces exist.
 
 ### Q-07 One Spotify account per household, or accounts per profile?
@@ -245,7 +245,7 @@ contract and pass the same contract tests, and may ship linked. Embedded has lin
 ADR compares the sandbox techniques; this question only asks whether "plugin" in V-3 may mean "same contract"
 without "same sandbox".
 
-### Q-09 What does MCP parity cover, and how does the parent's phone reach the device?
+### Q-09 What does MCP parity cover, and how does a user's phone reach the device?
 
 1. **Parity.** F-MCP-1 gives an AI agent everything the panel can do, which includes creating users and tokens,
    installing plugins from a URL and overriding standing restrictions. F-MCP-5 requires confirmation of destructive
@@ -256,7 +256,7 @@ without "same sandbox".
 2. **Undo.** F-MCP-5 and F-CFG-3 say every change can be undone. Deleting history, rotating a secret or installing
    a plugin cannot. Proposal: undo covers configuration; state edits (progress, counters) are reversible through the
    audit log; irreversible operations are marked as such and always need confirmation.
-3. **Reachability.** In scenario 5 a parent talks to "an AI assistant on their phone". Phone assistants connect to
+3. **Reachability.** In scenario 5 a user talks to "an AI assistant on their phone". Phone assistants connect to
    MCP servers from the vendor's cloud, not from the phone on the LAN, so the device would have to be reachable from
    the internet. Proposal: 1.0 supports assistants running on the LAN (desktop apps, local agents) and documents a
    user-operated tunnel as a recipe; the project runs no relay. Scenario 5 is reworded to "an AI assistant
@@ -265,7 +265,7 @@ without "same sandbox".
    **Owner's decision (2026-11-29), replacing the proposal above:** MCP stays on the local network. Reaching the
    node through a vendor's cloud is an unnecessary security risk, so there is no tunnel recipe and no relay, and
    the node refuses requests that do not come from the local network (**NF-SEC-8**, threat model 4.10,
-   ADR 0023). Assistants that connect from a vendor's cloud are not supported; a parent on a phone uses the WebUI.
+   ADR 0023). Assistants that connect from a vendor's cloud are not supported; a user on a phone uses the WebUI.
    Agents authenticate with scoped tokens only; there is no built-in OAuth authorisation server.
 
 ### Q-10 Which licence family should the stack decision assume?
@@ -335,7 +335,7 @@ official Connect client" to **[1.0]** as an output plugin and leave librespot/cs
 | G-03 | Source accounts are not in the domain model (Q-07) | **F-SRC-10** Several accounts per source, selected through the behaviour cascade **[1.0]** |
 | G-04 | Per-source content rules are not modelled (Q-01) | **F-OUT-8** A source may attach content-policy flags to items (overlap, alarm use, metadata display, cache lifetime); outputs, announcements and rules honour them **[1.0]** |
 | G-05 | A card reader and a Stream Deck in one room must share an active profile (scenario 14), but only single surfaces are defined; F-PRF-5 mentions "a group of surfaces" once | **F-CS-9** Surfaces can be grouped into a *station* that shares the active profile, default output and optionally navigation **[1.0]** |
-| G-06 | Favourites: the PoC writes Spotify Liked Songs; F-COL-1 expects "a child's favourites" | **F-ACT-14** Favourites are per-profile local state; writing them back to the source account is an option per source **[1.0]** |
+| G-06 | Favourites: the PoC writes Spotify Liked Songs; F-COL-1 expects "a profile's favourites" | **F-ACT-14** Favourites are per-profile local state; writing them back to the source account is an option per source **[1.0]** |
 | G-07 | Playback started outside Jukelet is out of scope for tracking, but it is audible and the tiles must do something | **F-SES-8** A *foreign session* has no owner: it is shown, pause and volume work within the acting profile's limits, nothing is recorded, and it is never resumed automatically **[1.0]** |
 | G-08 | Nobody owns a session started by a rule (alarm, lullabies) or by a user without a profile | **F-SES-9** Every play command carries an owning profile: the surface's profile, the user's acting profile, or the profile named in the rule; a rule without one uses a household profile that keeps no history **[1.0]** |
 | G-09 | "Inactivity" in F-PRF-8 is undefined while something is playing | **F-PRF-12** Inactivity means no input on the surface. A public profile may be set to stay while its own session plays; a private profile always returns **[1.0]** |

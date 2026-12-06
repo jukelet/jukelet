@@ -9,27 +9,28 @@ home already has. A browser and AI agents manage the same device. *Beyond the ju
 
 ## Problem
 
-Listening at home runs through phones. That works for the adult who owns the phone and fails for everyone else:
+Listening at home runs through phones. That works for the person who owns the phone and fails for everyone else:
 
 - A four-year-old cannot read, cannot unlock a phone and does not remember which of 70 episodes came last.
 - A grandparent wants four buttons for four radio stations, not an app.
-- A parent wants limits (three stories a day, quiet after 8 pm) that do not need them standing next to the speaker.
+- Whoever sets the jukebox up wants limits (three stories a day, quiet after 8 pm) that hold without anyone
+  standing next to the speaker.
 - Someone who likes albums wants to browse music with their hands, without a screen full of notifications.
 
-Closed products solve the child's case with their own content shop and their own speaker. Open projects solve it
-for one hardware combination and one source, and are configured over SSH. Nothing open lets a family use the music
-services, files and speakers it already has, with physical controls, per-person rules and a setup a non-technical
-parent can finish.
+Closed products solve these cases with their own content shop and their own speaker. Open projects solve them
+for one hardware combination and one source, and are configured over SSH. Nothing open lets a household use the
+music services, files and speakers it already has, with physical controls, per-person rules and a setup a
+non-technical user can finish.
 
 ## What Jukelet is
 
 - **A physical interface first (V-9).** Browsing, switching listener and everyday control work on the device.
-  The phone is for setup and for parents.
+  The phone is for setup and administration.
 - **Bring your own hardware and content (V-6).** Sources, outputs and control surfaces are plugins behind
   capability declarations. Sonos, Stream Deck, Raspberry Pi and Spotify are the first implementations; local files,
   radio and RSS podcasts make the product complete without any account (Q-01).
 - **Aware of who is listening.** Each surface has an active listener profile with its own screens, progress,
-  limits and history. A child presses one button and hears the next episode of their series.
+  limits and history. One press plays the next episode of the listener's series.
 - **Rules instead of special cases (V-8).** Daily limits, quiet hours, the sleep timer and "what's this song" are
   configurations of one rule engine and shared services.
 - **Local (V-2).** No account with the project, no project-run service that stores or processes user data, no
@@ -41,8 +42,8 @@ parent can finish.
 
 | Persona | Needs | What Jukelet gives them |
 |---|---|---|
-| Non-technical parent | It just works; setup from a phone | Flash-and-run image, wizard, panel in plain language |
-| Child (2–8) | Cannot read; presses everything | Picture tiles, spoken names, one "continue" button, limits with clear feedback |
+| Non-technical user | It just works; setup from a phone | Flash-and-run image, wizard, panel in plain language |
+| Young listener (2–8) | Cannot read; presses everything | Picture tiles, spoken names, one "continue" button, limits with clear feedback |
 | Senior | A few large buttons, radio | Fixed screens without navigation; configured remotely by family |
 | Maker | Home Assistant, ESP32, configuration as code | Text configuration, API, MQTT, plugin SDK, hardware abstraction |
 | Music explorer | Browse by genre and artist without a phone | Exploration screens generated from a source's tree, letter search, pinning |
@@ -54,9 +55,9 @@ parent can finish.
 
 1. **First sound in 10 minutes** from demo content, radio or local files on a supported device; a music service is
    a separate guided step (Q-03).
-2. **A child can use it alone**: every press gives feedback within 100 ms, every refusal is understandable
+2. **Anyone can use it alone**: every press gives feedback within 100 ms, every refusal is understandable
    without reading (F-RULE-5), and "continue series" always finds the right episode (F-PRG-3).
-3. **Parents set rules once**: per-profile limits and per-room restrictions hold whoever is listening and whichever
+3. **Rules are set once**: per-profile limits and per-room restrictions hold whoever is listening and whichever
    surface is used (F-SES-2, F-SES-3).
 4. **No device is special**: a new source, output or control surface is a plugin, with no change to the core or to
    other plugins (A-10, scenario 12).

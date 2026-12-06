@@ -871,7 +871,7 @@ read at these places:
   Entries are not cached: a list is asked of its source each time it is entered. A podcast lists its episodes in the
   order of its source, the newest first.
 - `core.gesture.long-press` (row E1, D57) says what a long press does on a key that binds none: `press` (the default)
-  does what a press does, on the release, and `none` does nothing, so that a child who holds a key does not start it. It
+  does what a press does, on the release, and `none` does nothing, so that holding a key does not start it. It
   is set in every place and for every item type, and read for the key where it was held: the active profile, the screen,
   the placement and its item. Since row D4 of 0.3 (F-ACT-9), `speak-name` says the key's name, as "Speech as built"
   says, on the release of a long press, and does not do what the key does.

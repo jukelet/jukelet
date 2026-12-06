@@ -23,7 +23,7 @@
 
 ## 2. Context: lessons from the PoC
 
-The PoC ("Fairy Tale Jukebox", Python, Clean Architecture) has been used daily in a family home with children,
+The PoC ("Fairy Tale Jukebox", Python, Clean Architecture) has been used daily in one household,
 on a Raspberry Pi with a Sonos speaker and a Stream Deck XL. It proved the idea and showed what is actually needed.
 These behaviours MUST have an equivalent in version 1.0 (in the core or in a plugin shipped with the project):
 
@@ -33,7 +33,7 @@ These behaviours MUST have an equivalent in version 1.0 (in the core or in a plu
   genre → collection → item.
 - Artist entry behaviour: `autoplay`, `allow_navigation`, `show_albums`, `show_top_tracks`, `top_tracks_limit`.
 - Daily story limit: counting distinct stories per day, a grace period for accidental presses, closing the whole
-  category once the limit is reached, a 🌙 badge, a voice message, a parent page to change and correct the limit.
+  category once the limit is reached, a 🌙 badge, a voice message, a web page to change and correct the limit.
 - Unavailable items (e.g. paid audiobook episodes) stay visible with a ⚠️ badge but do nothing.
 - A "starting" indicator (hourglass) until sound is actually audible, with a timeout.
 - Actions never block the device thread; a press of a button whose action is still running is dropped.
@@ -58,7 +58,8 @@ porting libraries. This is input to the language decision, not a decision.
   statistics stay on the device.
 - **V-3** A small, stable core; everything that depends on external services or devices is a plugin
   (including built-in integrations: Spotify, Sonos and Stream Deck are plugins shipped with the project).
-- **V-4** Safe for children by design: limits, locks, content filter, parent controls.
+- **V-4** Safe by design: limits, locks, content filters and restrictions hold for every profile, whoever
+  listens.
 - **V-5** No shortcuts in the architecture, but incremental delivery: a "walking skeleton" through all layers first,
   then growth. Perfectionism applies to contracts and boundaries, not to the number of features in the first release.
 - **V-6** Any hardware: no device (speaker, controller, host) is special in the core. Sonos, Stream Deck and
@@ -71,9 +72,9 @@ porting libraries. This is input to the language decision, not a decision.
   the catalogue, switching profiles and everyday control work without a phone.
 
 ### 3.2 Personas
-- **Non-technical parent** – wants it to just work; configures from a phone; knows neither YAML nor SSH.
-- **Child (2–8 years)** – cannot read, presses everything, does not remember which episode was last.
-- **Senior (grandparents)** – a few large buttons, no navigation, favourite radio and music.
+- **Non-technical user** – wants it to just work; configures from a phone; knows neither YAML nor SSH.
+- **Young listener (2–8 years)** – cannot read, presses everything, does not remember which episode was last.
+- **Senior** – a few large buttons, no navigation, favourite radio and music.
 - **Maker** – Home Assistant, own scripts, ESP32, custom enclosures; configuration as code.
 - **Music explorer** – browses the Spotify catalogue on the device by genre and artist, without a phone in hand.
 - **Guest / party** – temporary access from a phone, adds songs to the queue.
@@ -114,8 +115,8 @@ porting libraries. This is input to the language decision, not a decision.
 - **Rule** – trigger → conditions → actions, with a scope (section 5.9).
 - **Profile** – *who is listening*: attached screens, rules, limits, progress, history and settings (e.g. "Mia",
   "Dad", "Grandparents", "Party"); public or private (section 5.10).
-- **User** – *who manages*: a WebUI/API/MCP account with a role (administrator, parent, guest). A child has a profile
-  but no account.
+- **User** – *who manages*: a WebUI/API/MCP account with a role (administrator, member, guest). A listener has a
+  profile and needs no account.
 - **Playback session** – what is currently playing on an output or output group, with an owner (the profile that
   started it), state and the ability to resume after a takeover (section 5.11).
 - **Node** – one Jukelet instance on one device; several nodes can form one household (section 5.17).
@@ -137,7 +138,7 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
 
 ### 5.2 Collections and content packs
 - **F-COL-1** Static and smart collections (rules: latest episodes, random files from a folder, recently played,
-  most played by the profile, a child's favourites) **[1.0]**.
+  most played by the profile, a profile's favourites) **[1.0]**.
 - **F-COL-2** Content packs: screens + icons + series + behaviour settings, for export, sharing by URL and import
   (e.g. "Polish radio", "Classic fairy tales"). A pack is data, not code – it needs no plugin permissions; its plugin
   dependencies are declared and checked before import **[1.0]**. A community pack catalogue **[arch]**.
@@ -202,8 +203,8 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
   restrictions still apply (a story card does not bypass the limit) **[1.0]**.
 - **F-CS-6** Night mode for surfaces: dimming on a schedule, screen saver after inactivity, waking on touch without
   triggering the action **[1.0]**.
-- **F-CS-7** Simplified mode (senior, small child): a few large tiles (keys merged into larger areas), no navigation,
-  no accidental leaving of the screen **[arch]**.
+- **F-CS-7** Simplified mode (for seniors and for listeners who cannot read): a few large tiles (keys merged into
+  larger areas), no navigation, no accidental leaving of the screen **[arch]**.
 - **F-CS-8** Every surface has an active profile (section 5.10) that determines its screens, limits and permissions
   **[1.0]**.
 
@@ -242,14 +243,14 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
 - **F-PRG-2** Series: an ordered list of seasons and episodes built from any items (e.g. 70 episodes of a children's
   show spread over several Spotify albums as ordinary tracks), with manual correction of order, names and hidden
   entries **[1.0]**.
-- **F-PRG-3** A "continue series" tile: the child presses one button and hears the right episode. Modes, chosen per
+- **F-PRG-3** A "continue series" tile: the listener presses one button and hears the right episode. Modes, chosen per
   series or globally **[1.0]**:
   - *resume* – from the last position of the interrupted episode;
   - *next* – from the start of the first unfinished episode;
   - *unlock* – only episodes up to the first unfinished one are visible and playable (no skipping ahead, no
     spoilers); optionally an unlock pace (e.g. at most 1 new episode per day).
 - **F-PRG-4** Configurable definition of "finished" (e.g. 90 % listened, or all but the last N seconds) **[1.0]**.
-- **F-PRG-5** A parent sees and edits progress (mark as finished, step back, restart a series) **[1.0]**.
+- **F-PRG-5** A user sees and edits progress (mark as finished, step back, restart a series) **[1.0]**.
 - **F-PRG-6** Progress covers only playback started by Jukelet. When another client takes over (e.g. someone changes
   the track in the Spotify app), Jukelet stops tracking progress for that item and stores the last known position
   **[1.0]**.
@@ -276,7 +277,7 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
 - **F-ACT-8** "What's this song?": text-to-speech says the artist and title of the current track through an
   announcement (F-OUT-7), also for radio (ICY metadata / station API; when missing – a message) **[1.0]**; a song
   recognition plugin **[arch]**.
-- **F-ACT-9** "What's this?": a long press on a tile speaks its name (for children who cannot read and for people
+- **F-ACT-9** "What's this?": a long press on a tile speaks its name (for listeners who cannot read and for people
   with low vision) without triggering the action **[1.0]**.
 - **F-ACT-10** "Magic button" architecture: speaking and informational actions are composed from services (A-7)
   without core changes. Examples to validate the API: "what time is it", "how many stories are left today",
@@ -290,7 +291,7 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
 - **F-ACT-13** Party mode: guests scan a QR code and add songs to the queue from their phones, with limits (songs per
   guest, explicit filter, host approval) **[arch]**.
 
-### 5.9 Rules, limits and parental controls
+### 5.9 Rules, limits and restrictions
 - **F-RULE-0** One rule engine: trigger (time, press, card, playback event, profile change, webhook, HA/MQTT entity) →
   conditions (profile, time of day, state, counters) → actions. A rule has a scope: global, output, surface or
   profile (F-SES-3). Limits, schedules, scenes, quiet hours, the sleep timer and series unlocking are rules or ready
@@ -307,7 +308,7 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
   explicit choice, enforcing the limit on the output (restoring it after an external change) **[1.0]**.
 - **F-RULE-4** Locks: explicit content filter; screens and exploration requiring a PIN (F-PRF-10) **[1.0]**.
 - **F-RULE-5** Every lock and every reached limit (volume, number of stories, time) gives feedback, visual and
-  optionally spoken, understandable to a child who cannot read – never no reaction at all (e.g. a "max" badge on the
+  optionally spoken, understandable without reading – never no reaction at all (e.g. a "max" badge on the
   volume tile, 🌙 on a closed category) **[1.0]**.
 - **F-RULE-6** Rule execution log **[1.0]**; rule preview and simulation ("what would happen at 8:05 pm for profile
   Mia") **[arch]**.
@@ -324,9 +325,9 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
 - **F-PRF-3** A **private** profile never appears on physical devices and cannot be enabled from a device (tile,
   card) or by a rule; only a signed-in user with the permission enables it, from WebUI, API or MCP. Switching from a
   private profile back to a public one is possible on the device if the private profile allows it **[1.0]**.
-- **F-PRF-4** A public profile can require a PIN when switched to from a device (e.g. from "Mia" to "Parent")
+- **F-PRF-4** A public profile can require a PIN when switched to from a device (e.g. from "Mia" to "Leo")
   **[1.0]**.
-- **F-PRF-5** The active profile is assigned to a surface (or a group of surfaces) – "Mia" in the child's room,
+- **F-PRF-5** The active profile is assigned to a surface (or a group of surfaces) – "Mia" in her room,
   "Family" in the living room; WebUI/API/MCP switches the profile of a chosen surface. Shared outputs: section 5.11
   **[1.0]**.
 - **F-PRF-6** Profile scope: attached screens (F-SCR-1), theme, default output, rules and limits, volume limit,
@@ -335,17 +336,17 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
 - **F-PRF-7** The active profile is visible (device widget, WebUI, HA entity) and available as a rule condition
   **[1.0]**.
 - **F-PRF-8** Every surface has a default profile and returns to it after inactivity or at a set time. For private
-  profiles the return is mandatory and on by default (e.g. after 30 min) – otherwise a child would get a device with
-  no limits whenever an adult forgets to switch back **[1.0]**.
+  profiles the return is mandatory and on by default (e.g. after 30 min) – otherwise a listener would get a device
+  with no limits whenever a user forgets to switch back **[1.0]**.
 - **F-PRF-9** For every surface, the public profiles selectable on it are configured **[1.0]**.
 - **F-PRF-10** PIN on the device: a digit screen adapted to the number of keys, lockout after several failed attempts;
-  a parent's RFID card can replace the PIN **[1.0]**.
-- **F-PRF-11** Jukelet knows the surface's profile, not the person. On a shared device a child identifies themselves
+  a user's RFID card can replace the PIN **[1.0]**.
+- **F-PRF-11** Jukelet knows the surface's profile, not the person. On a shared device a listener identifies themselves
   with an "it's me" card or a profile tile; otherwise they listen in the surface's profile (e.g. "Family"), and
   limits and progress count towards it **[1.0]**.
-- **F-USR-1** Users (WebUI/API/MCP accounts) with roles: administrator, parent, guest; permissions define, among
-  others, who changes limits, who sees which profiles' history, who enables private profiles, who overrides standing
-  restrictions, who installs plugins **[1.0]**.
+- **F-USR-1** Users (WebUI/API/MCP accounts) with roles: administrator, member, guest (ADR 0036);
+  permissions define, among others, who changes limits, who sees which profiles' history, who enables private
+  profiles, who overrides standing restrictions, who installs plugins **[1.0]**.
 - **F-USR-2** API/MCP tokens bound to a user and a permission scope; revocable **[1.0]**.
 
 ### 5.11 Shared outputs and playback sessions (initial model – to be validated)
@@ -360,7 +361,7 @@ plus own edge cases) and improved or replaced in an ADR.
 - **F-SES-2** Restrictions are evaluated on the side of whoever acts: every command (play, louder, next) checks the
   profile of the surface or the permissions of the user it came from. Mia cannot start content blocked for her even
   while Dad's music is playing; her "louder" stops at her limit, "quieter" and "pause" always work **[1.0]**.
-- **F-SES-3** Output rules (e.g. quiet hours in the child's room, the speaker's maximum volume) apply to everyone
+- **F-SES-3** Output rules (e.g. quiet hours in a bedroom, the speaker's maximum volume) apply to everyone
   playing on that output, including private profiles. When restrictions conflict, the stricter one wins; a standing
   restriction can be overridden only per F-RULE-7 **[1.0]**.
 - **F-SES-4** Takeover: by default a new playback action takes over the output. A profile can have a protected
@@ -383,13 +384,13 @@ plus own edge cases) and improved or replaced in an ADR.
 - **F-STAT-3** Statistics: daily/weekly listening time, most played items, artists and series, time-of-day
   distribution, limit usage and blocked attempts, unused tiles and cards, most browsed exploration categories. From
   the statistics dashboard one can go straight to editing or removing a given tile **[1.0]**.
-- **F-STAT-4** Statistics and history are viewed only in the WebUI (a parent dashboard) and retrieved via API and MCP
+- **F-STAT-4** Statistics and history are viewed only in the WebUI (a dashboard) and retrieved via API and MCP
   ("what did Mia listen to this week?"); they are not shown on physical devices **[1.0]**. The history service and its
   access permission (F-PLG-3) let the community add tiles or HA entities with this data as plugins **[arch]**.
   History-based collections ("recently played") are navigation, not statistics – they work on the device.
 - **F-STAT-5** Configurable retention (e.g. details for 90 days, aggregates afterwards), manual deletion of a profile's
   history or a period, export (CSV/JSON) **[1.0]**.
-- **F-STAT-6** A "no history" mode for a profile (e.g. an adult's private profile). Features that depend on history
+- **F-STAT-6** A "no history" mode for a profile (e.g. a private profile). Features that depend on history
   ("recently played", "most played" collections, the "what played last" button) then show a clear state instead of
   an error **[1.0]**.
 - **F-STAT-7** History and statistics are user state (F-CFG-7), not configuration; access is controlled by user
@@ -440,7 +441,7 @@ plus own edge cases) and improved or replaced in an ADR.
   URL (own server, repository, a file in the family's cloud storage), checks it periodically, verifies it (checksum
   or signature), validates and applies it without a restart; on error it keeps the previous version. Same format and
   update mechanism as packs (F-COL-3), so local changes are kept. Secrets never come from the URL – they are set on the
-  device. Use case: the grandparents' Jukelet configured from the parents' home **[arch]**.
+  device. Use case: the grandparents' Jukelet configured from another home **[arch]**.
 
 ### 5.16 Plugins
 - **F-PLG-1** Extension points for at least: sources, category tree providers, outputs, control surfaces, actions,
@@ -459,7 +460,7 @@ plus own edge cases) and improved or replaced in an ADR.
   **[1.0]**.
 
 ### 5.17 Multiple nodes
-- **F-NODE-1** Several nodes in one home (e.g. an ESP32 in the child's room, a Raspberry Pi in the living room) form
+- **F-NODE-1** Several nodes in one home (e.g. an ESP32 in a bedroom, a Raspberry Pi in the living room) form
   one system: shared profiles, progress, limits, history and packs; each node has its own surfaces and outputs
   **[arch]**.
 - **F-NODE-2** A node keeps working when others are unavailable; synchronisation on reconnect with conflict
@@ -578,40 +579,40 @@ plus own edge cases) and improved or replaced in an ADR.
 They are used to check that the domain model and the API support the requirements. Scenarios that rely on [arch]
 requirements check the model only, not the scope of version 1.0.
 
-1. A child presses "Fireman Sam" and hears exactly the episode (out of 70) that comes next.
-2. A child taps a dinosaur card; their favourite song plays; removing the card pauses it.
-3. During radio a child presses "what's this song?"; the speaker says the artist and title and returns to the radio.
+1. Mia presses "Fireman Sam" and hears exactly the episode (out of 70) that comes next.
+2. Mia taps a dinosaur card; her favourite song plays; removing the card pauses it.
+3. During radio Mia presses "what's this song?"; the speaker says the artist and title and returns to the radio.
 4. At 8 pm the volume drops (a one-off action), the device's profile switches to "Evening" with lullabies only,
-   20 minutes after the last press the music fades out; a parent in the WebUI can still turn it up.
-5. A parent tells an AI assistant on their phone "add the Beatles to music" and soon sees a new tile.
+   20 minutes after the last press the music fades out; a user in the WebUI can still turn it up.
+5. A user tells an AI assistant on their phone "add the Beatles to music" and soon sees a new tile.
 6. A music explorer on a Stream Deck goes Music → Jazz → Bebop, picks the letter "M", finds Thelonious Monk, listens to
    an album and pins it to a screen – without a phone.
-7. Grandparents have 4 large buttons with their favourite radio stations on an ESP32-P4 with no server; the parents
-   change the stations from their own home by publishing the configuration at a URL ([arch]).
+7. Grandparents have 4 large buttons with their favourite radio stations on an ESP32-P4 with no server; a user
+   changes the stations from another home by publishing the configuration at a URL ([arch]).
 8. Dad enables his private profile from his phone on the living room Stream Deck (his screens, no limits, no
    history); the profile cannot be selected on the device; when leaving, he switches the device back to "Family".
 9. Mia tries to switch to her brother's profile on her Stream Deck – she cannot, because it requires a PIN.
-10. On Sunday a parent checks in the WebUI how long the children listened this week and removes three unused tiles
+10. On Sunday a member checks in the WebUI how long Mia and Leo listened this week and removes three unused tiles
     pointed out by the statistics.
 11. A contributor with no Spotify account and no hardware clones the repository, starts demo mode and fixes a bug in
     the renderer.
 12. A plugin author adds a new source (e.g. Jellyfin) and a new "magic button" ("what's the weather") without core
     changes.
-13. A parent imports the "Classic fairy tales" pack; a missing plugin and unavailable tracks are reported before the
+13. A user imports the "Classic fairy tales" pack; a missing plugin and unavailable tracks are reported before the
     import.
 14. Dad is listening to music from his private profile in the living room (from his phone). Mia taps her "it's me"
     card on the living room reader and starts a story: the story takes over the speaker and counts towards Mia's
     limit; Dad picks "back to mine" on his phone, and Mia's story is saved where it stopped. Variant: Dad's session is
     protected – Mia can only turn it down.
 15. Dad turned the music up to 60 % from his phone; Mia presses "louder" on her device (limit 35 %) – the volume does
-    not change and the tile shows "max"; "quieter" works; at 8 pm the quiet-hours rule of the child's room turns the
+    not change and the tile shows "max"; "quieter" works; at 8 pm the quiet-hours rule of Mia's room turns the
     speaker down regardless of the profile.
 16. There is no internet in the evening: lullabies from files play, Spotify tiles show an offline badge, and after a
     Raspberry Pi restart without network the daily story limit still remembers how many stories were played.
 17. Dad enabled his private profile on the living room Stream Deck and left; after 30 minutes of inactivity the
     device returns to "Family" with its limits by itself.
 18. The same "Stories" screen (34 entries) is attached to Mia's and Leo's profiles and displays correctly on Mia's
-    Stream Deck XL and on Leo's Stream Deck Mini; a parent adds a new story once and both see it.
+    Stream Deck XL and on Leo's Stream Deck Mini; a user adds a new story once and both see it.
 
 ## 11. Known technical risks
 

@@ -150,7 +150,7 @@ classDiagram
   on a station; private ones only by an authorised user from the WebUI, API or MCP (F-PRF-3).
 - **Mode** – a named overlay on a station or profile that a rule switches on and off: it narrows the visible
   screens and adds rules. A mode never changes who is listening (F-PRF-13).
-- **User** – *who manages*: an account with a role (administrator, parent, guest). A user may have an **acting
+- **User** – *who manages*: an account with a role (administrator, member, guest). A user may have an **acting
   profile**, which becomes the owner of what the user plays (F-SES-9).
 - **Output** – anything that plays sound, with declared capabilities (queue, seek, volume, grouping, accepted
   forms, position reporting, audible-state reporting, announcement strategies) (F-OUT-0). An **output group** is a
