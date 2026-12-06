@@ -131,8 +131,16 @@ impl CatalogueEntry {
 /// site (`/…`) or without a scheme (`//…`) completed from `base`, and anything else below `base`. `None` for an
 /// address with a scheme that is not the web's (`data:`, `blob:`, `file:`), which the node's player cannot open.
 fn address(base: &str, file: &str) -> Option<String> {
-    if file.starts_with("https://") || file.starts_with("http://") {
-        return Some(file.to_owned());
+    if file.is_empty() {
+        return None;
+    }
+    let begins = |prefix: &str| {
+        (file.get(..prefix.len())).is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    };
+    // The scheme in lower case, as the player and the output's accepted schemes name it.
+    if begins("https://") || begins("http://") {
+        let (scheme, rest) = file.split_once("://")?;
+        return Some(format!("{}://{rest}", scheme.to_ascii_lowercase()));
     }
     let (scheme, rest) = base.split_once("://")?;
     if let Some(elsewhere) = file.strip_prefix("//") {
@@ -142,12 +150,10 @@ fn address(base: &str, file: &str) -> Option<String> {
         let host = rest.split('/').next().unwrap_or(rest);
         return Some(format!("{scheme}://{host}/{path}"));
     }
+    // A scheme as the URL standard has it: a letter, then letters, digits, `+`, `-` and `.`.
     let has_scheme = file.split_once(':').is_some_and(|(scheme, _)| {
-        !scheme.is_empty()
-            && !scheme.contains('/')
-            && scheme
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && (scheme.chars()).all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
     });
     (!has_scheme).then(|| format!("{base}{file}"))
 }
