@@ -16,6 +16,7 @@ use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::parse;
 use jukelet_host::node::{ACCOUNTS_EVERY, Node, READ_CLOCK_EVERY};
+use jukelet_plugin_api::output::Output;
 use jukelet_plugin_api::surface::Image;
 use jukelet_plugin_simulators::Accounts;
 use serde_json::json;
@@ -1697,4 +1698,150 @@ fn s_29_announcement_over_service_content() {
     assert!((node.take_events().iter()).any(|event| matches!(event, Event::Announced { .. })));
     assert_eq!(speaker.borrow().current("tab"), Some((story, true)));
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The living room of S-22: the family and Mia on one deck, the family's ceiling of the volume at 40, a story that
+/// counts towards a limit, the key of play and pause, the now-playing widget and two keys of the volume.
+const LIVING_ROOM: &str = r#"
+schema: 1
+household: { timezone: Europe/Warsaw }
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output, settings: { volume: true } }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+    selectable-profiles: [family, mia]
+profiles:
+  family: { name: Rodzina, home: home, volume: { max: 40 } }
+  mia: { name: Mia, home: home }
+screens:
+  home:
+    name: Home
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 }, icon: { emoji: "🚒" } }
+      toggle: { order: 20, action: playback.play-pause, label: Pause }
+      now: { order: 30, widget: now-playing }
+      louder: { order: 40, action: volume.step, with: { by: 5 }, label: Louder }
+      loud: { order: 50, action: volume.set, with: { percent: 60 }, label: Loud }
+rules:
+  stories-a-day:
+    scope: { profile: family }
+    template: daily-count-limit
+    with:
+      limit: 2
+      grace: 0s
+      items: [ { source: catalogue, path: sam } ]
+"#;
+
+const TOGGLE: (u8, u8) = (0, 1);
+const NOW: (u8, u8) = (0, 2);
+const LOUDER: (u8, u8) = (1, 0);
+const LOUD: (u8, u8) = (1, 1);
+
+/// S-22, "Playback started elsewhere": someone plays on the living room's speaker from a service's app while a story
+/// of Jukelet's plays there (ADR 0014, F-SES-8, D196, D197). The now-playing tile shows the track without the badge
+/// of an owner, though the station has two profiles to choose; the key of play and pause pauses it and goes on with
+/// it through the speaker, and the volume keys work within the family's ceiling; the API's stop, which is of
+/// Jukelet's own requests, leaves it alone; and nothing of it counts towards a limit or is said as Jukelet's playback.
+/// Once it is over, the key plays the story again (D19). The scenario's last point, a session of Jukelet's resumed by
+/// its owner, waits for 0.5 (D91).
+#[test]
+fn s_22_playback_started_elsewhere() {
+    let plugins = Simulators::default();
+    let config = parse(LIVING_ROOM, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.use_clock(Box::new(Noon));
+    let speaker = plugins.output.borrow().clone().unwrap();
+    speaker.borrow_mut().set_volume("tab".into(), 20).unwrap();
+    node.pump();
+
+    assert!(played(&press(&mut node, &plugins, SAM)));
+    assert_eq!(stories_today(&node), 1);
+    node.take_events();
+
+    // Someone plays from the app: the story is over, and the tile shows the track, with no badge.
+    let track = jukelet_plugin_api::output::NowPlaying {
+        title: Some("Blue in Green".into()),
+        artist: Some("Miles Davis".into()),
+        album: None,
+    };
+    speaker.borrow_mut().play_elsewhere("tab", track).unwrap();
+    node.pump();
+    assert_eq!(speaker.borrow().current("tab"), None);
+    assert_eq!(
+        key(&plugins, NOW),
+        drawn(None, "Blue in Green", Live::Playing)
+    );
+    assert_eq!(said(&node, NOW), "now playing, Blue in Green, playing");
+
+    // The key pauses it through the speaker, and goes on with it.
+    let foreign = || speaker.borrow().foreign("tab").map(|foreign| foreign.state);
+    press(&mut node, &plugins, TOGGLE);
+    assert_eq!(
+        foreign(),
+        Some(jukelet_plugin_api::output::Transport::Paused)
+    );
+    assert_eq!(
+        key(&plugins, NOW),
+        drawn(None, "Blue in Green", Live::Paused)
+    );
+    let events = press(&mut node, &plugins, TOGGLE);
+    assert_eq!(
+        foreign(),
+        Some(jukelet_plugin_api::output::Transport::Playing)
+    );
+    assert!(!played(&events), "nothing of Jukelet's is played over it");
+
+    // The volume, within the family's ceiling.
+    let volume = || speaker.borrow_mut().volume("tab".into()).unwrap();
+    press(&mut node, &plugins, LOUDER);
+    assert_eq!(volume(), 25);
+    press(&mut node, &plugins, LOUD);
+    assert_eq!(volume(), 40, "60 is above the family's ceiling");
+    press(&mut node, &plugins, LOUDER);
+    assert_eq!(volume(), 40);
+
+    // A stop of the API is of Jukelet's own requests.
+    node.stop(&jukelet_api::playback::Stop {
+        output: "browser/tab".parse().unwrap(),
+    })
+    .unwrap();
+    assert_eq!(
+        foreign(),
+        Some(jukelet_plugin_api::output::Transport::Playing)
+    );
+
+    // Nothing of it is Jukelet's playback, counts or is said by the API as what Jukelet plays.
+    speaker
+        .borrow_mut()
+        .report_position("tab", 60_000, Some(337_000));
+    node.pump();
+    node.advance(READ_CLOCK_EVERY);
+    assert_eq!(stories_today(&node), 1);
+    let events = node.take_events();
+    assert!(
+        !(events.iter()).any(|event| matches!(
+            event,
+            Event::PlayRequested { .. } | Event::PlaybackChanged { .. }
+        )),
+        "{events:?}"
+    );
+    let now = node
+        .now_playing(&jukelet_api::playback::NowPlaying {
+            output: "browser/tab".parse().unwrap(),
+        })
+        .unwrap();
+    assert_eq!(now.now, None);
+
+    // Once the other stops, the tile is empty and the key plays the story again.
+    speaker.borrow_mut().end_elsewhere("tab");
+    node.pump();
+    assert_eq!(key(&plugins, NOW), drawn(None, "", Live::Idle));
+    assert!(played(&press(&mut node, &plugins, TOGGLE)));
+    assert!(speaker.borrow().current("tab").is_some());
 }
