@@ -41,7 +41,7 @@ project owner accepts them.
 | [0034](0034-messages-formatted-on-hosts.md) | Messages are formatted on hosts | The core says a message key and its values; hosts format with Fluent; the Embedded variant formats only the core's own messages, without speech; changes ADR 0024 – **accepted** 2026-12-04 |
 | [0035](0035-steps-do-not-wait-for-a-failure.md) | Steps of a sequence do not wait for what fails later | A step that fails after it was handed to its device does not stop the steps after it; `on-error` stays unread; changes ADR 0009 – **accepted** 2026-12-04 |
 | [0036](0036-member-role.md) | The user role Parent is named Member | Administrator, Member, Guest; the permissions of ADR 0013 stay – **accepted** 2026-12-06 |
-| [0037](0037-demo-node-in-the-browser.md) | The demo's node runs in the visitor's browser | The same `Node` compiled to WebAssembly; `native` feature in the host, a host crate `jukelet-web` |
+| [0037](0037-demo-node-in-the-browser.md) | The demo's node runs in the visitor's browser | The same `Node` compiled to WebAssembly; `native` feature in the host, a host crate `jukelet-web` – **accepted** 2026-12-06 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.

@@ -1,6 +1,6 @@
 # 0037. The demo's node runs in the visitor's browser
 
-- Status: proposed
+- Status: accepted (2026-12-06, by the project owner)
 - Date: 2026-12-06
 - Requirements: NF-DEV-1, NF-DEV-2, NF-SEC-8; ADR 0002, ADR 0003, ADR 0007, ADR 0008, ADR 0019, ADR 0025
 
