@@ -2711,6 +2711,12 @@ impl Core {
         })
     }
 
+    /// What `output` plays that Jukelet did not start, as the core keeps it (F-SES-8): nothing while a request of
+    /// Jukelet's is on it, and nothing of a report the core passed over.
+    pub fn foreign(&self, output: &ConfigKey) -> Option<&Foreign> {
+        self.playback.foreign(output)
+    }
+
     /// What the time service says now (ADR 0018): the time of the last [`Input::ClockRead`], with its confidence, and the
     /// household date; nothing before the first reading.
     pub fn now(&self) -> Option<time::Now> {
