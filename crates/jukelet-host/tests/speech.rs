@@ -142,10 +142,20 @@ fn ask(home: &mut Household, title: &str, within: Duration) {
 #[test]
 fn the_time_a_sound_takes_to_make_is_time_it_waited_and_a_newer_one_of_its_kind_is_said_instead() {
     let folder = scratch("late");
-    let mut home = household(&document(&format!("sleep 0.2; {WRITES}"), true));
-    home.node.use_speech_folder(folder.clone());
+    // The engine makes nothing until the test opens the gate, so that a sound is still being made when the test says
+    // so, however slowly a busy machine runs the test (the second reading of row D4 of 0.4 suspected the 0.2 s that
+    // it slept before).
+    let gate = folder.join("gate");
+    let engine = format!(
+        "while [ ! -e '{}' ]; do sleep 0.01; done; {WRITES}",
+        gate.display()
+    );
+    let mut home = household(&document(&engine, true));
+    home.node.use_speech_folder(folder.join("sounds"));
     home.node.take_log();
     ask(&mut home, "Kołysanka", Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(300));
+    std::fs::write(&gate, b"").unwrap();
     home.node.wait_for_speech(Duration::from_secs(10));
     let said = home.node.take_log();
     assert!(
@@ -156,8 +166,10 @@ fn the_time_a_sound_takes_to_make_is_time_it_waited_and_a_newer_one_of_its_kind_
     assert!(sound(&home).is_none());
 
     home.node.take_events();
+    std::fs::remove_file(&gate).unwrap();
     ask(&mut home, "Pierwsza", Duration::from_secs(10));
     ask(&mut home, "Druga", Duration::from_secs(10));
+    std::fs::write(&gate, b"").unwrap();
     home.node.wait_for_speech(Duration::from_secs(10));
     let (title, _) = sound(&home).expect("the output was handed a sound");
     assert_eq!(title, "Teraz gra: Druga.");
