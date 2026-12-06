@@ -370,8 +370,8 @@ pub struct Sonos {
     speakers: Vec<Found>,
     /// The volume each speaker last said.
     volumes: BTreeMap<String, u8>,
-    /// Whether each speaker last made a request of Jukelet's audible as playing or as paused; a speaker that
-    /// transitions in between keeps what it was, as the core does.
+    /// Whether each speaker last made a request of Jukelet's, or what someone else plays, audible as playing or as
+    /// paused; a speaker that transitions in between keeps what it was, as the core does.
     audible: BTreeMap<String, Transport>,
     log: Vec<String>,
     /// Whether the household's speakers play items of the Spotify service.
@@ -488,6 +488,18 @@ impl Sonos {
                     self.volumes.insert(device.clone(), percent);
                     self.host.volume_changed(device, percent);
                 }
+                // What someone else plays may be paused and go on as a request of Jukelet's (D196).
+                Report::Foreign { device, playing } => {
+                    match playing.as_ref().map(|foreign| foreign.state) {
+                        Some(state @ (Transport::Playing | Transport::Paused)) => {
+                            self.audible.insert(device.clone(), state);
+                        }
+                        _ => {
+                            self.audible.remove(&device);
+                        }
+                    }
+                    self.host.foreign_changed(device, playing);
+                }
                 Report::Log(line) => self.log.push(line),
             }
         }
@@ -577,7 +589,7 @@ impl Output for Sonos {
         self.known(&device)?;
         if self.audible.get(&device) != Some(&Transport::Playing) {
             return Err(Error::NotPlayable(
-                "the speaker plays nothing of Jukelet's".into(),
+                "the speaker plays nothing to pause".into(),
             ));
         }
         // Until the speaker says what came of it, another pause or going on would ask again.
@@ -591,9 +603,7 @@ impl Output for Sonos {
     fn resume(&mut self, device: String) -> Result<(), Error> {
         self.known(&device)?;
         if self.audible.get(&device) != Some(&Transport::Paused) {
-            return Err(Error::NotPlayable(
-                "the speaker has nothing of Jukelet's paused".into(),
-            ));
+            return Err(Error::NotPlayable("the speaker has nothing paused".into()));
         }
         self.audible.remove(&device);
         self.runner

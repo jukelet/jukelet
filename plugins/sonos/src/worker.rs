@@ -1,11 +1,12 @@
 //! The plugin's work with the speakers, away from the node's thread (ADR 0029): it takes commands, asks the
-//! speakers that play Jukelet's requests how they are doing, and leaves what it learns as reports.
+//! speakers that play Jukelet's requests how they are doing, watches what someone else plays on a speaker once it
+//! knows of it, and leaves what it learns as reports.
 
 use crate::events::{self, Granted, Notified, Service};
 use crate::http::Failed;
 use crate::speaker::{self, Description, PositionInfo};
 use crate::topology::Member;
-use jukelet_plugin_api::output::{NowPlaying, Position, Transport};
+use jukelet_plugin_api::output::{Foreign, NowPlaying, Position, Transport};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -362,6 +363,11 @@ pub enum Report {
         device: String,
         percent: u8,
     },
+    /// What someone else plays on the speaker; none once it is over (contract 0.12).
+    Foreign {
+        device: String,
+        playing: Option<Foreign>,
+    },
     Log(String),
 }
 
@@ -411,6 +417,21 @@ enum Station {
     GoingOn,
 }
 
+/// What someone else plays on a speaker that plays no request of Jukelet's (F-SES-8). The plugin learns of it when
+/// the speaker is taken from a request of Jukelet's, or from an event of the speaker; it then asks the speaker as it
+/// asks one that plays a request, until what it plays is over or Jukelet plays there again. A speaker that sends no
+/// events is not watched until it is taken from a request: of such a speaker the plugin cannot tell.
+struct Watched {
+    /// What the host was last told; none before the speaker first answered.
+    reported: Option<Foreign>,
+    /// The URI the speaker plays it from, as last answered.
+    uri: Option<String>,
+    next: Instant,
+    unanswered: u32,
+    /// What Jukelet last asked of it, pause or go on, and how many answers the speaker gave since.
+    asked: Option<(Transport, u8)>,
+}
+
 /// A subscription to the events of a speaker.
 #[derive(Debug, Clone)]
 struct Subscription {
@@ -428,6 +449,8 @@ pub struct Worker {
     network: Arc<dyn Network>,
     speakers: BTreeMap<String, Found>,
     active: BTreeMap<String, Active>,
+    /// What someone else plays, by speaker; never a speaker in `active`.
+    watched: BTreeMap<String, Watched>,
     reports: Vec<Report>,
     /// The port of the plugin's listener for events; without one, the speakers are only asked.
     listener: Option<u16>,
@@ -455,6 +478,7 @@ impl Worker {
             network,
             speakers: BTreeMap::new(),
             active: BTreeMap::new(),
+            watched: BTreeMap::new(),
             reports: Vec::new(),
             listener,
             volumes: BTreeMap::new(),
@@ -483,6 +507,13 @@ impl Worker {
             .collect();
         for device in gone {
             self.end(&device, Transport::Stopped);
+        }
+        let gone: Vec<String> = (self.watched.keys())
+            .filter(|device| !speakers.contains_key(*device))
+            .cloned()
+            .collect();
+        for device in gone {
+            self.unwatch(&device);
         }
         // What is known of a speaker that left, or now answers at another address, is asked anew.
         let moved = |device: &String, host: &str| {
@@ -542,7 +573,9 @@ impl Worker {
                 title,
                 start_ms,
             } => {
-                // What played before is over: of a replaced request only its end is reported.
+                // What played before is over: of a replaced request only its end is reported. What someone else
+                // played is taken over by the request and no longer watched; the host knows that without being told.
+                self.watched.remove(&device);
                 let replaced = (self.active.get(&device)).is_some_and(|active| active.play != play);
                 if replaced {
                     self.end(&device, Transport::Stopped);
@@ -597,11 +630,15 @@ impl Worker {
                 }
             }
             // A speaker is told to stop also when no request of Jukelet's is known to play on it: one that took a
-            // request after its answer came too late plays it all the same.
+            // request after its answer came too late plays it all the same. What someone else plays is left alone:
+            // a stop is of Jukelet's own requests (ADR 0014).
             Command::Stop { device } => {
                 let Some(host) = self.host(&device) else {
                     return self.end(&device, Transport::Stopped);
                 };
+                if self.watched.contains_key(&device) && !self.active.contains_key(&device) {
+                    return;
+                }
                 match self.network.stop(&host) {
                     Ok(()) => self.end(&device, Transport::Stopped),
                     Err(Failed { reason, .. }) => {
@@ -611,7 +648,8 @@ impl Worker {
                     }
                 }
             }
-            // A request of Jukelet's is paused or goes on; it is said at once, and the speaker's events say it again.
+            // A request of Jukelet's, or what someone else plays, is paused or goes on; it is said at once, and the
+            // speaker's events say it again.
             Command::Pause { device } => self.pause_or_resume(&device, true),
             Command::Resume { device } => self.pause_or_resume(&device, false),
             // The volume is a speaker's own, also in a group; it is said as the speaker took it, also when it did
@@ -783,6 +821,16 @@ impl Worker {
                 for device in playing {
                     self.transport_event(device, change.clone(), now);
                 }
+                let others: Vec<String> = (self.speakers.iter())
+                    .filter(|(device, found)| {
+                        !self.active.contains_key(*device)
+                            && events::addresses_of(&found.coordinator).contains(&notified.from)
+                    })
+                    .map(|(device, _)| device.clone())
+                    .collect();
+                for device in others {
+                    self.foreign_event(device, &change, now);
+                }
             }
         }
     }
@@ -847,6 +895,147 @@ impl Worker {
             play,
             metadata,
         });
+    }
+
+    /// What the coordinator of a speaker's group says while the speaker plays no request of Jukelet's: a speaker that
+    /// begins to play is watched, and one that is watched is asked at once. What it plays is decided by the answer,
+    /// so that an event that came late, of a request of Jukelet's that is over, is no news.
+    fn foreign_event(&mut self, device: String, change: &events::Change, now: Instant) {
+        if let Some(watched) = self.watched.get_mut(&device) {
+            watched.next = now;
+            return;
+        }
+        let begins = matches!(
+            change.state.as_deref(),
+            Some("PLAYING" | "PAUSED_PLAYBACK" | "TRANSITIONING")
+        );
+        if begins {
+            self.watch(device, now);
+        }
+    }
+
+    /// Watches what someone else plays on a speaker, asking it at once.
+    fn watch(&mut self, device: String, now: Instant) {
+        let watched = Watched {
+            reported: None,
+            uri: None,
+            next: now,
+            unanswered: 0,
+            asked: None,
+        };
+        self.watched.entry(device).or_insert(watched);
+    }
+
+    /// What someone else played on the speaker is over, or the speaker is gone: the host is told, if it knew of it.
+    fn unwatch(&mut self, device: &str) {
+        let told = (self.watched.remove(device)).is_some_and(|watched| watched.reported.is_some());
+        if told {
+            self.reports.push(Report::Foreign {
+                device: device.into(),
+                playing: None,
+            });
+        }
+    }
+
+    /// Whether the coordinator at `host` plays, from `uri`, a request of Jukelet's on another speaker of its group:
+    /// that is no one else's.
+    fn jukelet_s(&self, host: &str, uri: &str) -> bool {
+        (self.active.iter()).any(|(device, active)| {
+            active.uri == uri
+                && self
+                    .host(device)
+                    .is_some_and(|coordinator| coordinator == host)
+        })
+    }
+
+    /// Asks each watched speaker that is due what it plays, and tells the host what changed: its state, what the track
+    /// is, and where it is, at most once at each question.
+    fn ask_watched(&mut self, now: Instant) {
+        let due: Vec<String> = (self.watched.iter())
+            .filter(|(_, watched)| watched.next <= now)
+            .map(|(device, _)| device.clone())
+            .collect();
+        for device in due {
+            let Some(host) = self.host(&device) else {
+                self.unwatch(&device);
+                continue;
+            };
+            let answer = self.network.transport_state(&host).and_then(|state| {
+                let uri = self.network.current_uri(&host)?;
+                let position = self.network.position_info(&host)?;
+                Ok((state, uri, position))
+            });
+            let jukelet_s = (answer.as_ref()).is_ok_and(|(_, uri, _)| self.jukelet_s(&host, uri));
+            let Some(watched) = self.watched.get_mut(&device) else {
+                continue;
+            };
+            let (state, uri, position) = match answer {
+                Ok(answer) => {
+                    watched.unanswered = 0;
+                    watched.next = now + ASK;
+                    answer
+                }
+                // What the host was told stands until the speaker answers again.
+                Err(Failed { reason, .. }) => {
+                    watched.unanswered += 1;
+                    watched.next = now + ASK * 2u32.pow(watched.unanswered.min(5));
+                    if watched.unanswered == 1 {
+                        self.reports.push(Report::Log(format!(
+                            "the speaker '{device}' does not say what it plays: {reason}"
+                        )));
+                    }
+                    continue;
+                }
+            };
+            if let Some((_, answers)) = watched.asked.as_mut() {
+                *answers = answers.saturating_add(1);
+            }
+            let same = watched.uri.as_ref().is_none_or(|before| *before == uri);
+            let asked = watched.asked.filter(|_| same);
+            let recent = asked.is_some_and(|(_, answers)| answers <= CHANGING);
+            // A speaker told to pause a radio station stops it instead, keeping its URI: while Jukelet paused it, its
+            // `STOPPED` is a pause. Among the first answers after a pause or going on, one of the old state was said
+            // before the change.
+            let transport = match (asked.map(|(asked, _)| asked), state.as_str()) {
+                _ if jukelet_s => None,
+                (Some(Transport::Paused), "STOPPED") => Some(Transport::Paused),
+                (Some(Transport::Paused), "PLAYING" | "TRANSITIONING") if recent => {
+                    Some(Transport::Paused)
+                }
+                (Some(Transport::Playing), "STOPPED" | "PAUSED_PLAYBACK") if recent => {
+                    Some(Transport::Transitioning)
+                }
+                (_, "PLAYING") => Some(Transport::Playing),
+                (_, "PAUSED_PLAYBACK") => Some(Transport::Paused),
+                (_, "TRANSITIONING") => Some(Transport::Transitioning),
+                _ => None,
+            };
+            let Some(transport) = transport else {
+                self.unwatch(&device);
+                continue;
+            };
+            if asked.is_none() || (transport == Transport::Playing && !recent) {
+                watched.asked = None;
+            }
+            watched.uri = Some(uri);
+            let foreign = Foreign {
+                state: transport,
+                position: (position.elapsed_ms)
+                    .filter(|_| transport != Transport::Transitioning)
+                    .map(|elapsed_ms| Position {
+                        elapsed_ms,
+                        duration_ms: position.duration_ms,
+                    }),
+                metadata: position.track,
+            };
+            if watched.reported.as_ref() != Some(&foreign) {
+                watched.reported = Some(foreign.clone());
+                self.reports.push(Report::Foreign {
+                    device,
+                    playing: Some(foreign),
+                });
+            }
+        }
     }
 
     /// A speaker said its volume: it is reported when it changed, or always when the host set it.
@@ -1055,8 +1244,10 @@ impl Worker {
             if held.is_none() {
                 active.station = None;
             }
+            // A speaker that plays something else after it played the request was given it by someone else.
+            let taken = !own && active.reported.is_some();
             let transport = match (held, state.as_str()) {
-                _ if !own && active.reported.is_some() => Transport::Stopped,
+                _ if taken => Transport::Stopped,
                 (Some(held), _) => held,
                 (None, "PLAYING") => Transport::Playing,
                 (None, "PAUSED_PLAYBACK") => Transport::Paused,
@@ -1066,6 +1257,15 @@ impl Worker {
             };
             if transport == Transport::Stopped {
                 self.end(&device, Transport::Stopped);
+                // What the other plays is watched from now on, and said after the request's end (contract 0.12).
+                if taken
+                    && matches!(
+                        state.as_str(),
+                        "PLAYING" | "PAUSED_PLAYBACK" | "TRANSITIONING"
+                    )
+                {
+                    self.watch(device, now);
+                }
                 continue;
             }
             if !own {
@@ -1112,11 +1312,15 @@ impl Worker {
                 });
             }
         }
+        self.ask_watched(now);
     }
 
     /// When the worker next has something to ask, if it has anything.
     pub fn next(&self) -> Option<Instant> {
-        self.active.values().map(|active| active.next).min()
+        let watched = self.watched.values().map(|watched| watched.next);
+        (self.active.values().map(|active| active.next))
+            .chain(watched)
+            .min()
     }
 
     pub fn take_reports(&mut self) -> Vec<Report> {
@@ -1131,8 +1335,12 @@ impl Worker {
     }
 
     /// Pauses a request of Jukelet's on the speaker, or goes on with it, and says so at once; what the speaker
-    /// says next is compared with that, so that an answer from before the change is not taken for news.
+    /// says next is compared with that, so that an answer from before the change is not taken for news. Without a
+    /// request, what someone else plays is paused or goes on in the same way (D196).
     fn pause_or_resume(&mut self, device: &str, pause: bool) {
+        if !self.active.contains_key(device) && self.watched.contains_key(device) {
+            return self.pause_or_resume_foreign(device, pause);
+        }
         let (Some(host), Some(play)) = (
             self.host(device),
             self.active.get(device).map(|active| active.play),
@@ -1180,6 +1388,50 @@ impl Worker {
                 });
             }
         }
+    }
+
+    /// Pauses what someone else plays on the speaker, or goes on with it, and says so at once. A speaker that does not
+    /// do it is said to be as it was, so that the host learns that the press changed nothing.
+    fn pause_or_resume_foreign(&mut self, device: &str, pause: bool) {
+        let (
+            Some(host),
+            Some(Watched {
+                reported: Some(was),
+                ..
+            }),
+        ) = (self.host(device), self.watched.get(device))
+        else {
+            self.reports.push(Report::Log(format!(
+                "the speaker '{device}' has not said yet what it plays, to pause or to go on with"
+            )));
+            return;
+        };
+        let was = was.clone();
+        let (done, state, verb) = match pause {
+            true => (self.network.pause(&host), Transport::Paused, "pause"),
+            false => (self.network.resume(&host), Transport::Playing, "go on"),
+        };
+        let now = match done {
+            Ok(()) => {
+                if let Some(watched) = self.watched.get_mut(device) {
+                    watched.asked = Some((state, 0));
+                }
+                Foreign { state, ..was }
+            }
+            Err(Failed { reason, .. }) => {
+                self.reports.push(Report::Log(format!(
+                    "the speaker '{device}' did not {verb} what someone else plays: {reason}"
+                )));
+                was
+            }
+        };
+        if let Some(watched) = self.watched.get_mut(device) {
+            watched.reported = Some(now.clone());
+        }
+        self.reports.push(Report::Foreign {
+            device: device.into(),
+            playing: Some(now),
+        });
     }
 
     /// The request on the speaker is over.
