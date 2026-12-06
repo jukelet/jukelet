@@ -1171,6 +1171,53 @@ fn what_someone_else_plays_is_asked_about_only_while_it_plays() {
     assert_eq!(elsewhere(room.host.take()), [None]);
 }
 
+/// A paused group whose coordinator's subscription lapsed and is not granted again sends no events: it is asked
+/// once a minute, so that its end or its going on is still learnt (found by the second reading of row D4).
+#[test]
+fn a_paused_group_whose_events_lapsed_is_asked_once_a_minute() {
+    let mut room = room(&[]);
+    room.host.take();
+    someone_plays_and_says_so(&mut room, "PLAYING");
+    room.tick();
+    someone_plays_and_says_so(&mut room, "PAUSED_PLAYBACK");
+    room.tick();
+    assert_eq!(
+        elsewhere(room.host.take()),
+        [
+            Some((Transport::Playing, Some("Blue in Green".into()))),
+            Some((Transport::Paused, Some("Blue in Green".into())))
+        ]
+    );
+    // The subscription runs out after half its lease of half an hour and is refused from then on.
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.subscribes = false);
+    let (asked, _) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    assert!(
+        asked <= 1,
+        "asked {asked} times while its events still come"
+    );
+    for _ in 0..900 {
+        room.tick();
+    }
+    room.host.take();
+    let before = room.speakers.asked("192.168.1.38");
+    for _ in 0..180 {
+        room.tick();
+    }
+    let asked = room.speakers.asked("192.168.1.38") - before;
+    assert!(
+        (3..=4).contains(&asked),
+        "asked {asked} times in three minutes"
+    );
+    // Someone stops it, which no event says: it is learnt within a minute.
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.state = "STOPPED".into());
+    for _ in 0..61 {
+        room.tick();
+    }
+    assert_eq!(elsewhere(room.host.take()), [None]);
+}
+
 /// A speaker the host never called for is no output of its: what someone else plays there is not watched, and the
 /// speaker is not asked about it.
 #[test]
