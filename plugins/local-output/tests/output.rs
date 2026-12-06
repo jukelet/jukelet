@@ -149,9 +149,12 @@ fn request(play: u64, form: PlayableForm) -> PlayRequest {
     }
 }
 
-/// How soon a request is reported to begin or to end once the player has it: the player's tail after the last sound,
-/// 300 ms, and the time a decoder takes to open or to fail a file, many times over for a machine under load.
-const SOON: Duration = Duration::from_secs(3);
+/// How soon a request is reported to begin or to end once the player has it. The report needs the player's tail after
+/// the last sound, 300 ms, and the time a decoder takes to open or to fail a short file, a few milliseconds; the bound
+/// is there to fail a report that never comes, and a test whose report comes does not wait for it. It is thirty times
+/// what the reports need even when a busy machine runs the player's thread late, so that a runner of CI under load
+/// does not fail a player that works.
+const SOON: Duration = Duration::from_secs(10);
 
 struct Machine {
     output: LocalOutput,
