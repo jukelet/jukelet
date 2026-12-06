@@ -437,8 +437,9 @@ struct Watched {
     told: BTreeMap<String, Option<Foreign>>,
     /// What the coordinator last answered.
     reported: Option<Foreign>,
-    /// The URI the speaker plays it from, as last answered.
+    /// The URI the speaker plays it from, and that of the track in its queue, as last answered.
     uri: Option<String>,
+    track_uri: Option<String>,
     /// When the coordinator is next asked; none while it is paused and its events say when that changes.
     next: Option<Instant>,
     unanswered: u32,
@@ -453,10 +454,39 @@ impl Watched {
             told: BTreeMap::new(),
             reported: None,
             uri: None,
+            track_uri: None,
             next: Some(now),
             unanswered: 0,
             asked: None,
         }
+    }
+}
+
+/// A request of Jukelet's that ended before the speaker began it, which the speaker may still begin until [`OPENING`]
+/// has passed again. A stream is known by its URI; an item of a service by the queue's URI and its track, as the
+/// household's app plays its own tracks through the same queue. Once the time has passed, a speaker that plays the
+/// same stream was given it by someone else.
+struct Late {
+    uri: String,
+    track: Option<String>,
+    until: Instant,
+}
+
+impl Late {
+    fn new(active: &Active, now: Instant) -> Self {
+        Self {
+            uri: active.uri.clone(),
+            track: active.track.clone(),
+            until: now + OPENING,
+        }
+    }
+
+    /// Whether a speaker that plays `uri`, and `track_uri` in its queue, plays this request.
+    fn played(&self, uri: &str, track_uri: Option<&str>, now: Instant) -> bool {
+        now < self.until
+            && self.uri == uri
+            && (self.track.as_deref())
+                .is_none_or(|track| track_uri.is_some_and(|plays| speaker::is_track(plays, track)))
     }
 }
 
@@ -482,9 +512,9 @@ pub struct Worker {
     /// The speakers the host has called for, which are its outputs: only they are watched. The contract names no
     /// outputs to a plugin, and Jukelet's host asks the volume of each output as it attaches it.
     named: BTreeSet<String>,
-    /// The URI of each speaker's last request that ended before it ever played: the host was told it stopped, and a
-    /// speaker that begins it later on plays Jukelet's, not someone else's.
-    late: BTreeMap<String, String>,
+    /// Each speaker's last request that ended before it ever played, for a while: the host was told it stopped, and a
+    /// speaker that begins it meanwhile plays Jukelet's, not someone else's.
+    late: BTreeMap<String, Late>,
     reports: Vec<Report>,
     /// The port of the plugin's listener for events; without one, the speakers are only asked.
     listener: Option<u16>,
@@ -703,14 +733,18 @@ impl Worker {
                     && !self.active.contains_key(&device)
                 {
                     let late = (self.late.get(&device)).zip(self.watched.get(&watching));
-                    if !late.is_some_and(|(uri, watched)| watched.uri.as_ref() == Some(uri)) {
+                    let late = late.is_some_and(|(late, watched)| {
+                        (watched.uri.as_deref())
+                            .is_some_and(|uri| late.played(uri, watched.track_uri.as_deref(), now))
+                    });
+                    if !late {
                         return;
                     }
                     self.late.remove(&device);
                     self.unwatch_group(&watching);
                 }
                 if let Some(active) = (self.active.get(&device)).filter(|active| !active.moved) {
-                    self.late.insert(device.clone(), active.uri.clone());
+                    self.late.insert(device.clone(), Late::new(active, now));
                 }
                 match self.network.stop(&host) {
                     Ok(()) => self.end(&device, Transport::Stopped),
@@ -1092,6 +1126,7 @@ impl Worker {
     /// speaker of the group: its state, what the track is, and where it is, at most once at each question.
     fn ask_watched(&mut self, now: Instant) {
         self.regroup_watched(now);
+        self.late.retain(|_, late| now < late.until);
         let due: Vec<String> = (self.watched.iter())
             .filter(|(_, watched)| watched.next.is_some_and(|next| next <= now))
             .map(|(host, _)| host.clone())
@@ -1106,10 +1141,15 @@ impl Worker {
             // A request the host was told had stopped before it played, and that the speaker began later on: it is
             // stopped, as the host takes it to be, and is nobody's playback to report.
             let late: Vec<String> = match (&answer, self.watched.get(&host)) {
-                (Ok((state, uri, _)), Some(watched)) if state != "STOPPED" => (watched.told.keys())
-                    .filter(|device| self.late.get(*device) == Some(uri))
-                    .cloned()
-                    .collect(),
+                (Ok((state, uri, position)), Some(watched)) if state != "STOPPED" => (watched
+                    .told
+                    .keys())
+                .filter(|device| {
+                    (self.late.get(*device))
+                        .is_some_and(|late| late.played(uri, position.track_uri.as_deref(), now))
+                })
+                .cloned()
+                .collect(),
                 _ => Vec::new(),
             };
             if !late.is_empty() {
@@ -1190,6 +1230,7 @@ impl Worker {
                 _ => Some(now + ASK),
             };
             watched.uri = Some(uri);
+            watched.track_uri = position.track_uri.clone();
             let foreign = Foreign {
                 state: transport,
                 position: (position.elapsed_ms)
@@ -1431,9 +1472,10 @@ impl Worker {
                 _ => Transport::Transitioning,
             };
             if transport == Transport::Stopped {
-                // A speaker that never began the request may still begin it later on.
-                if !active.moved {
-                    self.late.insert(device.clone(), active.uri.clone());
+                // A speaker that never began the request may still begin it for a while; one someone else took
+                // plays theirs.
+                if !active.moved && !taken {
+                    self.late.insert(device.clone(), Late::new(active, now));
                 }
                 self.end(&device, Transport::Stopped);
                 // What the other plays is watched from now on, and said after the request's end (contract 0.12).
