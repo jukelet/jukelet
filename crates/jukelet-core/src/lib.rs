@@ -703,12 +703,13 @@ pub enum Event {
         item: ItemId,
         screen: ConfigKey,
     },
-    /// A press that would pin an item did not: the screen has the item already, or the change of the configuration
-    /// was not made, which the host's log says more of. The key is marked as refused.
+    /// A press that would pin an item did not, and why; for a change of the configuration that was not made the
+    /// host's log says more. The key is marked as refused. `screen` is the screen it would have been pinned to, none
+    /// where the press came before one was chosen.
     ItemNotPinned {
         surface: SurfaceId,
         item: ItemId,
-        screen: ConfigKey,
+        screen: Option<ConfigKey>,
         why: NotPinned,
     },
     /// A press that says something had nothing to say (F-ACT-8, F-ACT-9): "what's this song?" while the station's
@@ -1126,7 +1127,8 @@ pub enum Effect {
     Store { batch: Vec<storage::Write> },
     /// Place `item` on the library screen `screen` as the placement `placement` with this `order`, as a change of the
     /// configuration that is kept where the program keeps its own (ADR 0005), and answer with [`Input::Pinned`]
-    /// (F-EXP-6). The host knows where the item is at its source.
+    /// (F-EXP-6). The host knows where the item is at its source. Until it answers, the core asks for no other pin
+    /// on the station.
     Pin {
         surface: SurfaceId,
         key: usize,
@@ -1282,6 +1284,9 @@ struct Station {
     exploration: rules::Exploration,
     /// The PIN being entered on the station, if one is: one at a time, whichever surface shows its digits.
     pin: Option<PinEntry>,
+    /// The item the host was asked to pin and has not answered for: until it does, a further press that would pin
+    /// is left, since the first may close the menu it was made on.
+    pinning: Option<ItemId>,
     /// Wrong PINs in a row since the last right one or the last lock.
     failures: u32,
     /// How long wrong PINs still lock the switching to profiles with a PIN, in milliseconds.
@@ -1355,6 +1360,7 @@ impl Station {
             searched: BTreeMap::new(),
             exploration: rules::Exploration::default(),
             pin: None,
+            pinning: None,
             failures: 0,
             locked: None,
             before: None,
@@ -1531,8 +1537,12 @@ pub const PINNED_KIND: &str = "pinned";
 /// Why a press that would pin an item did not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotPinned {
-    /// The screen has a placement of the item already.
+    /// The screen has a placement of the item already, also one that the profile does not see.
     AlreadyThere,
+    /// The profile may not pin, as it might when the menu was opened.
+    NotAllowed,
+    /// The profile has no screen to pin to now, or no longer the one that was chosen.
+    NoScreen,
     /// The change of the configuration was not made: the node keeps none, or what results is not valid.
     NotKept,
 }
@@ -5554,18 +5564,38 @@ impl Core {
         screens
     }
 
+    /// A press that would pin `item` is refused: the key is marked, and the event says why.
+    fn not_pinned(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        item: ItemId,
+        screen: Option<ConfigKey>,
+        why: NotPinned,
+    ) -> Vec<Output> {
+        self.stations[s].navigation.refuse(surface, key);
+        vec![Output::Event(Event::ItemNotPinned {
+            surface,
+            item,
+            screen,
+            why,
+        })]
+    }
+
     /// "Pin" on the menu of an item: with one screen to pin to, the item is pinned there; with several, the surface
-    /// shows them to choose from (F-EXP-6).
+    /// shows them to choose from (F-EXP-6). The profile is asked again whether it may pin, since the menu may have
+    /// been opened before the configuration changed.
     fn pin_item(&mut self, s: usize, surface: SurfaceId, key: usize) -> Vec<Output> {
         let Some(item) = self.menu_shown(s, surface) else {
             return Vec::new();
         };
+        if !self.stations[s].active_profile().pin_items {
+            return self.not_pinned(s, surface, key, item, None, NotPinned::NotAllowed);
+        }
         let screens = self.pin_screens(s);
         match &screens[..] {
-            [] => {
-                self.stations[s].navigation.refuse(surface, key);
-                Vec::new()
-            }
+            [] => self.not_pinned(s, surface, key, item, None, NotPinned::NoScreen),
             [only] => self.pin_to(s, surface, key, item, only.clone()),
             _ => {
                 let slots = self.slots_of(s);
@@ -5582,7 +5612,9 @@ impl Core {
     }
 
     /// Pins `item` to the library screen `screen` for a press on `key`: the host is asked to place it after the
-    /// screen's last placement (F-SCR-4). A screen that has the item is not given it twice: the press is refused.
+    /// screen's last placement (F-SCR-4). The profile must still be allowed to pin and still have the screen. A
+    /// screen that has the item is not given it twice, also where the profile does not see that placement: both
+    /// that and the last placement are read from the screen as the configuration has it, not as the profile sees it.
     fn pin_to(
         &mut self,
         s: usize,
@@ -5591,28 +5623,28 @@ impl Core {
         item: ItemId,
         screen: ConfigKey,
     ) -> Vec<Output> {
-        let station = &mut self.stations[s];
-        let Some(library) = station
-            .navigation
-            .screen(&ScreenId::Library(screen.clone()))
-        else {
+        // A press while the host places an item is left: its answer may close the menu the press was made on.
+        if self.stations[s].pinning.is_some() {
             return Vec::new();
+        }
+        if !self.stations[s].active_profile().pin_items {
+            return self.not_pinned(s, surface, key, item, Some(screen), NotPinned::NotAllowed);
+        }
+        let library = (self.pin_screens(s).contains(&screen))
+            .then(|| self.screens.get(&screen))
+            .flatten();
+        let Some(library) = library else {
+            return self.not_pinned(s, surface, key, item, Some(screen), NotPinned::NoScreen);
         };
-        if library
-            .placements()
+        let placements = library.placements();
+        if placements
             .iter()
             .any(|placement| placement.item() == Some(item))
         {
-            station.navigation.refuse(surface, key);
-            return vec![Output::Event(Event::ItemNotPinned {
-                surface,
-                item,
-                screen,
-                why: NotPinned::AlreadyThere,
-            })];
+            return self.not_pinned(s, surface, key, item, Some(screen), NotPinned::AlreadyThere);
         }
         // Every screen takes a new tile at its end: the one rule of F-SCR-4 that is built.
-        let orders = library.placements().iter().map(|placement| placement.order);
+        let orders = placements.iter().map(|placement| placement.order);
         let order = config::new_order(config::NewPlacement::End, orders);
         // An item's identifier is `itm_` and letters and digits that a key may have.
         let id = format!("{item}");
@@ -5620,6 +5652,7 @@ impl Core {
         let Ok(placement) = format!("pinned-{name}").parse::<Slug>() else {
             return Vec::new();
         };
+        self.stations[s].pinning = Some(item);
         vec![Output::Effect(Effect::Pin {
             surface,
             key,
@@ -5632,8 +5665,8 @@ impl Core {
 
     /// The host placed a pinned item, or could not. Placed, the surface that asked leaves the menu for the list it
     /// was opened on, and the station says where the item is now, in the language and the voice of the profile if it
-    /// has a voice. Not placed, the key that
-    /// asked is marked as refused.
+    /// has a voice. Not placed, the key that asked is marked as refused, if the surface still shows the menu or the
+    /// choice of a screen it was pressed on.
     fn pinned(
         &mut self,
         surface: SurfaceId,
@@ -5642,15 +5675,23 @@ impl Core {
         screen: ConfigKey,
         placed: bool,
     ) -> Vec<Output> {
+        // The answer ends the wait, also where the surface that asked has left meanwhile.
+        for station in &mut self.stations {
+            if station.pinning == Some(item) {
+                station.pinning = None;
+            }
+        }
         let Some(s) = self.station_of(surface) else {
             return Vec::new();
         };
         if !placed {
-            self.stations[s].navigation.refuse(surface, key);
+            if self.menu_shown(s, surface) == Some(item) {
+                self.stations[s].navigation.refuse(surface, key);
+            }
             return vec![Output::Event(Event::ItemNotPinned {
                 surface,
                 item,
-                screen,
+                screen: Some(screen),
                 why: NotPinned::NotKept,
             })];
         }

@@ -584,3 +584,39 @@ fn a_node_that_keeps_no_changes_refuses_a_pin_and_says_why() {
         "{log:?}"
     );
 }
+
+/// "Pin" pressed twice before the node looks at its devices pins once: the second press is taken while the first
+/// is being placed, and is left.
+#[test]
+fn a_second_press_on_pin_waits_until_the_first_is_answered() {
+    let (folder, managed) = folder("pin-twice");
+    std::fs::write(folder.join("home.yaml"), EXPLORING).unwrap();
+    let config = Layers::read(&folder, Some(managed.path()))
+        .unwrap()
+        .config()
+        .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let surface = plugins.surface.borrow().clone().unwrap();
+    node.set_configuration(Box::new(Kept { managed, plugins }));
+
+    surface.borrow_mut().press("deck", 0, 1).unwrap();
+    node.pump();
+    surface.borrow_mut().hold("deck", 0, 1).unwrap();
+    node.pump();
+    node.advance(std::time::Duration::from_millis(700));
+    surface.borrow_mut().release("deck", 0, 1).unwrap();
+    node.pump();
+    node.take_events();
+    surface.borrow_mut().press("deck", 0, 2).unwrap();
+    surface.borrow_mut().press("deck", 0, 2).unwrap();
+    node.pump();
+    let events = node.take_events();
+    let pinned = (events.iter())
+        .filter(|event| matches!(event, jukelet_core::Event::ItemPinned { .. }))
+        .count();
+    let refused =
+        (events.iter()).any(|event| matches!(event, jukelet_core::Event::ItemNotPinned { .. }));
+    assert!(pinned == 1 && !refused, "{events:?}");
+    assert_eq!(deck(&node).0, "@tree/catalogue/sam");
+}

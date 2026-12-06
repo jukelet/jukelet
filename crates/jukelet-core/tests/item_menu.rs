@@ -449,7 +449,7 @@ fn a_pin_that_the_host_did_not_make_marks_the_key_and_keeps_the_menu() {
         [&Event::ItemNotPinned {
             surface: DECK,
             item: id(FIRE),
-            screen: key("home"),
+            screen: Some(key("home")),
             why: NotPinned::NotKept,
         }]
     );
@@ -577,7 +577,7 @@ fn an_item_that_the_screen_has_is_not_placed_twice() {
         [&Event::ItemNotPinned {
             surface: DECK,
             item: placed,
-            screen: key("home"),
+            screen: Some(key("home")),
             why: NotPinned::AlreadyThere,
         }]
     );
@@ -603,4 +603,135 @@ fn a_profile_without_a_voice_is_told_nothing_of_a_pin_that_was_made() {
         shown(&outputs).unwrap().0,
         ScreenId::Tree(node("files/Stories"))
     );
+}
+
+/// The events that say an item was not pinned, by why.
+fn not_pinned(outputs: &[Output]) -> Vec<NotPinned> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(Event::ItemNotPinned { why, .. }) => Some(*why),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pin_key_refused(outputs: &[Output], key: usize) -> bool {
+    outputs.iter().any(|output| match output {
+        Output::Effect(Effect::ShowTiles { tiles, .. }) => {
+            tiles[key].live == jukelet_domain::tile::Live::Refused
+        }
+        _ => false,
+    })
+}
+
+/// A home screen with a placement the profile hides, at an order after the others.
+fn hiding(placement: Json) -> Config {
+    config(json!({
+        "profiles": { "family": {
+            "exploration": { "pin-items": true },
+            "screens": [{ "screen": "home", "hidden-placements": ["kept-away"] }]
+        } },
+        "screens": { "home": { "placements": { "kept-away": placement } } }
+    }))
+}
+
+#[test]
+fn a_placement_the_profile_does_not_see_still_counts_as_the_screens() {
+    // The screen has the item, in a placement hidden for the profile: it is not placed a second time.
+    let config =
+        hiding(json!({ "order": 50, "item": { "source": "files", "path": "Stories/fire.mp3" } }));
+    let placed = config.items[0].id;
+    let mut core = start_knowing(
+        &config,
+        vec![Item {
+            id: placed,
+            ..item(FIRE, "Wielki pożar", ItemType::File, stream("fire"))
+        }],
+    );
+    core.step(press(0));
+    let (nodes, mut entries) = below_stories();
+    entries[0].id = placed;
+    core.step(Input::NodeListed {
+        surface: DECK,
+        node: node("files/Stories"),
+        nodes,
+        entries,
+        released: Default::default(),
+    });
+    long_press(&mut core, FIRE_KEY);
+    let outputs = core.step(press(PIN_KEY));
+    assert_eq!(pin_asked(&outputs), None);
+    assert_eq!(not_pinned(&outputs), [NotPinned::AlreadyThere]);
+    assert!(pin_key_refused(&outputs, PIN_KEY), "{outputs:?}");
+
+    // Another item goes after the screen's last placement, which is the hidden one.
+    let outputs = {
+        core.step(press(0));
+        long_press(&mut core, FIRE_KEY + 1);
+        core.step(press(PIN_KEY))
+    };
+    assert_eq!(pin_asked(&outputs).map(|(_, _, _, order)| order), Some(60));
+}
+
+#[test]
+fn an_answer_for_a_menu_that_was_left_marks_no_key() {
+    let mut core = start(&config(pinning()));
+    open_stories(&mut core);
+    long_press(&mut core, FIRE_KEY);
+    core.step(press(PIN_KEY));
+    core.step(press(0));
+    let outputs = core.step(pinned(PIN_KEY, FIRE, "home", false));
+    assert_eq!(not_pinned(&outputs), [NotPinned::NotKept]);
+    assert_eq!(shown(&outputs), None, "the list is not drawn again");
+}
+
+#[test]
+fn a_profile_that_may_no_longer_pin_is_refused_at_the_press() {
+    let before = config(pinning());
+    let mut core = start(&before);
+    open_stories(&mut core);
+    long_press(&mut core, FIRE_KEY);
+    // The permission is taken away while the menu is open.
+    let after =
+        config(json!({ "profiles": { "family": { "exploration": { "pin-items": false } } } }));
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup_of(&after, Vec::new())),
+    });
+    let outputs = core.step(press(PIN_KEY));
+    assert_eq!(pin_asked(&outputs), None);
+    assert_eq!(not_pinned(&outputs), [NotPinned::NotAllowed]);
+    assert!(pin_key_refused(&outputs, PIN_KEY), "{outputs:?}");
+}
+
+#[test]
+fn a_screen_that_the_profile_lost_while_it_was_offered_is_refused() {
+    let mut core = start(&config(several_screens()));
+    open_stories(&mut core);
+    long_press(&mut core, FIRE_KEY);
+    core.step(press(PIN_KEY));
+    // "Stories", the fourth key, is detached from the profile while the choice shows it.
+    let mut document = several_screens();
+    document["profiles"]["family"]["screens"] = json!(["home", "music"]);
+    let placements = &mut document["screens"]["home"]["placements"];
+    placements.as_object_mut().unwrap().remove("to-stories");
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup_of(&config(document), Vec::new())),
+    });
+    let outputs = core.step(press(3));
+    assert_eq!(pin_asked(&outputs), None);
+    assert_eq!(not_pinned(&outputs), [NotPinned::NoScreen]);
+}
+
+#[test]
+fn a_second_press_on_pin_is_left_until_the_host_has_answered_the_first() {
+    let mut core = start(&config(pinning()));
+    open_stories(&mut core);
+    long_press(&mut core, FIRE_KEY);
+    assert!(pin_asked(&core.step(press(PIN_KEY))).is_some());
+    let again = core.step(press(PIN_KEY));
+    assert_eq!(pin_asked(&again), None);
+    assert_eq!(not_pinned(&again), []);
+    // After the answer a press pins again.
+    core.step(pinned(PIN_KEY, FIRE, "home", false));
+    assert!(pin_asked(&core.step(press(PIN_KEY))).is_some());
 }
