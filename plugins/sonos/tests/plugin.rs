@@ -1218,6 +1218,42 @@ fn a_paused_group_whose_events_lapsed_is_asked_once_a_minute() {
     assert_eq!(elsewhere(room.host.take()), [None]);
 }
 
+/// A station Jukelet paused for someone else, which the speaker stops, stays paused when another speaker of the group
+/// becomes its coordinator (found by the second reading of row D4, which saw it reported as over).
+#[test]
+fn a_station_paused_for_someone_else_stays_paused_when_the_coordinator_changes() {
+    let mut room = room(&[]);
+    room.host.take();
+    let station = "x-rincon-mp3radio://radio.example/other.mp3";
+    someone_plays_from(&mut room, station, None);
+    room.plugin.pause("salon".into()).unwrap();
+    for _ in 0..5 {
+        room.tick();
+    }
+    assert!(
+        room.speakers
+            .with("192.168.1.38", |speaker| speaker.state == "STOPPED")
+    );
+    room.host.take();
+    // The other speaker joins and takes over the group, with the stream as it was.
+    room.speakers.with("192.168.1.40", |speaker| {
+        speaker.uri = station.into();
+        speaker.state = "STOPPED".into();
+    });
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.coordinator = Some("192.168.1.40".into())
+    });
+    for _ in 0..60 {
+        room.tick();
+    }
+    let reported = room.host.take();
+    assert!(
+        !(reported.iter())
+            .any(|reported| matches!(reported, Reported::ForeignChanged { playing: None, .. })),
+        "{reported:?}"
+    );
+}
+
 /// A speaker the host never called for is no output of its: what someone else plays there is not watched, and the
 /// speaker is not asked about it.
 #[test]
