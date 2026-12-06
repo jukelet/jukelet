@@ -21,7 +21,7 @@ use crate::profile::{Profile, Profiles};
 use crate::progress::{Progress, Progresses};
 use crate::rules::{Denial, Exploration, FeedbackBadge, PlayDenials};
 use crate::series::AllSeries;
-use crate::{Effect, Event, Output, SurfaceId};
+use crate::{Effect, Event, Output, SurfaceId, Transport};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
@@ -1136,6 +1136,8 @@ fn compose(
 /// for a label and an icon the placement does not give (F-SRC-6). Position, progress and the artwork of what plays
 /// come with stage C, which brings them from the outputs and sources. A badge in its
 /// top right corner says whose session it is: the owner profile's emoji, or the first letter of its name (F-SES-6).
+/// With nothing of Jukelet's there, it shows what someone else plays on the output, as the output names it: its title,
+/// else its artist, else what the placement gives, with its live state and no badge, as it has no owner (F-SES-8).
 fn shows(
     widget: Widget,
     label: &str,
@@ -1151,6 +1153,20 @@ fn shows(
             ..Tile::default()
         },
         Widget::NowPlaying => match playback.now() {
+            // What someone else plays there: what the output says of it, and no badge, as it has no owner (F-SES-8).
+            None if let Some(foreign) = playback.foreign() => Tile {
+                icon: icon.cloned(),
+                label: (foreign.title.clone())
+                    .or_else(|| foreign.artist.clone())
+                    .unwrap_or_else(|| label.into()),
+                live: match foreign.state {
+                    Transport::Paused => Live::Paused,
+                    Transport::Transitioning => Live::Starting,
+                    _ => Live::Playing,
+                },
+                widget: Some(widget),
+                ..Tile::default()
+            },
             None => Tile {
                 icon: icon.cloned(),
                 label: label.into(),

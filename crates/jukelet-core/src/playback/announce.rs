@@ -178,12 +178,16 @@ impl Playback {
         let no_overlap = session
             .and_then(|session| self.item(session.item()))
             .is_some_and(|item| item.policy.no_overlap);
-        let silent = stopping || matches!(state, None | Some(SessionState::Paused));
+        // What someone else plays there, or paused, is no silence, and a clip played as a request would take the output
+        // from it, which Jukelet never starts again (D197): over it, only an overlay is heard.
+        let foreign = session.is_none() && attached.foreign.is_some();
+        let silent = !foreign && (stopping || matches!(state, None | Some(SessionState::Paused)));
         let strategies = attached.strategies;
         let strategy = (Strategy::ORDER.into_iter())
             .find(|strategy| {
                 strategies.has(*strategy)
                     && !(strategy.overlays() && no_overlap)
+                    && (strategy.overlays() || !foreign)
                     && (*strategy != Strategy::WhenSilent || silent)
             })
             .ok_or(Unspoken::NoStrategy)?;
