@@ -156,10 +156,13 @@ pub struct SignedIn {
     /// Who signed in, or why the service did not say yet: it could not be reached, or asked to wait. The account
     /// is signed in all the same, and [`Client::me`] asks again.
     pub who: Result<Me, Failure>,
-    /// Why the tokens are in the node's memory only, in the store's words, when the store did not take them: the
-    /// sign-in then ends with the program unless a later try keeps them.
+    /// Why the tokens are in the node's memory only, as [`Client::not_kept`] says it, when the store did not take
+    /// them: the sign-in then ends with the program unless a later try keeps them.
     pub not_kept: Option<String>,
 }
+
+/// Why the tokens are in the node's memory only when the store did not take them.
+pub const NOT_TAKEN: &str = "the place where the node keeps sign-ins did not take it";
 
 /// What the token endpoint gave.
 struct Granted {
@@ -372,12 +375,14 @@ impl Client {
         true
     }
 
-    /// Why the account's tokens would not outlive the program, in the store's words: the store did not take them
-    /// when it was last offered them, or it keeps nothing beyond the program.
+    /// Why the account's tokens would not outlive the program, in words for the household: the store did not
+    /// take them when it was last offered them, or it keeps nothing beyond the program, in its own words for that.
+    /// What the store said when it failed stays behind: it may name where on the node it keeps things, and the
+    /// host shows this to whoever asks for the accounts' notices.
     pub fn not_kept(&self) -> Option<String> {
         let state = self.state();
         match &state.unsaved {
-            Some((_, said)) => Some(said.clone()),
+            Some(_) => Some(NOT_TAKEN.into()),
             None => state.store.ends_with_the_program(),
         }
     }
