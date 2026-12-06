@@ -908,8 +908,8 @@ pub struct Node {
     undrawable: BTreeSet<SurfaceId>,
     /// Why the output refused the request it was just handed, for the log line of the start that failed.
     refusal: Option<String>,
-    /// What someone else plays on each output, as its plugin last said, until a request of Jukelet's takes the output
-    /// from it.
+    /// What someone else plays on each output, as the core last kept it from its plugin's reports, until a request of
+    /// Jukelet's takes the output from it or the output attaches again or goes.
     elsewhere: BTreeMap<ConfigKey, jukelet_core::Foreign>,
     /// Every image a surface was sent, by the hash of its pixels, for clients that show surfaces themselves.
     images: HashMap<String, Image>,
@@ -2815,10 +2815,6 @@ impl Node {
                         title: foreign.metadata.title,
                         artist: foreign.metadata.artist,
                     });
-                    match &playing {
-                        Some(foreign) => self.elsewhere.insert(key.clone(), foreign.clone()),
-                        None => self.elsewhere.remove(&key),
-                    };
                     self.step(Input::ForeignChanged {
                         output: key,
                         playing,
@@ -2992,7 +2988,23 @@ impl Node {
         ) {
             self.tell_accounts();
         }
+        // What someone else plays on an output is remembered as the core keeps it, so that a report the core passed
+        // over is not told to it again after a start that failed; an output that attaches or goes starts with none.
+        let foreign = match &input {
+            Input::ForeignChanged { output, .. } => Some(output.clone()),
+            Input::OutputAttached { output, .. } | Input::OutputDetached { output } => {
+                self.elsewhere.remove(output);
+                None
+            }
+            _ => None,
+        };
         let outputs = self.core.step(input);
+        if let Some(output) = foreign {
+            match self.core.foreign(&output) {
+                Some(kept) => self.elsewhere.insert(output, kept.clone()),
+                None => self.elsewhere.remove(&output),
+            };
+        }
         self.carry_out(outputs, true);
     }
 
