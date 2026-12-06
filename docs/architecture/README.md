@@ -11,8 +11,8 @@ Related documents: [`threat-model.md`](threat-model.md), [`performance-budgets.m
 
 ```mermaid
 flowchart TB
-    child["Listener<br/>(child, senior, explorer)"]
-    parent["Manager<br/>(parent, maker)"]
+    listener["Listener<br/>(profile on a station)"]
+    user["User<br/>(administrator, member, maker)"]
     agent["AI agent"]
     author["Plugin or pack author"]
 
@@ -27,11 +27,11 @@ flowchart TB
     services["Content services<br/>Spotify, radio directory, RSS feeds"]
     static["Static project pages<br/>docs, schemas, sign-in relay"]
 
-    child -->|presses, taps cards| surfaces
+    listener -->|presses, taps cards| surfaces
     surfaces <-->|input, tile images| jukelet
     jukelet -->|play, pause, volume, announce| outputs
     outputs -->|state, position| jukelet
-    parent --> browser
+    user --> browser
     browser <-->|application API| jukelet
     agent <-->|MCP| jukelet
     jukelet <-->|entities, events, actions| ha

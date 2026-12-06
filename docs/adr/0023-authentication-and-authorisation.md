@@ -8,7 +8,7 @@
 ## Context and problem statement
 
 The panel and API need authentication, roles, protection against cross-site requests and a practical approach to
-HTTPS on a home network (NF-SEC-1). The PoC's parent page had no authentication at all. Agents act through tokens
+HTTPS on a home network (NF-SEC-1). The PoC's limit page had no authentication at all. Agents act through tokens
 with scopes (F-USR-2, F-MCP-5), and some operations must be confirmed by a person outside the agent's
 conversation (F-MCP-7). Facts checked on 2026-11-29:
 
@@ -24,7 +24,7 @@ conversation (F-MCP-7). Facts checked on 2026-11-29:
 ## Decision drivers
 
 - A fresh device on a home network must not be open to everyone on that network.
-- A non-technical parent cannot be asked to manage certificates.
+- A non-technical user cannot be asked to manage certificates.
 - An agent must not be able to raise its own privileges.
 
 ## Considered options
@@ -61,7 +61,7 @@ creates the first administrator. Until then the API accepts nothing else.
   permissions, reading or setting secrets, overriding standing restrictions, deleting history, activating a
   private profile for another user – are outside the default scopes. Even with the scope, a call made with a token
   returns "confirmation pending"; a signed-in person approves it in the WebUI or, where configured, with a PIN or
-  parent card on a station (F-MCP-7). Confirmation by the caller itself does not count.
+  a user's card on a station (F-MCP-7). Confirmation by the caller itself does not count.
 - **Surface credentials**: a virtual surface that may open without sign-in (Q-06) holds a credential that grants
   exactly that surface's stream and input, nothing else, and can be revoked in the panel. The QR code on a control
   surface (F-WEB-6) opens the sign-in page, never a session.
@@ -97,7 +97,7 @@ creates the first administrator. Until then the API accepts nothing else.
 ### Device PIN (F-PRF-10)
 
 PINs are per profile, stored hashed, with a lockout after a configurable number of failures and a delay that
-grows. A PIN protects a child from a sibling, not data from an attacker; this is stated in the documentation.
+grows. A PIN protects a profile from another listener, not data from an attacker; this is stated in the documentation.
 
 ### Consequences
 
@@ -108,8 +108,8 @@ grows. A PIN protects a child from a sibling, not data from an attacker; this is
 - Tokens are the only way for an agent to authenticate: fewer endpoints to attack and to maintain. An MCP client
   that accepts only OAuth and cannot send a configured bearer token over HTTP cannot connect directly; it can use
   the stdio bridge. Which clients this affects has not been checked.
-- A parent cannot use a cloud-hosted assistant (the phone apps of Claude and ChatGPT) with Jukelet. Agents that
-  run on a computer in the household can; on a phone the parent uses the WebUI.
+- A user cannot use a cloud-hosted assistant (the phone apps of Claude and ChatGPT) with Jukelet. Agents that
+  run on a computer in the household can; on a phone the user uses the WebUI.
 
 ### Rejected options
 

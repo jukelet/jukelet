@@ -23,7 +23,7 @@
 | M-1 | Bootstrap accepted | – |
 | M0 | Public repository and walking skeleton | try the demo in a browser |
 | 0.1 | Reference hardware | press a key on a Stream Deck and hear a file or a radio station on a real speaker |
-| 0.2 | Listeners | give each child a profile, series that continue, favourites |
+| 0.2 | Listeners | give each listener a profile, series that continue, favourites |
 | 0.3 | Rules and voice | set limits, quiet hours, a sleep timer; hear spoken feedback; survive offline evenings |
 | 0.4 | Services and exploration | use Spotify, browse and search on the device; replace the PoC |
 | 0.5 | Panel and people | manage everything from a phone; private profiles; shared speakers; statistics |
@@ -152,7 +152,7 @@ table).
 
 **Exit criteria**
 - S-03, S-04, S-16, S-20, S-23, S-27, S-28 pass, read as D38 of [`plan-0.3.md`](plan-0.3.md) reads them (decided by
-  the owner on 2026-12-03): S-04's parent raises the volume through the API, as for 0.2, since the parent panel is
+  the owner on 2026-12-03): S-04's user raises the volume through the API, as for 0.2, since the panel is
   0.5; S-16's Spotify tiles are tiles of a source that needs the internet, the radio on the devices and the
   simulated source in tests, since Spotify joins in 0.4; S-28 passes without its card criterion, since card readers
   were taken out; S-03's "not recorded in history" is checked as the progress and limit counters, since history is
@@ -198,7 +198,7 @@ and knob gestures, until the project has a Plus – in a milestone before 1.0 if
 - Remote and virtual surfaces, including surfaces without sign-in (Q-06); QR code to the WebUI (F-WEB-6).
 - Private profiles; acting profiles; session takeover, suspension, "back to mine", protection, output-scoped
   restrictions with overrides; groups (ADR 0014).
-- History, statistics rollups, the parent dashboard, retention, deletion, export (ADR 0017).
+- History, statistics rollups, the statistics dashboard, retention, deletion, export (ADR 0017).
 - Backups of state and identity (ADR 0006).
 - Hardware pipeline with the project's devices; self-hosted runner; nightly measurement on a Raspberry Pi 4
   (moved from 0.1 by the owner on 2026-12-01).

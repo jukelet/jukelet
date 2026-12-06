@@ -8,10 +8,10 @@
 
 | Asset | Why it matters |
 |---|---|
-| Listening history and statistics | A record of what each family member, including children, listens to and when |
+| Listening history and statistics | A record of what each profile listens to and when |
 | Private profiles | Their existence and content are meant to be invisible on devices |
-| Parental rules and limits | Their integrity is the product's promise to parents |
-| Service credentials | Tokens for the family's music accounts, Home Assistant, cloud speech |
+| Rules, limits and restrictions | Their integrity is what the household relies on |
+| Service credentials | Tokens for the household's music accounts, Home Assistant, cloud speech |
 | User accounts and tokens | Control over all of the above |
 | The node and the home network | A node must not become a foothold or a way to play arbitrary audio at night |
 | The speakers | Volume and content control in rooms where children sleep |
@@ -20,9 +20,9 @@
 
 | Actor | Position | Capability assumed |
 |---|---|---|
-| Child | Physical access to surfaces and cards; perhaps a tablet on the LAN | Presses everything, pulls plugs, borrows cards, guesses PINs |
+| Listener without an account | Physical access to surfaces and cards; perhaps a tablet on the LAN | Presses everything, pulls plugs, borrows cards, guesses PINs |
 | Guest on the LAN | A device on the home Wi-Fi | Can reach the node's ports; can observe unencrypted traffic on a shared network |
-| Malicious website | A page open in a family member's browser | Can make the browser send requests to LAN addresses |
+| Malicious website | A page open in a household member's browser | Can make the browser send requests to LAN addresses |
 | Malicious or buggy plugin | Code running in the node | Whatever its sandbox and permissions allow |
 | Malicious pack | Data imported by an administrator | Whatever the configuration schema can express |
 | Malicious subscribed configuration | Controls a URL the node fetches ([arch]) | Can serve any document at any time |
@@ -41,7 +41,7 @@ and attacks on the speakers' or services' own protocols.
 4. Imported data → effective configuration (packs, subscriptions, files).
 5. Surface → core (physical input, cards).
 6. Node → external services (outbound requests, fetched content).
-7. Role → role inside the API (administrator, parent, guest, token scopes, surface credentials).
+7. Role → role inside the API (administrator, member, guest, token scopes, surface credentials).
 
 ## 4. Threats and mitigations
 
@@ -63,19 +63,19 @@ address.
 WebSocket handshake; the server answers only for its own host names and addresses (host header allowlist);
 no permissive cross-origin headers. Browsers' local network access prompts add a layer but are not relied upon.
 
-### 4.4 A child working around limits
+### 4.4 A listener working around limits
 *Threats and mitigations*:
 - Pulling the plug to reset a daily limit → counters are durable and the household date never goes back
   (ADR 0018).
 - Using a card or search to reach locked content → restrictions follow the item on every path (invariant 8).
-- Using another station or the parent's remote → profile limits follow the profile; the remote of a signed-in
-  parent is by design unrestricted, so the phone's own lock is the control. A child's tablet is a virtual surface
-  bound to the child's profile.
-- Borrowing a sibling's or parent's card → a card is possession only; profiles that matter can require the PIN as
+- Using another station or a user's remote → profile limits follow the profile; the remote of a signed-in
+  user is by design unrestricted, so the phone's own lock is the control. A listener's tablet is a virtual
+  surface bound to the listener's profile.
+- Borrowing someone else's card → a card is possession only; profiles that matter can require the PIN as
   well (C-05).
-- Guessing a PIN → lockout with growing delay, attempts recorded and shown to parents.
+- Guessing a PIN → lockout with growing delay, attempts recorded and shown to users.
 - Switching a mode or profile by a schedule quirk → modes never change counters (invariant 7).
-*Residual*: a determined older child with LAN skills is a "guest on the LAN".
+*Residual*: a determined listener with LAN skills is a "guest on the LAN".
 
 ### 4.5 A malicious or buggy plugin
 *Threat*: a community plugin reads history or other plugins' secrets, scans the LAN, exhausts resources, or shows
@@ -107,7 +107,7 @@ mark text that came from external sources. *Residual*: an agent with control sco
 screens, within what its user could do.
 
 ### 4.8 Seeing another profile's data
-*Threat*: a parent role reads the other adult's private profile; a guest sees children's history; a surface shows
+*Threat*: a member reads another user's private profile; a guest sees the history of profiles; a surface shows
 that a private profile exists.
 *Mitigation*: history queries require a per-profile permission; private profiles are excluded from every list
 visible below their own permission; surfaces, MQTT and Home Assistant show "private" (C-04); "no history" profiles

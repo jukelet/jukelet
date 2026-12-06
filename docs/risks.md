@@ -452,7 +452,7 @@ when the date differs).
 
 **Mitigation** – ADR 0018: time with a confidence; a household date that only moves forward and advances under
 uncertain time only by measured running time; schedules do not fire under uncertain time unless told to; the time
-service persists the clock itself, so it does not depend on which operating-system mechanism is present; a parent
+service persists the clock itself, so it does not depend on which operating-system mechanism is present; a user
 can reset a counter. Scenario S-27 is an automated test.
 
 ## R-14 Cost of many platforms for a small team
@@ -559,7 +559,7 @@ owner ruled out as an unnecessary security risk (Q-09); the phone apps of Claude
 control Jukelet. The protocol itself changed incompatibly within a year.
 
 **Mitigation** – 1.0 supports agents on the LAN only (stdio and Streamable HTTP); there is no tunnel recipe and
-the node refuses requests from outside the local network (NF-SEC-8, threat model 4.10); a parent on a phone uses
+the node refuses requests from outside the local network (NF-SEC-8, threat model 4.10); a user on a phone uses
 the WebUI. Agents authenticate with scoped tokens only, with no OAuth server on the node; a client that insists
 on OAuth uses the stdio bridge. The MCP adapter is the only code that knows the revision (ADR 0007); privileged operations wait for
 confirmation by a person on the LAN (ADR 0023).

@@ -15,7 +15,7 @@ reader forming one station in the living room; one speaker per room.
 ## Listening
 
 ### S-01 Continue a series
-A child presses "Fireman Sam" and hears the episode that comes next, out of 70.
+Mia presses "Fireman Sam" and hears the episode that comes next, out of 70.
 
 - Given a series of 70 episodes in *next* mode with 11 finished for Mia, pressing the tile on Mia's surface
   starts episode 12 from its beginning; the tile shows the badge "12/70" once the episode finishes.
@@ -28,7 +28,7 @@ A child presses "Fireman Sam" and hears the episode that comes next, out of 70.
 Requirements: F-PRG-1 to F-PRG-4, F-PRG-7, F-BEH-2, F-RULE-1. Milestone: 0.2.
 
 ### S-02 Card starts a song; removing it pauses
-A child taps a dinosaur card; their favourite song plays; removing the card pauses it.
+Mia taps a dinosaur card; her favourite song plays; removing the card pauses it.
 
 - Tapping the card on a reader starts the assigned item in the profile of the reader's station.
 - On a reader that reports removal, taking the card away pauses; tapping the same card within the configured
@@ -40,7 +40,7 @@ Requirements: F-CS-5, F-CS-9, F-RULE-5. Milestone: when the project has a card r
 (moved from 0.2 by the owner on 2026-12-01).
 
 ### S-03 "What's this song?" during radio
-During radio a child presses "what's this song?"; the speaker says artist and title and returns to the radio.
+During radio Mia presses "what's this song?"; the speaker says artist and title and returns to the radio.
 
 - With stream metadata available, the announcement speaks artist and title in the profile's voice and language.
 - Without metadata, the announcement says that the station does not tell.
@@ -51,13 +51,13 @@ Requirements: F-ACT-8, F-ACT-11, F-OUT-7, F-PRG-9. Milestone: 0.3.
 
 ### S-04 Evening
 At 8 pm the volume drops, the Evening mode starts on Mia's surface and 20 minutes after the last press the music
-fades out; a parent can still turn it up. (Reworded per Q-05: a mode, not a profile.)
+fades out; a user can still turn it up. (Reworded per Q-05: a mode, not a profile.)
 
 - At 20:00 a one-off action sets the volume of Mia's speaker to 20 %.
 - At 20:00 the mode "Evening" becomes active on Mia's surface: only the lullaby screen is shown. The active
   profile is still Mia; her story limit and series progress are unchanged.
 - 20 minutes after the last press on the surface, playback fades out and stops; the position is stored.
-- A parent raises the volume from the WebUI to 30 % without being asked for an override, because the 20:00 change
+- A user raises the volume from the WebUI to 30 % without being asked for an override, because the 20:00 change
   was a one-off action and no standing restriction applies.
 
 Requirements: F-RULE-0, F-RULE-2, F-RULE-7, F-PRF-13. Milestone: 0.3.
@@ -111,7 +111,7 @@ Mia tries to switch to her brother's profile on her Stream Deck.
 - Selecting "Leo" opens a digit screen laid out for the device's keys.
 - A wrong PIN gives feedback; after the configured number of failures the switcher is locked for the configured
   time, and the attempt is recorded as a blocked interaction.
-- A parent's card on the station's reader is accepted in place of the PIN.
+- A user's card on the station's reader is accepted in place of the PIN.
 
 Requirements: F-PRF-4, F-PRF-10, F-RULE-5. Milestone: 0.2; the card criterion with S-02.
 
@@ -154,7 +154,7 @@ The "Stories" screen with 34 entries is attached to Mia's and Leo's profiles.
 
 - On the XL (32 keys) it is paged with fixed slots for back and paging; on the Mini (6 keys) it has more pages;
   no entry is lost on either.
-- A parent adds a story once; both devices show it without a restart; the panel lists both profiles as users of
+- A user adds a story once; both devices show it without a restart; the panel lists both profiles as users of
   the screen.
 - A fixed layout variant defined for 32 keys is used on the XL; the Mini falls back to the automatic layout.
 
@@ -238,35 +238,35 @@ Requirements: F-EXP-1, F-EXP-3, F-EXP-7, F-EXP-8, A-9. Milestone: 0.3.
 ## Administration and agents
 
 ### S-05 Add an artist through an agent
-A parent tells an AI assistant running on a computer in the household and connected to Jukelet "add the Beatles
+A user tells an AI assistant running on a computer in the household and connected to Jukelet "add the Beatles
 to music". (Reworded per Q-09; assistants that connect from a vendor's cloud are not supported.)
 
 - The agent searches, receives two candidates and asks which one.
 - The agent requests a change proposal: target screen, position per the placement rule, icon. It receives a
   preview image and a change-set identifier; nothing is applied yet.
-- After the parent agrees, the agent applies the change set; the tile appears on every surface showing that
+- After the user agrees, the agent applies the change set; the tile appears on every surface showing that
   screen within the screen-transition budget.
 - "Undo that" reverts the change set; the audit log shows both entries with the token's user.
 
 Requirements: F-MCP-2, F-MCP-3, F-MCP-5, F-SCR-4, F-CFG-3. Milestone: 0.6.
 
 ### S-10 Sunday review
-A parent checks how long the children listened this week and removes three unused tiles.
+A member checks how long Mia and Leo listened this week and removes three unused tiles.
 
 - The dashboard shows listening time per profile and day, and lists tiles not pressed in the period.
-- From the list the parent opens the tile in the editor and removes it; shared screens show where else they are
+- From the list the member opens the tile in the editor and removes it; shared screens show where else they are
   used before the removal.
-- The parent role sees Mia's and Leo's history; it does not see Dad's profile.
+- The member role sees Mia's and Leo's history; it does not see Dad's profile.
 
 Requirements: F-STAT-2 to F-STAT-4, F-USR-1, F-SCR-1. Milestone: 0.5.
 
 ### S-13 Import a pack
-A parent imports the "Classic fairy tales" pack.
+A user imports the "Classic fairy tales" pack.
 
 - Before anything changes, the import lists: a required plugin that is missing, items unavailable for the
   account, and the profiles the pack's screens will be attached to.
 - Importing with the unavailable items keeps them visible with the ⚠️ badge.
-- A later version of the pack shows a difference view and keeps the parent's renamed tile.
+- A later version of the pack shows a difference view and keeps the user's renamed tile.
 
 Requirements: F-COL-2, F-COL-3. Milestone: 0.6.
 
@@ -349,8 +349,8 @@ A plugin author adds a Jellyfin source and a "what's the weather" button without
 Requirements: F-PLG-1 to F-PLG-6, F-ACT-10, A-7, A-10. Milestone: 0.7.
 
 ### S-07 Grandparents' radio [arch]
-Grandparents have four large buttons with radio stations on an ESP32-P4 with no server; the parents change the
-stations from their own home.
+Grandparents have four large buttons with radio stations on an ESP32-P4 with no server; a user changes the
+stations from another home.
 
 - The Embedded node runs the same domain core with linked plugins only.
 - The node subscribes to a configuration at a URL, verifies its signature, validates and applies it; an invalid

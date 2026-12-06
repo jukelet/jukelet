@@ -182,13 +182,13 @@ sequenceDiagram
     C->>SRC: search
     SRC-->>C: 2 candidates
     C-->>A: candidates with identifiers
-    A->>A: asks the parent which one
+    A->>A: asks its user which one
     A->>M: config.propose-change(add placement: item, screen "music")
     M->>C: command
     C->>C: placement rule of screen → position; icon from source
     C->>C: merge + validate effective configuration
     C-->>A: change set id, position, preview image, warnings
-    A->>A: shows preview, parent agrees
+    A->>A: shows the preview, its user agrees
     A->>M: config.apply-change(id)
     M->>C: command
     C->>C: apply atomically, record change set with author
@@ -239,7 +239,7 @@ Scenario S-15.
 sequenceDiagram
     participant T as Time service
     participant C as Core
-    participant O as Output (child's room)
+    participant O as Output (Mia's room)
     participant D as Mia's surface
     participant W as WebUI (Dad)
 

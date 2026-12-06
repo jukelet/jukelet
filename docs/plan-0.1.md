@@ -482,11 +482,11 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
   - Placements a variant does not position flow around it in the screen's order, into the keys it leaves and on
     to further pages. The draft's comment says so ("other placements flow"), and ADR 0011 says nothing is dropped.
     Weighed and rejected: showing only what the variant positions (drops entries), and taking the automatic layout
-    whenever a variant does not position everything (a parent could not fix two keys and leave the rest).
+    whenever a variant does not position everything (a user could not fix two keys and leave the rest).
   - Paging: when the placements do not fit on the first page, the paging keys take the last two keys the variant
     leaves free, previous before next, and keep them on every page. Later pages hold flowing placements on every
     other key; the ones the variant positions are on the first page only. Weighed and rejected: the last two keys
-    of the grid as in the automatic layout (it would move positioned placements away from where the parent put
+    of the grid as in the automatic layout (it would move positioned placements away from where the user put
     them), positioned placements repeated on every page (that is what template slots are for, B3), and pages
     written in the variant (more schema than a household needs now).
   - A variant that leaves fewer than two keys free while its screen needs paging keys, on a grid of more than two
@@ -496,7 +496,7 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
     variant is refused until the variant leaves room. The core, which validation keeps such a setup from, lays the
     screen out automatically (`Pinned::fits`), so it never loses an entry.
   - A position is `[row, column]` counted from 1, because the anchors of templates in ADR 0011 count rows from 1
-    (`row 1, last`) and a parent counts that way; the model counts from 0. A variant is named `<columns>x<rows>`,
+    (`row 1, last`) and a user counts that way; the model counts from 0. A variant is named `<columns>x<rows>`,
     as ADR 0011's `3x2`, `5x3` and `8x4` are the Mini, the 15-key deck and the XL.
 - Answered by what was built rather than chosen: a key that nothing fills is empty and dark, as in the automatic
   layout; "back" and "home" are placements like any other in a variant, keep their key and are dark where they lead
@@ -529,13 +529,13 @@ Built in B2 on 2026-11-30. `config-schema.md`, section 10, says what a document 
   panel that lists them (0.2). It was not run with the built program or on a device.
 - The defect of section 5 (a tile that cannot be rendered left its key out of what `surface.screen` says, so the
   keys after it shifted) was untouched by B2 and weighed more once a key's place is chosen by hand: a client that
-  presses by position would press a key other than the one a parent placed. The review of B2 confirmed it and left
+  presses by position would press a key other than the one a user placed. The review of B2 confirmed it and left
   it to B4, which fixed it in `Node::show` (section 5).
 - A change to the placements can be refused because of a variant in another layer (found by the review of B2, part of
   D9): when the managed layer removes a placement that a variant in a hand-written file positions, validation refuses
   the change with `…variants.3x2.clock: the screen has no placement 'clock'`, at the file's line. This is kept, as
   recommended and as the owner decided on 2026-12-01 (D9): it is how a placement that opens a screen that is gone is
-  refused, and a variant that silently forgot a placement would no longer be the grid the parent arranged. The
+  refused, and a variant that silently forgot a placement would no longer be the grid the user arranged. The
   alternative is to pass over a variant's entry for a placement the screen does not have, as the domain already does
   (`Screen::with_layout`), which lets any layer remove a placement freely. The consequence of the choice for the panel
   (roadmap 0.4): it cannot delete a story that a hand-made variant mentions until the variant is edited or overridden;
@@ -601,7 +601,7 @@ same as this part in more detail.
     could not move.
   - A variant's position at a key a slot takes on its grid is refused at the position's line, naming the slot and the
     way out (`slots: { back: false }`). ADR 0011 wants both a hand-made grid honoured and the slots at the same place
-    on every screen; a refusal tells the parent instead of breaking one of them silently. The core, which validation
+    on every screen; a refusal tells the user instead of breaking one of them silently. The core, which validation
     keeps such a setup from, lets the slot have the key and the placement flow (`Pinned::around`). Weighed: passing
     the position over without a word, and letting the variant win on its first page, which would take "back" away
     from that page. The unused variants of an automatic layout are not checked against the template, so that a higher
@@ -930,9 +930,9 @@ this part in more detail.
     composition while it still plays that item, and not copied at the press: a change of the configuration shows
     at once, and the widget never names a picture the configuration no longer names, so the image service keeps no
     picture for it that B4's bound does not already count. Weighed: an icon of the item (items have none until
-    provider artwork, D12), a glyph per state (says less to a child who cannot read), and the first placement of
+    provider artwork, D12), a glyph per state (says less to a listener who cannot read), and the first placement of
     the item on any screen (arbitrary).
-  - A press does nothing. The documents give the widget no action; stop or pause would surprise a child who
+  - A press does nothing. The documents give the widget no action; stop or pause would surprise a listener who
     presses what plays, the output contract has no pause before C1, and "what's this song" (F-ACT-8) is an action
     of its own. Weighed: stop, pause and resume (with C1/C2), and opening a screen of what plays (none exists).
 - A station's `hidden-edge` (D14) is the render profile's `hidden` (`jukelet_render::Profile::hiding`): the tile is
