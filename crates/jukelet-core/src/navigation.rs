@@ -1059,7 +1059,7 @@ impl Lead<'_> {
 }
 
 /// The tile composer: what a cell of a resolved page looks like now. A slot of the template looks as a
-/// placement with its action and without a label or an icon of its own would.
+/// placement with its action or its widget and with the slot's label and icon would.
 fn compose(
     id: &ScreenId,
     screen: &Screen,
@@ -1070,15 +1070,19 @@ fn compose(
 ) -> Tile {
     match cell {
         Cell::Empty => Tile::default(),
-        Cell::Slot(index) => match screen.slots()[*index].content {
-            SlotContent::Action(action) => {
-                let target = Target::Action(action);
-                tile(Some(&target), "", None, refused, lead, playback)
+        Cell::Slot(index) => {
+            let slot = &screen.slots()[*index];
+            let (label, icon) = (slot.label.as_str(), slot.icon.as_ref());
+            match slot.content {
+                SlotContent::Action(action) => {
+                    let target = Target::Action(action);
+                    tile(Some(&target), label, icon, refused, lead, playback)
+                }
+                SlotContent::Widget(widget) => shows(widget, label, icon, lead, playback),
+                // A paging slot is a paging key where the content needs one, and is never a slot cell.
+                SlotContent::Paging(_) => Tile::default(),
             }
-            SlotContent::Widget(widget) => shows(widget, "", None, lead, playback),
-            // A paging slot is a paging key where the content needs one, and is never a slot cell.
-            SlotContent::Paging(_) => Tile::default(),
-        },
+        }
         Cell::Entry(index) => {
             let placement = &screen.placements()[*index];
             let target = placement.target.as_ref();
@@ -1118,8 +1122,8 @@ fn compose(
     }
 }
 
-/// What a widget shows now. `label` and `icon` are what it shows while it has nothing to show: those its placement
-/// gives, or none in a slot, which leaves the key dark.
+/// What a widget shows now. `label` and `icon` are what it shows while it has nothing to show: those its placement or
+/// its slot gives; without them the key is dark.
 ///
 /// The active-profile widget shows the name and the icon of the station's active profile, whatever its placement
 /// gives: a profile is always active, so it always has something to show (F-PRF-7).
@@ -1376,7 +1380,7 @@ fn tile(
         true => named.unwrap_or_default().into(),
         false => label.into(),
     };
-    // "Back", "home" and the volume have an icon of their own unless the placement gives one. Play and pause shows
+    // "Back", "home" and the volume have an icon of their own unless the placement or the slot gives one. Play and pause shows
     // what a press does, whatever the placement gives, and so does the favourite key. An item shows the picture its
     // source has of it unless the placement or a behaviour gives an icon (NF-OFF-3).
     let icon = match target {

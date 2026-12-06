@@ -802,6 +802,14 @@ pub struct SlotDocument {
     pub with: Option<WithDocument>,
     #[serde(default)]
     pub widget: Option<WidgetDocument>,
+    /// The key's own label, as a placement's: in place of the one its action gives, or what its widget shows while it
+    /// has nothing to show.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// The key's own icon, as a placement's, in place of the one its action shows; refused where the key shows its
+    /// state, as on a placement, and on a paging slot.
+    #[serde(default)]
+    pub icon: Option<IconDocument>,
     /// What a long and a double press on the slot's key do (F-ACT-7).
     #[serde(default)]
     pub gestures: Option<GesturesDocument>,
@@ -916,6 +924,15 @@ pub struct VolumeDocument {
     /// The highest volume a press on the volume keys of a station with the profile asks for, in per cent (F-RULE-3).
     pub max: i64,
 }
+
+/// Why a key of `playback.play-pause`, on a placement or in a slot, takes no icon: it shows what a press does.
+const PLAY_PAUSE_TAKES_NO_ICON: &str =
+    "the key of `playback.play-pause` shows what a press does, and takes no icon";
+
+/// Why a key of `favourite.toggle`, on a placement or in a slot, takes no icon: it shows whether what plays is a
+/// favourite.
+const FAVOURITE_TAKES_NO_ICON: &str =
+    "the key of `favourite.toggle` shows whether what plays is a favourite, and takes no icon";
 
 /// The actions of a slot that take `with`, as a problem names them.
 const SLOT_ACTIONS_WITH: &str = "`volume.step` and `playback.play-pause`";
@@ -2874,6 +2891,39 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
                 continue;
             }
         }
+        // A paging key shows its arrow and, where the content needs no paging, the key holds content: a label or an icon
+        // of its own would never be seen.
+        if content.turns().is_some() {
+            for (field, written) in [
+                ("label", slot.label.is_some()),
+                ("icon", slot.icon.is_some()),
+            ] {
+                if written {
+                    problem(
+                        format!("{at}.{field}"),
+                        format!(
+                            "a key to the next or the previous page shows its arrow and takes no {field}"
+                        ),
+                    );
+                }
+            }
+            if slot.label.is_some() || slot.icon.is_some() {
+                continue;
+            }
+        }
+        // As on a placement: the key shows its state, and an icon of its own would never be seen.
+        let shown = match slot.action {
+            Some(SlotActionDocument::PlayPause) => Some(PLAY_PAUSE_TAKES_NO_ICON),
+            Some(SlotActionDocument::FavouriteToggle) => Some(FAVOURITE_TAKES_NO_ICON),
+            _ => None,
+        };
+        if let Some(message) = shown
+            && slot.icon.is_some()
+        {
+            problem(format!("{at}.icon"), message.into());
+        }
+        let icon = (slot.icon.as_ref())
+            .and_then(|written| self::icon(&format!("{at}.icon"), written, &mut problem));
         // A widget shows and a paging key turns pages; only an action is something `tile.default` can do.
         let own = match content {
             SlotContent::Action(Action::Switcher | Action::Oops) => Own::Last,
@@ -2884,6 +2934,8 @@ fn template(at: &str, written: &TemplateDocument) -> Result<Vec<Slot>, Vec<Probl
             key: key.clone(),
             anchor,
             content,
+            label: slot.label.clone().unwrap_or_default(),
+            icon,
             gestures: gestures(
                 slot.gestures.as_ref(),
                 &at,
@@ -3280,19 +3332,11 @@ pub fn validate_with(
             // The key shows what a press does; an icon of its own would never be seen, and a document never means
             // less than it says.
             if placement.action == Some(ActionDocument::PlayPause) && placement.icon.is_some() {
-                problem(
-                    format!("{at}.icon"),
-                    "the key of `playback.play-pause` shows what a press does, and takes no icon"
-                        .into(),
-                );
+                problem(format!("{at}.icon"), PLAY_PAUSE_TAKES_NO_ICON.into());
             }
             if placement.action == Some(ActionDocument::FavouriteToggle) && placement.icon.is_some()
             {
-                problem(
-                    format!("{at}.icon"),
-                    "the key of `favourite.toggle` shows whether what plays is a favourite, and takes no icon"
-                        .into(),
-                );
+                problem(format!("{at}.icon"), FAVOURITE_TAKES_NO_ICON.into());
             }
             let icon = (placement.icon.as_ref())
                 .and_then(|written| self::icon(&format!("{at}.icon"), written, &mut problem));

@@ -76,16 +76,26 @@ pub(crate) enum Origin {
 /// How often the pictures in use are read again.
 pub const LOOK: Duration = Duration::from_secs(5);
 
-/// The pictures that the placements of a configuration show, the profiles that its station can show on the
-/// active-profile widget, and the icons its behaviours give items (`core.icon`).
+/// The pictures that the placements of a configuration show, the slots of its templates (on the screens of the
+/// library, on the screens the node makes, and those of the profiles' own templates), the profiles that its station
+/// can show on the active-profile widget, and the icons its behaviours give items (`core.icon`).
 pub fn in_config(config: &Config) -> BTreeSet<ImageRef> {
     let placements = (config.screens.values())
         .flat_map(|screen| screen.placements())
         .filter_map(|placement| placement.icon.as_ref());
-    let profiles = (config.stations.iter())
-        .flat_map(|station| station.profiles.selectable())
-        .filter_map(|profile| profile.icon.as_ref());
+    let selectable = || (config.stations.iter()).flat_map(|station| station.profiles.selectable());
+    let profiles = selectable().filter_map(|profile| profile.icon.as_ref());
+    let of_profiles = selectable().flat_map(|profile| {
+        let slotted = profile.screens.slotted.values().flatten();
+        slotted.chain(profile.screens.slots.iter().flatten())
+    });
+    let slots = (config.screens.values())
+        .flat_map(|screen| screen.slots())
+        .chain(&config.household_slots)
+        .chain(of_profiles)
+        .filter_map(|slot| slot.icon.as_ref());
     placements
+        .chain(slots)
         .chain(profiles)
         .chain(config.behaviours.icons())
         .filter_map(|icon| match icon {

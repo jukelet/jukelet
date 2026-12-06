@@ -277,6 +277,11 @@ pub struct Slot {
     pub key: Slug,
     pub anchor: Anchor,
     pub content: SlotContent,
+    /// The slot's own label, as a placement's is: empty for none, which leaves the key as its content names it.
+    pub label: String,
+    /// The slot's own icon, as a placement's is: it stands in for the one its action shows, or is what its widget
+    /// shows while it has nothing to show. A paging slot has none.
+    pub icon: Option<Icon>,
     /// What a long and a double press on the slot's key do, where they do something of their own (F-ACT-7).
     pub gestures: Gestures<Target>,
 }
@@ -285,9 +290,9 @@ pub struct Slot {
 /// profile) come with their features.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SlotContent {
-    /// A key with this action, as a placement with the bare action would be.
+    /// A key with this action, as a placement with the bare action and the slot's label and icon would be.
     Action(Action),
-    /// A key with this widget, as a placement with the widget and without a label or an icon would be.
+    /// A key with this widget, as a placement with the widget and the slot's label and icon would be.
     Widget(Widget),
     /// Where the paging key in this direction goes when the content needs paging keys. Its key holds content
     /// when it does not (ADR 0011: the automatic layout adds paging slots only when the content overflows).
@@ -896,6 +901,8 @@ mod tests {
             key: key.parse().unwrap(),
             anchor: anchor.parse().unwrap(),
             content,
+            label: String::new(),
+            icon: None,
             gestures: Default::default(),
         }
     }

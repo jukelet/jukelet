@@ -1556,6 +1556,96 @@ templates:
 }
 
 #[test]
+fn a_slot_gives_its_key_a_label_and_an_icon_as_a_placement_does() {
+    use jukelet_domain::tile::ImageRef;
+
+    let document = with_templates(
+        "\
+household:
+  layout-template: deck
+templates:
+  deck:
+    slots:
+      oops: { anchor: \"row 1, column -2\", action: playback.oops, icon: { emoji: \"🙊\" } }
+      what: { anchor: top-left, action: say.now-playing, label: \"Co gra?\" }
+      now: { anchor: bottom-right, widget: now-playing, label: Cisza, icon: { emoji: \"🎵\", file: cisza.png } }
+      pause: { anchor: bottom-left, action: playback.play-pause, label: Pauza }
+      back: { anchor: top-right, action: nav.back }
+",
+    );
+    let config = parse(&document, "home.yaml").unwrap();
+    let looks: Vec<(String, &str, Option<Icon>)> = (config.screens[&key("stories")].slots().iter())
+        .map(|slot| (slot.key.to_string(), slot.label.as_str(), slot.icon.clone()))
+        .collect();
+    let cisza = Icon::Picture {
+        image: ImageRef::File("cisza.png".into()),
+        instead: Some("🎵".into()),
+        as_given: false,
+    };
+    assert_eq!(
+        looks,
+        [
+            ("back".into(), "", None),
+            ("now".into(), "Cisza", Some(cisza)),
+            ("oops".into(), "", Some(Icon::Emoji("🙊".into()))),
+            ("pause".into(), "Pauza", None),
+            ("what".into(), "Co gra?", None),
+        ]
+    );
+    // The picture of a slot is one the node reads and watches, as a placement's is.
+    assert!(
+        jukelet_host::pictures::in_config(&config).contains(&ImageRef::File("cisza.png".into()))
+    );
+
+    // Where a placement refuses an icon, so does a slot; a paging key takes neither; an icon is read as a placement's.
+    let wrong = with_templates(
+        "\
+templates:
+  wrong:
+    slots:
+      pause: { anchor: top-left, action: playback.play-pause, icon: { emoji: \"⏯\" } }
+      heart: { anchor: top-right, action: favourite.toggle, icon: { emoji: \"💖\" } }
+      later: { anchor: bottom-right, action: nav.next-page, label: Dalej, icon: { emoji: \"👉\" } }
+      blank: { anchor: bottom-left, action: playback.oops, icon: {} }
+      far: { anchor: \"row 2, column 2\", action: nav.home, icon: { file: ../home.png } }
+",
+    );
+    assert_eq!(
+        problems(&wrong),
+        [
+            "home.yaml:49:60: templates.wrong.slots.blank.icon: an icon has an emoji, a file, or both",
+            "home.yaml:50:73: templates.wrong.slots.far.icon.file: a picture file is named by its path relative to \
+             the folder of the configuration, with `/` between folders, and stays inside it: no `..` and no empty \
+             folder names",
+            "home.yaml:47:61: templates.wrong.slots.heart.icon: the key of `favourite.toggle` shows whether what \
+             plays is a favourite, and takes no icon",
+            "home.yaml:48:68: templates.wrong.slots.later.label: a key to the next or the previous page shows its \
+             arrow and takes no label",
+            "home.yaml:48:75: templates.wrong.slots.later.icon: a key to the next or the previous page shows its \
+             arrow and takes no icon",
+            "home.yaml:46:63: templates.wrong.slots.pause.icon: the key of `playback.play-pause` shows what a press \
+             does, and takes no icon",
+        ]
+    );
+    // A field a slot does not have is still refused, naming those it has.
+    let odd = with_templates(
+        "\
+templates:
+  odd:
+    slots:
+      home: { anchor: top-left, action: nav.home, colour: red }
+",
+    );
+    assert_eq!(
+        problems(&odd),
+        [
+            "home.yaml:46:51: templates.odd.slots.home.colour: unknown field `colour`, expected one of `anchor`, \
+             `action`, `with`, `widget`, `label`, `icon`, `gestures`"
+        ]
+    );
+}
+
+#[test]
 fn a_source_has_ten_requests_a_second_unless_it_says_how_many() {
     let config = parse(HOUSEHOLD, "home.yaml").expect("the document is valid");
     assert_eq!(config.sources[&key("files")].requests_per_second.get(), 10);
