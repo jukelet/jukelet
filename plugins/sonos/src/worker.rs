@@ -368,6 +368,11 @@ pub enum Report {
         device: String,
         playing: Option<Foreign>,
     },
+    /// The worker took a command to play, pause or go on on the speaker: what it says of the speaker after this was
+    /// learnt after the command.
+    Took {
+        device: String,
+    },
     Log(String),
 }
 
@@ -565,6 +570,14 @@ impl Worker {
     }
 
     pub fn handle(&mut self, command: Command, now: Instant) {
+        if let Command::Play { device, .. }
+        | Command::Pause { device }
+        | Command::Resume { device } = &command
+        {
+            self.reports.push(Report::Took {
+                device: device.clone(),
+            });
+        }
         match command {
             Command::Play {
                 device,
