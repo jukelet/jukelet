@@ -398,6 +398,10 @@ struct Active {
     since: Instant,
     /// Whether the speaker has said that it transitions or plays the request: a stop after that is its end.
     moved: bool,
+    /// Whether the speaker answered since it was handed the request, and whether its last answer was of something
+    /// else than the request.
+    answered: bool,
+    elsewhere: bool,
     /// When the speaker is next asked about it.
     next: Instant,
     /// How many questions in a row went unanswered: a speaker that does not answer is said once, and asked more
@@ -689,6 +693,8 @@ impl Worker {
                             reported: None,
                             since: now,
                             moved: false,
+                            answered: false,
+                            elsewhere: false,
                             next: now,
                             unanswered: 0,
                             title,
@@ -745,6 +751,18 @@ impl Worker {
                 }
                 if let Some(active) = (self.active.get(&device)).filter(|active| !active.moved) {
                     self.late.insert(device.clone(), Late::new(active, now));
+                }
+                // A speaker that last said it plays something else than the request plays someone else's: the
+                // request ends without a stop, and the speaker is watched, which also stops the request should it
+                // begin late after all.
+                if self
+                    .active
+                    .get(&device)
+                    .is_some_and(|active| active.elsewhere)
+                {
+                    self.end(&device, Transport::Stopped);
+                    self.watch(device, now);
+                    return;
                 }
                 match self.network.stop(&host) {
                     Ok(()) => self.end(&device, Transport::Stopped),
@@ -1418,11 +1436,14 @@ impl Worker {
             };
             let play = active.play;
             // A speaker that was handed something else was given it by someone else: Jukelet's request is over. The
-            // first answer may still be about what the speaker did before.
+            // first answer after the request was handed over may still be about what the speaker did before.
             let other_track = matches!(state.as_str(), "PLAYING" | "PAUSED_PLAYBACK")
                 && (active.track.as_deref().zip(position.track_uri.as_deref()))
                     .is_some_and(|(track, plays)| !speaker::is_track(plays, track));
             let own = uri == active.uri && !other_track;
+            let first = !active.answered;
+            active.answered = true;
+            active.elsewhere = !own;
             if own
                 && matches!(
                     state.as_str(),
@@ -1453,6 +1474,7 @@ impl Worker {
                 match (taken, self.active.get_mut(&device)) {
                     (Ok((uri, track)), Some(active)) => {
                         active.again = true;
+                        active.answered = false;
                         active.since = now;
                         active.uri = uri;
                         active.track = track;
@@ -1487,8 +1509,9 @@ impl Worker {
             if held.is_none() {
                 active.station = None;
             }
-            // A speaker that plays something else after it played the request was given it by someone else.
-            let taken = !own && active.reported.is_some();
+            // A speaker that plays something else after it played the request, or from its second answer on, was
+            // given it by someone else.
+            let taken = !own && (!first || active.reported.is_some());
             let transport = match (held, state.as_str()) {
                 _ if taken => Transport::Stopped,
                 (Some(held), _) => held,
