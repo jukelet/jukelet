@@ -98,12 +98,14 @@ pub fn position_info(host: &str) -> Result<PositionInfo, Failed> {
 
 /// What a track is, from the DIDL-Lite a speaker describes it with. A radio station says what it plays in its
 /// stream, usually as `Artist - Title`; the fields of its track are the speaker's own and name the station's address,
-/// so they are used only when the stream says nothing. A speaker writes `NOT_IMPLEMENTED` where it has no metadata.
+/// so they are used only when the stream says nothing. A field that is an address, as a station's title when its
+/// stream says nothing, is no name to show, and is left out. A speaker writes `NOT_IMPLEMENTED` where it has no
+/// metadata.
 pub fn track_of(didl: &str) -> NowPlaying {
     let field = |name: &str| {
         (xml::find(didl, name))
             .map(|element| element.text())
-            .filter(|text| !text.is_empty())
+            .filter(|text| !text.is_empty() && !is_address(text))
     };
     let streamed = field("streamContent").filter(|content| !content.starts_with("ZPSTR_"));
     if let Some(content) = streamed {
@@ -125,6 +127,15 @@ pub fn track_of(didl: &str) -> NowPlaying {
         artist: field("creator"),
         album: field("album"),
     }
+}
+
+/// Whether a speaker's field names an address rather than what plays: a URL, or a URI of the speaker's own schemes
+/// (`x-rincon-mp3radio:`, `x-sonosapi-stream:`), either without a space.
+fn is_address(text: &str) -> bool {
+    let text = text.trim();
+    !text.contains(char::is_whitespace)
+        && (text.contains("://")
+            || (text.split_once(':')).is_some_and(|(scheme, _)| scheme.starts_with("x-")))
 }
 
 /// Hands the speaker a URI with its DIDL-Lite metadata and starts it. A speaker that cannot open the stream
@@ -641,6 +652,18 @@ mod tests {
             (Some("Kult".into()), Some("Arahja".into()))
         );
         assert_eq!(track_of("NOT_IMPLEMENTED"), NowPlaying::default());
+        // A station whose stream says nothing is not named by its address (found by the review of row D4).
+        for address in [
+            "x-rincon-mp3radio://radio.example/stream.mp3",
+            "http://radio.example/stream.mp3",
+            "x-sonosapi-stream:s1234?sid=254&amp;flags=8224",
+        ] {
+            let station =
+                format!("<DIDL-Lite><item><dc:title>{address}</dc:title></item></DIDL-Lite>");
+            assert_eq!(track_of(&station), NowPlaying::default(), "{address}");
+        }
+        let named = "<DIDL-Lite><item><dc:title>x-ray: a song</dc:title></item></DIDL-Lite>";
+        assert_eq!(track_of(named).title.as_deref(), Some("x-ray: a song"));
     }
 
     #[test]
