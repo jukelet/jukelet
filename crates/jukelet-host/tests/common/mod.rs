@@ -310,9 +310,15 @@ struct Remote {
     searching: Rc<std::cell::Cell<u32>>,
     short: Rc<std::cell::Cell<bool>>,
     unsearched: Rc<std::cell::Cell<bool>>,
+    calls: Rc<std::cell::Cell<usize>>,
 }
 
 impl Remote {
+    /// Counts a call of the source or of its tree.
+    fn called(&self) {
+        self.calls.set(self.calls.get() + 1);
+    }
+
     fn reach(&mut self) -> Result<&mut SimulatedSource, Error> {
         if self.offline.get() {
             return Err(Error::Unreachable("the catalogue does not answer".into()));
@@ -332,6 +338,7 @@ impl Source for Remote {
         &mut self,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<Vec<jukelet_plugin_api::types::Item>, Error> {
+        self.called();
         Source::roots(self.reach()?, account)
     }
     fn get(
@@ -339,6 +346,7 @@ impl Source for Remote {
         id: jukelet_plugin_api::types::ExternalId,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::Item, Error> {
+        self.called();
         self.asked.set(self.asked.get() + 1);
         self.reach()?.get(id, account)
     }
@@ -348,6 +356,7 @@ impl Source for Remote {
         page: jukelet_plugin_api::types::Page,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.called();
         if self.waiting.get() > 0 {
             self.waiting.set(self.waiting.get() - 1);
             return Err(Error::Timeout);
@@ -359,6 +368,7 @@ impl Source for Remote {
         id: jukelet_plugin_api::types::ExternalId,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<Vec<PlayableForm>, Error> {
+        self.called();
         self.reach()?.forms(id, account)
     }
     fn artwork(
@@ -366,10 +376,12 @@ impl Source for Remote {
         id: jukelet_plugin_api::types::ExternalId,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::Picture, Error> {
+        self.called();
         self.reach()?.artwork(id, account)
     }
     /// A source knows its accounts without asking its service.
     fn accounts(&mut self) -> Result<Vec<jukelet_plugin_api::source::AccountState>, Error> {
+        self.called();
         self.catalogue.accounts()
     }
     /// A sign-in is the service's own page: the catalogue being out of reach says nothing of it.
@@ -377,6 +389,7 @@ impl Source for Remote {
         &mut self,
         account: String,
     ) -> Result<jukelet_plugin_api::source::AuthBegun, Error> {
+        self.called();
         self.catalogue.begin_auth(account)
     }
     fn continue_auth(
@@ -384,9 +397,11 @@ impl Source for Remote {
         account: String,
         input: String,
     ) -> Result<jukelet_plugin_api::source::SignedIn, jukelet_plugin_api::source::AuthError> {
+        self.called();
         self.catalogue.continue_auth(account, input)
     }
     fn end_auth(&mut self, account: String) -> Result<(), Error> {
+        self.called();
         self.catalogue.end_auth(account)
     }
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {
@@ -400,6 +415,7 @@ impl TreeProvider for Remote {
         &mut self,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<Vec<jukelet_plugin_api::tree_provider::Node>, Error> {
+        self.called();
         TreeProvider::roots(self.reach()?, account)
     }
     fn child_nodes(
@@ -408,6 +424,7 @@ impl TreeProvider for Remote {
         page: jukelet_plugin_api::types::Page,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::tree_provider::NodePage, Error> {
+        self.called();
         self.paged.set(self.paged.get() + 1);
         if self.waiting.get() > 0 {
             self.waiting.set(self.waiting.get() - 1);
@@ -421,6 +438,7 @@ impl TreeProvider for Remote {
         page: jukelet_plugin_api::types::Page,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.called();
         self.paged.set(self.paged.get() + 1);
         if self.entries_away.get() {
             return Err(Error::Unreachable("the entries do not come".into()));
@@ -438,6 +456,7 @@ impl TreeProvider for Remote {
         page: jukelet_plugin_api::types::Page,
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.called();
         self.paged.set(self.paged.get() + 1);
         if self.unsearched.get() {
             return Err(Error::NotSupported);
@@ -478,6 +497,8 @@ pub struct Simulators {
     pub short: Rc<std::cell::Cell<bool>>,
     /// While set, the trees answer that they do not search, as the local files do.
     pub unsearched: Rc<std::cell::Cell<bool>>,
+    /// How many calls the sources and their trees were made, of every kind.
+    pub calls: Rc<std::cell::Cell<usize>>,
     /// The accounts of the sources with `settings: { service: true }`, for the test to sign in and to let run out.
     pub accounts: Accounts,
     /// The limit of the service behind every source of this program, for the test to set (D172 of `plan-0.4.md`).
@@ -525,6 +546,7 @@ impl Plugins for Simulators {
                     searching: self.searching.clone(),
                     short: self.short.clone(),
                     unsearched: self.unsearched.clone(),
+                    calls: self.calls.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),
