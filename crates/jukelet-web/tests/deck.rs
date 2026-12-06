@@ -139,6 +139,8 @@ fn a_file_is_found_from_the_page_and_its_site() {
         ("tunes/a.wav", "https://example.test/demo/tunes/a.wav"),
         ("/a.wav", "https://example.test/a.wav"),
         ("//cdn.example/a.wav", "https://cdn.example/a.wav"),
+        ("HTTPS://cdn.example/b.wav", "https://cdn.example/b.wav"),
+        ("1:2.wav", "https://example.test/demo/1:2.wav"),
     ] {
         let mut node = WebNode::new("https://example.test/demo/", HOUSEHOLD, &catalogue(file))
             .expect("the node starts");
