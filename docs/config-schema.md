@@ -1426,9 +1426,15 @@ profiles:
   device.
 - After the pin the surface is back on the list, and the station says where the item went (the message `pinned`, of
   the kind `pinned`, with the screen's name) in the language and the voice of the profile, if it has a voice.
-- A screen that already places the item is not given it twice, and a node that keeps no managed layer, or a document
-  that the placement would make invalid, refuses the pin: the key is marked as refused, and for a change that was
-  not kept the log says why.
+- A press that would pin is refused, with its key marked, where:
+  - the screen already places the item, also in a placement that the profile does not see (one of its
+    `hidden-placements`, or of an item hidden for it): a screen has an item once. The order of a new placement is
+    likewise counted from every placement of the screen, seen or not;
+  - the profile may no longer pin, or no longer has the screen that was chosen, because the configuration changed
+    while the menu or the choice was open: both are asked again at the press;
+  - the change of the configuration is not made: the node keeps no managed layer, or the document with the placement
+    is not valid, as on a screen with a fixed layout that has no key left for one more placement. The log says why.
+- While a pin is being placed, a further press on 📌 or on a screen to pin to is left.
 - Not yet: the other placement rules, a menu on the entries of a series, and pinning from the WebUI or through MCP.
 
 ### Rules as built
