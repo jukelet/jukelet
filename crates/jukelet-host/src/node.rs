@@ -790,7 +790,8 @@ pub struct Node {
     /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
     restoring: bool,
     /// The profiles a press was refused for on each station while the lock that holds there now holds, journaled once
-    /// each, so that pressing on does not push the wrong PINs out of the journal (found by the review of A3).
+    /// each, so that someone who keeps pressing a refused key does not push the wrong PINs out of the journal (found
+    /// by the review of A3).
     refused: BTreeSet<(ConfigKey, ConfigKey)>,
     /// Time that went by and has not been handed to the core yet.
     unspent: Duration,
