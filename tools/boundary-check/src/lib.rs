@@ -57,6 +57,17 @@ pub fn layer(name: &str) -> Option<Layer> {
                 "jukelet-plugin-api",
             ],
         ),
+        // The host for a web browser (ADR 0037) is a program as `jukeletd` is: it starts the host, without its
+        // native parts, with the plugins the demo needs.
+        "jukelet-web" => (
+            false,
+            &[
+                "jukelet-host",
+                "jukelet-api",
+                "jukelet-domain",
+                "jukelet-plugin-api",
+            ],
+        ),
         // The command line reads a configuration as the host does and speaks the API to a running node. It
         // starts no node and links no plugin.
         "jukelet" => (false, &["jukelet-host", "jukelet-api"]),
@@ -79,7 +90,7 @@ pub fn layer(name: &str) -> Option<Layer> {
     Some(Layer {
         portable,
         may_depend_on,
-        links_plugins: name == "jukeletd",
+        links_plugins: matches!(name, "jukeletd" | "jukelet-web"),
     })
 }
 

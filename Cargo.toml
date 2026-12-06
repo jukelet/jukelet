@@ -85,7 +85,9 @@ serde-saphyr = { version = "2.2.0", default-features = false, features = ["deser
 # Says where in the merged configuration a value did not fit the model. Already in the build through axum.
 serde_path_to_error = "0.1.20"
 serde_json = { version = "1", default-features = false, features = ["alloc"] }
-# The clock of a web browser where there is one, and the system's elsewhere.
+serde_urlencoded = "0.7.1"
+# The browser's host (`jukelet-web`): the bindings to JavaScript, and the clock of a browser where there is one.
+wasm-bindgen = "0.2.130"
 web-time = "1.1.0"
 sha2 = { version = "0.11.2", default-features = false }
 syn = { version = "2", default-features = false, features = ["full", "parsing"] }

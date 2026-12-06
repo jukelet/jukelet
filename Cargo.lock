@@ -1253,6 +1253,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "jukelet-web"
+version = "0.0.0"
+dependencies = [
+ "jukelet-api",
+ "jukelet-domain",
+ "jukelet-host",
+ "jukelet-plugin-api",
+ "jukelet-plugin-radio",
+ "jukelet-plugin-simulators",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "jukeletd"
 version = "0.0.0"
 dependencies = [

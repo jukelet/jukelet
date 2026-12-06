@@ -1,6 +1,7 @@
 # The toolchain for everything except the Xtensa portability check, which uses Espressif's fork (see
-# `.github/workflows/ci.yml`). The RISC-V target is the ESP32-P4 target of the portability check (ADR 0003).
+# `.github/workflows/ci.yml`). The RISC-V target is the ESP32-P4 target of the portability check (ADR 0003); the
+# WebAssembly target is the web browser's, for the demo's node (ADR 0037).
 [toolchain]
 channel = "1.100.1"
 components = ["clippy", "rustfmt"]
-targets = ["riscv32imafc-unknown-none-elf"]
+targets = ["riscv32imafc-unknown-none-elf", "wasm32-unknown-unknown"]
