@@ -3,8 +3,10 @@
 //! API (threat model 4.11). It connects directly, whatever proxy the environment names, so that this check sees every
 //! address it connects to. The stream proxy and the sources that read from the internet use it (A-6).
 
+#[cfg(feature = "native")]
 use std::io::Read;
 use std::sync::Arc;
+#[cfg(feature = "native")]
 use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -48,6 +50,7 @@ impl Requests {
 }
 
 /// How long the client waits for a connection and for an answer.
+#[cfg(feature = "native")]
 const ANSWER: Duration = Duration::from_secs(15);
 
 /// How long a [`fetch`] may take in all, and how large an answer it takes, so that a source's thread and its memory
@@ -72,6 +75,7 @@ pub fn fetch_feed(url: &str) -> Result<Vec<u8>, String> {
     fetch_within(url, FEED, LARGEST_FEED)
 }
 
+#[cfg(feature = "native")]
 fn fetch_within(url: &str, within: Duration, largest: u64) -> Result<Vec<u8>, String> {
     let response = (agent().get(url).config())
         .timeout_global(Some(within))
@@ -97,6 +101,7 @@ fn fetch_within(url: &str, within: Duration, largest: u64) -> Result<Vec<u8>, St
 }
 
 /// How long the request of an HTTP action may take in all, from the connection to the status of the answer.
+#[cfg(feature = "native")]
 const ACTION: Duration = Duration::from_secs(10);
 
 pub use jukelet_core::request::Method;
@@ -115,6 +120,7 @@ pub struct Outgoing {
 /// listens, and reaches the local network, as local integrations need (threat model 4.11). A
 /// redirect is not followed: its status is the answer, so that a server cannot send the request, with its secrets,
 /// somewhere else. The body of the answer is not read.
+#[cfg(feature = "native")]
 pub fn send(request: &Outgoing) -> Result<u16, Failed> {
     match call(request, ACTION) {
         Ok(response) => Ok(response.status().as_u16()),
@@ -130,6 +136,7 @@ pub fn send(request: &Outgoing) -> Result<u16, Failed> {
 
 /// Makes the request with the node's client, within `within` in all, and gives the answer without following a
 /// redirect.
+#[cfg(feature = "native")]
 fn call(
     request: &Outgoing,
     within: Duration,
@@ -209,6 +216,7 @@ pub fn exchange_bounded(
     exchange_within(request, within, largest)
 }
 
+#[cfg(feature = "native")]
 fn exchange_within(request: &Outgoing, within: Duration, largest: u64) -> Result<Answer, Failed> {
     let failed = |said: String, kind: String| {
         let problem = store_problem().map_or(String::new(), |problem| format!(" ({problem})"));
@@ -258,6 +266,7 @@ pub struct Failed {
 }
 
 /// The kind of a failure of the client, in words that hold nothing of the request.
+#[cfg(feature = "native")]
 fn kind(error: &ureq::Error) -> String {
     match error {
         ureq::Error::Timeout(_) => "no answer in time".into(),
@@ -303,9 +312,11 @@ pub fn reach_this_machine() {
 
 /// Resolves names as the system does and drops the addresses of this machine; a name that has no other is not
 /// found.
+#[cfg(feature = "native")]
 #[derive(Debug, Default)]
 struct Away(ureq::unversioned::resolver::DefaultResolver);
 
+#[cfg(feature = "native")]
 impl ureq::unversioned::resolver::Resolver for Away {
     fn resolve(
         &self,
@@ -338,14 +349,17 @@ pub(crate) fn away(address: std::net::IpAddr) -> bool {
 
 /// What was wrong with the system's store of certificates when the client was made, if anything: no certificates,
 /// or some that could not be read.
+#[cfg(feature = "native")]
 static STORE: OnceLock<Option<String>> = OnceLock::new();
 
 /// What was wrong with the system's store of certificates, once the client has been made; for the node's log.
+#[cfg(feature = "native")]
 pub(crate) fn store_problem() -> Option<&'static str> {
     STORE.get().and_then(Option::as_deref)
 }
 
 /// The node's HTTPS client (ADR 0031): rustls with ring, and the certificates of the system's store, read once.
+#[cfg(feature = "native")]
 pub(crate) fn agent() -> &'static ureq::Agent {
     static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
     AGENT.get_or_init(|| {
@@ -392,6 +406,37 @@ pub(crate) fn agent() -> &'static ureq::Agent {
         )
     })
 }
+
+/// A host without the HTTPS client, such as the node in a browser: every request fails at once and says why.
+#[cfg(not(feature = "native"))]
+mod unavailable {
+    use super::{Answer, Failed, Outgoing};
+    use std::time::Duration;
+
+    const WHY: &str = "this node has no HTTPS client";
+
+    pub(super) fn fetch_within(_: &str, _: Duration, _: u64) -> Result<Vec<u8>, String> {
+        Err(WHY.into())
+    }
+
+    pub(super) fn exchange_within(_: &Outgoing, _: Duration, _: u64) -> Result<Answer, Failed> {
+        Err(Failed {
+            said: WHY.into(),
+            kind: WHY.into(),
+        })
+    }
+
+    pub fn send(_: &Outgoing) -> Result<u16, Failed> {
+        Err(Failed {
+            said: WHY.into(),
+            kind: WHY.into(),
+        })
+    }
+}
+#[cfg(not(feature = "native"))]
+pub use unavailable::send;
+#[cfg(not(feature = "native"))]
+use unavailable::{exchange_within, fetch_within};
 
 #[cfg(test)]
 mod tests {

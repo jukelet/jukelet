@@ -365,6 +365,8 @@ fn private_folder() -> Result<PathBuf, String> {
         .map_err(|error| format!("no random name for the folder of the sounds: {error}"))?;
     let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let folder = std::env::temp_dir().join(format!("jukelet-speech-{name}"));
+    // Only Unix sets who may enter it.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
