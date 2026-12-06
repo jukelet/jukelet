@@ -144,10 +144,11 @@ fn the_time_a_sound_takes_to_make_is_time_it_waited_and_a_newer_one_of_its_kind_
     let folder = scratch("late");
     // The engine makes nothing until the test opens the gate, so that a sound is still being made when the test says
     // so, however slowly a busy machine runs the test (the second reading of row D4 of 0.4 suspected the 0.2 s that
-    // it slept before).
+    // it slept before). It waits a thousand rounds at most, so that a test that failed before it opened the gate
+    // leaves no engine waiting behind it.
     let gate = folder.join("gate");
     let engine = format!(
-        "while [ ! -e '{}' ]; do sleep 0.01; done; {WRITES}",
+        "n=0; while [ ! -e '{}' ] && [ $n -lt 1000 ]; do sleep 0.01; n=$((n + 1)); done; {WRITES}",
         gate.display()
     );
     let mut home = household(&document(&engine, true));
