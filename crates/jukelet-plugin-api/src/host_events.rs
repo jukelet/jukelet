@@ -20,7 +20,9 @@ pub trait HostEvents {
     /// transport or what the device says of it changes, its position no more than once a second while it plays, and
     /// none when it ends. It is reported only while no request of the host's plays or is paused on the device. A
     /// request the host starts takes the device from it, and the host takes it for over then, whether or not none
-    /// comes. An output that cannot tell what someone else plays says nothing.
+    /// comes. After [`pause`](crate::output::Output::pause) or [`resume`](crate::output::Output::resume) of it, the
+    /// next report answers them: the state asked for, or the one it had when the device did not do it, so a report
+    /// sent before either is not sent after it. An output that cannot tell what someone else plays says nothing.
     fn foreign_changed(&mut self, device: String, playing: Option<Foreign>);
     /// The device's volume, in per cent of its loudest: after every
     /// [`set_volume`](crate::output::Output::set_volume), and whenever it changed in another way, such as by the
