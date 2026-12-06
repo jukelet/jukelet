@@ -2000,9 +2000,9 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
         speaker.spotify = None;
     });
     room.host.take();
-    let emptied = room
+    let (emptied, stops) = room
         .speakers
-        .with("192.168.1.40", |speaker| speaker.emptied);
+        .with("192.168.1.40", |speaker| (speaker.emptied, speaker.stops));
     for play in [11, 12] {
         room.plugin
             .play(
@@ -2022,6 +2022,38 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     room.speakers.with("192.168.1.40", |speaker| {
         assert_eq!(speaker.emptied, emptied, "its queue is left alone");
         assert_eq!(speaker.asked_services, 3, "what it said is kept");
+        // The request of play 10 that play 11 replaced is stopped; play 12 replaced nothing and touched nothing.
+        assert_eq!(speaker.stops, stops + 1);
+    });
+}
+
+/// A start that fails before the speaker's queue is emptied has changed nothing on the speaker: what it plays,
+/// which someone else started, goes on, and the speaker is not told to stop.
+#[test]
+fn a_start_that_fails_before_it_touches_the_speaker_leaves_what_it_plays() {
+    let mut room = room(&[]);
+    room.speakers.with("192.168.1.40", |speaker| {
+        speaker.spotify = None;
+        speaker.uri = "x-rincon-mp3radio://radio.example/someone-elses".into();
+        speaker.state = "PLAYING".into();
+    });
+    room.host.take();
+    room.plugin
+        .play(
+            "pokoj-mii".into(),
+            request(1, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.tick();
+    assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
+    room.speakers.with("192.168.1.40", |speaker| {
+        assert_eq!(speaker.stops, 0);
+        assert_eq!(speaker.emptied, 0);
+        assert_eq!(speaker.state, "PLAYING");
+        assert_eq!(
+            speaker.uri,
+            "x-rincon-mp3radio://radio.example/someone-elses"
+        );
     });
 }
 

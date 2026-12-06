@@ -288,6 +288,13 @@ impl Searcher {
     }
 }
 
+/// A hand-over that failed, and whether it got as far as emptying the speaker's queue: until then nothing of
+/// what the speaker plays was changed.
+struct Unhanded {
+    failed: Failed,
+    emptied: bool,
+}
+
 /// What a speaker is handed to play.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handed {
@@ -542,9 +549,14 @@ impl Worker {
                 // beside the first would leave its queue with both.
                 let service = matches!(handed, Handed::Spotify { .. });
                 let mut taken = self.hand(&device, &host, &handed, &title);
-                let again = service && taken.as_ref().is_err_and(|failed| failed.refused);
+                let mut emptied = taken.as_ref().is_err_and(|unhanded| unhanded.emptied);
+                let again = service
+                    && taken
+                        .as_ref()
+                        .is_err_and(|unhanded| unhanded.failed.refused);
                 if again {
                     taken = self.hand(&device, &host, &handed, &title);
+                    emptied |= taken.as_ref().is_err_and(|unhanded| unhanded.emptied);
                 }
                 match taken {
                     Ok((uri, track)) => {
@@ -566,14 +578,15 @@ impl Worker {
                         };
                         self.active.insert(device, active);
                     }
-                    Err(Failed { reason, .. }) => {
+                    Err(Unhanded { failed, .. }) => {
                         // The host was told that what Jukelet played before is over, and a queue that was
                         // emptied plays nothing more: the speaker is told to stop, so that what it does is what
-                        // the host knows.
-                        if replaced || service {
+                        // the host knows. A start that failed before it emptied the queue changed nothing on the
+                        // speaker, and what it plays, someone else's maybe, is left playing.
+                        if replaced || emptied {
                             let _ = self.network.stop(&host);
                         }
-                        self.ended(device, play, reason);
+                        self.ended(device, play, failed.reason);
                     }
                 }
             }
@@ -851,28 +864,44 @@ impl Worker {
         host: &str,
         handed: &Handed,
         title: &str,
-    ) -> Result<(String, Option<String>), Failed> {
+    ) -> Result<(String, Option<String>), Unhanded> {
+        let before = |failed| Unhanded {
+            failed,
+            emptied: false,
+        };
         match handed {
             Handed::Stream { uri, metadata } => {
-                self.network.play_uri(host, uri, metadata)?;
+                self.network.play_uri(host, uri, metadata).map_err(before)?;
                 Ok((uri.clone(), None))
             }
             Handed::Spotify { uri } => {
                 // The queue is that of the speaker that takes the transport's commands.
                 let udn = (self.speakers.get(device))
                     .map(|found| found.coordinator_udn.clone())
-                    .ok_or_else(|| Failed::new(format!("the speaker '{device}' is gone")))?;
-                let service_type = self.spotify_type(device, host)?;
+                    .ok_or_else(|| {
+                        before(Failed::new(format!("the speaker '{device}' is gone")))
+                    })?;
+                let service_type = self.spotify_type(device, host).map_err(before)?;
                 let queued = speaker::spotify_item(uri, service_type, title).ok_or_else(|| {
-                    Failed::new(format!("'{uri}' is nothing a speaker plays of the service"))
+                    before(Failed::new(format!(
+                        "'{uri}' is nothing a speaker plays of the service"
+                    )))
                 })?;
-                self.network.empty_queue(host)?;
-                self.network.enqueue(host, &queued.uri, &queued.metadata)?;
-                self.network.point_at_queue(host, &udn)?;
+                // A queue the speaker refused to empty is as it was; one it did not answer about may be empty.
+                self.network.empty_queue(host).map_err(|failed| Unhanded {
+                    emptied: !failed.refused,
+                    failed,
+                })?;
+                let after = |failed| Unhanded {
+                    failed,
+                    emptied: true,
+                };
+                (self.network.enqueue(host, &queued.uri, &queued.metadata)).map_err(after)?;
+                self.network.point_at_queue(host, &udn).map_err(after)?;
                 // The queue is played once, in its order: in a mode that repeats, a queue would never end, and
                 // the request with it. The mode is the household's, and is left as it is set here.
-                self.network.set_play_mode(host, speaker::IN_ORDER)?;
-                self.network.resume(host)?;
+                (self.network.set_play_mode(host, speaker::IN_ORDER)).map_err(after)?;
+                self.network.resume(host).map_err(after)?;
                 Ok((speaker::queue_uri(&udn), queued.track))
             }
         }
@@ -981,10 +1010,11 @@ impl Worker {
                         active.uri = uri;
                         active.track = track;
                     }
-                    (Err(Failed { reason, .. }), _) => {
+                    // The speaker plays the queue of Jukelet's first hand-over, or nothing: it is told to stop.
+                    (Err(Unhanded { failed, .. }), _) => {
                         self.active.remove(&device);
                         let _ = self.network.stop(&host);
-                        self.ended(device, play, reason);
+                        self.ended(device, play, failed.reason);
                     }
                     (Ok(_), None) => {}
                 }
