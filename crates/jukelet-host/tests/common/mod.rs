@@ -653,6 +653,31 @@ impl Plugins for Simulators {
     }
 }
 
+/// What a program gives its node so that the API can change the configuration: the changes go to the managed layer
+/// (ADR 0005), and the configuration they make is applied with these plugins.
+pub struct Kept {
+    pub managed: jukelet_host::config::managed::Managed,
+    pub plugins: Simulators,
+}
+
+impl jukelet_host::node::Configuration for Kept {
+    fn change(
+        &mut self,
+        node: &mut Node,
+        change: &jukelet_api::config::Change,
+    ) -> Result<(), jukelet_api::error::Error> {
+        self.managed
+            .change(node, &self.plugins, &change.edits)
+            .map(|_| ())
+    }
+    fn overrides(
+        &mut self,
+        _: &Node,
+    ) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error> {
+        self.managed.overrides()
+    }
+}
+
 /// A started node with its simulated devices.
 pub struct Household {
     pub node: Node,

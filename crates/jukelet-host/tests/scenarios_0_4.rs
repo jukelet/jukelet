@@ -1144,3 +1144,369 @@ fn the_entries_of_a_list_on_screen_show_the_badge_when_the_sign_in_runs_out() {
     );
     assert!(played(&press(&mut node, &plugins, (0, 2))));
 }
+
+/// The household of S-06: an explorer who may pin, at a deck of fifteen keys, with a way into the library of a
+/// streaming service and two screens of the library to pin to. Albums play when they are entered, for everyone: a
+/// value by item type, which reaches the albums that exploration lists (F-BEH-3).
+const EXPLORING: &str = r#"
+schema: 1
+sources:
+  streaming: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 3, columns: 5, size: 72 } }
+    output: browser/tab
+    default-profile: explorer
+profiles:
+  explorer:
+    name: Explorer
+    home: music
+    screens: [music, jazz]
+    exploration: { pin-items: true }
+behaviours:
+  album: { core.on-enter: play }
+screens:
+  music:
+    name: Music
+    placements:
+      library: { order: 10, explore: streaming, label: Library }
+  jazz:
+    name: Jazz
+    placements:
+      kind-of-blue: { order: 10, item: { source: streaming, path: album/davis-1 } }
+"#;
+
+/// The colour of every cover of [`library`].
+const COVER: [u8; 4] = [40, 60, 200, 255];
+
+/// A library of a streaming service as its tree lists it (row E1 of `plan-0.4.md`): a shelf of the artists the
+/// account follows, each an entry that holds its albums, and each album an entry that holds its tracks, all with
+/// covers, as the Spotify source lists `library/artists`. The identifiers are made up.
+fn library() -> jukelet_plugin_simulators::SimulatedSource {
+    use jukelet_plugin_api::types::ItemKind;
+    use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+    let album = |artist: &str, n: usize, title: &str| {
+        let key = format!("album/{artist}-{n}");
+        let tracks = (1..=3)
+            .map(|t| {
+                Entry::track(
+                    &format!("{key}/{t}"),
+                    &format!("{title}, part {t}"),
+                    stream(&format!("https://service.example/{artist}/{n}/{t}")),
+                )
+            })
+            .collect();
+        Entry::folder(&key, title, tracks)
+            .with_kind(Some(ItemKind::Album))
+            .with_picture(picture())
+            .listed()
+    };
+    let artists = [
+        ("armstrong", "Louis Armstrong"),
+        ("baker", "Chet Baker"),
+        ("brubeck", "Dave Brubeck"),
+        ("coltrane", "John Coltrane"),
+        ("davis", "Miles Davis"),
+        ("ellington", "Duke Ellington"),
+        ("evans", "Bill Evans"),
+        ("fitzgerald", "Ella Fitzgerald"),
+        ("getz", "Stan Getz"),
+        ("holiday", "Billie Holiday"),
+        ("mingus", "Charles Mingus"),
+        ("mjq", "Modern Jazz Quartet"),
+        ("monk", "Thelonious Monk"),
+        ("parker", "Charlie Parker"),
+        ("rollins", "Sonny Rollins"),
+        ("simone", "Nina Simone"),
+    ];
+    let artists = (artists.iter())
+        .map(|(key, name)| {
+            let albums = match *key {
+                "monk" => vec![
+                    album(key, 1, "Brilliant Corners"),
+                    album(key, 2, "Monk's Dream"),
+                ],
+                "davis" => vec![album(key, 1, "Kind of Blue")],
+                _ => vec![album(key, 1, &format!("The best of {name}"))],
+            };
+            Entry::folder(&format!("artist/{key}"), name, albums)
+                .with_kind(Some(ItemKind::Artist))
+                .with_picture(picture())
+                .listed()
+        })
+        .collect();
+    SimulatedSource::new(vec![Entry::folder("library/artists", "Artists", artists)])
+}
+
+/// A cover that the source hands over: 2 × 2 pixels of [`COVER`], as a PNG file.
+fn picture() -> jukelet_plugin_api::types::Picture {
+    let mut file = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut file, 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&COVER.repeat(4)).unwrap();
+        writer.finish().unwrap();
+    }
+    jukelet_plugin_api::types::Picture {
+        media_type: "image/png".into(),
+        bytes: file,
+    }
+}
+
+/// The image of the tile of an entry of [`library`] with its cover, at the deck's size.
+fn covered(label: &str) -> Option<Image> {
+    let tile = Tile {
+        icon: Some(Icon::Picture {
+            image: jukelet_domain::tile::ImageRef::File("cover".into()),
+            instead: None,
+            as_given: false,
+        }),
+        label: label.into(),
+        ..Tile::default()
+    };
+    let picture = jukelet_render::Picture::new(2, 2, COVER.repeat(4))
+        .unwrap()
+        .fit_within(jukelet_host::pictures::kept_side());
+    let image = jukelet_render::render(
+        &tile,
+        Some(&picture),
+        &jukelet_render::Profile::new(72),
+        &jukelet_render::Theme::default(),
+        &jukelet_render::FontSet::bundled(),
+    )
+    .unwrap();
+    Some(Image {
+        width: 72,
+        height: 72,
+        rgb: image.as_rgb().to_vec(),
+    })
+}
+
+type Deck = std::rc::Rc<std::cell::RefCell<jukelet_plugin_simulators::VirtualSurface>>;
+
+/// Presses a key of the deck of fifteen keys, and what the node said; nothing else happens meanwhile, so a screen
+/// shown after it was shown at once.
+fn tap(node: &mut Node, deck: &Deck, (row, column): (u8, u8)) -> Vec<Event> {
+    deck.borrow_mut().press("deck", row, column).unwrap();
+    node.pump();
+    node.take_events()
+}
+
+/// Presses the key of the deck of fifteen keys that says `text`, and what the node said.
+fn tap_on(node: &mut Node, deck: &Deck, text: &str) -> Vec<Event> {
+    let key = at(node, text);
+    tap(node, deck, key)
+}
+
+/// Holds a key of the deck of fifteen keys until it is a long press, and lets go.
+fn hold(node: &mut Node, deck: &Deck, (row, column): (u8, u8)) -> Vec<Event> {
+    deck.borrow_mut().hold("deck", row, column).unwrap();
+    node.pump();
+    node.advance(Duration::from_millis(700));
+    deck.borrow_mut().release("deck", row, column).unwrap();
+    node.pump();
+    node.take_events()
+}
+
+/// The screen the deck of fifteen keys shows, and what each of its keys says, up to the last that says something.
+fn shows(node: &Node) -> (String, Vec<String>) {
+    let shown = node
+        .screen(&Screen {
+            surface: "deck".parse().unwrap(),
+        })
+        .unwrap();
+    let mut keys: Vec<String> = (shown.keys.iter()).map(|key| key.text.clone()).collect();
+    while keys.last().is_some_and(String::is_empty) {
+        keys.pop();
+    }
+    (shown.screen.to_string(), keys)
+}
+
+/// Where the key that says `text` is on the deck of fifteen keys.
+fn at(node: &Node, text: &str) -> (u8, u8) {
+    let index = (shows(node).1.iter())
+        .position(|said| said == text)
+        .unwrap_or_else(|| panic!("no key says '{text}': {:?}", shows(node)));
+    ((index / 5) as u8, (index % 5) as u8)
+}
+
+fn image(deck: &Deck, (row, column): (u8, u8)) -> Option<Image> {
+    deck.borrow().image("deck", row, column).cloned()
+}
+
+fn simulated(external: &str) -> jukelet_domain::id::ItemId {
+    jukelet_domain::id::ItemId::derive(&"simulated-source".parse().unwrap(), external)
+}
+
+/// S-06, "Find an artist without a phone", against the simulated library of a streaming service (row E1 of
+/// `plan-0.4.md`): the explorer opens the library's artists, searches them by letters, "M" and then "O", and the
+/// results narrow after each letter and include "Thelonious Monk", whose second word starts so (C-17). Tiles come
+/// with their labels at once and their covers after. Entering the artist shows the albums, and an album plays as the
+/// behaviour for albums says (F-BEH-3); a long press on an album opens its menu, and "pin" places it at the end of the
+/// library screen chosen (F-EXP-6). Going back is immediate and asks the source nothing.
+#[test]
+fn s_06_find_an_artist_without_a_phone() {
+    let folder = std::env::temp_dir().join(format!("jukelet-0-4-s-06-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), EXPLORING).unwrap();
+    let managed =
+        jukelet_host::config::managed::Managed::new(&folder, folder.join(".state/managed.yaml"));
+    let written = managed.path().to_path_buf();
+    let config = (jukelet_host::config::Layers::read(&folder, Some(managed.path())))
+        .unwrap()
+        .config()
+        .unwrap();
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(library));
+    let mut node = Node::start_in(&folder, &config, &plugins, None).expect("the node starts");
+    let deck = plugins.surface.borrow().clone().unwrap();
+    let speaker = plugins.output.borrow().clone().unwrap();
+    let (paged, asked) = (plugins.paged.clone(), plugins.asked.clone());
+    node.set_configuration(Box::new(Kept { managed, plugins }));
+    node.take_log();
+
+    // The library, and its shelf of artists, more than a page of the deck: the key 🔍 searches it.
+    tap(&mut node, &deck, (0, 0));
+    assert_eq!(
+        shows(&node),
+        ("@tree/streaming".into(), vec!["↩".into(), "Artists".into()])
+    );
+    tap(&mut node, &deck, (0, 1));
+    let (screen, keys) = shows(&node);
+    assert_eq!(screen, "@tree/streaming/library/artists");
+    assert_eq!(keys[..4], ["↩", "🔍", "Louis Armstrong", "Chet Baker"]);
+    // Labels at once, covers after.
+    assert_eq!(
+        image(&deck, (0, 2)),
+        drawn(None, "Louis Armstrong", Live::Idle)
+    );
+    node.wait_for_pictures(Duration::from_secs(10));
+    assert_eq!(image(&deck, (0, 2)), covered("Louis Armstrong"));
+
+    // "M", then "O": each letter narrows what was found, by the start of any word of a name.
+    tap(&mut node, &deck, (0, 1));
+    assert_eq!(shows(&node).0, "@letters//streaming/library/artists");
+    tap_on(&mut node, &deck, "M");
+    assert_eq!(
+        shows(&node),
+        (
+            "@found/M/streaming/library/artists".into(),
+            [
+                "↩",
+                "🔤",
+                "Miles Davis",
+                "Charles Mingus",
+                "Modern Jazz Quartet",
+                "Thelonious Monk"
+            ]
+            .map(String::from)
+            .to_vec()
+        )
+    );
+    tap_on(&mut node, &deck, "🔤");
+    assert_eq!(
+        shows(&node),
+        (
+            "@letters/M/streaming/library/artists".into(),
+            ["↩", "I", "O"].map(String::from).to_vec()
+        )
+    );
+    tap_on(&mut node, &deck, "O");
+    assert_eq!(
+        shows(&node),
+        (
+            "@found/M+O/streaming/library/artists".into(),
+            ["↩", "🔤", "Modern Jazz Quartet", "Thelonious Monk"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
+    assert_eq!(
+        image(&deck, at(&node, "Thelonious Monk")),
+        covered("Thelonious Monk")
+    );
+
+    // The artist shows the albums, labels first and covers after; an album plays, as albums do for everyone.
+    let monk = simulated("artist/monk");
+    tap_on(&mut node, &deck, "Thelonious Monk");
+    assert_eq!(
+        shows(&node),
+        (
+            monk.to_string(),
+            ["↩", "Brilliant Corners", "Monk's Dream"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
+    assert_eq!(
+        image(&deck, (0, 1)),
+        drawn(None, "Brilliant Corners", Live::Idle)
+    );
+    node.wait_for_pictures(Duration::from_secs(10));
+    assert_eq!(image(&deck, (0, 1)), covered("Brilliant Corners"));
+    let events = tap(&mut node, &deck, (0, 1));
+    let first = simulated("album/monk-1/1");
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::PlayRequested { item, .. } if *item == first)),
+        "{events:?}"
+    );
+    assert!(speaker.borrow().taken("tab").is_some());
+
+    // A long press opens the album's menu; "pin" asks for the screen, and the album goes after its last key.
+    let dream = simulated("album/monk-2");
+    hold(&mut node, &deck, (0, 2));
+    assert_eq!(shows(&node).0, format!("@menu/{dream}"));
+    tap_on(&mut node, &deck, "📌");
+    assert_eq!(
+        shows(&node),
+        (
+            format!("@pin-to/{dream}"),
+            ["↩", "Music", "Jazz"].map(String::from).to_vec()
+        )
+    );
+    let events = tap_on(&mut node, &deck, "Jazz");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::ItemPinned { item, screen, .. } if *item == dream && screen.to_string() == "jazz"
+        )),
+        "{events:?}"
+    );
+    let name = dream.to_string().replacen("itm_", "pinned-", 1);
+    let layer = std::fs::read_to_string(&written).unwrap();
+    assert!(
+        layer.ends_with(&format!(
+            "schema: 1\nscreens:\n  jazz:\n    placements:\n      {name}:\n        item:\n          \
+             path: \"album/monk-2\"\n          source: \"streaming\"\n        order: 20\n"
+        )),
+        "{layer}"
+    );
+    assert_eq!(shows(&node).0, monk.to_string(), "back on the list");
+
+    // Going back is immediate and asks the source nothing: every screen is as it was, covers too.
+    let (pages, items) = (paged.get(), asked.get());
+    tap(&mut node, &deck, (0, 0));
+    assert_eq!(shows(&node).0, "@found/M+O/streaming/library/artists");
+    assert_eq!(
+        image(&deck, at(&node, "Thelonious Monk")),
+        covered("Thelonious Monk")
+    );
+    while shows(&node).0 != "@tree/streaming/library/artists" {
+        tap(&mut node, &deck, (0, 0));
+    }
+    assert_eq!(image(&deck, (0, 2)), covered("Louis Armstrong"));
+    assert_eq!((paged.get(), asked.get()), (pages, items));
+    assert_eq!(
+        node.take_log(),
+        ["the item 'album/monk-2' of the source 'streaming' was pinned to the screen 'jazz'"]
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
