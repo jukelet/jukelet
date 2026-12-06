@@ -924,6 +924,9 @@ fn a_fixed_layout_has_a_variant_and_an_automatic_one_keeps_its_unused() {
         [none]
     );
 
+    // Of the rules for a new placement only `end` is built (F-SCR-4), which is also what holds without it.
+    parse(&stories_laid_out("      new-placement: end\n"), "home.yaml").unwrap();
+
     // What the schema draft says of layouts and is not built is refused, as is a position that is no pair.
     for (layout, expected) in [
         (
@@ -933,6 +936,14 @@ fn a_fixed_layout_has_a_variant_and_an_automatic_one_keeps_its_unused() {
         (
             "      mode: grid\n",
             "screens.stories.layout.mode: unknown variant `grid`",
+        ),
+        (
+            "      new-placement: alphabetical\n",
+            "screens.stories.layout.new-placement: unknown variant `alphabetical`",
+        ),
+        (
+            "      new-placement: first-free\n",
+            "screens.stories.layout.new-placement: unknown variant `first-free`",
         ),
         (
             "      mode: fixed\n      variants: { 3x2: { clock: [1, 1, 1] } }\n",
@@ -1602,5 +1613,35 @@ fn a_profile_speaks_its_own_language_or_the_households() {
     assert!(
         reported[0].contains("household.language: a language is a language tag"),
         "{reported:?}"
+    );
+}
+
+#[test]
+fn a_profile_may_pin_from_exploration_only_where_the_document_says_so() {
+    let mia = |exploration: &str| {
+        with_selectable("[family, mia]").replacen(
+            "    volume: { max: 30 }\n",
+            &format!("    volume: {{ max: 30 }}\n{exploration}"),
+            1,
+        )
+    };
+    let pins = |document: &str| {
+        let config = parse(document, "home.yaml").unwrap();
+        (config.stations[0].profiles.selectable().iter())
+            .find(|profile| profile.key == key("mia"))
+            .expect("the station offers the profile")
+            .pin_items
+    };
+    assert!(!pins(&mia("")));
+    assert!(!pins(&mia("    exploration: {}\n")));
+    assert!(!pins(&mia("    exploration: { pin-items: false }\n")));
+    assert!(pins(&mia("    exploration: { pin-items: true }\n")));
+
+    // The other keys the schema draft gives exploration are not built: they are refused, not ignored.
+    let found = problems(&mia("    exploration: { enabled: true }\n"));
+    assert!(
+        found.len() == 1
+            && found[0].contains("profiles.mia.exploration.enabled: unknown field `enabled`"),
+        "{found:?}"
     );
 }
