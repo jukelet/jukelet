@@ -6040,7 +6040,9 @@ impl Core {
                 Vec::new()
             }
             Input::ForeignChanged { output, playing } => {
-                let playing = self.playback.foreign_changed(&output, playing);
+                let Some(playing) = self.playback.foreign_changed(&output, playing) else {
+                    return Vec::new();
+                };
                 // What came of a press on play and pause over it: the state asked for, or its end. Another report, as
                 // one of where it is, does not answer the press, which waits for its answer or for the time to pass.
                 for s in self.stations_on(&output) {

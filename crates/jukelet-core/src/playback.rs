@@ -1078,14 +1078,21 @@ impl Playback {
     }
 
     /// The output says what it plays that Jukelet did not start, or that it is over (F-SES-8): kept, with a title or
-    /// an artist of spaces as none, and a state of stopped as its end. Returns what is kept. Nothing of it is
-    /// recorded, as it is no item.
+    /// an artist of spaces as none, and a state of stopped as its end. Returns what is kept, or none for a report
+    /// that is passed over. Nothing of it is recorded, as it is no item.
+    ///
+    /// An output says nothing of someone else while a request of Jukelet's starts, plays or is paused on it, and
+    /// reports that request stopped first when someone else takes it. A report that comes meanwhile was sent before
+    /// the request and is passed over: kept, it would show the other's playback again once the request ends.
     pub(crate) fn foreign_changed(
         &mut self,
         output: &ConfigKey,
         playing: Option<Foreign>,
-    ) -> Option<Foreign> {
+    ) -> Option<Option<Foreign>> {
         let attached = self.outputs.get_mut(output)?;
+        if attached.playing.is_some() {
+            return None;
+        }
         let said = |text: Option<String>| {
             text.map(|text| String::from(text.trim()))
                 .filter(|text| !text.is_empty())
@@ -1098,7 +1105,7 @@ impl Playback {
                     artist: said(foreign.artist),
                 }
             });
-        attached.foreign.clone()
+        Some(attached.foreign.clone())
     }
 
     /// What `output` plays that Jukelet did not start, while it has no session of Jukelet's: that one comes first,
