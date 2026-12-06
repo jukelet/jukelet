@@ -1923,6 +1923,82 @@ fn a_start_of_an_item_of_the_service_that_does_not_begin_is_tried_once_more() {
         .with("192.168.1.38", |speaker| assert_eq!(speaker.emptied, 2));
 }
 
+/// A request handed over once more because the speaker did not begin it, whose second hand-over the speaker
+/// refuses, ends: the speaker, which holds the queue of the first, is told to stop.
+#[test]
+fn a_second_start_that_fails_ends_the_request_and_stops_the_speaker() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.stays_stopped = 1);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(7, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.tick();
+    room.plugin.take_log();
+    // The speaker refuses the item at its second hand-over.
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.refuses_items = 1);
+    for _ in 0..7 {
+        room.tick();
+    }
+    let reported = room.host.take();
+    assert_eq!(
+        transports(&reported),
+        [Transport::Transitioning, Transport::Stopped],
+        "{reported:?}"
+    );
+    assert_eq!(
+        room.plugin.take_log(),
+        [
+            "the speaker 'salon' did not begin within 5 s and was handed the request once more",
+            "the speaker 'salon' did not take the request: 192.168.1.38: AddURIToQueue failed with UPnP error 800",
+        ]
+    );
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.emptied, 2);
+        assert_eq!(speaker.stops, 1);
+    });
+}
+
+/// An item the speaker refused and then took was handed over twice already: if the speaker stays stopped after
+/// that, the request ends, and it is not handed over a third time.
+#[test]
+fn an_item_refused_then_taken_that_does_not_begin_is_not_handed_over_a_third_time() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.refuses_items = 1;
+        speaker.stays_stopped = 9;
+    });
+    room.plugin
+        .play(
+            "salon".into(),
+            request(7, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..14 {
+        room.tick();
+    }
+    let reported = room.host.take();
+    assert_eq!(
+        transports(&reported),
+        [Transport::Transitioning, Transport::Stopped],
+        "{reported:?}"
+    );
+    room.speakers.with("192.168.1.38", |speaker| {
+        assert_eq!(speaker.emptied, 2, "handed over twice, the first refused");
+        assert_eq!(speaker.queue.len(), 1);
+    });
+    assert!(
+        !(room.plugin.take_log().iter()).any(|line| line.contains("handed the request once more")),
+        "not a third time"
+    );
+}
+
 /// A speaker that refuses the item is handed it once more at once; one that refuses it again does not play the
 /// service, as one whose household has not added it, and the log says why. A speaker that offers no such service
 /// is not handed anything, and is not asked again for a minute, after which a service added meanwhile is found; one
@@ -2329,7 +2405,7 @@ fn an_item_the_speaker_does_not_answer_about_is_not_handed_over_again() {
     room.speakers.with("192.168.1.38", |speaker| {
         assert_eq!(speaker.emptied, 1, "handed over once");
         assert_eq!(speaker.queue.len(), 1);
-        assert_eq!(speaker.state, "STOPPED");
+        assert_eq!(speaker.stops, 1);
     });
 }
 
