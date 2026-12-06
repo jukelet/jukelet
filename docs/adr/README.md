@@ -40,6 +40,7 @@ project owner accepts them.
 | [0033](0033-trusted-time-replaces-uncertain-time-ahead.md) | Trusted time replaces an uncertain time that is ahead of it | Once, with the household date; a time that was ever trusted never goes back; changes ADR 0018 – **accepted** 2026-12-03 |
 | [0034](0034-messages-formatted-on-hosts.md) | Messages are formatted on hosts | The core says a message key and its values; hosts format with Fluent; the Embedded variant formats only the core's own messages, without speech; changes ADR 0024 – **accepted** 2026-12-04 |
 | [0035](0035-steps-do-not-wait-for-a-failure.md) | Steps of a sequence do not wait for what fails later | A step that fails after it was handed to its device does not stop the steps after it; `on-error` stays unread; changes ADR 0009 – **accepted** 2026-12-04 |
+| [0036](0036-member-role.md) | The user role Parent is named Member | Administrator, Member, Guest; the permissions of ADR 0013 stay |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
@@ -48,4 +49,5 @@ speaker (D4 of `plan-0.1.md`), ADR 0030 with the node's own audio output (D5) an
 (D17). ADR 0032 was added during milestone 0.3, when the tree provider port was first built (D48 of
 `plan-0.3.md`). ADR 0033 was added then too, for a clock far ahead (D47), ADR 0034 when the `fluent` crates were
 found not to build for the core's targets (D125), and ADR 0035 for a step of a sequence that fails after it was
-handed over (D129).
+handed over (D129). ADR 0036 renames a role of ADR 0013 before users are built, so that the documents describe
+any household or venue.
