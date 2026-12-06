@@ -1946,6 +1946,24 @@
               "screen"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "To go on with what someone else plays on the output, which the rule denies as it denies everything that plays.",
+            "properties": {
+              "command": {
+                "const": "resume",
+                "type": "string"
+              },
+              "output": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "output"
+            ],
+            "type": "object"
           }
         ]
       },

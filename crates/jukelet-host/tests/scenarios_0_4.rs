@@ -1701,7 +1701,8 @@ fn s_29_announcement_over_service_content() {
 }
 
 /// The living room of S-22: the family and Mia on one deck, the family's ceiling of the volume at 40, a story that
-/// counts towards a limit, the key of play and pause, the now-playing widget and two keys of the volume.
+/// counts towards a limit, the key of play and pause, the now-playing widget and two keys of the volume. Mia may play
+/// nothing now.
 const LIVING_ROOM: &str = r#"
 schema: 1
 household: { timezone: Europe/Warsaw }
@@ -1736,6 +1737,11 @@ rules:
       limit: 2
       grace: 0s
       items: [ { source: catalogue, path: sam } ]
+  mia-sleeps:
+    scope: { profile: mia }
+    then:
+      - restrict: { play: deny }
+        feedback: { badge: limit }
 "#;
 
 const TOGGLE: (u8, u8) = (0, 1);
@@ -1844,4 +1850,65 @@ fn s_22_playback_started_elsewhere() {
     assert_eq!(key(&plugins, NOW), drawn(None, "", Live::Idle));
     assert!(played(&press(&mut node, &plugins, TOGGLE)));
     assert!(speaker.borrow().current("tab").is_some());
+}
+
+/// Going on with what someone else plays is a command of the profile that presses, which its rules may deny as they
+/// deny everything that plays now; a pause always works (F-SES-2, F-SES-3, ADR 0014). Mia, whom a rule denies
+/// everything now, pauses the other's track and cannot go on with it: the key is refused, the rule's log says why,
+/// and the track stays paused. The family goes on with it.
+#[test]
+fn a_profile_denied_everything_pauses_what_someone_else_plays_and_cannot_go_on() {
+    let plugins = Simulators::default();
+    let config = parse(LIVING_ROOM, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.use_clock(Box::new(Noon));
+    let speaker = plugins.output.borrow().clone().unwrap();
+    let track = jukelet_plugin_api::output::NowPlaying {
+        title: Some("Blue in Green".into()),
+        ..Default::default()
+    };
+    speaker.borrow_mut().play_elsewhere("tab", track).unwrap();
+    node.pump();
+    switch_to(&mut node, "mia");
+    let foreign = || speaker.borrow().foreign("tab").map(|foreign| foreign.state);
+
+    press(&mut node, &plugins, TOGGLE);
+    assert_eq!(
+        foreign(),
+        Some(jukelet_plugin_api::output::Transport::Paused)
+    );
+    let events = press(&mut node, &plugins, TOGGLE);
+    assert!(
+        (events.iter()).any(|event| matches!(
+            event,
+            Event::ResumeRefused { rule, .. } if rule.to_string() == "mia-sleeps"
+        )),
+        "{events:?}"
+    );
+    assert_eq!(
+        foreign(),
+        Some(jukelet_plugin_api::output::Transport::Paused)
+    );
+    let toggle = &node
+        .screen(&Screen {
+            surface: "deck".parse().unwrap(),
+        })
+        .unwrap()
+        .keys[1];
+    assert_eq!(toggle.live, jukelet_api::surface::Live::Refused);
+    let logged =
+        serde_json::to_value(node.rules_log(&jukelet_api::rules::Log::default()).unwrap()).unwrap();
+    assert!(
+        logged
+            .to_string()
+            .contains(r#""command":"resume","output":"browser/tab""#),
+        "{logged}"
+    );
+
+    switch_to(&mut node, "family");
+    press(&mut node, &plugins, TOGGLE);
+    assert_eq!(
+        foreign(),
+        Some(jukelet_plugin_api::output::Transport::Playing)
+    );
 }

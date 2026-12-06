@@ -773,6 +773,15 @@ pub enum Event {
         rule: ConfigKey,
         feedback: rules::Feedback,
     },
+    /// A press of play and pause would have gone on with what someone else plays on the output, and a rule denies the
+    /// active profile everything that plays now (F-SES-2, F-SES-3, ADR 0014): the key is marked as refused, and the
+    /// rule and its feedback are named. A pause of it is never refused.
+    ResumeRefused {
+        surface: SurfaceId,
+        output: ConfigKey,
+        rule: ConfigKey,
+        feedback: rules::Feedback,
+    },
     /// A press would have opened a screen of the library whose items a rule with the badge `limit` all denies to the
     /// active profile (D145): the key is marked as refused, and the rule and its feedback are named.
     ScreenRefused {
@@ -1867,6 +1876,14 @@ impl Core {
         (self.play_denial(s, profile, item)).or_else(|| self.locked(s, profile, item))
     }
 
+    /// The rule `play: deny` that refuses `profile` everything that plays on the station `s` now.
+    fn denial_of_anything(&self, s: usize, profile: &ConfigKey) -> Option<rules::Denial> {
+        if self.rules.is_empty() {
+            return None;
+        }
+        self.rules.denial_of_anything(&self.facts(s, profile))
+    }
+
     /// The rule `play: deny` that refuses to play `item` on the station `s` for `profile`.
     fn play_denial(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
         self.play_denial_in(&self.facts(s, profile), item)
@@ -2061,6 +2078,9 @@ impl Core {
                         ..
                     }
                     | Event::ExploreRefused {
+                        surface, feedback, ..
+                    }
+                    | Event::ResumeRefused {
                         surface, feedback, ..
                     }
                     | Event::ScreenRefused {
@@ -2971,6 +2991,13 @@ impl Core {
                     would.and_then(|item| Some((item, self.denial(s, &station.active, item)?)));
                 // So does the sign-in (F-SRC-9): a session that goes on is its owner's, and an item played again is
                 // the active profile's, each with their account.
+                // Going on with what someone else plays is a command of the profile that presses as well, checked
+                // against what its rules deny everything now; a pause always works (F-SES-2, ADR 0014).
+                let foreign_denied = (would.is_none()
+                    && (self.playback.foreign(&output))
+                        .is_some_and(|foreign| foreign.state == Transport::Paused))
+                .then(|| self.denial_of_anything(s, &station.active))
+                .flatten();
                 let unsigned = would.and_then(|item| {
                     let paused = (self.playback.session(&output))
                         .filter(|session| session.item() == item)
@@ -2983,6 +3010,14 @@ impl Core {
                         surface,
                         output: output.clone(),
                     })],
+                    None if let Some(denial) = foreign_denied => {
+                        vec![Output::Event(Event::ResumeRefused {
+                            surface,
+                            output: output.clone(),
+                            rule: denial.rule,
+                            feedback: denial.feedback,
+                        })]
+                    }
                     None if denied.is_none() && unsigned.is_some() => unsigned.unwrap_or_default(),
                     None if let Some((item, denial)) = denied => {
                         vec![Output::Event(Event::PlayRefused {
@@ -3022,7 +3057,9 @@ impl Core {
                         matches!(
                             output,
                             Output::Event(
-                                Event::PlayPauseRefused { .. } | Event::PlayRefused { .. }
+                                Event::PlayPauseRefused { .. }
+                                    | Event::PlayRefused { .. }
+                                    | Event::ResumeRefused { .. }
                             )
                         )
                     }) =>
@@ -7027,6 +7064,18 @@ impl Core {
                         node: alloc::string::ToString::to_string(node),
                     },
                 ),
+                Output::Event(Event::ResumeRefused {
+                    surface,
+                    output,
+                    rule,
+                    ..
+                }) => (
+                    surface,
+                    rule,
+                    rule_log::Command::Resume {
+                        output: alloc::string::ToString::to_string(output),
+                    },
+                ),
                 Output::Event(Event::ScreenRefused {
                     surface,
                     screen,
@@ -7672,6 +7721,7 @@ fn refuses(output: &Output) -> bool {
             Event::PlayRefused { .. }
             | Event::ExploreRefused { .. }
             | Event::ScreenRefused { .. }
+            | Event::ResumeRefused { .. }
             | Event::SeriesRefused { .. }
             | Event::PlayPauseRefused { .. }
             | Event::SkipRefused { .. }

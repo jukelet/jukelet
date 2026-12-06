@@ -161,6 +161,9 @@ pub enum Command {
     Explore { node: String },
     /// To open the screen of the library, whose items the rule's limit all denies (D145).
     Open { screen: String },
+    /// To go on with what someone else plays on the output, which the rule denies as it denies everything that plays
+    /// (F-SES-2).
+    Resume { output: String },
 }
 
 /// The writes that add the entries to the log, stamped with `now`.
