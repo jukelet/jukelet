@@ -544,24 +544,7 @@ impl Plugins for Linked {
                 Ok(Box::new(Sound(sound)))
             }
             "sonos" => {
-                let hosts = match settings.get("hosts") {
-                    None => Vec::new(),
-                    Some(list) => (list.as_array())
-                        .and_then(|list| {
-                            list.iter()
-                                .map(|host| host.as_str().map(String::from))
-                                .collect::<Option<Vec<_>>>()
-                        })
-                        .ok_or("'hosts' is a list of addresses, as text")?,
-                };
-                for host in &hosts {
-                    jukelet_plugin_sonos::check_host(host)
-                        .map_err(|reason| format!("'hosts': {reason}"))?;
-                }
-                let spotify = match settings.get("spotify") {
-                    None => true,
-                    Some(spotify) => (spotify.as_bool()).ok_or("'spotify' is true or false")?,
-                };
+                let SonosSettings { hosts, spotify } = sonos_settings(settings)?;
                 let mut speakers = Sonos::new(hosts, host);
                 if !spotify {
                     speakers = speakers.without_spotify();
@@ -814,6 +797,36 @@ impl Surface for Decks {
     fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.0.borrow_mut().set_brightness(device, percent)
     }
+}
+
+/// What the settings of the Sonos output say.
+#[derive(Debug, PartialEq, Eq)]
+struct SonosSettings {
+    /// `hosts`: addresses of speakers to try besides those that answer a search, each checked.
+    hosts: Vec<String>,
+    /// `spotify`: whether the household's speakers have the Spotify service (D195); they have it unless it says no.
+    spotify: bool,
+}
+
+fn sonos_settings(settings: &Settings) -> Result<SonosSettings, String> {
+    let hosts = match settings.get("hosts") {
+        None => Vec::new(),
+        Some(list) => (list.as_array())
+            .and_then(|list| {
+                list.iter()
+                    .map(|host| host.as_str().map(String::from))
+                    .collect::<Option<Vec<_>>>()
+            })
+            .ok_or("'hosts' is a list of addresses, as text")?,
+    };
+    for host in &hosts {
+        jukelet_plugin_sonos::check_host(host).map_err(|reason| format!("'hosts': {reason}"))?;
+    }
+    let spotify = match settings.get("spotify") {
+        None => true,
+        Some(spotify) => (spotify.as_bool()).ok_or("'spotify' is true or false")?,
+    };
+    Ok(SonosSettings { hosts, spotify })
 }
 
 /// The stations of the setting `stations` of the radio source, a list, in the order written.
@@ -1367,6 +1380,47 @@ mod tests {
         wake(&mut output, &mut clock, zero, 2_000);
         assert_eq!(output.current(SIMULATED_DEVICE), None);
         assert_eq!(positions(&host), [], "a stopped request does not move");
+    }
+
+    /// The settings of the Sonos output are read without making the plugin, which would look for speakers on the
+    /// network: a household has the Spotify service unless `spotify` says no, and nothing but true or false says it.
+    #[test]
+    fn the_settings_of_the_sonos_output_say_whether_the_household_has_spotify() {
+        let read = |written: serde_json::Value| {
+            let serde_json::Value::Object(written) = written else {
+                panic!("settings are an object");
+            };
+            sonos_settings(&written)
+        };
+        assert_eq!(
+            read(serde_json::json!({})),
+            Ok(SonosSettings {
+                hosts: Vec::new(),
+                spotify: true
+            })
+        );
+        assert_eq!(
+            read(serde_json::json!({ "spotify": false, "hosts": ["192.0.2.38"] })),
+            Ok(SonosSettings {
+                hosts: vec!["192.0.2.38".into()],
+                spotify: false
+            })
+        );
+        assert_eq!(
+            read(serde_json::json!({ "spotify": true })).map(|read| read.spotify),
+            Ok(true)
+        );
+        for not in [
+            serde_json::json!("no"),
+            serde_json::json!(0),
+            serde_json::Value::Null,
+        ] {
+            assert_eq!(
+                read(serde_json::json!({ "spotify": not })),
+                Err("'spotify' is true or false".to_owned()),
+                "{not}"
+            );
+        }
     }
 
     #[test]
