@@ -246,7 +246,7 @@ fn strings(keys: &[&str]) -> Vec<String> {
 /// S-18 with a layout template: the "Stories" screen with 34 entries is paged on the XL with fixed slots for
 /// "back" and paging, and on the Mini with the same slots at the same anchors; both show every story exactly
 /// once, the slots are at their anchors on every page of both screens, the XL uses its variant around them, and a
-/// story that a parent adds is shown on both without a restart.
+/// story that a user adds is shown on both without a restart.
 #[test]
 fn s_18_one_screen_two_devices_with_fixed_slots_for_back_and_paging() {
     let mut core = Core::new(setup(templated(34, for_the_xl())));
@@ -300,7 +300,7 @@ fn s_18_one_screen_two_devices_with_fixed_slots_for_back_and_paging() {
     assert_eq!(shown(&home, MINI).2, ["", "Stories", "", "", "", ""]);
     core.step(press(MINI, 1));
 
-    // A parent adds a story once; both devices show it, and neither loses one.
+    // A user adds a story once; both devices show it, and neither loses one.
     let added = core.step(changed(templated(35, for_the_xl())));
     assert_eq!(
         sent(&added, XL),

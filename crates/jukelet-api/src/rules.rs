@@ -84,7 +84,7 @@ pub struct CounterCount {
     pub minutes: bool,
 }
 
-/// `counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108).
+/// `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108).
 /// Refused for a counter or a profile the household does not have.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

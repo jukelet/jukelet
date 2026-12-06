@@ -81,7 +81,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108). Refused for a counter or a profile the household does not have */
+        /** `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108). Refused for a counter or a profile the household does not have */
         post: operations["counters.reset"];
         delete?: never;
         options?: never;
@@ -685,7 +685,7 @@ export interface components {
             rule: string;
         };
         /**
-         * @description `counters.reset`: sets a profile's count of a counter to 0 for today, as a parent who gives one more does (D108).
+         * @description `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108).
          *     Refused for a counter or a profile the household does not have.
          */
         CountersReset: {

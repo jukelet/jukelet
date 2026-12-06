@@ -1,5 +1,5 @@
 //! Favourites (F-ACT-14; D66, D68): the items a profile marked as its own, kept on the node, and the command with which
-//! a parent marks one or takes the mark away without a device.
+//! a user marks one or takes the mark away without a device.
 
 use crate::{Kind, Operation};
 use alloc::string::String;

@@ -152,7 +152,7 @@ fn s_18_one_screen_two_devices() {
         .unwrap();
     assert_eq!(users.profiles, [key("leo"), key("mia")]);
 
-    // A parent adds a story once: both decks show it, without a restart, and neither loses one.
+    // A user adds a story once: both decks show it, without a restart, and neither loses one.
     back(&mut node, "xl", 8);
     back(&mut node, "mini", 3);
     let added = parse(&household_with(35), "home.yaml").unwrap();

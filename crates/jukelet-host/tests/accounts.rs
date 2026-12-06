@@ -285,7 +285,7 @@ fn a_source_without_accounts_that_needs_a_sign_in_says_so_on_its_tiles_until_it_
     let overview = node.overview();
     assert_eq!(overview.sources.len(), 1);
     assert!(overview.sources[0].refuses && overview.sources[0].accounts.is_empty());
-    // The key says that the press was refused; the log is not written for every press of a child.
+    // The key says that the press was refused; the log is not written for every press of a listener.
     assert_eq!(node.take_log(), [] as [&str; 0]);
 
     // Three items wait. Each time the node asks for items, those out of reach or those whose turn it is to be asked

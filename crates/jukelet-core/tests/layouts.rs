@@ -238,7 +238,7 @@ fn to_the_first_page(core: &mut Core, surface: SurfaceId, keys: &[String], from:
 }
 
 /// S-18: the "Stories" screen with 34 entries on an XL and a Mini. A variant for 32 keys is used on the XL and
-/// the Mini falls back to the automatic layout; neither loses an entry, and a story that a parent adds is shown
+/// the Mini falls back to the automatic layout; neither loses an entry, and a story that a user adds is shown
 /// on both without a restart.
 #[test]
 fn s_18_one_screen_two_devices() {
@@ -282,7 +282,7 @@ fn s_18_one_screen_two_devices() {
     );
     core.step(press(XL, 0));
 
-    // A parent adds a story once; both devices show it, and neither loses one.
+    // A user adds a story once; both devices show it, and neither loses one.
     let added = core.step(changed(35, Layout::Fixed(vec![for_the_xl()])));
     // The new story flows onto the XL's second page; the first, which it shows, is as it was and is not sent
     // again.

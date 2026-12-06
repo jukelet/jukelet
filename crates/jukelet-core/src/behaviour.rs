@@ -332,7 +332,7 @@ pub const SERIES_MODE: &str = "core.series.mode";
 pub const NEXT_ENTRY: &str = "next";
 pub const RESUME: &str = "resume";
 /// `core.gesture.long-press`: what a long press does on a key that binds none of its own (F-ACT-7, D57): `press`, what a
-/// press does, on the key's release; `none`, nothing, so that a child who holds a key does not start it; or
+/// press does, on the key's release; `none`, nothing, so that a listener who holds a key does not start it; or
 /// `speak-name`, "what's this?", which says the key's name and does not do what it does (F-ACT-9).
 pub const LONG_PRESS: &str = "core.gesture.long-press";
 /// The values of [`LONG_PRESS`], its default first.

@@ -185,7 +185,7 @@ pub struct Lockout {
 }
 
 impl Default for Lockout {
-    /// Three wrong PINs lock for five minutes: enough for a parent who mistypes, too few to guess one of 10 000.
+    /// Three wrong PINs lock for five minutes: enough for a user who mistypes, too few to guess one of 10 000.
     fn default() -> Self {
         Self {
             failures: 3,

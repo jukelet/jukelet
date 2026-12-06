@@ -885,7 +885,7 @@ fn a_parent_marks_an_entry_finished_steps_back_and_restarts_a_series() {
     assert_eq!(corrected(&outputs), []);
 }
 
-/// S-01, "Continue a series", but its limit criterion (row D4): its progress set as a parent would, with the API's
+/// S-01, "Continue a series", but its limit criterion (row D4): its progress set as a user would, with the API's
 /// commands.
 #[test]
 fn s_01_continue_a_series() {

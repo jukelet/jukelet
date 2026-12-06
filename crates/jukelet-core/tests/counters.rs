@@ -452,7 +452,7 @@ fn a_restart_keeps_the_count_of_the_day() {
     assert_eq!(count(&tomorrow), 0);
 }
 
-/// A parent gives one more: the count is set to 0, and the stories open again.
+/// A user allows one more: the count is set to 0, and the stories open again.
 #[test]
 fn a_reset_sets_the_count_to_zero() {
     let mut core = start(&config(limit()));

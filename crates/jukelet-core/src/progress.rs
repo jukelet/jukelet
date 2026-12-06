@@ -14,7 +14,7 @@
 //! would start again a moment before its end, and end, and never be finished (found by the review of D2). Of an item
 //! whose length is unknown the core cannot tell an end from a failure or a takeover (contract 0.4 does not tell them
 //! apart), so its position is kept; it is finished when, started again from there, it stops by itself within
-//! [`END_SEEN`]: it was at its end (found by the second review of D2). Once finished, an item stays finished, also when it is played again (a parent steps back with the commands of row D4).
+//! [`END_SEEN`]: it was at its end (found by the second review of D2). Once finished, an item stays finished, also when it is played again (a user steps back with the commands of row D4).
 //! The time and node of an update and the reset generation of ADR 0012 come with what needs them (merging between
 //! nodes, the restart of a series).
 

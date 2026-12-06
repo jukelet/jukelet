@@ -1,7 +1,7 @@
 //! Favourites (F-ACT-14, G-06; D66, D68): the items each profile marked as its own, kept as listener state on the node.
 //!
 //! A favourite belongs to a profile, as progress does (ADR 0013), never to a source account: the PoC's heart wrote to
-//! one account that the whole household shared, so that one child's favourites were everyone's. Writing a favourite
+//! one account that the whole household shared, so that one listener's favourites were everyone's. Writing a favourite
 //! back to a source account is a choice per source that waits for a source that has favourites (milestone 0.4). Any
 //! item can be a favourite: a file, an episode, a whole radio station.
 //!

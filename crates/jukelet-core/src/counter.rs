@@ -388,7 +388,7 @@ impl Counters {
         (writes, counted)
     }
 
-    /// Sets the count of `counter` for `profile` to 0, as a parent who gives one more does. Returns the write, if there
+    /// Sets the count of `counter` for `profile` to 0, as a user who allows one more does. Returns the write, if there
     /// was a count. A session that plays still counts when its grace period is over.
     pub(crate) fn reset(&mut self, profile: &ConfigKey, counter: &Slug) -> Option<Write> {
         self.kept

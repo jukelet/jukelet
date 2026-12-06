@@ -1,5 +1,5 @@
 //! Series and listening progress (ADR 0012; F-PRG-2, F-PRG-5, F-PRG-7; D63, D65): what a series has and how far a
-//! profile got in it, and the commands with which a parent corrects that progress or has a series listed again.
+//! profile got in it, and the commands with which a user corrects that progress or has a series listed again.
 
 use crate::{Kind, Operation};
 use alloc::string::String;

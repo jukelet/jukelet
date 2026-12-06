@@ -292,7 +292,7 @@ pub fn spotify_app(
     const REDIRECT: &str = SPOTIFY_REDIRECT;
     let _ = write!(
         screen,
-        "A household listens to Spotify through an app of its own, which one of its adults registers once.\n\
+        "A household listens to Spotify through an app of its own, which one of its users registers once.\n\
          The account that registers it needs Spotify Premium.\n\n\
          Step 1. Open https://developer.spotify.com/dashboard in a browser, sign in, and create an app:\n\n  \
          App name          any, as \"Jukebox at home\": the sign-in page shows it\n  \

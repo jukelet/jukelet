@@ -658,7 +658,7 @@ fn s_20_browse_a_full_category_tree() {
     let file = press_text(&mut node, &plugins, "01 Wielki pożar");
     assert!(played(&file), "{file:?}");
 
-    // The children's profile, limited to the branch "children": the other branches are not shown.
+    // A profile limited to the branch "children": the other branches are not shown.
     open(&mut node, &plugins, &["Dzieci"]);
     assert_eq!(
         open(&mut node, &plugins, &["Radio"]).1,
@@ -925,7 +925,7 @@ impl Plugins for Tuner {
     }
 }
 
-/// The household of S-03: a child's profile that speaks Polish in the voice `fake`, whose engine writes a WAV header
+/// The household of S-03: a profile that speaks Polish in the voice `fake`, whose engine writes a WAV header
 /// and the text it was given; a key of the radio, counted by a limit, and a key of "what's this song?". The speaker
 /// sets its volume and makes an announcement by pausing what it plays and playing it again afterwards.
 const RADIO_ROOM: &str = r#"
