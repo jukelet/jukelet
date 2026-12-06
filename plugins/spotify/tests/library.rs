@@ -287,7 +287,11 @@ fn service() -> Host {
             object!({"is_local": false, "track": whole(track(21), album(2))}),
         ]),
     );
-    api.at("/v1/playlists/madeUpList2/items", refusal(403));
+    // The stand-in gives the entries of every playlist; a test of a refusal says so itself.
+    api.at(
+        "/v1/playlists/madeUpList2/items",
+        paged(vec![entry(whole(track(21), album(2)))]),
+    );
     api.at(
         "/v1/playlists/madeUpList3/items",
         paged(vec![entry(whole(track(21), album(2)))]),
@@ -585,7 +589,8 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             .iter()
             .map(|track| track.playable)
             .collect::<Vec<_>>(),
-        [true, false, false, true]
+        [true, true, true, true],
+        "also what the service marks as not playable for the account that asks, or as restricted"
     );
     assert_eq!(
         tracks[3].number,
@@ -594,7 +599,8 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             track: 4
         })
     );
-    // What plays is played by the service's URI; what does not has no form.
+    // A track is played by the service's URI, whatever the service says the account that asks may play; what is
+    // not a track or an episode has no form.
     assert_eq!(
         source.forms("spotify:track:madeUpTrack11".into(), None),
         Ok(vec![PlayableForm::ServiceUri(ServiceUri {
@@ -603,8 +609,10 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
         })])
     );
     assert_eq!(
-        source.forms("spotify:track:madeUpTrack12".into(), None),
-        Ok(vec![])
+        source
+            .forms("spotify:track:madeUpTrack12".into(), None)
+            .map(|forms| forms.len()),
+        Ok(1)
     );
     assert_eq!(
         source.forms("spotify:album:madeUpAlbum1".into(), None),
@@ -624,7 +632,7 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
 }
 
 #[test]
-fn a_playlist_opens_only_where_the_service_gives_its_entries() {
+fn every_playlist_can_be_opened_and_a_refusal_of_its_entries_is_the_answer_of_the_listing() {
     let world = World::new();
     let mut source = world.source();
     let playlists = listed(&mut source, "library/playlists");
@@ -646,14 +654,14 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
             ancestors: Vec::new(),
         }
     );
-    // Someone else's playlist that the account only follows cannot be opened; one it collaborates on can.
+    // Every playlist can be opened, also someone else's that the account only follows: what a playlist is does
+    // not depend on who asks (D183, D194), so who the account is is not asked.
     assert_eq!(
         (playlists.iter().map(|list| list.has_children)).collect::<Vec<_>>(),
-        [true, false, true]
+        [true, true, true]
     );
-    // Who the account is was asked once, for all three.
     let asked = world.api.asked();
-    assert_eq!(asked.iter().filter(|path| *path == "/v1/me").count(), 1);
+    assert_eq!(asked.iter().filter(|path| *path == "/v1/me").count(), 0);
 
     // The entries: tracks and episodes, each once, without what has no identifier or is gone.
     let entries = listed(&mut source, "spotify:playlist:madeUpList1");
@@ -707,14 +715,17 @@ fn a_playlist_opens_only_where_the_service_gives_its_entries() {
         ]
     );
 
-    // A refusal of the entries is a playlist without a list, not a failure.
-    assert_eq!(
-        source.children("spotify:playlist:madeUpList2".into(), first(50), None),
-        Ok(ItemPage {
-            items: Vec::new(),
-            next: None
-        })
-    );
+    // The service gives the entries only to an account that owns the playlist or collaborates on it: its refusal
+    // is the answer when the playlist is opened, and is not kept for the next asking.
+    world
+        .api
+        .at("/v1/playlists/madeUpList2/items", refusal(403));
+    let refused = Err(Error::Other(
+        "the service gives the entries of a playlist only to an account that owns it or collaborates on it".into(),
+    ));
+    let list = || "spotify:playlist:madeUpList2".to_owned();
+    assert_eq!(source.children(list(), first(50), None), refused);
+    assert_eq!(source.children(list(), later("3"), None), refused);
     // The same playlist asked for by itself is described as the list described it.
     let mut alone = world.source();
     assert_eq!(
@@ -757,7 +768,8 @@ fn episodes_and_chapters_are_inside_what_they_belong_to() {
             ancestors: vec!["spotify:show:madeUpShow1".into()],
         }
     );
-    assert!(!episodes[1].playable);
+    // Also the one the service marks as not playable for the account that asks.
+    assert!(episodes[1].playable);
     // An episode without a picture of its own has its show's.
     assert_eq!(episodes[2].artwork, cover("show1"));
     let mut alone = world.source();
@@ -1185,7 +1197,7 @@ fn what_was_learnt_of_one_account_is_not_said_of_the_next() {
             .map(|list| list.has_children)
             .collect::<Vec<_>>()
     };
-    assert_eq!(own(&mut source), [true, false, true]);
+    assert_eq!(own(&mut source), [true, true, true]);
     listed(&mut source, "spotify:album:madeUpAlbum1");
 
     // Signed out, the source gives nothing of what it knew.
@@ -1199,8 +1211,7 @@ fn what_was_learnt_of_one_account_is_not_said_of_the_next() {
         Err(Error::AuthorisationNeeded)
     );
 
-    // Another account signs in: the one the second playlist belongs to. The source asks who it is again, and
-    // judges the playlists by it.
+    // Another account signs in. The source asks everything again.
     world.api.at(
         "/v1/me",
         Route::One(object!({"id": "someoneelse", "account_id": "madeUpAccount2"})),
@@ -1223,10 +1234,13 @@ fn what_was_learnt_of_one_account_is_not_said_of_the_next() {
         .with_client(|client| client.finish(&pending, "made-up-code"))
         .unwrap();
     assert_eq!(signed_in.who.unwrap().account, "madeUpAccount2");
-    assert_eq!(own(&mut source), [false, true, true]);
+    let before = world.api.asked().len();
+    assert_eq!(own(&mut source), [true, true, true]);
     let asked = world.api.asked();
-    // Once for the first account, once at the sign-in, once for the second.
-    assert_eq!(asked.iter().filter(|path| *path == "/v1/me").count(), 3);
+    assert!(
+        (asked[before..].iter()).any(|path| path.starts_with("/v1/me/playlists")),
+        "the playlists are asked for again"
+    );
     assert_eq!(
         world.api.seen().last().unwrap().header("authorization"),
         Some("Bearer made-up-access-b")
@@ -2076,13 +2090,12 @@ fn every_item_of_the_service_says_how_long_it_may_be_kept_and_what_the_terms_ask
     assert!(seen > 10, "the stand-in's library was walked: {seen}");
 }
 
-/// What stands today and breaks D183, which says that what an item is does not depend on the account (found by
-/// the review of 2026-12-05, waiting for the owner): whether a track plays is read from what the service says to
-/// the account that asks, and a playlist opens only for an account that owns it or collaborates on it. The host
-/// keeps one description of an item, so it keeps whichever account's it was told first. This test fails with the
-/// change that settles it.
+/// What an item is does not depend on the account that asks (D183, D194): a track the service marks as not
+/// playable for one account, and a playlist one account owns and another only follows, are described alike for
+/// both, with a form to play and as something that opens. The host keeps one description of an item, whichever
+/// account's it was told first.
 #[test]
-fn today_whether_a_track_plays_and_a_playlist_opens_depends_on_the_account_that_asks() {
+fn a_track_and_a_playlist_are_described_alike_whichever_account_asks() {
     let world = World::new();
     let kids = service_of_the_kids();
     let mut source = of_three(&world, &kids);
@@ -2090,21 +2103,21 @@ fn today_whether_a_track_plays_and_a_playlist_opens_depends_on_the_account_that_
     let track = "spotify:track:madeUpTrack11";
     let for_the_family = source.get(track.into(), whom(ACCOUNT)).unwrap();
     let for_the_kids = source.get(track.into(), whom("kids")).unwrap();
-    assert!(for_the_family.playable && !for_the_kids.playable);
-    assert_eq!(source.forms(track.into(), whom("kids")), Ok(Vec::new()));
-    assert_eq!(source.forms(track.into(), whom(ACCOUNT)).unwrap().len(), 1);
+    assert!(for_the_family.playable);
+    assert_eq!(for_the_family, for_the_kids);
+    assert_eq!(
+        source.forms(track.into(), whom("kids")),
+        source.forms(track.into(), whom(ACCOUNT))
+    );
+    assert_eq!(source.forms(track.into(), whom("kids")).unwrap().len(), 1);
     let list = "spotify:playlist:madeUpList1";
     let for_the_family = source.get(list.into(), whom(ACCOUNT)).unwrap();
     let for_the_kids = source.get(list.into(), whom("kids")).unwrap();
-    assert!(for_the_family.has_children && !for_the_kids.has_children);
-    assert_eq!(
-        Item {
-            has_children: true,
-            ..for_the_kids
-        },
-        for_the_family,
-        "nothing else differs"
-    );
+    assert!(for_the_family.has_children);
+    assert_eq!(for_the_family, for_the_kids);
+    for path in kids.asked().iter().chain(world.api.asked().iter()) {
+        assert_ne!(path, "/v1/me", "who the account is does not matter to it");
+    }
 }
 
 /// Where the tokens are kept cannot be asked: that is no reason to sign in again, and is said as what it is,
@@ -2159,7 +2172,7 @@ fn a_new_sign_in_under_the_same_key_starts_from_nothing_through_the_source() {
             .map(|list| list.has_children)
             .collect::<Vec<_>>()
     };
-    assert_eq!(own(&mut source), [true, false, true]);
+    assert_eq!(own(&mut source), [true, true, true]);
     let album = "spotify:album:madeUpAlbum1";
     source.get(album.into(), family()).unwrap();
 
@@ -2174,7 +2187,7 @@ fn a_new_sign_in_under_the_same_key_starts_from_nothing_through_the_source() {
     ));
     let begun = source.begin_auth(ACCOUNT.into()).unwrap();
     // Beginning changes nothing yet: the account stands signed in as it was.
-    assert_eq!(own(&mut source), [true, false, true]);
+    assert_eq!(own(&mut source), [true, true, true]);
     let (_, state) = begun.open.split_once("state=").expect("a state");
     let state = state.split('&').next().unwrap();
     let back = format!("{REDIRECT}?code=made-up-code&state={state}");
@@ -2187,14 +2200,13 @@ fn a_new_sign_in_under_the_same_key_starts_from_nothing_through_the_source() {
     assert!(outcome.is_ok(), "{outcome:?}");
 
     let before = world.api.asked().len();
-    assert_eq!(own(&mut source), [false, true, true]);
+    assert_eq!(own(&mut source), [true, true, true]);
     source.get(album.into(), family()).unwrap();
     let asked = world.api.asked()[before..].to_vec();
     assert!(
-        asked.iter().any(|path| path == "/v1/me")
-            && asked
-                .iter()
-                .any(|path| path.starts_with("/v1/me/playlists"))
+        asked
+            .iter()
+            .any(|path| path.starts_with("/v1/me/playlists"))
             && asked
                 .iter()
                 .any(|path| path.starts_with("/v1/albums/madeUpAlbum1")),
