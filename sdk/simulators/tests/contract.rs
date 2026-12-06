@@ -67,6 +67,22 @@ fn catalogue() -> Vec<Node> {
                 Node::folder("sam", "Strażak Sam", episodes),
                 Node::track("bookworm", "Mól książkowy", file("bookworm.mp3")),
                 Node::folder("empty", "Pusta półka", vec![]),
+                // An artist and an album of a service's library: entries of the node that can only be opened.
+                Node::folder(
+                    "monk",
+                    "Thelonious Monk",
+                    vec![
+                        Node::folder(
+                            "monk/corners",
+                            "Brilliant Corners",
+                            vec![Node::track("monk/corners/1", "Pannonica", track("spotify"))],
+                        )
+                        .with_kind(Some(ItemKind::Album))
+                        .listed(),
+                    ],
+                )
+                .with_kind(Some(ItemKind::Artist))
+                .listed(),
             ],
         ),
         Node::track(
@@ -88,6 +104,7 @@ fn catalogue() -> Vec<Node> {
             kind: Some(ItemKind::Album),
             policy: Default::default(),
             only: None,
+            listed: false,
         }
         .with_picture(Picture {
             media_type: "image/jpeg".into(),
@@ -99,6 +116,41 @@ fn catalogue() -> Vec<Node> {
 #[test]
 fn the_simulated_source_passes_the_source_suite() {
     source::check(&mut SimulatedSource::new(catalogue()), "no-such-item");
+}
+
+/// An entry that holds others is a node of the tree, unless it is listed as an entry, as a service's library lists
+/// an artist: then the tree lists it among the entries of its node, and it holds what the source's children are.
+#[test]
+fn a_listed_entry_that_holds_others_is_an_entry_of_its_node() {
+    use jukelet_plugin_api::source::Source;
+    use jukelet_plugin_api::tree_provider::TreeProvider;
+    use jukelet_plugin_api::types::Page;
+
+    let mut source = SimulatedSource::new(catalogue());
+    let page = || Page {
+        cursor: None,
+        limit: 50,
+    };
+    let nodes = TreeProvider::child_nodes(&mut source, "stories".into(), page(), None).unwrap();
+    let keys: Vec<&str> = nodes.nodes.iter().map(|node| node.key.as_str()).collect();
+    assert_eq!(keys, ["sam"], "the artist holds an album and is no node");
+    let entries = TreeProvider::entries(&mut source, "stories".into(), page(), None).unwrap();
+    let monk = (entries.items.iter())
+        .find(|item| item.external == "monk")
+        .expect("the artist is an entry");
+    assert!(monk.has_children && !monk.playable);
+    assert_eq!(monk.kind, Some(ItemKind::Artist));
+    let albums = Source::children(&mut source, "monk".into(), page(), None).unwrap();
+    let album = &albums.items[0];
+    assert_eq!(
+        (album.external.as_str(), album.has_children),
+        ("monk/corners", true)
+    );
+    // Not a node of the tree, it cannot be explored as one.
+    assert_eq!(
+        TreeProvider::entries(&mut source, "monk".into(), page(), None),
+        Err(Error::NotFound)
+    );
 }
 
 #[test]
