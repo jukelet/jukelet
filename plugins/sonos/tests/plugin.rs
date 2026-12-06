@@ -1530,6 +1530,147 @@ fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
     )));
 }
 
+/// Someone plays on the salon's speaker, with the URI and the track given, and its coordinator's event says so.
+fn someone_plays_from(room: &mut Room, uri: &str, track_uri: Option<&str>) {
+    room.speakers.with("192.168.1.38", |speaker| {
+        speaker.uri = uri.into();
+        speaker.track_uri = track_uri.map(String::from);
+        speaker.state = "PLAYING".into();
+        speaker.track = NowPlaying {
+            title: Some("Blue in Green".into()),
+            ..NowPlaying::default()
+        };
+    });
+    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let playing =
+        r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/></InstanceID></Event>"#;
+    room.plugin.deliver(event("192.168.1.38", sid, playing));
+    room.tick();
+    room.tick();
+}
+
+/// Whether someone else's playback on the salon was reported, and how often the speaker was told to stop.
+fn reported_and_stopped(room: &mut Room) -> (bool, usize) {
+    let reported = (room.host.take().iter()).any(|reported| {
+        matches!(
+            reported,
+            Reported::ForeignChanged {
+                playing: Some(_),
+                ..
+            }
+        )
+    });
+    (
+        reported,
+        room.speakers.with("192.168.1.38", |speaker| speaker.stops),
+    )
+}
+
+/// What the household's app plays through the speaker's queue, whose URI is the same for every item, is its own,
+/// also right after a request of the service that ended before it played: only that request's track is Jukelet's.
+/// And it is its own a while later whatever it is (the second reading of row D4 found the speaker stopped).
+#[test]
+fn another_track_of_the_queue_after_a_request_given_up_on_is_someone_else_s() {
+    let mut room = room(&[]);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(6, spotify("spotify:track:madeUpTrack")),
+        )
+        .unwrap();
+    room.plugin.stop("salon".into()).unwrap();
+    room.tick();
+    let queue = room
+        .speakers
+        .with("192.168.1.38", |speaker| speaker.uri.clone());
+    assert!(queue.starts_with("x-rincon-queue:"), "{queue}");
+    room.host.take();
+    let stops = reported_and_stopped(&mut room).1;
+    someone_plays_from(
+        &mut room,
+        &queue,
+        Some("x-sonos-spotify:spotify%3atrack%3amadeUpOther?sid=9&flags=8232&sn=1"),
+    );
+    assert_eq!(reported_and_stopped(&mut room), (true, stops));
+
+    // The same track, long after, is someone else's too.
+    room.plugin
+        .play(
+            "salon".into(),
+            request(7, spotify("spotify:track:madeUpTrack")),
+        )
+        .unwrap();
+    room.plugin.stop("salon".into()).unwrap();
+    for _ in 0..600 {
+        room.tick();
+    }
+    room.host.take();
+    let stops = reported_and_stopped(&mut room).1;
+    someone_plays_from(
+        &mut room,
+        &queue,
+        Some("x-sonos-spotify:spotify%3atrack%3amadeUpTrack?sid=9&flags=8232&sn=1"),
+    );
+    assert_eq!(reported_and_stopped(&mut room), (true, stops));
+}
+
+/// A request of the service that someone takes from the app before it began is theirs from then on: the speaker is
+/// not stopped, and what they play is reported (the second reading of row D4 found it stopped at once).
+#[test]
+fn a_request_of_the_service_taken_before_it_began_is_not_stopped() {
+    let mut room = room(&[]);
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.stays_stopped = 1);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(8, spotify("spotify:track:madeUpTrack")),
+        )
+        .unwrap();
+    room.tick();
+    let queue = room
+        .speakers
+        .with("192.168.1.38", |speaker| speaker.uri.clone());
+    room.host.take();
+    someone_plays_from(
+        &mut room,
+        &queue,
+        Some("x-sonos-spotify:spotify%3atrack%3amadeUpOther?sid=9&flags=8232&sn=1"),
+    );
+    for _ in 0..3 {
+        room.tick();
+    }
+    assert_eq!(reported_and_stopped(&mut room), (true, 0));
+}
+
+/// A station that someone starts from the app on the stream of a request that ended before it played is theirs once
+/// the time a stream takes to open has passed (the second reading of row D4 found it stopped).
+#[test]
+fn the_same_station_started_by_someone_a_while_after_a_request_ended_is_theirs() {
+    let mut room = room(&[]);
+    room.speakers
+        .with("192.168.1.38", |speaker| speaker.opens = false);
+    room.plugin
+        .play(
+            "salon".into(),
+            request(9, stream("http://stream.example/trojka.mp3", true)),
+        )
+        .unwrap();
+    for _ in 0..6 {
+        room.tick();
+    }
+    let station = room
+        .speakers
+        .with("192.168.1.38", |speaker| speaker.uri.clone());
+    for _ in 0..10 {
+        room.tick();
+    }
+    room.host.take();
+    let stops = reported_and_stopped(&mut room).1;
+    someone_plays_from(&mut room, &station, None);
+    assert_eq!(reported_and_stopped(&mut room), (true, stops));
+}
+
 #[test]
 fn a_room_with_a_stereo_pair_is_one_speaker() {
     let speakers = Arc::new(Speakers::default());
