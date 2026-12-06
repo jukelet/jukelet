@@ -376,8 +376,9 @@ pub struct Sonos {
     /// The speakers told to play, pause or go on whose worker has not yet taken the command. What it says meanwhile
     /// of what someone else plays there was learnt before the command, and is passed over: once a request starts it
     /// would show the other's playback again after the request's end, and after a pause it would not answer it
-    /// (contract 0.12). That it is over is said all the same.
-    waiting: BTreeSet<String>,
+    /// (contract 0.12). That it is over is said all the same. Counted, as a later command may be sent before the
+    /// worker took an earlier one.
+    waiting: BTreeMap<String, usize>,
     /// The speakers the host called for: its outputs, of which alone what someone else plays is watched.
     named: BTreeSet<String>,
     log: Vec<String>,
@@ -421,7 +422,7 @@ impl Sonos {
             runner,
             volumes: BTreeMap::new(),
             audible: BTreeMap::new(),
-            waiting: BTreeSet::new(),
+            waiting: BTreeMap::new(),
             named: BTreeSet::new(),
             host,
             speakers: Vec::new(),
@@ -503,7 +504,7 @@ impl Sonos {
                 Report::Foreign {
                     device,
                     playing: Some(_),
-                } if self.waiting.contains(&device) => {}
+                } if self.waiting.contains_key(&device) => {}
                 Report::Foreign { device, playing } => {
                     match playing.as_ref().map(|foreign| foreign.state) {
                         Some(state @ (Transport::Playing | Transport::Paused)) => {
@@ -516,7 +517,12 @@ impl Sonos {
                     self.host.foreign_changed(device, playing);
                 }
                 Report::Took { device } => {
-                    self.waiting.remove(&device);
+                    if let Some(count) = self.waiting.get_mut(&device) {
+                        *count -= 1;
+                        if *count == 0 {
+                            self.waiting.remove(&device);
+                        }
+                    }
                 }
                 Report::Log(line) => self.log.push(line),
             }
@@ -598,7 +604,7 @@ impl Output for Sonos {
             }
             _ => return Err(Error::NotSupported),
         };
-        self.waiting.insert(device.clone());
+        *self.waiting.entry(device.clone()).or_default() += 1;
         let command = Command::Play {
             device,
             play: request.play,
@@ -629,7 +635,7 @@ impl Output for Sonos {
         }
         // Until the speaker says what came of it, another pause or going on would ask again.
         self.audible.remove(&device);
-        self.waiting.insert(device.clone());
+        *self.waiting.entry(device.clone()).or_default() += 1;
         self.runner
             .send(Message::Command(Command::Pause { device }), Instant::now());
         Ok(())
@@ -643,7 +649,7 @@ impl Output for Sonos {
             return Err(Error::NotPlayable("the speaker has nothing paused".into()));
         }
         self.audible.remove(&device);
-        self.waiting.insert(device.clone());
+        *self.waiting.entry(device.clone()).or_default() += 1;
         self.runner
             .send(Message::Command(Command::Resume { device }), Instant::now());
         Ok(())
@@ -864,6 +870,61 @@ mod tests {
                 device: "salon".into(),
                 playing: None
             }]
+        );
+    }
+
+    /// Two commands sent before the worker took the first: what the worker says of someone else between taking the
+    /// one and the other was learnt before the second, and is passed over too (found by the third reading of row
+    /// D4).
+    #[test]
+    fn what_was_said_of_someone_else_while_a_second_command_waits_is_passed_over() {
+        let runner = Scripted::default();
+        let said = runner.said.clone();
+        let host = jukelet_sdk::Recorder::new();
+        let mut plugin = Sonos::with(Box::new(runner), Box::new(host.clone()));
+        let speaker = Found {
+            host: "192.0.2.38".into(),
+            description: named("Salon"),
+            coordinator: "192.0.2.38".into(),
+            coordinator_udn: "RINCON_000E58A0B1C201400".into(),
+        };
+        said.borrow_mut().push(Report::Speakers(vec![speaker]));
+        plugin.poll_at(Instant::now());
+        host.take();
+        let request = |play| PlayRequest {
+            play,
+            form: PlayableForm::HttpStream(jukelet_plugin_api::types::HttpStream {
+                url: "http://192.0.2.1/stream.mp3".into(),
+                encoding: Encoding {
+                    container: Some("mp3".into()),
+                    codec: Some("mp3".into()),
+                },
+                live: false,
+            }),
+            title: "A story".into(),
+            start_ms: 0,
+        };
+        plugin.play("salon".into(), request(1)).unwrap();
+        plugin.play("salon".into(), request(2)).unwrap();
+        let took = || Report::Took {
+            device: "salon".into(),
+        };
+        said.borrow_mut()
+            .extend([took(), playing_elsewhere(Transport::Playing)]);
+        plugin.poll_at(Instant::now());
+        assert_eq!(host.take(), [], "learnt before the second request");
+        said.borrow_mut()
+            .extend([took(), playing_elsewhere(Transport::Playing)]);
+        plugin.poll_at(Instant::now());
+        assert!(
+            matches!(
+                host.take().as_slice(),
+                [jukelet_sdk::Reported::ForeignChanged {
+                    playing: Some(_),
+                    ..
+                }]
+            ),
+            "said once both were taken"
         );
     }
 }
