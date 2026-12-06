@@ -29,6 +29,7 @@ Read in this order:
 | 9 | [`plan-0.2.md`](plan-0.2.md) | The working plan of milestone 0.2: stages, pull requests, open decisions |
 | 9 | [`plan-0.3.md`](plan-0.3.md) | The working plan of milestone 0.3: stages, pull requests, open decisions |
 | 9 | [`plan-0.4.md`](plan-0.4.md) | The working plan of milestone 0.4: stages, pull requests, open decisions |
+| 9 | [`plan-browser-demo.md`](plan-browser-demo.md) | The working plan of the demo in the browser (ADR 0037), beside the milestones |
 
 ## Requirement identifiers introduced by this set
 
@@ -51,6 +52,7 @@ To be merged into the next revision of `requirements.md`.
 | F-MCP-7 | Confirmation outside the conversation for privileged operations | [1.0] | open-questions G-11, ADR 0023 |
 | NF-SEC-2 to NF-SEC-7 | Setup code, origin checks, import review flags, secret-leak test, rate-limited sign-in, security review | [1.0] | threat model section 5 |
 | NF-SEC-8 | API, WebUI and MCP serve the local network only; no tunnel recipe, no relay | [1.0] | open-questions Q-09 (owner's decision), threat model 4.10, ADR 0023 |
+| NF-DEV-2 | The demo runs in a web page: the node of a release in the visitor's browser, served as static files, with nothing to install | [1.0] | owner's request 2026-12-06, ADR 0037 |
 
 ## Open work before the set is final
 

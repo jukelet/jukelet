@@ -15,6 +15,7 @@
   - [Plan of milestone 0.2](plan-0.2.md)
   - [Plan of milestone 0.3](plan-0.3.md)
   - [Plan of milestone 0.4](plan-0.4.md)
+  - [Plan of the demo in the browser](plan-browser-demo.md)
 - [Risks](risks.md)
 - [Open questions and decisions](open-questions.md)
 
@@ -68,6 +69,7 @@
   - [0034. Messages are formatted on hosts; the Embedded variant formats only the core's own](adr/0034-messages-formatted-on-hosts.md)
   - [0035. Steps of a sequence do not wait for what fails later](adr/0035-steps-do-not-wait-for-a-failure.md)
   - [0036. The user role Parent is named Member](adr/0036-member-role.md)
+  - [0037. The demo's node runs in the visitor's browser](adr/0037-demo-node-in-the-browser.md)
 
 # About
 
