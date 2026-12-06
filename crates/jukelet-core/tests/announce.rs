@@ -988,3 +988,30 @@ fn over_what_someone_else_plays_only_an_overlay_is_heard() {
     let (_, strategy, _) = clip(&announce(&mut core, "hello", 1)).expect("the clip is ducked");
     assert_eq!(strategy, Some(Strategy::Duck));
 }
+
+/// A stop during a clip heard over what someone else plays ends the clip, and the output leaves what the other plays
+/// alone (contract 0.12): the core still knows it, and the key of play and pause pauses it rather than playing
+/// anything of Jukelet's (found by the review of row D4).
+#[test]
+fn a_stop_during_a_clip_over_what_someone_else_plays_leaves_that_alone() {
+    let mut core = node(all());
+    core.step(Input::ForeignChanged {
+        output: speaker(),
+        playing: Some(Foreign {
+            state: Transport::Playing,
+            title: Some("Blue in Green".into()),
+            artist: None,
+        }),
+    });
+    let (play, strategy, _) = clip(&announce(&mut core, "hello", 1)).unwrap();
+    assert_eq!(strategy, Some(Strategy::Duck));
+    reported(&mut core, play, Transport::Playing);
+    let outputs = core.step(Input::StopRequested { output: speaker() });
+    assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
+    reported(&mut core, play, Transport::Stopped);
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: PLAY_PAUSE,
+    });
+    assert_eq!(effects(&outputs), [&Effect::Pause { output: speaker() }]);
+}

@@ -130,6 +130,9 @@ pub trait Output {
     /// when sound comes out; progress is reported with
     /// [`transport_changed`](crate::host_events::HostEvents::transport_changed).
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error>;
+    /// Ends the device's request and the clip played over it; the device reports each `stopped`. What someone else
+    /// plays on the device is left alone, and nothing is said of it: a stop is the host's of its own requests
+    /// (contract 0.12).
     fn stop(&mut self, device: String) -> Result<(), Error>;
     /// Pauses what the device plays, so that [`resume`](Self::resume) goes on from where it was. The device reports
     /// `paused` for the request with

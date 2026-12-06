@@ -556,6 +556,7 @@ enum OutputFault {
     KeepsSilentWhenTakenOver,
     ReportsOthersWhileItPlays,
     KeepsSilentAboutPausingOthers,
+    StopsOthers,
 }
 
 /// A host in front of the recorder that lets a broken output misreport.
@@ -668,6 +669,10 @@ impl Output for BrokenOutput {
     }
 
     fn stop(&mut self, device: String) -> Result<(), Error> {
+        // It ends what someone else plays as well.
+        if self.fault == OutputFault::StopsOthers && self.inner.foreign(&device).is_some() {
+            self.inner.end_elsewhere(&device);
+        }
         self.inner.stop(device)
     }
 
@@ -901,6 +906,12 @@ fn an_output_that_does_not_say_its_request_was_taken_over() {
 )]
 fn an_output_that_reports_someone_else_while_its_request_plays() {
     output::check(&mut broken_output(OutputFault::ReportsOthersWhileItPlays));
+}
+
+#[test]
+#[should_panic(expected = "'speaker' leaves what someone else plays alone on a stop")]
+fn an_output_that_stops_what_someone_else_plays() {
+    output::check(&mut broken_output(OutputFault::StopsOthers));
 }
 
 #[test]

@@ -437,6 +437,8 @@ interface output {
     /// Starts the request, replacing what the device plays. Returns when the device has taken the request, not
     /// when sound comes out; progress is reported with `transport-changed`.
     play: func(device: string, request: play-request) -> result<_, error>;
+    /// Ends the device's request and the clip played over it; the device reports each `stopped`. What someone else
+    /// plays on the device is left alone, and nothing is said of it: a stop is the host's of its own requests (0.12).
     stop: func(device: string) -> result<_, error>;
     /// Pauses what the device plays, so that `resume` goes on from where it was. The device reports `paused` for the
     /// request with `transport-changed`, or, for what someone else plays on it, with `foreign-changed` (0.12); a
