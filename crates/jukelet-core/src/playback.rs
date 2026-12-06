@@ -26,7 +26,7 @@ mod announce;
 
 use crate::behaviour::{Behaviours, Context, HIDDEN, Value};
 use crate::rules::PlaybackEvent;
-use crate::{Effect, Event, Output, PlayId, Refusal, SurfaceId, Transport};
+use crate::{Effect, Event, Foreign, Output, PlayId, Refusal, SurfaceId, Transport};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -183,6 +183,9 @@ struct Attached {
     restoring: Option<announce::Restoring>,
     /// The clip given up as a request that was not heard in time: told to stop again if it starts late.
     given_up: Option<PlayId>,
+    /// What the output plays that Jukelet did not start, as it last said (F-SES-8). A request of Jukelet's takes the
+    /// output from it, and it is over then: Jukelet never starts it again (D197).
+    foreign: Option<Foreign>,
 }
 
 /// The item last asked for, which a press on play and pause plays again when nothing plays or is paused.
@@ -653,6 +656,7 @@ impl Playback {
                 waiting: Vec::new(),
                 restoring: None,
                 given_up: None,
+                foreign: None,
             },
         );
         vec![Output::Event(Event::OutputAttached { output })]
@@ -756,6 +760,8 @@ impl Playback {
         let play = PlayId(self.next_play);
         self.next_play += 1;
         attached.failed = None;
+        // What someone else played there is over: the request takes the output from it (D197).
+        attached.foreign = None;
         self.last.insert(
             output.clone(),
             Last {
@@ -873,7 +879,8 @@ impl Playback {
             }
             // A request the core ended may have started late: a stop a person asks for reaches the output while it stays
             // attached. One that leaves and comes back starts with nothing of Jukelet's, and is not stopped: what it
-            // plays then may not be Jukelet's (ADR 0014's foreign sessions are not built).
+            // plays then may not be Jukelet's. What someone else plays is paused and turned down from a station, not
+            // stopped (ADR 0014).
             // An announcement's clip is stopped as well: the output reports it over, and the next one may play.
             None if attached.ended.is_some() || attached.announcing.is_some() => {
                 vec![Output::Effect(Effect::Stop { output })]
@@ -1070,6 +1077,40 @@ impl Playback {
         }
     }
 
+    /// The output says what it plays that Jukelet did not start, or that it is over (F-SES-8): kept, with a title or
+    /// an artist of spaces as none, and a state of stopped as its end. Returns what is kept. Nothing of it is
+    /// recorded, as it is no item.
+    pub(crate) fn foreign_changed(
+        &mut self,
+        output: &ConfigKey,
+        playing: Option<Foreign>,
+    ) -> Option<Foreign> {
+        let attached = self.outputs.get_mut(output)?;
+        let said = |text: Option<String>| {
+            text.map(|text| String::from(text.trim()))
+                .filter(|text| !text.is_empty())
+        };
+        attached.foreign =
+            (playing.filter(|foreign| foreign.state != Transport::Stopped)).map(|foreign| {
+                Foreign {
+                    state: foreign.state,
+                    title: said(foreign.title),
+                    artist: said(foreign.artist),
+                }
+            });
+        attached.foreign.clone()
+    }
+
+    /// What `output` plays that Jukelet did not start, while it has no session of Jukelet's: that one comes first,
+    /// should the output report both.
+    pub(crate) fn foreign(&self, output: &ConfigKey) -> Option<&Foreign> {
+        let attached = self.outputs.get(output)?;
+        match attached.playing {
+            Some(_) => None,
+            None => attached.foreign.as_ref(),
+        }
+    }
+
     /// Notes where every session is, as the node shuts down.
     pub(crate) fn shut_down(&mut self) {
         let sessions = self
@@ -1204,11 +1245,15 @@ impl Playback {
 
     /// The item a press on play and pause with `replay` would play on `output`: the item paused there, which it
     /// resumes, or the item it plays again (D19) when nothing of Jukelet's plays, is paused or starts there.
+    /// Over what someone else plays there, a press plays nothing: it pauses that or goes on with it (D197).
     pub(crate) fn would_play(&self, output: &ConfigKey, replay: Replay) -> Option<ItemId> {
         match self.now(output) {
             Some(now) if now.live == Live::Paused => return Some(now.asked.item),
             Some(now) if now.live != Live::Failed => return None,
             _ => {}
+        }
+        if self.foreign(output).is_some() {
+            return None;
         }
         (self.last.get(output))
             .filter(|last| replays(replay, last.ending))
@@ -1301,9 +1346,10 @@ impl Playback {
     }
 
     /// A press on play and pause: the station's output is told to pause what it plays of Jukelet's, or to go on
-    /// with what it paused, whoever owns the session; with neither, the item last asked for plays again (D19), in a
-    /// new session of `owner`, the active profile. While a request is still starting, or nothing was asked for yet,
-    /// the press changes nothing and says so (F-RULE-5).
+    /// with what it paused, whoever owns the session; with neither, to pause what someone else plays there or to go
+    /// on with it (D197); with nothing at all, the item last asked for plays again (D19), in a new session of `owner`,
+    /// the active profile. While a request is still starting, or nothing was asked for yet, the press changes nothing
+    /// and says so (F-RULE-5).
     pub(crate) fn play_pause(
         &mut self,
         output: &ConfigKey,
@@ -1355,9 +1401,27 @@ impl Playback {
             Some(Live::Starting) => {
                 vec![Output::Event(Event::PlayPauseRefused { surface, output })]
             }
-            // Nothing of Jukelet's plays or is paused: the item last asked for plays again, as the key's `replay` says
-            // (D19). The core does not know what others play on the output: with `always`, a press may take it from
-            // them, which the owner accepted; `after-stop` does not play again what the output stopped by itself.
+            // Someone else plays there, or paused: the press pauses it or goes on with it through the output, and never
+            // takes the output from it (D197). While it starts there is nothing to pause yet.
+            _ if let Some(foreign) = self.foreign(&output) => match foreign.state {
+                Transport::Playing => vec![
+                    Output::Event(Event::PauseAsked {
+                        output: output.clone(),
+                    }),
+                    Output::Effect(Effect::Pause { output }),
+                ],
+                Transport::Paused => vec![
+                    Output::Event(Event::ResumeAsked {
+                        output: output.clone(),
+                    }),
+                    Output::Effect(Effect::Resume { output }),
+                ],
+                _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
+            },
+            // Nothing of Jukelet's or of anyone else plays or is paused: the item last asked for plays again, as the
+            // key's `replay` says (D19). An output that cannot tell what others play on it does not say so: with
+            // `always`, a press may take it from them, which the owner accepted; `after-stop` does not play again what
+            // the output stopped by itself.
             _ => match self.last.get(&output).cloned() {
                 Some(last) if replays(replay, last.ending) => {
                     let start_ms = start_of(last.item);
@@ -1553,8 +1617,17 @@ impl<'a> OnOutput<'a> {
         })
     }
 
-    /// Whether the output plays a request of Jukelet's, which a press on play and pause would pause.
+    /// What the output plays that Jukelet did not start, while it has no session of Jukelet's.
+    pub(crate) fn foreign(&self) -> Option<&'a Foreign> {
+        self.playback.foreign(self.output)
+    }
+
+    /// Whether the output plays a request of Jukelet's, or what someone else started, which a press on play and pause
+    /// would pause.
     pub(crate) fn plays(&self) -> bool {
         self.now().is_some_and(|now| now.live == Live::Playing)
+            || self
+                .foreign()
+                .is_some_and(|foreign| foreign.state == Transport::Playing)
     }
 }

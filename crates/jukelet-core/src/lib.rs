@@ -222,6 +222,11 @@ pub enum Input {
         title: Option<String>,
         artist: Option<String>,
     },
+    /// The output says what it plays that Jukelet did not start, or none when that is over (contract 0.12, F-SES-8).
+    ForeignChanged {
+        output: ConfigKey,
+        playing: Option<Foreign>,
+    },
     /// The node is about to stop: where every session is in its item is kept, as a pause would keep it (ADR 0012).
     ShuttingDown,
     /// Sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108). The host checks
@@ -465,6 +470,18 @@ pub enum Transport {
     Playing,
     Paused,
     Stopped,
+}
+
+/// What an output plays that Jukelet did not start: a session that someone else started on it, as from a service's
+/// app on a phone (ADR 0014, F-SES-8). It has no owner: it is shown without a badge, a station pauses it, goes on with
+/// it and turns it up or down within the acting profile's limits, and nothing of it is recorded, as it is no item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foreign {
+    /// `Transitioning`, `Playing` or `Paused`; one that is over is none.
+    pub state: Transport,
+    /// What the output says it plays, each none when it says none.
+    pub title: Option<String>,
+    pub artist: Option<String>,
 }
 
 /// What the core answers with.
@@ -6020,6 +6037,30 @@ impl Core {
             } => {
                 let told = playback::Told { title, artist };
                 (self.playback).metadata_changed(&output, play, told);
+                Vec::new()
+            }
+            Input::ForeignChanged { output, playing } => {
+                let playing = self.playback.foreign_changed(&output, playing);
+                // What came of a press on play and pause over it: the state asked for, or its end. Another report, as
+                // one of where it is, does not answer the press, which waits for its answer or for the time to pass.
+                for s in self.stations_on(&output) {
+                    let station = &mut self.stations[s];
+                    if let Some(toggled) = &station.toggled
+                        && toggled.play.is_none()
+                    {
+                        let answered = match &playing {
+                            None => true,
+                            Some(foreign) => {
+                                foreign.state == toggled.wanted
+                                    || (foreign.state == Transport::Transitioning
+                                        && toggled.wanted == Transport::Playing)
+                            }
+                        };
+                        if answered {
+                            station.toggled = None;
+                        }
+                    }
+                }
                 Vec::new()
             }
             // A counter the household does not have changes nothing, not even a count kept under its name.

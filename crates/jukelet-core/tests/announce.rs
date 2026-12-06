@@ -1,12 +1,13 @@
 //! Core scenarios for announcements (ADR 0021, F-OUT-7, F-PRG-9, S-29): the strategy is the first the output
 //! declares that what plays allows; `pause-resume` plays the session again from where it was, retried once and then
 //! left paused; requests wait per output by priority, a newer one of a kind replaces one that waits, and one that
-//! waited too long is dropped; an announcement that cannot be spoken says so.
+//! waited too long is dropped; an announcement that cannot be spoken says so. Over what someone else plays only an
+//! overlay is heard.
 
 use jukelet_core::announce::{Clip, HEARD_AT_MOST, Request, Strategies, Strategy, Unspoken};
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, STARTING_TIMEOUT, SessionState, Setup,
+    Core, Effect, Event, Foreign, Input, Output, PlayId, STARTING_TIMEOUT, SessionState, Setup,
     StationSetup, SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -952,4 +953,38 @@ fn a_speaker_that_comes_back_stays_quiet() {
     });
     assert_eq!(volumes(&outputs), Vec::<u8>::new());
     assert_eq!(volumes(&volume(&mut core, 30)), Vec::<u8>::new());
+}
+
+/// What someone else plays, or paused, is no silence, and a clip played as a request would take the output from it,
+/// which Jukelet never starts again (D197): over it only an overlay is heard, and without one the announcement is not
+/// spoken. Once it is over, the clip plays alone.
+#[test]
+fn over_what_someone_else_plays_only_an_overlay_is_heard() {
+    let elsewhere = |state: Option<Transport>| Input::ForeignChanged {
+        output: speaker(),
+        playing: state.map(|state| Foreign {
+            state,
+            title: Some("Blue in Green".into()),
+            artist: None,
+        }),
+    };
+    let mut core = node(Strategies {
+        pause_resume: true,
+        when_silent: true,
+        ..Strategies::default()
+    });
+    for state in [Transport::Playing, Transport::Paused] {
+        core.step(elsewhere(Some(state)));
+        let outputs = announce(&mut core, "hello", 1);
+        assert_eq!(clip(&outputs), None, "{state:?}");
+        assert_eq!(not_spoken(&outputs), [Unspoken::NoStrategy]);
+    }
+    core.step(elsewhere(None));
+    let (_, strategy, _) = clip(&announce(&mut core, "hello", 1)).expect("the clip plays alone");
+    assert_eq!(strategy, None);
+
+    let mut core = node(all());
+    core.step(elsewhere(Some(Transport::Playing)));
+    let (_, strategy, _) = clip(&announce(&mut core, "hello", 1)).expect("the clip is ducked");
+    assert_eq!(strategy, Some(Strategy::Duck));
 }
