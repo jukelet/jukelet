@@ -69,7 +69,8 @@ use jukelet_domain::tile::{Icon, ImageRef, Tile};
 use jukelet_domain::tree::{Node as TreeNode, NodeAt};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
-    AcceptedForms, Clip, NowPlaying, Output, Overlay, PlayRequest, Position, Transport as Reported,
+    AcceptedForms, Clip, Foreign as ForeignReported, NowPlaying, Output, Overlay, PlayRequest,
+    Position, Transport as Reported,
 };
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Image, KeyGrid, Surface};
@@ -210,6 +211,11 @@ enum Report {
         play: u64,
         metadata: NowPlaying,
     },
+    Foreign {
+        output: usize,
+        device: String,
+        playing: Option<ForeignReported>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -301,6 +307,18 @@ impl HostEvents for Sink {
                 output,
                 device,
                 percent,
+            });
+        }
+    }
+
+    /// What someone else plays on a device goes to the core, which shows it without an owner and lets a station pause
+    /// it (F-SES-8, contract 0.12).
+    fn foreign_changed(&mut self, device: String, playing: Option<ForeignReported>) {
+        if let Origin::Output(output) = self.origin {
+            self.queue.borrow_mut().push_back(Report::Foreign {
+                output,
+                device,
+                playing,
             });
         }
     }
@@ -2770,6 +2788,32 @@ impl Node {
                         play: PlayId(play),
                         title: metadata.title,
                         artist: metadata.artist,
+                    });
+                }
+                Report::Foreign {
+                    output,
+                    device,
+                    playing,
+                } => {
+                    let known = self.outputs.get(&output);
+                    let Some(key) = known.and_then(|known| known.devices.get(&device)).cloned()
+                    else {
+                        continue;
+                    };
+                    // Where it is goes nowhere: nothing of it is recorded (ADR 0014).
+                    let playing = playing.map(|foreign| jukelet_core::Foreign {
+                        state: match foreign.state {
+                            Reported::Transitioning => Transport::Transitioning,
+                            Reported::Playing => Transport::Playing,
+                            Reported::Paused => Transport::Paused,
+                            Reported::Stopped => Transport::Stopped,
+                        },
+                        title: foreign.metadata.title,
+                        artist: foreign.metadata.artist,
+                    });
+                    self.step(Input::ForeignChanged {
+                        output: key,
+                        playing,
                     });
                 }
             }

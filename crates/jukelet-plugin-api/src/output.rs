@@ -82,8 +82,8 @@ pub enum Transport {
 pub struct PlayRequest {
     /// The core's number for this request. Every report about it names the number, so that the end of an item
     /// that was replaced is not taken for the end of its replacement. A report names the number only for this
-    /// request: when someone else plays on the device, the request is reported `stopped`, and nothing is
-    /// reported of what the other plays.
+    /// request: when someone else plays on the device, the request is reported `stopped`, and what the other
+    /// plays is reported with [`foreign_changed`](crate::host_events::HostEvents::foreign_changed) (contract 0.12).
     pub play: u64,
     /// A form the device accepts, after any transformer.
     pub form: PlayableForm,
@@ -112,6 +112,18 @@ pub struct NowPlaying {
     pub album: Option<String>,
 }
 
+/// What a device plays that the host did not start: a session that someone else started on it, as from a service's
+/// app on a phone (contract 0.12, F-SES-8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foreign {
+    /// Its transport: `transitioning`, `playing` or `paused`. One that ended is reported as none.
+    pub state: Transport,
+    /// What the device says it plays, as far as it says.
+    pub metadata: NowPlaying,
+    /// How far it has played, when the device says.
+    pub position: Option<Position>,
+}
+
 pub trait Output {
     fn devices(&mut self) -> Result<Vec<Device>, Error>;
     /// Starts the request, replacing what the device plays. Returns when the device has taken the request, not
@@ -121,11 +133,13 @@ pub trait Output {
     fn stop(&mut self, device: String) -> Result<(), Error>;
     /// Pauses what the device plays, so that [`resume`](Self::resume) goes on from where it was. The device reports
     /// `paused` for the request with
-    /// [`transport_changed`](crate::host_events::HostEvents::transport_changed); a device that plays nothing
-    /// answers `not-playable`.
+    /// [`transport_changed`](crate::host_events::HostEvents::transport_changed), or, for what someone else plays
+    /// on it, with [`foreign_changed`](crate::host_events::HostEvents::foreign_changed) (contract 0.12); a device
+    /// that plays nothing answers `not-playable`.
     fn pause(&mut self, device: String) -> Result<(), Error>;
-    /// Goes on playing what the device paused, and reports `playing` for the request; a device that has nothing
-    /// paused answers `not-playable`.
+    /// Goes on playing what the device paused, its request or what someone else played on it (contract 0.12), and
+    /// reports `playing` as [`pause`](Self::pause) reports `paused`; a device that has nothing paused answers
+    /// `not-playable`.
     fn resume(&mut self, device: String) -> Result<(), Error>;
     /// Plays the clip over what the device plays, with a strategy the device declared (contract 0.7). The device
     /// reports the clip with [`transport_changed`](crate::host_events::HostEvents::transport_changed) under its
@@ -137,9 +151,10 @@ pub trait Output {
         let _ = (device, clip, strategy);
         Err(Error::NotSupported)
     }
-    /// The device's volume, in per cent of its loudest.
+    /// The device's volume, in per cent of its loudest, whoever plays on it.
     fn volume(&mut self, device: String) -> Result<u8, Error>;
-    /// Sets the device's volume, in per cent of its loudest; the host sends no more than 100. The device reports
+    /// Sets the device's volume, in per cent of its loudest, also while it plays nothing of the host's or what
+    /// someone else started; the host sends no more than 100. The device reports
     /// the volume it took with [`volume_changed`](crate::host_events::HostEvents::volume_changed), also when that
     /// is the volume it had.
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error>;

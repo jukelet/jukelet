@@ -3,7 +3,8 @@
 
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
-    AcceptedForms, Device as OutputDevice, NowPlaying, Output, PlayRequest, Position, Transport,
+    AcceptedForms, Device as OutputDevice, Foreign, NowPlaying, Output, PlayRequest, Position,
+    Transport,
 };
 use jukelet_plugin_api::source::{AccountState, Source};
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
@@ -553,6 +554,8 @@ enum OutputFault {
     PositionsTheWrongRequest,
     TagsWhatOthersPlay,
     KeepsSilentWhenTakenOver,
+    ReportsOthersWhileItPlays,
+    KeepsSilentAboutPausingOthers,
 }
 
 /// A host in front of the recorder that lets a broken output misreport.
@@ -581,6 +584,16 @@ impl HostEvents for Meddling {
             }
             (OutputFault::NeverStarts, Transport::Playing) => {}
             (OutputFault::KeepsSilentAboutStopping, Transport::Stopped) => {}
+            // It says that someone else plays while its own request does.
+            (OutputFault::ReportsOthersWhileItPlays, Transport::Playing) => {
+                self.host.transport_changed(device.clone(), play, state);
+                let foreign = Foreign {
+                    state,
+                    metadata: NowPlaying::default(),
+                    position: None,
+                };
+                self.host.foreign_changed(device, Some(foreign));
+            }
             _ => self.host.transport_changed(device, play, state),
         }
     }
@@ -601,6 +614,13 @@ impl HostEvents for Meddling {
     fn volume_changed(&mut self, device: String, percent: u8) {
         if self.fault != OutputFault::KeepsSilentAboutTheVolume {
             self.host.volume_changed(device, percent);
+        }
+    }
+
+    fn foreign_changed(&mut self, device: String, playing: Option<Foreign>) {
+        let paused = (playing.as_ref()).is_some_and(|foreign| foreign.state == Transport::Paused);
+        if !(paused && self.fault == OutputFault::KeepsSilentAboutPausingOthers) {
+            self.host.foreign_changed(device, playing);
         }
     }
 }
@@ -873,6 +893,22 @@ fn an_output_that_takes_what_others_play_for_its_request() {
 )]
 fn an_output_that_does_not_say_its_request_was_taken_over() {
     output::check(&mut broken_output(OutputFault::KeepsSilentWhenTakenOver));
+}
+
+#[test]
+#[should_panic(
+    expected = "'speaker' reported what someone else plays while request 1 was Jukelet's"
+)]
+fn an_output_that_reports_someone_else_while_its_request_plays() {
+    output::check(&mut broken_output(OutputFault::ReportsOthersWhileItPlays));
+}
+
+#[test]
+#[should_panic(expected = "'speaker' reports that what someone else plays paused")]
+fn an_output_that_does_not_say_that_what_someone_else_plays_paused() {
+    output::check(&mut broken_output(
+        OutputFault::KeepsSilentAboutPausingOthers,
+    ));
 }
 
 #[test]
