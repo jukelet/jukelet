@@ -1291,6 +1291,19 @@ pub struct ProfileDocument {
     /// also not the household's.
     #[serde(default)]
     pub layout_template: Option<TemplateChoice>,
+    /// What the profile may do in exploration (F-EXP-6). Of the schema draft's keys only `pin-items` is read.
+    #[serde(default)]
+    pub exploration: Option<ExplorationDocument>,
+}
+
+/// What a profile may do in exploration, as written.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ExplorationDocument {
+    /// Whether the profile may pin what it finds to a screen of the library: a long press on an item's tile in
+    /// exploration then opens the item's menu (F-EXP-6, D170). Without it, it may not.
+    #[serde(default)]
+    pub pin_items: Option<bool>,
 }
 
 /// A screen attached to a profile, as written: its key, or the screen with the placements the profile hides on it.
@@ -1402,6 +1415,34 @@ pub struct LayoutDocument {
     /// from the top left. An automatic layout's variants are checked and not used.
     #[serde(default)]
     pub variants: Option<BTreeMap<String, BTreeMap<Slug, [u8; 2]>>>,
+    /// Where a tile that is placed on the screen by the program goes, as one pinned from exploration (F-SCR-4):
+    /// `end`, after the screen's last placement, which is also what holds without it. The other rules of the schema
+    /// draft are not built.
+    #[serde(default)]
+    pub new_placement: Option<NewPlacement>,
+}
+
+/// Where a new tile goes on a screen (F-SCR-4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NewPlacement {
+    /// After the last placement of the screen.
+    #[default]
+    End,
+}
+
+/// How far after the last placement of a screen a new one is put, by the order they are written with: room for
+/// placements a person writes between them later.
+pub const ORDER_STEP: i32 = 10;
+
+/// The order of a tile that is new on a screen whose placements have these orders (F-SCR-4): for `end`, after the
+/// last of them.
+pub fn new_order(rule: NewPlacement, orders: impl IntoIterator<Item = i32>) -> i32 {
+    match rule {
+        NewPlacement::End => {
+            (orders.into_iter().max()).map_or(ORDER_STEP, |last| last.saturating_add(ORDER_STEP))
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -3409,6 +3450,12 @@ pub fn validate_with(
         }) = &profile.switch
         {
             known = known.with_pin();
+        }
+        if let Some(ExplorationDocument {
+            pin_items: Some(true),
+        }) = &profile.exploration
+        {
+            known = known.pinning_items();
         }
         if let Some(written) = &profile.return_to_default {
             if written.stay_while_own_session_plays {

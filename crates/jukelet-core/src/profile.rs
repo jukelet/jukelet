@@ -44,6 +44,9 @@ pub struct Profile {
     /// Whether the station stays in this profile, without counting the time, while the profile's own session on the
     /// station's output starts or plays (F-PRF-12, ADR 0013): the return counts from when it stops or pauses.
     pub stays_while_playing: bool,
+    /// Whether the profile may pin what it finds in exploration to a screen of the library (F-EXP-6): a long press on
+    /// an item's tile there opens the item's menu for it.
+    pub pin_items: bool,
     /// What of the library the profile sees.
     pub screens: ProfileScreens,
     /// The language of the profile, as a language tag (`pl`), or the household's where the profile has none of its
@@ -121,6 +124,7 @@ impl Profile {
             return_after: None,
             pin: false,
             stays_while_playing: false,
+            pin_items: false,
             screens: ProfileScreens::default(),
             language: None,
             voice: None,
@@ -140,6 +144,12 @@ impl Profile {
     /// A profile that the station leaves for its default after this many seconds without input.
     pub fn returning_after(mut self, seconds: u32) -> Self {
         self.return_after = Some(seconds);
+        self
+    }
+
+    /// A profile that may pin what it finds in exploration.
+    pub fn pinning_items(mut self) -> Self {
+        self.pin_items = true;
         self
     }
 
