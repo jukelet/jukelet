@@ -421,3 +421,166 @@ fn a_managed_file_among_the_documents_is_refused_before_it_exists() {
     }
     assert!(Layers::read(&folder, Some(&folder.join("../outside/managed.yaml"))).is_ok());
 }
+
+/// A household whose one profile may pin what it finds in the tree of the simulated catalogue.
+const EXPLORING: &str = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Rodzina, home: stories, exploration: { pin-items: true } }
+screens:
+  stories:
+    name: Stories
+    placements:
+      all: { order: 10, explore: catalogue, label: Everything }
+      sam: { order: 20, explore: catalogue/sam }
+"#;
+
+/// The screen the deck shows, and the labels of its keys that have one.
+fn deck(node: &Node) -> (String, Vec<String>) {
+    let shown = node
+        .screen(&jukelet_api::surface::Screen {
+            surface: "deck".parse().unwrap(),
+        })
+        .expect("the deck shows a screen");
+    let labels = (shown.keys.iter())
+        .map(|key| key.label.clone())
+        .filter(|label| !label.is_empty())
+        .collect();
+    (shown.screen.to_string(), labels)
+}
+
+/// Opens the folder of the tree, holds the key of its one entry until its menu opens, and presses "pin".
+fn pin_the_entry(
+    node: &mut Node,
+    surface: &Rc<RefCell<VirtualSurface>>,
+) -> Vec<jukelet_core::Event> {
+    surface.borrow_mut().press("deck", 0, 1).unwrap();
+    node.pump();
+    assert_eq!(deck(node).0, "@tree/catalogue/sam");
+    surface.borrow_mut().hold("deck", 0, 1).unwrap();
+    node.pump();
+    node.advance(std::time::Duration::from_millis(700));
+    surface.borrow_mut().release("deck", 0, 1).unwrap();
+    node.pump();
+    let menu = format!("@menu/{}", item("sam/1"));
+    assert_eq!(deck(node).0, menu);
+    node.take_events();
+    surface.borrow_mut().press("deck", 0, 2).unwrap();
+    node.pump();
+    node.take_events()
+}
+
+/// S-06, last point: "pin" on the menu of an item places it on the library screen, after the screen's last
+/// placement, as an override in the managed layer; the maker's file is not touched.
+#[test]
+fn an_item_pinned_from_exploration_is_a_placement_in_the_managed_layer() {
+    let (folder, managed) = folder("pin");
+    std::fs::write(folder.join("home.yaml"), EXPLORING).unwrap();
+    let config = Layers::read(&folder, Some(managed.path()))
+        .unwrap()
+        .config()
+        .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let path = managed.path().to_path_buf();
+    node.set_configuration(Box::new(Kept { managed, plugins }));
+    node.take_events();
+
+    let events = pin_the_entry(&mut node, &surface);
+    let fire = item("sam/1");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            jukelet_core::Event::ItemPinned { item, screen, .. }
+                if *item == fire && screen.to_string() == "stories"
+        )),
+        "{events:?}"
+    );
+    // The surface is back on the list the item was found on.
+    assert_eq!(
+        deck(&node),
+        ("@tree/catalogue/sam".into(), vec!["Wielki pożar".into()])
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        EXPLORING
+    );
+    let name = fire.to_string().replacen("itm_", "pinned-", 1);
+    let written = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        written.ends_with(&format!(
+            "schema: 1\nscreens:\n  stories:\n    placements:\n      {name}:\n        item:\n          \
+             path: \"sam/1\"\n          source: \"catalogue\"\n        order: 30\n"
+        )),
+        "{written}"
+    );
+    assert_eq!(
+        node.take_log(),
+        ["the item 'sam/1' of the source 'catalogue' was pinned to the screen 'stories'"]
+    );
+
+    // The library screen has the item after its other keys, under the item's own name.
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    assert_eq!(
+        deck(&node),
+        (
+            "stories".into(),
+            ["Everything", "sam", "Wielki pożar"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
+
+    // A screen that has the item is not given it again: the key is refused and nothing is written.
+    let events = pin_the_entry(&mut node, &surface);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            jukelet_core::Event::ItemNotPinned {
+                why: jukelet_core::NotPinned::AlreadyThere,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+}
+
+#[test]
+fn a_node_that_keeps_no_changes_refuses_a_pin_and_says_why() {
+    let mut home = household(EXPLORING);
+    home.node.take_log();
+    let events = pin_the_entry(&mut home.node, &home.surface);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            jukelet_core::Event::ItemNotPinned {
+                why: jukelet_core::NotPinned::NotKept,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    // The menu stays, and the log says what the node lacks.
+    assert!(deck(&home.node).0.starts_with("@menu/"));
+    let log = home.node.take_log();
+    assert!(
+        log.len() == 1
+            && log[0].starts_with(
+                "the item 'sam/1' of the source 'catalogue' was not pinned to the screen 'stories': "
+            ),
+        "{log:?}"
+    );
+}

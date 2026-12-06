@@ -94,6 +94,9 @@ pub const LISTENING: &str = "listening";
 /// The name of a key, as it is drawn (F-ACT-9): its value `name`.
 pub const TILE_NAME: &str = "tile-name";
 
+/// That an item was pinned to a screen of the library (F-EXP-6): its value `screen`, the screen's name.
+pub const PINNED: &str = "pinned";
+
 /// The plural category of a whole number in a language of the node's messages, as CLDR gives it for integers: in
 /// English `one` for 1 and `other` else; in Polish `one` for 1, `few` for 2 to 4 but 12 to 14 after the tens, and
 /// `many` else. What the household's words for a number say is chosen by it (D111).

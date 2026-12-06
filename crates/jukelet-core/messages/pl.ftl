@@ -24,6 +24,10 @@ household-words = { $words }
 # $name (text): the name.
 tile-name = { $name }
 
+# An item was pinned from exploration to a screen of the library (F-EXP-6).
+# $screen (text): the screen's name.
+pinned = Przypięto do: { $screen }.
+
 # The household's time, from a clock it trusts (F-ACT-10).
 # $hour (number): the hour, 0 to 23.
 # $minute (text): the minute, two digits.

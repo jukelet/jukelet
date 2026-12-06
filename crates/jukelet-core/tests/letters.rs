@@ -453,3 +453,43 @@ fn a_profile_searches_with_its_own_language_and_a_short_node_has_no_key_that_sea
         "no key searches a node that takes a page"
     );
 }
+
+#[test]
+fn a_long_press_on_what_a_search_found_opens_the_items_menu_for_a_profile_that_may_pin() {
+    let pinning = json!({ "profiles": { "family": { "exploration": { "pin-items": true } } } });
+    let mut core = start(&config(pinning), 4, 2);
+    search_jazz(&mut core, true);
+    let found = core.step(press(5));
+    assert_eq!(
+        shown(&found).1,
+        ["↩", "🔤", "Thelonious Monk", "Miles Davis"]
+    );
+    let mut outputs = core.step(Input::KeyDown {
+        surface: DECK,
+        key: 2,
+    });
+    outputs.extend(core.step(Input::TimePassed { millis: 700 }));
+    outputs.extend(core.step(Input::KeyUp {
+        surface: DECK,
+        key: 2,
+    }));
+    let (screen, labels) = shown(&outputs);
+    assert!(matches!(screen, ScreenId::Menu(_)), "{screen:?}");
+    assert_eq!(labels, ["↩", "❔", "📌"]);
+    assert_eq!(core.screen_name(DECK, &screen), Some("Thelonious Monk"));
+    // The key that narrows the search further has no menu: a long press on it is the press it was.
+    core.step(press(0));
+    let mut outputs = core.step(Input::KeyDown {
+        surface: DECK,
+        key: 1,
+    });
+    outputs.extend(core.step(Input::TimePassed { millis: 700 }));
+    outputs.extend(core.step(Input::KeyUp {
+        surface: DECK,
+        key: 1,
+    }));
+    assert!(
+        matches!(shown(&outputs).0, ScreenId::Letters(..)),
+        "{outputs:?}"
+    );
+}

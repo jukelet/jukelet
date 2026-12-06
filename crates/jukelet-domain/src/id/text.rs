@@ -78,6 +78,14 @@ mod tests {
                 r#""@tree/music/Stories/Strażak Sam""#,
             ),
             (ScreenId::Tree("radio".parse().unwrap()), r#""@tree/radio""#),
+            (
+                ScreenId::Menu("itm_1g8khkdfs4dpbefgsrdd0w0f97".parse().unwrap()),
+                r#""@menu/itm_1g8khkdfs4dpbefgsrdd0w0f97""#,
+            ),
+            (
+                ScreenId::PinTo("itm_1g8khkdfs4dpbefgsrdd0w0f97".parse().unwrap()),
+                r#""@pin-to/itm_1g8khkdfs4dpbefgsrdd0w0f97""#,
+            ),
         ] {
             assert_eq!(serde_json::to_string(&screen).unwrap(), written);
             assert_eq!(serde_json::from_str::<ScreenId>(written).unwrap(), screen);

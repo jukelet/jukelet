@@ -224,6 +224,14 @@ pub(crate) enum Pressed {
     SayTime,
     /// The key says who is listening (F-ACT-10).
     SayProfile,
+    /// The key says the name of the item whose menu the surface shows (F-EXP-6).
+    ItemName,
+    /// The key pins the item whose menu the surface shows, to a screen that is chosen first where there are several.
+    ItemPin,
+    /// The key pins the item the surface chooses a screen for to this screen of the library.
+    PinTo {
+        screen: ConfigKey,
+    },
     /// The key does a one-off action that a rule does too (D126).
     Command(Command),
     /// The key shows this item, from this placement.
@@ -277,7 +285,9 @@ impl Screens {
             | ScreenId::Tree(_)
             | ScreenId::Letters(..)
             | ScreenId::Found(_)
-            | ScreenId::Series(_) => self.made.get(id),
+            | ScreenId::Series(_)
+            | ScreenId::Menu(_)
+            | ScreenId::PinTo(_) => self.made.get(id),
         }
     }
 }
@@ -688,6 +698,9 @@ impl Navigation {
             Some(Target::Action(Action::SayTileName)) => return Pressed::SayTileName,
             Some(Target::Action(Action::SayTime)) => return Pressed::SayTime,
             Some(Target::Action(Action::SayProfile)) => return Pressed::SayProfile,
+            Some(Target::Action(Action::ItemName)) => return Pressed::ItemName,
+            Some(Target::Action(Action::ItemPin)) => return Pressed::ItemPin,
+            Some(Target::PinTo(screen)) => return Pressed::PinTo { screen },
             Some(Target::Action(Action::Oops)) => return Pressed::Oops,
             Some(Target::Screen(to)) if self.closed.contains_key(&to) => {
                 let denial = self.closed[&to].clone();
@@ -1321,6 +1334,10 @@ fn tile(
         Some(Target::Action(Action::SayTileName)) => (None, Some("❔")),
         Some(Target::Action(Action::SayTime)) => (None, Some("🕐")),
         Some(Target::Action(Action::SayProfile)) => (None, Some("🎧")),
+        Some(Target::Action(Action::ItemName)) => (None, Some("❔")),
+        Some(Target::Action(Action::ItemPin)) => (None, Some("📌")),
+        // A screen to pin to is named as the screen is.
+        Some(Target::PinTo(to)) => (lead.screens.library.get(to).map(Screen::name), None),
         // What a press does: pause while the station's output plays, else play.
         Some(Target::Action(Action::PlayPause { .. })) if playback.plays() => (None, Some("⏸")),
         Some(Target::Action(Action::PlayPause { .. })) => (None, Some("▶️")),

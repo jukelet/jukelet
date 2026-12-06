@@ -107,6 +107,9 @@ pub enum Target {
     /// A one-off action that a rule does too (D101, D126): only a gesture binds one, as its action or a step of its
     /// list, written there or by a scene. [`Command::SayLeft`], which no rule does, a placement binds too (D111).
     Command(Command),
+    /// A screen of the library to pin an item to, on the screen the core makes of those a profile may pin to
+    /// ([`ScreenId::PinTo`]): a press places the item there (F-EXP-6). No configuration writes it.
+    PinTo(ConfigKey),
 }
 
 /// A one-off action of a station that a press and a rule both do, and that shows nothing of its own (D101, D126);
@@ -225,6 +228,12 @@ pub enum Action {
     SayTime,
     /// `say.profile`: "who is listening?", the station's active profile, said on its output (F-ACT-10).
     SayProfile,
+    /// "What's this?" on the menu of an item: the item's name, said on the station's output (F-ACT-9, F-EXP-6). No
+    /// configuration writes it.
+    ItemName,
+    /// "Pin" on the menu of an item: the item is placed on a screen of the library, which is chosen first where the
+    /// profile has several (F-EXP-6). No configuration writes it.
+    ItemPin,
 }
 
 /// Which item the key of play and pause plays again when nothing of Jukelet's plays or is paused (D19).
@@ -464,6 +473,12 @@ pub enum ScreenId {
     /// The entries of a series in its order, each a key that plays it; under `unlock`, those up to the first the active
     /// profile has not finished (F-PRG-3, D156).
     Series(ConfigKey),
+    /// The menu of an item, which a long press on its tile in exploration opens for a profile that may pin: "what's
+    /// this?" and "pin" (F-EXP-6). A dialogue.
+    Menu(ItemId),
+    /// The screens of the library an item may be pinned to, each a key that places it there, where the profile has
+    /// more than one (F-EXP-6). A dialogue.
+    PinTo(ItemId),
 }
 
 /// A search of a node of a tree by letters: the node, and the keys typed so far, each as its key is labelled: a letter,
@@ -507,7 +522,9 @@ impl ScreenId {
             | ScreenId::Tree(_)
             | ScreenId::Letters(..)
             | ScreenId::Found(_)
-            | ScreenId::Series(_) => None,
+            | ScreenId::Series(_)
+            | ScreenId::Menu(_)
+            | ScreenId::PinTo(_) => None,
         }
     }
 
@@ -515,7 +532,7 @@ impl ScreenId {
     /// its history, and does not come back to when it attaches again.
     pub fn dialogue(&self) -> bool {
         match self {
-            ScreenId::Pin(_) => true,
+            ScreenId::Pin(_) | ScreenId::Menu(_) | ScreenId::PinTo(_) => true,
             ScreenId::Library(_)
             | ScreenId::Children(_)
             | ScreenId::Profiles
@@ -538,6 +555,9 @@ const LETTERS: &str = "@letters/";
 const FOUND: &str = "@found/";
 /// How the screen of a series' entries begins.
 const SERIES: &str = "@series/";
+/// How the menu of an item begins, and the screens it may be pinned to.
+const MENU: &str = "@menu/";
+const PIN_TO: &str = "@pin-to/";
 /// What comes between the keys typed, and before the group of a screen of letters.
 const TYPED: char = '+';
 const GROUP: char = ':';
@@ -570,6 +590,8 @@ impl fmt::Display for ScreenId {
                 write!(f, "/{}", search.node)
             }
             ScreenId::Series(series) => write!(f, "{SERIES}{series}"),
+            ScreenId::Menu(item) => write!(f, "{MENU}{item}"),
+            ScreenId::PinTo(item) => write!(f, "{PIN_TO}{item}"),
         }
     }
 }
@@ -616,6 +638,17 @@ impl core::str::FromStr for ScreenId {
         }
         if let Some(series) = text.strip_prefix(SERIES) {
             return series.parse().map(ScreenId::Series);
+        }
+        // An item's identifier has `_`, which no key has: what is not one is refused for that character.
+        let item = |text: &str| {
+            text.parse::<ItemId>()
+                .map_err(|_| ParseKeyError::InvalidCharacter('@'))
+        };
+        if let Some(of) = text.strip_prefix(MENU) {
+            return item(of).map(ScreenId::Menu);
+        }
+        if let Some(of) = text.strip_prefix(PIN_TO) {
+            return item(of).map(ScreenId::PinTo);
         }
         if let Some(node) = text.strip_prefix(TREE) {
             return node.parse().map(ScreenId::Tree);
