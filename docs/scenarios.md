@@ -51,13 +51,13 @@ Requirements: F-ACT-8, F-ACT-11, F-OUT-7, F-PRG-9. Milestone: 0.3.
 
 ### S-04 Evening
 At 8 pm the volume drops, the Evening mode starts on Mia's surface and 20 minutes after the last press the music
-fades out; a user can still turn it up. (Reworded per Q-05: a mode, not a profile.)
+fades out; a member can still turn it up. (Reworded per Q-05: a mode, not a profile.)
 
 - At 20:00 a one-off action sets the volume of Mia's speaker to 20 %.
 - At 20:00 the mode "Evening" becomes active on Mia's surface: only the lullaby screen is shown. The active
   profile is still Mia; her story limit and series progress are unchanged.
 - 20 minutes after the last press on the surface, playback fades out and stops; the position is stored.
-- A user raises the volume from the WebUI to 30 % without being asked for an override, because the 20:00 change
+- A member raises the volume from the WebUI to 30 % without being asked for an override, because the 20:00 change
   was a one-off action and no standing restriction applies.
 
 Requirements: F-RULE-0, F-RULE-2, F-RULE-7, F-PRF-13. Milestone: 0.3.
@@ -111,7 +111,7 @@ Mia tries to switch to her brother's profile on her Stream Deck.
 - Selecting "Leo" opens a digit screen laid out for the device's keys.
 - A wrong PIN gives feedback; after the configured number of failures the switcher is locked for the configured
   time, and the attempt is recorded as a blocked interaction.
-- A user's card on the station's reader is accepted in place of the PIN.
+- A member's card on the station's reader is accepted in place of the PIN.
 
 Requirements: F-PRF-4, F-PRF-10, F-RULE-5. Milestone: 0.2; the card criterion with S-02.
 
