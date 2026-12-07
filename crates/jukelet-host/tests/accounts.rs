@@ -782,10 +782,10 @@ fn a_favourite_is_marked_at_the_account_as_the_stations_mode_says() {
     assert!(log.contains("at the account 'kids' of 'family'"), "{log}");
 }
 
-/// A service that asks to wait is not asked again before the wait is over, and one that asks to wait longer than a
-/// mark is waited for is said in the log for what it is.
+/// A source that asks the marks of an account to wait is not asked for them again before the wait is over, and a
+/// mark kept meanwhile is sent then, an un-mark as a mark.
 #[test]
-fn a_mark_waits_as_long_as_the_service_asks() {
+fn a_mark_waits_as_long_as_the_source_asks() {
     let plugins = Simulators::default();
     plugins.accounts.sign_in("home");
     let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
@@ -805,14 +805,141 @@ fn a_mark_waits_as_long_as_the_service_asks() {
     node.advance(MOMENT);
     assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"]);
 
-    plugins.throttle.wait(60);
+    // An un-mark that meets a wait longer than a press is waited for is kept, and reaches the account after it.
+    plugins.throttle.wait(30);
+    node.take_log();
     mark(&mut node, "songs/1", false);
     let log = node.take_log().join("\n");
     assert!(
-        log.contains("its service asks to wait 60 s; it stays a favourite on the node only"),
+        log.contains(
+            "asks the marks of the account 'home' to wait 30 s: 'songs/1' is kept to be taken away from the \
+             favourites there for 'family' then"
+        ),
         "{log}"
     );
-    assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"]);
+    plugins.throttle.wait(0);
+    node.advance(Duration::from_secs(30));
+    node.advance(MOMENT);
+    assert!(plugins.favourites.of(Some("home")).is_empty());
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("'songs/1' taken away from the favourites at the account 'home' of 'family'"),
+        "{log}"
+    );
+}
+
+/// A mark and its taking back while both wait send nothing: the account has what it had.
+#[test]
+fn a_mark_taken_back_while_it_waits_sends_nothing() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    plugins.throttle.wait(30);
+    mark(&mut node, "songs/1", true);
+    mark(&mut node, "songs/1", false);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("that is taken back before it was sent, and nothing is sent"),
+        "{log}"
+    );
+    plugins.throttle.wait(0);
+    let asked = plugins.favourites.asked();
+    node.advance(Duration::from_secs(31));
+    assert_eq!(plugins.favourites.asked(), asked, "nothing is sent");
+    assert!(plugins.favourites.of(Some("home")).is_empty());
+}
+
+/// A mark that waits longer than the node keeps it is given up, and the log says where the favourite stays: on the
+/// node for a mark, at the account for an un-mark.
+#[test]
+fn a_mark_kept_too_long_is_given_up_and_the_log_says_where_the_favourite_stays() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    mark(&mut node, "tune", true);
+    plugins.throttle.wait(60);
+    mark(&mut node, "songs/1", true);
+    mark(&mut node, "tune", false);
+    node.take_log();
+    for _ in 0..6 {
+        node.advance(Duration::from_secs(60));
+    }
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'songs/1' was not marked as a favourite at the account 'home' of 'family' within 5 min, as the \
+             source asked the marks of the account to wait; it stays a favourite on the node only"
+        ),
+        "{log}"
+    );
+    assert!(
+        log.contains(
+            "'tune' was not taken away from the favourites at the account 'home' of 'family' within 5 min, as \
+             the source asked the marks of the account to wait; the node took it away, and it stays a favourite \
+             at the account"
+        ),
+        "{log}"
+    );
+    plugins.throttle.wait(0);
+    node.advance(Duration::from_secs(60));
+    assert_eq!(
+        plugins.favourites.of(Some("home")),
+        ["tune"],
+        "nothing more is sent"
+    );
+}
+
+/// A mark that the source asks to wait holds back marks only: the rest of the source answers as before, a folder
+/// opens and an item plays.
+#[test]
+fn a_mark_asked_to_wait_does_not_hold_the_source_back() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.advance(MOMENT);
+    plugins.throttle.wait(30);
+    mark(&mut node, "songs/1", true);
+    plugins.throttle.wait(0);
+    let before = said(&node, 0);
+    press(&mut node, &plugins, 2);
+    node.advance(MOMENT);
+    assert_ne!(said(&node, 0), before, "the folder opened");
+    assert_eq!(said(&node, 2), "Second song");
+    let events = press(&mut node, &plugins, 2);
+    assert!(played(&events), "{events:?}");
+    node.advance(MOMENT);
+    assert!(
+        plugins.favourites.of(Some("home")).is_empty(),
+        "the mark still waits"
+    );
+}
+
+/// The account of a mark that waits is signed out: the mark is not sent.
+#[test]
+fn a_mark_kept_for_an_account_that_signs_out_is_given_up() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    plugins.throttle.wait(30);
+    mark(&mut node, "songs/1", true);
+    node.sign_out(&jukelet_api::account::SignOut {
+        source: "streaming".parse().unwrap(),
+        account: "home".into(),
+    })
+    .expect("signed out");
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("the account was signed out; it stays a favourite on the node only"),
+        "{log}"
+    );
+    plugins.throttle.wait(0);
+    let asked = plugins.favourites.asked();
+    node.advance(Duration::from_secs(31));
+    assert_eq!(plugins.favourites.asked(), asked);
 }
 
 /// A mark is asked as a press to play is: while the service asked the node to leave it alone after a call that no

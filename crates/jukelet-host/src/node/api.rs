@@ -1047,6 +1047,7 @@ impl Node {
             }
         }
         let ended = self.account_of(source, account)?.end_auth(account.clone());
+        self.forget_marks(source, account);
         if let Err(error @ (PluginError::NotSupported | PluginError::NotFound)) = &ended {
             return Err(unavailable_for(source, "sign an account out", error));
         }
