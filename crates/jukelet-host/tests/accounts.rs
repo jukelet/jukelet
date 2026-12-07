@@ -1090,3 +1090,42 @@ fn a_mark_kept_for_an_account_is_not_sent_after_a_new_sign_in() {
     node.advance(Duration::from_secs(61));
     assert!(plugins.favourites.of(Some("home")).is_empty());
 }
+
+/// What lets a mark be written is read again before a kept mark is sent: a reload that withdraws the source's
+/// permission, or turns the profile's wish off, stops it, and the log says so.
+#[test]
+fn a_kept_mark_is_not_sent_once_the_permission_or_the_wish_is_gone() {
+    for (permission, wish, why) in [
+        (
+            false,
+            true,
+            "its source has not the permission 'favourites' any more",
+        ),
+        (
+            true,
+            false,
+            "'core.favourite.to-account' does not say so any more",
+        ),
+    ] {
+        let plugins = Simulators::default();
+        plugins.accounts.sign_in("home");
+        let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+        let mut node = Node::start(&config, &plugins, None).unwrap();
+        plugins.throttle.wait(30);
+        mark(&mut node, "songs/1", true);
+        let changed = parse(&favourites_at_the_account(permission, wish), "home.yaml").unwrap();
+        node.apply(&changed, &plugins).expect("reloaded");
+        plugins.throttle.wait(0);
+        node.take_log();
+        node.advance(Duration::from_secs(31));
+        assert!(plugins.favourites.of(Some("home")).is_empty(), "{why}");
+        let log = node.take_log().join("\n");
+        assert!(
+            log.contains(&format!(
+                "'songs/1' was not marked as a favourite at the account 'home' of 'family': {why}; it stays a \
+                 favourite on the node only"
+            )),
+            "{log}"
+        );
+    }
+}
