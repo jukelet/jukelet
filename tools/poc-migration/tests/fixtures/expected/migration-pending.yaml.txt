@@ -16,7 +16,7 @@ pending:
     from: "genres.children.artists[0]"
     at: screens.children.placements.zespol-wesole-nutki
     reason: "the entry sets what a press on the artist does and what the artist's screen shows; Jukelet has no behaviours of an artist yet"
-    waits-for: "what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94)"
+    waits-for: "what an artist's key does and shows, which no row of docs/plan-0.4.md builds; top tracks are for the parity list of row F2 (D94)"
     poc:
       autoplay: true
       allow_navigation: false
@@ -27,7 +27,7 @@ pending:
     from: settings.artist
     at: behaviours
     reason: "the settings say what a press on any artist does and what an artist's screen shows; Jukelet has no behaviours of an artist yet"
-    waits-for: "what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94)"
+    waits-for: "what an artist's key does and shows, which no row of docs/plan-0.4.md builds; top tracks are for the parity list of row F2 (D94)"
     poc:
       autoplay: false
       allow_navigation: true
@@ -49,8 +49,8 @@ pending:
   - kind: item-overrides
     from: "genres.fairy_tales.artists[4]"
     at: items
-    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet"
-    waits-for: "the identifiers of Spotify's items: row C1 of docs/plan-0.4.md"
+    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which the migration does not derive from the PoC's identifiers yet"
+    waits-for: "the migration: overrides of Spotify's items by the identifiers the source gives them since row C1 of docs/plan-0.4.md, which it does not write yet (row F1)"
     write:
       - item: { source: spotify, uri: "spotify:episode:0000000000000000000E03" }
         core.label: "1. Początek"
@@ -61,23 +61,23 @@ pending:
   - kind: item-overrides
     from: "genres.children.artists[0]"
     at: items
-    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet"
-    waits-for: "the identifiers of Spotify's items: row C1 of docs/plan-0.4.md"
+    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which the migration does not derive from the PoC's identifiers yet"
+    waits-for: "the migration: overrides of Spotify's items by the identifiers the source gives them since row C1 of docs/plan-0.4.md, which it does not write yet (row F1)"
     write:
       - { item: { source: spotify, uri: "spotify:track:0000000000000000000T02" }, core.icon: { emoji: "🦕" } }
       - { item: { source: spotify, uri: "spotify:track:0000000000000000000T03" }, core.icon: { emoji: "🚂" } }
   - kind: item-overrides
     from: "genres.podcasts.artists[1]"
     at: items
-    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet"
-    waits-for: "the identifiers of Spotify's items: row C1 of docs/plan-0.4.md"
+    reason: "labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which the migration does not derive from the PoC's identifiers yet"
+    waits-for: "the migration: overrides of Spotify's items by the identifiers the source gives them since row C1 of docs/plan-0.4.md, which it does not write yet (row F1)"
     write:
       - { item: { source: spotify, uri: "spotify:episode:0000000000000000000E07" }, core.label: Pilot }
   - kind: limit-items
     from: daily_limit
     at: rules.daily-limit.with.items
-    reason: "these items of the genres with the limit wait for the Spotify source; until they are written and added here, the limit neither counts nor closes them. Whether an artist or a show named among a rule's `items` covers its tracks and episodes is not known before row C1 of docs/plan-0.4.md: the PoC counts every tile of such a genre."
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "these items of the genres with the limit wait for the Spotify source; until they are written and added here, the limit neither counts nor closes them. An artist named among a rule's `items` covers the albums and tracks the Spotify source keeps under it, those whose first artist it is, and a show its episodes (row C2 of docs/plan-0.4.md); the PoC counts every tile of such a genre."
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       - { source: spotify, uri: "spotify:episode:0000000000000000000E01" }
       - { source: spotify, uri: "spotify:episode:0000000000000000000E02" }
@@ -104,8 +104,8 @@ pending:
   - kind: spotify-item
     from: "genres.fairy_tales.artists[2]"
     at: screens.fairy-tales.placements.kot-w-butach
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       order: 30
       label: Kot w butach
@@ -113,8 +113,8 @@ pending:
   - kind: spotify-item
     from: "genres.fairy_tales.artists[3].items[0].items[1]"
     at: screens.fairy-tales-przygody-misia-sezon-1.placements.mis-i-miod
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       order: 20
       label: Miś i miód
@@ -122,8 +122,8 @@ pending:
   - kind: spotify-item
     from: "genres.fairy_tales.artists[3].items[1].items[0]"
     at: screens.fairy-tales-przygody-misia-sezon-2.placements.mis-na-wakacjach
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       order: 10
       label: Miś na wakacjach
@@ -131,8 +131,8 @@ pending:
   - kind: spotify-item
     from: "genres.fairy_tales.artists[4]"
     at: screens.fairy-tales.placements.bajki-na-dobranoc
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       order: 50
       label: Bajki na dobranoc
@@ -140,8 +140,8 @@ pending:
   - kind: spotify-item
     from: "genres.children.artists[0]"
     at: screens.children.placements.zespol-wesole-nutki
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       order: 10
       label: Zespół Wesołe Nutki
@@ -157,8 +157,8 @@ pending:
   - kind: spotify-item
     from: "genres.children.artists[1]"
     at: screens.children.placements.0000000000000000000a02
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write: { order: 20, item: { source: spotify, uri: "spotify:artist:0000000000000000000A02" } }
     poc:
       settings:
@@ -170,8 +170,8 @@ pending:
   - kind: spotify-item
     from: "genres.children.artists[2]"
     at: screens.children.placements.piosenka-o-deszczu
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       order: 30
       label: Piosenka o deszczu
@@ -179,8 +179,8 @@ pending:
   - kind: spotify-item
     from: "genres.children.artists[4]"
     at: screens.children.placements.hymn-przedszkolaka
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       order: 50
       label: Hymn przedszkolaka
@@ -188,8 +188,8 @@ pending:
   - kind: spotify-item
     from: "genres.podcasts.artists[0]"
     at: screens.podcasts.placements.nauka-dla-ciekawych
-    reason: "the program has no Spotify source yet, and a node does not apply a configuration that names one"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    reason: "the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account"
+    waits-for: "the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)"
     write:
       order: 10
       label: Nauka dla ciekawych
@@ -197,29 +197,29 @@ pending:
   - kind: spotify-library
     from: "the main screen (a fixed key of the PoC's program)"
     at: screens.home.placements.followed-artists
-    reason: "the key 'Ulubieni artyści' opens the artists the account follows, which a Spotify source's tree will offer to `explore`"
-    waits-for: "the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md"
+    reason: "the key 'Ulubieni artyści' opens the artists the account follows, which the Spotify source's tree offers as a shelf to `explore`"
+    waits-for: "the migration: placements that explore the shelves of the Spotify source's tree, which it offers since row C2 of docs/plan-0.4.md and the migration does not write yet (row F1)"
   - kind: spotify-library
     from: "the main screen (a fixed key of the PoC's program)"
     at: screens.home.placements.playlists
-    reason: "the key 'Moje playlisty' opens the account's playlists, which a Spotify source's tree will offer to `explore`"
-    waits-for: "the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md"
+    reason: "the key 'Moje playlisty' opens the account's playlists, which the Spotify source's tree offers as a shelf to `explore`"
+    waits-for: "the migration: placements that explore the shelves of the Spotify source's tree, which it offers since row C2 of docs/plan-0.4.md and the migration does not write yet (row F1)"
   - kind: spotify-library
     from: "the main screen (fixed keys of the PoC's program)"
     at: collections.favourites
-    reason: "the PoC's heart marks a track in the Spotify account, and its key 'Ulubione utwory' lists the account's liked tracks. The documents have the keys with Jukelet's own favourites, which a profile keeps on the node; what the account holds is not among them"
-    waits-for: "favourites written back to the account: row C2 of docs/plan-0.4.md"
+    reason: "the PoC's heart marks a track in the Spotify account, and its key 'Ulubione utwory' lists the account's liked tracks. The documents have the keys with Jukelet's own favourites, which a profile keeps on the node; what the account holds is not among them. A mark is written to the account too where the source has the permission `favourites` and the profile the behaviour `core.favourite.to-account` (row C2 of docs/plan-0.4.md)"
+    waits-for: "the household: the permission and the behaviour, if marks are to reach the account"
   - kind: spotify-search
     from: "genres.children.artists[3]"
     at: screens.children.placements.chor-lesny
     reason: "the entry has no identifier: the PoC searches Spotify for the artist by the name each time it builds the screen. A placement names its item, so the artist is to be found once and written as `item`"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    waits-for: "the household: the item found once, as in the service's app, and written as `item`; the migration looks nothing up, and a node's search of the catalogue is row E3 of docs/plan-0.4.md"
     write: { order: 40, label: Chór Leśny }
     poc: { search: artist }
   - kind: spotify-search
     from: "genres.podcasts.artists[1]"
     at: screens.podcasts.placements.historie-z-lasu
     reason: "the entry has no identifier: the PoC searches Spotify for the show by the name each time it builds the screen. A placement names its item, so the show is to be found once and written as `item`"
-    waits-for: "the Spotify source: rows B2 to C2 of docs/plan-0.4.md"
+    waits-for: "the household: the item found once, as in the service's app, and written as `item`; the migration looks nothing up, and a node's search of the catalogue is row E3 of docs/plan-0.4.md"
     write: { order: 20, label: Historie z lasu }
     poc: { search: show }

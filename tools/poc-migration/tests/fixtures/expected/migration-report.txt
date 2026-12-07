@@ -9,25 +9,25 @@ Carried over into the documents:
      1  rules
 
 Not carried over yet, 25 in all, kept in migration-pending.yaml.txt:
-     2  artist-settings: waits for what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94)
+     2  artist-settings: waits for what an artist's key does and shows, which no row of docs/plan-0.4.md builds; top tracks are for the parity list of row F2 (D94)
      1  continue: waits for the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album
      1  continue-default: waits for the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track with its album, or with its artist's tracks, unasked
-     3  item-overrides: waits for the identifiers of Spotify's items: row C1 of docs/plan-0.4.md
-     1  limit-items: waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md
+     3  item-overrides: waits for the migration: overrides of Spotify's items by the identifiers the source gives them since row C1 of docs/plan-0.4.md, which it does not write yet (row F1)
+     1  limit-items: waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)
      2  picture: waits for the household: nothing in the plans
      1  remote-picture: waits for pictures read from an address: not planned in a row yet (docs/config-schema.md, section 10)
-     9  spotify-item: waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md
-     1  spotify-library: waits for favourites written back to the account: row C2 of docs/plan-0.4.md
-     2  spotify-library: waits for the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md
-     2  spotify-search: waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md
+     9  spotify-item: waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)
+     1  spotify-library: waits for the household: the permission and the behaviour, if marks are to reach the account
+     2  spotify-library: waits for the migration: placements that explore the shelves of the Spotify source's tree, which it offers since row C2 of docs/plan-0.4.md and the migration does not write yet (row F1)
+     2  spotify-search: waits for the household: the item found once, as in the service's app, and written as `item`; the migration looks nothing up, and a node's search of the catalogue is row E3 of docs/plan-0.4.md
 
 Each element that was not carried over:
   [artist-settings] genres.children.artists[0] -> screens.children.placements.zespol-wesole-nutki
       the entry sets what a press on the artist does and what the artist's screen shows; Jukelet has no behaviours of an artist yet
-      Waits for what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94).
+      Waits for what an artist's key does and shows, which no row of docs/plan-0.4.md builds; top tracks are for the parity list of row F2 (D94).
   [artist-settings] settings.artist -> behaviours
       the settings say what a press on any artist does and what an artist's screen shows; Jukelet has no behaviours of an artist yet
-      Waits for what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94).
+      Waits for what an artist's key does and shows, which no row of docs/plan-0.4.md builds; top tracks are for the parity list of row F2 (D94).
   [continue] genres.children.artists[2] -> screens.children.placements.piosenka-o-deszczu.behaviours
       the PoC plays the rest of the album after a track of Spotify, and nothing after anything else
       Waits for the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album.
@@ -35,17 +35,17 @@ Each element that was not carried over:
       neither the entry nor what it is in has `continue`: the PoC then follows the track with the rest of its album, or with its artist's tracks when the album has that one track. A placement of a library screen plays its item alone
       Waits for the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track with its album, or with its artist's tracks, unasked.
   [item-overrides] genres.fairy_tales.artists[4] -> items
-      labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet
-      Waits for the identifiers of Spotify's items: row C1 of docs/plan-0.4.md.
+      labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which the migration does not derive from the PoC's identifiers yet
+      Waits for the migration: overrides of Spotify's items by the identifiers the source gives them since row C1 of docs/plan-0.4.md, which it does not write yet (row F1).
   [item-overrides] genres.children.artists[0] -> items
-      labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet
-      Waits for the identifiers of Spotify's items: row C1 of docs/plan-0.4.md.
+      labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which the migration does not derive from the PoC's identifiers yet
+      Waits for the migration: overrides of Spotify's items by the identifiers the source gives them since row C1 of docs/plan-0.4.md, which it does not write yet (row F1).
   [item-overrides] genres.podcasts.artists[1] -> items
-      labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which no Spotify source says yet
-      Waits for the identifiers of Spotify's items: row C1 of docs/plan-0.4.md.
+      labels, icons and hiding of single tracks and episodes are overrides of items, `items.<identifier>`, and an item's identifier is derived from what its source calls it, which the migration does not derive from the PoC's identifiers yet
+      Waits for the migration: overrides of Spotify's items by the identifiers the source gives them since row C1 of docs/plan-0.4.md, which it does not write yet (row F1).
   [limit-items] daily_limit -> rules.daily-limit.with.items
-      these items of the genres with the limit wait for the Spotify source; until they are written and added here, the limit neither counts nor closes them. Whether an artist or a show named among a rule's `items` covers its tracks and episodes is not known before row C1 of docs/plan-0.4.md: the PoC counts every tile of such a genre.
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      these items of the genres with the limit wait for the Spotify source; until they are written and added here, the limit neither counts nor closes them. An artist named among a rule's `items` covers the albums and tracks the Spotify source keeps under it, those whose first artist it is, and a show its episodes (row C2 of docs/plan-0.4.md); the PoC counts every tile of such a genre.
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [picture] genres.children.artists[2] -> screens.children.placements.piosenka-o-deszczu.icon
       a picture is a PNG or JPEG file named by its path below the configuration's folder, without '..': copy the file there and name it at this place as `icon: { file: … }`
       Waits for the household: nothing in the plans.
@@ -56,47 +56,47 @@ Each element that was not carried over:
       Jukelet reads pictures from files of the configuration's folder only
       Waits for pictures read from an address: not planned in a row yet (docs/config-schema.md, section 10).
   [spotify-item] genres.fairy_tales.artists[2] -> screens.fairy-tales.placements.kot-w-butach
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-item] genres.fairy_tales.artists[3].items[0].items[1] -> screens.fairy-tales-przygody-misia-sezon-1.placements.mis-i-miod
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-item] genres.fairy_tales.artists[3].items[1].items[0] -> screens.fairy-tales-przygody-misia-sezon-2.placements.mis-na-wakacjach
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-item] genres.fairy_tales.artists[4] -> screens.fairy-tales.placements.bajki-na-dobranoc
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-item] genres.children.artists[0] -> screens.children.placements.zespol-wesole-nutki
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-item] genres.children.artists[1] -> screens.children.placements.0000000000000000000a02
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-item] genres.children.artists[2] -> screens.children.placements.piosenka-o-deszczu
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-item] genres.children.artists[4] -> screens.children.placements.hymn-przedszkolaka
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-item] genres.podcasts.artists[0] -> screens.podcasts.placements.nauka-dla-ciekawych
-      the program has no Spotify source yet, and a node does not apply a configuration that names one
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      the documents name no Spotify source while they hold no app and accounts of the household's: a node does not start a source `spotify` without its `client-id` and an account
+      Waits for the household's Spotify app and accounts: the migration with --spotify write, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`).
   [spotify-library] the main screen (a fixed key of the PoC's program) -> screens.home.placements.followed-artists
-      the key 'Ulubieni artyści' opens the artists the account follows, which a Spotify source's tree will offer to `explore`
-      Waits for the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md.
+      the key 'Ulubieni artyści' opens the artists the account follows, which the Spotify source's tree offers as a shelf to `explore`
+      Waits for the migration: placements that explore the shelves of the Spotify source's tree, which it offers since row C2 of docs/plan-0.4.md and the migration does not write yet (row F1).
   [spotify-library] the main screen (a fixed key of the PoC's program) -> screens.home.placements.playlists
-      the key 'Moje playlisty' opens the account's playlists, which a Spotify source's tree will offer to `explore`
-      Waits for the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md.
+      the key 'Moje playlisty' opens the account's playlists, which the Spotify source's tree offers as a shelf to `explore`
+      Waits for the migration: placements that explore the shelves of the Spotify source's tree, which it offers since row C2 of docs/plan-0.4.md and the migration does not write yet (row F1).
   [spotify-library] the main screen (fixed keys of the PoC's program) -> collections.favourites
-      the PoC's heart marks a track in the Spotify account, and its key 'Ulubione utwory' lists the account's liked tracks. The documents have the keys with Jukelet's own favourites, which a profile keeps on the node; what the account holds is not among them
-      Waits for favourites written back to the account: row C2 of docs/plan-0.4.md.
+      the PoC's heart marks a track in the Spotify account, and its key 'Ulubione utwory' lists the account's liked tracks. The documents have the keys with Jukelet's own favourites, which a profile keeps on the node; what the account holds is not among them. A mark is written to the account too where the source has the permission `favourites` and the profile the behaviour `core.favourite.to-account` (row C2 of docs/plan-0.4.md)
+      Waits for the household: the permission and the behaviour, if marks are to reach the account.
   [spotify-search] genres.children.artists[3] -> screens.children.placements.chor-lesny
       the entry has no identifier: the PoC searches Spotify for the artist by the name each time it builds the screen. A placement names its item, so the artist is to be found once and written as `item`
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      Waits for the household: the item found once, as in the service's app, and written as `item`; the migration looks nothing up, and a node's search of the catalogue is row E3 of docs/plan-0.4.md.
   [spotify-search] genres.podcasts.artists[1] -> screens.podcasts.placements.historie-z-lasu
       the entry has no identifier: the PoC searches Spotify for the show by the name each time it builds the screen. A placement names its item, so the show is to be found once and written as `item`
-      Waits for the Spotify source: rows B2 to C2 of docs/plan-0.4.md.
+      Waits for the household: the item found once, as in the service's app, and written as `item`; the migration looks nothing up, and a node's search of the catalogue is row E3 of docs/plan-0.4.md.
 
 Notes:
   - genres.fairy_tales.artists[1]: the entry has an `icon` and an `image` (tiles/ignored-because-of-the-icon.png). The PoC shows the emoji and never the picture, so the picture is not carried over.
@@ -109,7 +109,7 @@ Notes:
   - `continue: artist` is written as `core.next: artist`, which follows a track with the tracks of the first 10 albums of its artist; the PoC follows it with the artist's top tracks, which a new app of Spotify does not get (D171 and D205 of docs/plan-0.4.md).
   - An episode, a local file and a radio station play alone in the PoC unless `continue: group` is over them, as they do in Jukelet, where `continue: group` is written as `core.next: group`: nothing changes for them.
   - 4 of the 9 screens have nothing to press until what waits is written, and are not attached to the profile, which hides them and the keys that open them: fairy-tales-przygody-misia-sezon-2, children, podcasts, home-2. Add each to `profiles.family.screens` when it has a placement, or remove that list once all have.
-  - settings.playlist.autoplay is `behaviours.playlist.core.on-enter: play`; it has nothing to act on until a source has playlists.
+  - settings.playlist.autoplay is `behaviours.playlist.core.on-enter: play`, which acts on the playlists of the Spotify source's accounts.
   - The name of the collection of favourites, 'Ulubione utwory', is the Polish one the PoC's program has for its key, whatever --language says; the names of genres and entries are the configuration's own.
   - main.layout (4 rows of 8 keys) is not carried over: a surface's grid is its device's, and the screens are laid out for it.
   - main.buttons (1 of them) is checked by the PoC's loader and used by nothing in its program; it is not carried over.

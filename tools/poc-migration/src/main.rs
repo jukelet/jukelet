@@ -29,8 +29,9 @@ with a report and a file of what could not be carried over yet. The PoC's file i
   --pictures-from <folder>  The PoC's folder: the pictures its configuration names are copied from it into
                           <folder>, under the same paths. Without it they are named and not copied.
   --spotify <where>       pending (without it): items of Spotify go to the file of pending elements, and a
-                          node applies the documents. write: they go into the documents, which `jukelet
-                          config check` accepts and no node applies until the program has a Spotify source.
+                          node applies the documents. write: they go into the documents with a source
+                          `spotify`, which a node starts once its `client-id` and `accounts` are added; the
+                          report says how.
   --force                 Replace files of an earlier run.
 ";
 

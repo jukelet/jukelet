@@ -17,11 +17,18 @@ pub const PENDING: &str = "migration-pending.yaml.txt";
 pub const REPORT: &str = "migration-report.txt";
 
 /// What an element waits for.
-const SPOTIFY: &str = "the Spotify source: rows B2 to C2 of docs/plan-0.4.md";
-const SPOTIFY_ITEMS: &str = "the identifiers of Spotify's items: row C1 of docs/plan-0.4.md";
-const SPOTIFY_LIBRARY: &str = "the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md";
-const ARTISTS: &str = "what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for \
-                       the parity list of row F2 (D94)";
+const SPOTIFY: &str = "the household's Spotify app and accounts: the migration with --spotify write, and the \
+                       source's `client-id` and `accounts` added (`jukelet accounts spotify-app`)";
+const SPOTIFY_ITEMS: &str = "the migration: overrides of Spotify's items by the identifiers the source gives them \
+                             since row C1 of docs/plan-0.4.md, which it does not write yet (row F1)";
+const SEARCHED: &str = "the household: the item found once, as in the service's app, and written as `item`; the \
+                        migration looks nothing up, and a node's search of the catalogue is row E3 of \
+                        docs/plan-0.4.md";
+const SPOTIFY_LIBRARY: &str = "the migration: placements that explore the shelves of the Spotify source's tree, \
+                               which it offers since row C2 of docs/plan-0.4.md and the migration does not write \
+                               yet (row F1)";
+const ARTISTS: &str = "what an artist's key does and shows, which no row of docs/plan-0.4.md builds; top tracks are \
+                       for the parity list of row F2 (D94)";
 const NEXT_ALBUM: &str = "the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues \
                           a key of a library screen with its album";
 const NEXT_DEFAULT: &str = "the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track \
@@ -40,8 +47,8 @@ const WHY_PICTURE: (&str, &str) = (
     "the household: nothing in the plans",
 );
 const WHY_SPOTIFY_ITEM: (&str, &str) = (
-    "the program has no Spotify source yet, and a node does not apply a configuration that names \
-     one",
+    "the documents name no Spotify source while they hold no app and accounts of the household's: \
+     a node does not start a source `spotify` without its `client-id` and an account",
     SPOTIFY,
 );
 const WHY_ARTIST_SETTINGS: (&str, &str) = (
@@ -52,14 +59,16 @@ const WHY_ARTIST_SETTINGS: (&str, &str) = (
 const WHY_ITEM_OVERRIDES: (&str, &str) = (
     "labels, icons and hiding of single tracks and episodes are overrides of items, \
      `items.<identifier>`, and an item's identifier is derived from what its source calls it, \
-     which no Spotify source says yet",
+     which the migration does not derive from the PoC's identifiers yet",
     SPOTIFY_ITEMS,
 );
 const WHY_FAVOURITES: (&str, &str) = (
     "the PoC's heart marks a track in the Spotify account, and its key 'Ulubione utwory' lists \
      the account's liked tracks. The documents have the keys with Jukelet's own favourites, which \
-      a profile keeps on the node; what the account holds is not among them",
-    "favourites written back to the account: row C2 of docs/plan-0.4.md",
+      a profile keeps on the node; what the account holds is not among them. A mark is written to \
+      the account too where the source has the permission `favourites` and the profile the \
+      behaviour `core.favourite.to-account` (row C2 of docs/plan-0.4.md)",
+    "the household: the permission and the behaviour, if marks are to reach the account",
 );
 const WHY_EVERY_ARTIST: (&str, &str) = (
     "the settings say what a press on any artist does and what an artist's screen shows; Jukelet \
@@ -77,9 +86,10 @@ const WHY_LIMIT_RECORDING: (&str, &str) = (
      it is to be written with the rule, and the file copied below the folder of the documents",
     SPOTIFY,
 );
-/// What nobody knows of a rule's `items` before a Spotify source says what its items are.
-const COVERS: &str = " Whether an artist or a show named among a rule's `items` covers its tracks and episodes is \
-                      not known before row C1 of docs/plan-0.4.md: the PoC counts every tile of such a genre.";
+/// What an artist or a show among a rule's `items` covers, which differs from what the PoC counts.
+const COVERS: &str = " An artist named among a rule's `items` covers the albums and tracks the Spotify source \
+                      keeps under it, those whose first artist it is, and a show its episodes (row C2 of \
+                      docs/plan-0.4.md); the PoC counts every tile of such a genre.";
 const WHY_LIMIT_NOT_SET: (&str, &str) = (
     "the number of the limit is not in config.yaml: the PoC keeps it, with the grace period, in \
      the state of its settings page, and limits nothing until it is set there. Run the migration \
@@ -109,8 +119,9 @@ const WHY_LIMIT_MESSAGE: (&str, &str) = (
 pub enum Spotify {
     /// Into the file of pending elements; the documents hold what a node applies today.
     Pending,
-    /// Into the documents, as the schema's draft writes them. `jukelet config check` accepts them; a node does
-    /// not apply a configuration that names a plugin it does not have.
+    /// Into the documents, as section 4 of the schema writes them, with a source `spotify` that names its plugin
+    /// only. `jukelet config check` accepts them; a node starts the source once the household adds the client ID
+    /// of its app and its accounts.
     Write,
 }
 
@@ -800,7 +811,7 @@ impl Migrator<'_> {
                         "spotify-search",
                         &from,
                         at.clone(),
-                        (&reason, SPOTIFY),
+                        (&reason, SEARCHED),
                         Some(write),
                         Some(said),
                     );
@@ -1017,7 +1028,7 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
         ("playlists", "Moje playlisty", "the account's playlists"),
     ] {
         let reason = format!(
-            "the key '{name}' opens {what}, which a Spotify source's tree will offer to `explore`"
+            "the key '{name}' opens {what}, which the Spotify source's tree offers as a shelf to `explore`"
         );
         migrator.wait(
             "spotify-library",
@@ -1314,8 +1325,13 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
     if options.spotify == Spotify::Write && spotify > 0 {
         sources.push(("spotify".to_owned(), map([("plugin", "spotify".into())])));
         notes.push(
-            "The documents name the source plugin `spotify`, which the program does not have yet: `jukelet config \
-             check` accepts them, and a node does not apply them."
+            "The documents name the source `spotify` with its plugin only. `jukelet config check` accepts them, and \
+             a node does not start with them until the source names the household's app and its accounts, which \
+             `jukelet accounts spotify-app` walks through, as:\n\
+             \n        sources:\n          spotify:\n            plugin: spotify\n            settings: \
+             { client-id: <the app's client ID> }\n            accounts: { family: {} }\n            \
+             default-account: family\n\n    \
+             An account is then signed in with `jukelet accounts sign-in spotify family`."
                 .to_owned(),
         );
     }
@@ -1377,8 +1393,8 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
             map([("playlist", map([("core.on-enter", "play".into())]))]),
         ));
         notes.push(
-            "settings.playlist.autoplay is `behaviours.playlist.core.on-enter: play`; it has nothing to act on \
-             until a source has playlists."
+            "settings.playlist.autoplay is `behaviours.playlist.core.on-enter: play`, which acts on the playlists \
+             of the Spotify source's accounts."
                 .to_owned(),
         );
     }
