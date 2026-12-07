@@ -828,26 +828,39 @@ fn a_mark_waits_as_long_as_the_source_asks() {
     );
 }
 
-/// A mark and its taking back while both wait send nothing: the account has what it had.
+/// The latest wish for an item is always sent: a like written, an un-mark refused while the account's sign-in had run
+/// out, then a mark and an un-mark kept while the source asks marks to wait. The account ends without the like, as
+/// the last press said.
 #[test]
-fn a_mark_taken_back_while_it_waits_sends_nothing() {
+fn the_latest_wish_kept_for_an_item_is_sent() {
     let plugins = Simulators::default();
     plugins.accounts.sign_in("home");
     let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).unwrap();
+    mark(&mut node, "songs/1", true);
+    assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"]);
+    plugins.accounts.run_out("home");
+    mark(&mut node, "songs/1", false);
+    plugins.accounts.sign_in("home");
     plugins.throttle.wait(30);
     mark(&mut node, "songs/1", true);
     mark(&mut node, "songs/1", false);
     let log = node.take_log().join("\n");
     assert!(
-        log.contains("that is taken back before it was sent, and nothing is sent"),
+        log.contains(
+            "'songs/1' is kept to be taken away from the favourites at the account 'home' for 'family', in \
+             place of being marked as a favourite there"
+        ),
         "{log}"
     );
     plugins.throttle.wait(0);
-    let asked = plugins.favourites.asked();
-    node.advance(Duration::from_secs(31));
-    assert_eq!(plugins.favourites.asked(), asked, "nothing is sent");
-    assert!(plugins.favourites.of(Some("home")).is_empty());
+    node.advance(Duration::from_secs(30));
+    node.advance(MOMENT);
+    assert!(
+        plugins.favourites.of(Some("home")).is_empty(),
+        "{:?}",
+        node.take_log()
+    );
 }
 
 /// A mark that waits longer than the node keeps it is given up, and the log says where the favourite stays: on the
