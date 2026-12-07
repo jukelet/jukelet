@@ -53,9 +53,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
-    BY_TITLE, Behaviours, CONTAINER, Context, HIDDEN, LABEL, LETTER_GROUPS, LONG_PRESS, NARROW,
-    NEXT, NEXTS, NONE, ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME,
-    Value,
+    BY_TITLE, Behaviours, CONTAINER, Context, FAVOURITE_TO_ACCOUNT, HIDDEN, LABEL, LETTER_GROUPS,
+    LONG_PRESS, NARROW, NEXT, NEXTS, NONE, ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE,
+    SORT, SPEAK_NAME, Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
@@ -1151,6 +1151,15 @@ pub enum Effect {
     /// entries, each a season (D64); a container without such entries is one season. Answer with
     /// [`Input::SeriesListed`] or [`Input::SeriesNotListed`].
     ListSeries { series: ConfigKey },
+    /// Mark `item` as a favourite at the account `profile` hears it with, or take the mark away (row C2 of plan 0.4):
+    /// the profile changed the favourite, and `core.favourite.to-account` says that it changes at the account too.
+    /// The host does so only where the item's source has the permission `favourites`; what comes of it is said in
+    /// its log, and the favourite stays the node's whatever the service answers.
+    MarkFavourite {
+        profile: ConfigKey,
+        item: ItemId,
+        favourite: bool,
+    },
     /// Apply these writes to the node's store, all of them or none (ADR 0006). The writes of one step are one batch,
     /// which keeps, say, a journal entry and the record it changes in step when the power is cut (NF-REL-2). A store
     /// that does not take them is answered with [`Input::StoreFailed`].
@@ -2381,6 +2390,27 @@ impl Core {
         }
     }
 
+    /// The account at `source` that `core.account.<source>` names for `profile`, for `item`: whom a favourite the
+    /// profile marked is marked at ([`Effect::MarkFavourite`]). Nothing for a source without accounts.
+    pub fn account_of_profile(
+        &self,
+        source: &ConfigKey,
+        profile: &ConfigKey,
+        item: ItemId,
+    ) -> Option<Slug> {
+        let context = Context {
+            profile: Some(profile),
+            item_type: self.playback.item(item).and_then(|known| known.item_type),
+            item: Some(item),
+            ..Context::default()
+        };
+        let key = behaviour::account_key(source.name());
+        match self.behaviours.value(&key, &context) {
+            Some(Value::Text(account)) => account.parse().ok(),
+            _ => None,
+        }
+    }
+
     /// What an attached output declared that it plays.
     pub fn accepts(&self, output: &ConfigKey) -> Option<&Accepts> {
         self.playback.accepts(output)
@@ -3416,6 +3446,7 @@ impl Core {
     /// Marks `item` as a favourite of `profile`, or takes the mark away, and says so if that changed anything.
     fn set_favourite(&mut self, profile: ConfigKey, item: ItemId, favourite: bool) -> Vec<Output> {
         let described = self.playback.item(item);
+        let item_type = described.and_then(|known| known.item_type);
         let source = self.playback.source_of(item);
         match self
             .favourites
@@ -3424,11 +3455,29 @@ impl Core {
             Some(write) => {
                 self.keep(write);
                 self.keep_sources();
-                vec![Output::Event(Event::FavouriteChanged {
-                    profile,
+                let context = Context {
+                    profile: Some(&profile),
+                    item_type,
+                    item: Some(item),
+                    ..Context::default()
+                };
+                let to_account = matches!(
+                    self.behaviours.value(FAVOURITE_TO_ACCOUNT, &context),
+                    Some(Value::Boolean(true))
+                );
+                let mut outputs = vec![Output::Event(Event::FavouriteChanged {
+                    profile: profile.clone(),
                     item,
                     favourite,
-                })]
+                })];
+                if to_account {
+                    outputs.push(Output::Effect(Effect::MarkFavourite {
+                        profile,
+                        item,
+                        favourite,
+                    }));
+                }
+                outputs
             }
             None => Vec::new(),
         }

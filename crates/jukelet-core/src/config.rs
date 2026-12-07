@@ -1162,6 +1162,19 @@ pub struct SourceInstance {
     /// with one account, it is that one.
     #[serde(default)]
     pub default_account: Option<Slug>,
+    /// What the household allows the source to change at its service besides reading from it; nothing unless
+    /// written (row C2 of plan 0.4). The node never asks a source for a change it is not allowed.
+    #[serde(default)]
+    pub permissions: BTreeSet<SourcePermission>,
+}
+
+/// A change at its service that the household allows a source (row C2 of plan 0.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SourcePermission {
+    /// To mark an item as a favourite of an account and to take the mark away (`set-favourite`), where a profile
+    /// wants its favourites at its account too (`core.favourite.to-account`).
+    Favourites,
 }
 
 impl SourceInstance {

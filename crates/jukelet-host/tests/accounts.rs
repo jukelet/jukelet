@@ -640,3 +640,96 @@ fn a_queue_that_ends_for_want_of_a_sign_in_is_in_the_log_and_a_press_is_not() {
     assert!(!played(&pressed), "{pressed:?}");
     assert_eq!(node.take_log(), [] as [&str; 0]);
 }
+
+/// [`SERVICE`] whose source may change favourites at its accounts, and whose profile wants its favourites there.
+fn favourites_at_the_account(permission: bool, wish: bool) -> String {
+    let mut document = SERVICE.to_owned();
+    if permission {
+        document = document.replace(
+            "    accounts: { home: {} }\n",
+            "    accounts: { home: {} }\n    permissions: [favourites]\n",
+        );
+    }
+    if wish {
+        document = document.replace(
+            "  family: { name: Rodzina, home: music }\n",
+            "  family:\n    name: Rodzina\n    home: music\n    behaviours: { core.favourite.to-account: true }\n",
+        );
+    }
+    document
+}
+
+fn mark(node: &mut Node, external: &str, favourite: bool) {
+    node.set_favourite(&jukelet_api::favourite::SetFavourite {
+        profile: "family".parse().unwrap(),
+        item: item(external),
+        favourite,
+    })
+    .expect("the favourite is set");
+}
+
+/// A favourite that a profile marks is marked at the account it hears the item with, where the source may change
+/// favourites and the profile wants it (row C2 of plan 0.4); a source that answers `timeout` is asked again.
+#[test]
+fn a_favourite_is_marked_at_the_account_where_the_source_may_and_the_profile_wants_it() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.take_log();
+    mark(&mut node, "songs/1", true);
+    assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"]);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("'songs/1' marked as a favourite at the account 'home' of 'family'"),
+        "{log}"
+    );
+
+    // A source whose answer has not come is asked again as time goes by.
+    plugins.favourites.answer_after(2);
+    mark(&mut node, "songs/1", false);
+    assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"], "not yet");
+    node.advance(MOMENT);
+    node.advance(MOMENT);
+    assert!(plugins.favourites.of(Some("home")).is_empty());
+
+    // An account that is out is said in the log; the favourite stays the node's.
+    plugins.accounts.run_out("home");
+    mark(&mut node, "tune", true);
+    assert!(plugins.favourites.of(Some("home")).is_empty());
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("'tune' was not marked as a favourite at the account 'home' of 'family'"),
+        "{log}"
+    );
+    let favourites = node
+        .favourites(&jukelet_api::favourite::Favourites {
+            profile: "family".parse().unwrap(),
+        })
+        .unwrap()
+        .favourites;
+    assert_eq!(favourites.len(), 1);
+}
+
+/// Without the permission `favourites` the source is asked to change nothing at an account, and without the profile's
+/// wish nothing is asked either: a favourite is the node's own.
+#[test]
+fn a_favourite_stays_on_the_node_without_the_permission_or_the_profiles_wish() {
+    for (permission, wish) in [(false, true), (true, false), (false, false)] {
+        let plugins = Simulators::default();
+        plugins.accounts.sign_in("home");
+        let document = favourites_at_the_account(permission, wish);
+        let mut node =
+            Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+        node.take_log();
+        mark(&mut node, "songs/1", true);
+        assert!(plugins.favourites.of(Some("home")).is_empty());
+        assert_eq!(plugins.favourites.asked(), 0, "{permission} {wish}");
+        let log = node.take_log().join("\n");
+        assert_eq!(
+            log.contains("has not the permission 'favourites'"),
+            wish && !permission,
+            "{log}"
+        );
+    }
+}

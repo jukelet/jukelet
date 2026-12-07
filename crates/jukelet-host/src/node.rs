@@ -48,7 +48,9 @@ use jukelet_api::station::Blocking;
 use jukelet_api::stream;
 use jukelet_api::surface::Shown;
 use jukelet_core::announce::Unspoken;
-use jukelet_core::config::{self, Config, ItemAtSource, PluginInstance, Shift, Station};
+use jukelet_core::config::{
+    self, Config, ItemAtSource, PluginInstance, Shift, SourcePermission, Station,
+};
 use jukelet_core::letters;
 use jukelet_core::message::{Language, Message};
 use jukelet_core::series::{ListedEntry, ListedSeason};
@@ -867,6 +869,9 @@ pub struct Node {
     ahead: BTreeSet<(SurfaceId, NodeAt)>,
     /// The series whose source answered `timeout`, with how long they have been waited for.
     listing_series: BTreeMap<ConfigKey, Duration>,
+    /// The favourites to mark at an account whose source answered `timeout`, by profile and item: whether to mark or
+    /// take away, and how long they have been waited for. A later change of the same takes the place of one waiting.
+    marking: BTreeMap<(ConfigKey, ItemId), (bool, Duration)>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
     /// Of [`Self::unreached`], the items whose sources said they could not reach them: their tiles are offline, with
@@ -1278,6 +1283,7 @@ impl Node {
             renewing: BTreeMap::new(),
             ahead: BTreeSet::new(),
             listing_series: BTreeMap::new(),
+            marking: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
             published: BTreeMap::new(),
@@ -2399,6 +2405,9 @@ impl Node {
         }
         for (series, waited) in std::mem::take(&mut self.listing_series) {
             self.list_series(series, waited + elapsed);
+        }
+        for ((profile, item), (favourite, waited)) in std::mem::take(&mut self.marking) {
+            self.mark_favourite(profile, item, favourite, waited + elapsed);
         }
         if !self.sweep.is_empty() {
             let count = self.sweep.len().min(DESCRIBE_AT_ONCE);
@@ -3904,6 +3913,11 @@ impl Node {
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
                     self.list_series(series, Duration::ZERO);
                 }
+                CoreOutput::Effect(Effect::MarkFavourite {
+                    profile,
+                    item,
+                    favourite,
+                }) => self.mark_favourite(profile, item, favourite, Duration::ZERO),
                 CoreOutput::Effect(Effect::SendRequest {
                     rule,
                     station,
@@ -4666,6 +4680,74 @@ impl Node {
     /// configuration does not have.
     pub fn series(&self, key: &ConfigKey) -> Option<jukelet_core::series::Series> {
         self.core.series(key)
+    }
+
+    /// Marks a favourite that `profile` changed at the account the profile hears the item with, or takes the mark
+    /// away (row C2 of plan 0.4), where the item's source has the permission `favourites`; a source without it is not
+    /// asked, and the log says why. A source that answers `timeout` is asked again as time goes by, for
+    /// [`LISTING_WAIT`]; what it could not do is said in the log. The favourite stays the node's whatever comes of it.
+    fn mark_favourite(
+        &mut self,
+        profile: ConfigKey,
+        item: ItemId,
+        favourite: bool,
+        waited: Duration,
+    ) {
+        self.marking.remove(&(profile.clone(), item));
+        let at = (self.config.items.iter())
+            .find(|known| known.id == item)
+            .map(|known| (known.source.clone(), known.external.clone()))
+            .or_else(|| self.entries_at.get(&item).cloned());
+        let title = self.titles.get(&item).cloned().unwrap_or_default();
+        let what = match favourite {
+            true => "marked as a favourite",
+            false => "taken away from the favourites",
+        };
+        let Some((source, external)) = at else {
+            self.log.push(format!(
+                "the node does not know where '{title}' is at its source any more; it was not {what} at the \
+                 account of '{profile}'"
+            ));
+            return;
+        };
+        let allowed = (self.config.sources.get(&source))
+            .is_some_and(|written| written.permissions.contains(&SourcePermission::Favourites));
+        if !allowed {
+            self.log.push(format!(
+                "source '{source}' has not the permission 'favourites': '{title}' was not {what} at the account \
+                 of '{profile}', only on the node"
+            ));
+            return;
+        }
+        // A source without accounts has no behaviour that names one, and is asked for no account.
+        let account = (self.core)
+            .account_of_profile(&source, &profile, item)
+            .map(|account| account.to_string());
+        let answer = match self.sources.get_mut(&source) {
+            Some(instance) => {
+                (instance.plugin).set_favourite(external.clone(), favourite, account.clone())
+            }
+            None => Err(PluginError::Other(format!(
+                "there is no source '{source}' any more"
+            ))),
+        };
+        let whose = account.map_or_else(String::new, |account| format!(" '{account}'"));
+        match answer {
+            Ok(()) => self.log.push(format!(
+                "source '{source}': '{external}' {what} at the account{whose} of '{profile}'"
+            )),
+            Err(PluginError::Timeout | PluginError::RateLimited(_)) if waited < LISTING_WAIT => {
+                self.marking.insert((profile, item), (favourite, waited));
+            }
+            Err(PluginError::Timeout | PluginError::RateLimited(_)) => self.log.push(format!(
+                "source '{source}': '{external}' was not {what} at the account{whose} of '{profile}': it did not \
+                 answer within {} s",
+                LISTING_WAIT.as_secs()
+            )),
+            Err(error) => self.log.push(format!(
+                "source '{source}': '{external}' was not {what} at the account{whose} of '{profile}': {error:?}"
+            )),
+        }
     }
 
     /// Lists the container of a series' recipe and its seasons (D64) and gives the core what the source says, with
