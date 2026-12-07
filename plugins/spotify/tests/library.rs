@@ -2493,3 +2493,45 @@ fn search_and_marks_pass_their_suites_on_the_sources_own_thread() {
         None,
     );
 }
+
+#[test]
+fn a_mark_is_never_answered_with_what_came_of_an_earlier_one() {
+    let world = World::new();
+    let mut source = Spotify::new(world.client());
+    let id = || "spotify:track:madeUpTrack11".to_owned();
+    let marks = |world: &World| {
+        (world.api.seen().into_iter())
+            .filter(|seen| seen.line.contains("/me/library"))
+            .count()
+    };
+    // A mark under way, and the mark taken away before it is answered: the caller of the first moved on.
+    let held = world.api.hold();
+    assert_eq!(source.set_favourite(id(), true, None), Err(Error::Timeout));
+    until_asked(&world.api, 1);
+    assert_eq!(source.set_favourite(id(), false, None), Err(Error::Timeout));
+    held.let_go();
+    until_answered(&source);
+    assert_eq!(source.set_favourite(id(), false, None), Ok(()));
+    // Marked again: it is sent, not answered with what came of the first.
+    assert_eq!(source.set_favourite(id(), true, None), Err(Error::Timeout));
+    until_answered(&source);
+    assert_eq!(source.set_favourite(id(), true, None), Ok(()));
+    assert_eq!(marks(&world), 3);
+
+    // So for a failure: one that came for a mark the caller moved on from is not said for the next.
+    world.api.at("/v1/me/library", refusal(503));
+    let held = world.api.hold();
+    assert_eq!(source.set_favourite(id(), false, None), Err(Error::Timeout));
+    until_asked(&world.api, 4);
+    assert_eq!(source.set_favourite(id(), true, None), Err(Error::Timeout));
+    held.let_go();
+    until_answered(&source);
+    world.api.at("/v1/me/library", Route::Changed);
+    assert!(
+        source.set_favourite(id(), true, None).is_err(),
+        "its own failure"
+    );
+    assert_eq!(source.set_favourite(id(), false, None), Err(Error::Timeout));
+    until_answered(&source);
+    assert_eq!(source.set_favourite(id(), false, None), Ok(()));
+}
