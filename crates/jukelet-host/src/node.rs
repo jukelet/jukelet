@@ -3136,6 +3136,7 @@ impl Node {
         let mut now = BTreeMap::new();
         let mut said_now = BTreeMap::new();
         let mut back = false;
+        let mut again = Vec::new();
         for (key, written) in &self.config.sources {
             if written.accounts.is_empty() {
                 self.accounts_unsaid.remove(key);
@@ -3198,6 +3199,7 @@ impl Node {
                     )),
                     (Some(false), true) => {
                         back = true;
+                        again.push((key.clone(), account.to_string()));
                         self.log.push(format!(
                             "the account '{account}' of the source '{key}' is signed in again: its tiles play \
                              again"
@@ -3250,6 +3252,14 @@ impl Node {
         }
         self.accounts = now;
         self.accounts_said = said_now;
+        // Who signed in again may be another person at the service than before.
+        for (source, account) in again {
+            self.forget_marks(
+                &source,
+                &account,
+                ": the account was signed in again, maybe by someone else",
+            );
+        }
         // The sign-ins the program keeps are read for the notices when they are asked for. That they cannot be
         // read, so that no notice names one that nothing uses, is said once, and once when it is over.
         let unread = (self.kept_sign_ins.as_ref()).and_then(|kept| kept.kept().err());
