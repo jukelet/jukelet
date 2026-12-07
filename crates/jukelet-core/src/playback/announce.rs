@@ -443,6 +443,7 @@ impl Playback {
             item,
             plan,
             start_ms,
+            account: None,
         })]
     }
 
@@ -547,6 +548,7 @@ impl Playback {
             item,
             plan,
             start_ms,
+            account: None,
         }));
         outputs
     }

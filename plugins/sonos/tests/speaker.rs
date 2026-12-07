@@ -306,6 +306,7 @@ fn a_real_speaker_starts_a_request_later_on() {
             }),
             title: "A story from later on".into(),
             start_ms: 40_000,
+            account: None,
         };
         real.plugin.play(room.clone(), request).unwrap();
         real.wait(Duration::from_secs(12));
@@ -376,6 +377,7 @@ fn a_real_speaker_plays_one_recording_after_another() {
         }),
         title: format!("Recording {play}"),
         start_ms: 0,
+        account: None,
     };
     // Polls until a report says `state` for `play`, and returns when it came, with the item's length if it was said.
     let until = |plugin: &mut Sonos, play: u64, state: Transport| -> (Instant, Option<u64>) {
@@ -540,6 +542,7 @@ fn a_real_speaker_plays_an_item_of_the_spotify_service() {
             }),
             title: "An item of the service".into(),
             start_ms,
+            account: None,
         };
         let asked = Instant::now();
         plugin.play(room.clone(), request).unwrap();

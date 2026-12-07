@@ -93,6 +93,10 @@ pub struct PlayRequest {
     /// D25). A device that cannot start at a position starts at the beginning and seeks there itself; its first
     /// position event for the request says where it really began. Live streams are asked from 0.
     pub start_ms: u64,
+    /// The account at the item's source that whoever the request is for hears the item with (contract 0.14), for a
+    /// device that plays a service's item with an account; none for a source without accounts. An output that plays
+    /// with a sign-in of its own, as a network speaker plays with the account it holds, ignores it.
+    pub account: Option<crate::types::AccountId>,
 }
 
 /// How far a request has played.

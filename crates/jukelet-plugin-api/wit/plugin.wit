@@ -4,15 +4,16 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.13 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
+/// Version 0.14 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
 /// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
 /// which of its accounts are signed in (F-SRC-9), signs one in, and is asked for the account of whoever listens or
-/// looks (F-SRC-10), searches its catalogue and marks a favourite at an account (F-SRC-1); an output
-/// that plays one item, pauses and goes on, reports its position, what it plays and its volume, declares how it
-/// makes an announcement heard (ADR 0021), and reports what someone else plays on it (F-SES-8); a control surface
-/// with a key grid; and the events a plugin reports to the host. It is a subset of the draft in
-/// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.13.0;
+/// looks (F-SRC-10), searches its catalogue and marks a favourite at an account (F-SRC-1); an output that plays
+/// one item, with the account of whoever listens where it plays with an account of its own, pauses and goes on,
+/// reports its position, what it plays and its volume, declares how it makes an announcement heard (ADR 0021), and
+/// reports what someone else plays on it (F-SES-8); a control surface with a key grid; and the events a plugin
+/// reports to the host. It is a subset of the draft in `docs/plugin-api.md` and grows towards it; section 14 there
+/// says what each version changed.
+package jukelet:plugin@0.14.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -358,7 +359,7 @@ interface tree-provider {
 /// A device the output does not have is answered with `device-gone`, a form the device does not accept with
 /// `not-supported`, and so is a volume asked of a device that has none.
 interface output {
-    use types.{playable-form, error};
+    use types.{playable-form, error, account-id};
 
     /// What the output accepts, matched against playable forms (ADR 0015).
     record accepted-forms {
@@ -427,6 +428,10 @@ interface output {
         /// device that cannot start at a position starts at the beginning and seeks there itself; its first position
         /// event for the request says where it really began. Live streams are asked from 0.
         start-ms: u64,
+        /// The account at the item's source that whoever the request is for hears the item with (0.14), for a
+        /// device that plays a service's item with an account; none for a source without accounts. An output that
+        /// plays with a sign-in of its own, as a network speaker plays with the account it holds, ignores it.
+        account: option<account-id>,
     }
 
     /// How far a request has played.
