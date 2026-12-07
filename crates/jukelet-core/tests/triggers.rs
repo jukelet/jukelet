@@ -1536,3 +1536,42 @@ fn a_chain_the_clock_set_off_does_not_play_an_item_flagged_no_alarm() {
     let outputs = transport(&mut core, episode, Transport::Playing);
     assert_eq!(played(&outputs).map(|(_, item)| item), Some(id(SONG)));
 }
+
+/// A scene's step that plays a `no-alarm` item is refused to a rule of the clock, and the item is among what a
+/// configuration with the rule is told of (D204).
+#[test]
+fn a_scene_of_a_rule_of_the_clock_does_not_play_an_item_flagged_no_alarm() {
+    use jukelet_core::rule_log::{Outcome, Reason, Step, What};
+    let (config, mut core) = flagged(
+        json!({
+            "morning": {
+                "scope": "household",
+                "when": { "time": "12:30" },
+                "then": [ { "do": "scene.run", "with": { "scene": "wake" } } ]
+            }
+        }),
+        json!({ "wake": { "steps": [
+            { "do": "volume.set", "with": { "percent": 20 } },
+            { "do": "play", "with": { "item": SONG } }
+        ] } }),
+    );
+    assert_eq!(core.alarms(&config.rules), [(key("morning"), id(SONG))]);
+    let outputs = clock(&mut core, at(12, 30) + 1_000, true);
+    assert!(refused_as_alarm(&outputs, "morning"), "{outputs:?}");
+    let steps = (logged(&outputs).into_iter())
+        .find_map(|entry| match entry.what {
+            What::Acted { steps, .. } if !steps.is_empty() => Some(steps),
+            _ => None,
+        })
+        .expect("the scene is logged");
+    assert_eq!(
+        steps.last(),
+        Some(&Step {
+            action: "play".into(),
+            outcome: Outcome::Refused {
+                reason: Reason::NoAlarm,
+                rule: None
+            },
+        })
+    );
+}
