@@ -347,6 +347,11 @@ pub const LETTER_GROUPS: &str = "core.letters.groups";
 /// The values of [`LETTER_GROUPS`], its default first.
 pub const OPEN: &str = "open";
 pub const NARROW: &str = "narrow";
+/// `core.favourite.to-account`: a favourite that a profile marks or takes away is marked or taken away at the
+/// account the profile hears the item with too (row C2 of plan 0.4), where the item's source is allowed to change
+/// favourites on an account (`permissions: [favourites]`). By default it is not: a favourite is the node's own. Set for
+/// the household, an item type or an item, for everyone or for one profile, as [`ACCOUNT`] is.
+pub const FAVOURITE_TO_ACCOUNT: &str = "core.favourite.to-account";
 /// `core.account.<source>`: the account the listener hears the items of the source `<source>` with (F-SRC-10), one of
 /// the accounts the source's configuration names. There is one such behaviour for every source with accounts
 /// ([`account`]); its default is the source's `default-account`, or its only account. Set for the household, an item
@@ -455,6 +460,16 @@ impl Definitions {
                     item: false,
                 },
                 ..containers(LETTER_GROUPS, &[OPEN, NARROW])
+            })
+            .with(Definition {
+                places: Places {
+                    household: true,
+                    item_type: true,
+                    screen: false,
+                    placement: false,
+                    item: true,
+                },
+                ..definition(FAVOURITE_TO_ACCOUNT, Kind::Boolean, Value::Boolean(false))
             })
     }
 

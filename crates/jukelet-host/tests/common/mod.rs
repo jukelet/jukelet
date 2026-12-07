@@ -19,7 +19,7 @@ use jukelet_plugin_api::surface::{Device as Deck, Image, KeyGrid, Surface};
 use jukelet_plugin_api::tree_provider::TreeProvider;
 use jukelet_plugin_api::types::{Error, HttpStream, PlayableForm, ServiceUri};
 use jukelet_plugin_simulators::{
-    Accounts, Node as Entry, SimulatedOutput, SimulatedSource, Throttle, VirtualSurface,
+    Accounts, Favourites, Node as Entry, SimulatedOutput, SimulatedSource, Throttle, VirtualSurface,
 };
 use jukelet_render::{FontSet, Profile, Theme, render};
 use std::cell::RefCell;
@@ -540,6 +540,8 @@ pub struct Simulators {
     pub accounts: Accounts,
     /// The limit of the service behind every source of this program, for the test to set (D172 of `plan-0.4.md`).
     pub throttle: Throttle,
+    /// The favourites marked at the accounts of the sources with `settings: { service: true }`.
+    pub favourites: Favourites,
     /// The counts the node made for the sources of this program, by their keys: a test counts in one as a plugin
     /// does that sends a request through the node's client.
     pub requests: RefCell<BTreeMap<ConfigKey, jukelet_host::http::Requests>>,
@@ -567,7 +569,9 @@ impl Plugins for Simulators {
             "simulated-source" => {
                 self.sources.set(self.sources.get() + 1);
                 let catalogue = match settings.get("service").and_then(|value| value.as_bool()) {
-                    Some(true) => service().with_accounts(self.accounts.clone()),
+                    Some(true) => service()
+                        .with_accounts(self.accounts.clone())
+                        .with_favourites(self.favourites.clone()),
                     _ => catalogue(),
                 }
                 .with_throttle(self.throttle.clone());
