@@ -52,6 +52,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// How many items and how many pages the source remembers at most; beyond that what is no longer fresh is
 /// dropped, and then all of it.
 const ITEMS_REMEMBERED: usize = 4000;
+
+/// The shortest time the description of an item asked for by itself is remembered, in seconds ([`described_for`]):
+/// what the service says of an item seldom changes, and each item described again costs a request of the few a
+/// minute that a household of hundreds of items has to share with its presses (D222).
+pub const DESCRIBED: u64 = 60 * 60;
 const PAGES_REMEMBERED: usize = 400;
 
 /// For how many seconds a failure is kept for who asks next, and how many are kept. A failure is said once: it is
@@ -203,8 +208,9 @@ struct Answers {
     asked: HashSet<Question>,
     /// The questions that failed, with the time: each is said once to who asks next, and asked again then.
     failed: HashMap<Question, (u64, Error)>,
-    /// The items the service described, with the time it did.
-    items: HashMap<ExternalId, (u64, Item)>,
+    /// The items the service described, with the time it did and for how many seconds from then each is
+    /// remembered: a description asked for by itself for longer than an item a page listed.
+    items: HashMap<ExternalId, (u64, u64, Item)>,
     /// The pages it listed, with the time it did.
     pages: HashMap<Question, (u64, ItemPage)>,
     /// The marks the service made, with the time: each is said once to who asks next, as a failure is.
@@ -247,8 +253,8 @@ impl Answers {
         let fresh = |asked: u64| now.saturating_sub(asked) < REMEMBERED;
         let known = match question {
             Question::Item(id, _) => (self.items.get(id))
-                .filter(|(asked, _)| fresh(*asked))
-                .map(|(_, item)| Answer::Item(item.clone())),
+                .filter(|(asked, life, _)| now.saturating_sub(*asked) < *life)
+                .map(|(_, _, item)| Answer::Item(item.clone())),
             Question::Favourite(..) => (self.done.remove(question))
                 .filter(|done| now.saturating_sub(*done) < FAILURE_KEPT)
                 .map(|_| Answer::Done),
@@ -294,7 +300,7 @@ impl Answers {
     fn remember(&mut self, now: u64, question: Question, answer: Answer) {
         let fresh = |asked: u64| now.saturating_sub(asked) < REMEMBERED;
         if self.items.len() >= ITEMS_REMEMBERED {
-            self.items.retain(|_, (asked, _)| fresh(*asked));
+            (self.items).retain(|_, (asked, life, _)| now.saturating_sub(*asked) < *life);
             if self.items.len() >= ITEMS_REMEMBERED {
                 self.items.clear();
             }
@@ -318,16 +324,21 @@ impl Answers {
                 });
             }
             Answer::Item(item) => {
-                self.items.insert(item.external.clone(), (now, item));
+                let life = described_for(&item.external);
+                self.items.insert(item.external.clone(), (now, life, item));
             }
             Answer::Page(mut page) => {
                 // An item that is remembered stays as it was described first, so that it is the same wherever
                 // it is listed while it is remembered.
                 for item in &mut page.items {
-                    match self.items.get(&item.external) {
-                        Some((asked, known)) if fresh(*asked) => *item = known.clone(),
+                    let id = &item.external;
+                    match self.items.get(id) {
+                        Some((asked, life, known)) if now.saturating_sub(*asked) < *life => {
+                            *item = known.clone()
+                        }
                         _ => {
-                            (self.items).insert(item.external.clone(), (now, item.clone()));
+                            let remembered = (now, REMEMBERED, item.clone());
+                            (self.items).insert(item.external.clone(), remembered);
                         }
                     }
                 }
@@ -335,6 +346,18 @@ impl Answers {
             }
         }
     }
+}
+
+/// How long the description of an item asked for by itself is remembered, in seconds: [`DESCRIBED`] and up to as
+/// long again, by the item, so that the items the host described together at its start are not all asked for again
+/// in the same minute an hour later, but spread over the next hour, a few at a time (D222). An item a page listed is
+/// remembered as the page is, [`REMEMBERED`].
+fn described_for(id: &str) -> u64 {
+    // FNV-1a of the identifier: the same number for an item in every run, on every machine and with every build.
+    let spread = (id.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    DESCRIBED + spread % DESCRIBED
 }
 
 /// What the source and its worker share.
@@ -376,7 +399,7 @@ impl Shared {
             let now = (self.clock)();
             let mut answers = self.answers();
             let fresh = (answers.items.get(id))
-                .is_some_and(|(asked, _)| now.saturating_sub(*asked) < REMEMBERED);
+                .is_some_and(|(asked, life, _)| now.saturating_sub(*asked) < *life);
             if fresh && answers.generation == generation {
                 answers.asked.remove(&question);
                 return None;
