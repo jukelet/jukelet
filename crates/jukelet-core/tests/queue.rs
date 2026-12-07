@@ -548,10 +548,28 @@ fn artist_plays_the_entry_pressed_and_asks_for_the_albums_of_its_artist() {
     let mut core = start(&with_keys(
         json!({ "behaviours": { "folder": { "core.next": "artist" } } }),
     ));
-    let list = enter_folder(&mut core);
+    // The entries of the folder are inside it, as a source's entries are inside their album and its artist.
+    core.step(press(1));
+    let inside = (entries().into_iter())
+        .map(|entry| Item {
+            ancestors: vec![id(FOLDER)],
+            ..entry
+        })
+        .collect();
+    let list = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: inside,
+        released: Default::default(),
+    });
     let outputs = core.step(press(key_of(&list, "Mango")));
     let (play, item, _) = asked(&outputs).expect("the entry plays");
     assert_eq!(item, id(MANGO));
+    let listed = |outputs: &[Output]| {
+        (effects(outputs).into_iter())
+            .filter(|effect| matches!(effect, Effect::ListArtist { .. }))
+            .count()
+    };
     assert!(
         effects(&outputs).contains(&&Effect::ListArtist {
             output: key("speaker"),
@@ -561,6 +579,13 @@ fn artist_plays_the_entry_pressed_and_asks_for_the_albums_of_its_artist() {
         }),
         "{outputs:?}"
     );
+    // A press on it again while it starts asks for nothing more: no play was asked.
+    let again = core.step(press(key_of(&list, "Mango")));
+    assert_eq!(asked(&again), None);
+    assert_eq!(listed(&again), 0, "{again:?}");
+    // Nor does a press that is refused: the entry over HTTPS, which the speaker does not play.
+    let refused = core.step(press(key_of(&list, "Secure")));
+    assert_eq!(listed(&refused), 0, "{refused:?}");
     report(&mut core, play, Transport::Playing);
     // What the host lists is what follows, in its order, the entry that plays passed over.
     let albums = vec![
@@ -596,4 +621,19 @@ fn item_of(external: &str, title: &str) -> Item {
         false,
         stream(external),
     )
+}
+
+#[test]
+fn artist_asks_for_nothing_for_an_entry_inside_nothing() {
+    let mut core = start(&with_keys(
+        json!({ "behaviours": { "folder": { "core.next": "artist" } } }),
+    ));
+    // The entries of [`entries`] name no ancestors, as a station or a file of the configuration names none.
+    let list = enter_folder(&mut core);
+    let outputs = core.step(press(key_of(&list, "Mango")));
+    assert!(asked(&outputs).is_some());
+    assert!(
+        !(effects(&outputs).iter()).any(|effect| matches!(effect, Effect::ListArtist { .. })),
+        "{outputs:?}"
+    );
 }
