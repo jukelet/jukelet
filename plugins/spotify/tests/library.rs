@@ -13,7 +13,6 @@ use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, Item, ItemKind, ItemNumber, ItemPage, Page, PlayableForm,
     ServiceUri,
 };
-use jukelet_plugin_spotify::Spotify;
 use jukelet_plugin_spotify::accounts::{Accounts, Random};
 use jukelet_plugin_spotify::client::Client;
 use jukelet_plugin_spotify::library::REMEMBERED;
@@ -23,6 +22,7 @@ use jukelet_plugin_spotify::sign_in::begin;
 use jukelet_plugin_spotify::sign_in::{App, Hosts, REDIRECT};
 use jukelet_plugin_spotify::tokens::{Kept, TokenStore};
 use jukelet_plugin_spotify::tree_of;
+use jukelet_plugin_spotify::{DESCRIBED, Spotify};
 use serde_json::{Value, json as object};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -979,7 +979,8 @@ fn what_the_service_said_is_remembered_for_a_while_and_then_asked_again() {
     assert_eq!(listed(&mut source, "spotify:album:madeUpAlbum1"), tracks);
     assert_eq!(world.api.asked().len(), 2);
 
-    // Later they are asked for again, so that what is shown is what the service has.
+    // Later they are asked for again, so that what is shown is what the service has: a page and the items it
+    // listed are remembered for a quarter of an hour.
     world.later(REMEMBERED);
     world.api.at(
         "/v1/albums/madeUpAlbum1/tracks",
@@ -2696,6 +2697,41 @@ fn a_lookup_for_a_press_is_not_held_back_with_descriptions() {
     assert!(held > 0, "the descriptions fill their part of the count");
     let page = source.children("spotify:track:madeUpTrack11".into(), first(50), None);
     assert_eq!(page.map(|page| page.items.len()), Ok(0));
+}
+
+/// The node asks every minute for every item it places; what the plugin remembers of the items it described at the
+/// same time is kept for an hour, and ends spread over the next hour, a few a minute, not all at once (D222).
+#[test]
+fn descriptions_given_together_are_asked_again_a_few_a_minute() {
+    let world = World::over(
+        with_artists(service(), 120),
+        Budget {
+            all: 100_000,
+            exploration: 100_000,
+        },
+    );
+    let mut source = world.source();
+    let ask_all = |source: &mut Spotify| {
+        for number in 1..=120 {
+            assert!(source.get(artist_id(number), None).is_ok());
+        }
+    };
+    ask_all(&mut source);
+    assert_eq!(world.api.asked().len(), 120);
+    let mut minutes = Vec::new();
+    for _ in 0..(2 * DESCRIBED / 60) {
+        world.later(60);
+        let asked = world.api.asked().len();
+        ask_all(&mut source);
+        minutes.push(world.api.asked().len() - asked);
+    }
+    let first_hour = (DESCRIBED / 60 - 1) as usize;
+    assert!(
+        minutes[..first_hour].iter().all(|count| *count == 0),
+        "{minutes:?}"
+    );
+    assert_eq!(minutes.iter().sum::<usize>(), 120, "{minutes:?}");
+    assert!(minutes.iter().all(|count| *count <= 8), "{minutes:?}");
 }
 
 /// A mark the plugin's own count holds back stays asked, and the worker sends it when the count has room again,
