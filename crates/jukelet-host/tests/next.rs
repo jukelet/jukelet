@@ -223,3 +223,34 @@ modes:
         assert_eq!(after, mode.then(|| item("band/two/1")), "{mode}");
     }
 }
+
+/// On a library screen only the screen's and the placement's own values count: one for the household is meant for
+/// lists, and leaves a press on the library to play its item alone, without asking the source for anything.
+#[test]
+fn a_library_screen_reads_only_its_own_values_and_asks_nothing_for_an_item_inside_nothing() {
+    let document = household("container")
+        .replace("    behaviours: { core.next: container }\n", "")
+        .replace(
+            "profiles:\n",
+            "behaviours: { core.next: artist }\nprofiles:\n",
+        );
+    assert!(!document.contains("core.next: container"));
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(with_an_artist));
+    let mut node = Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+    node.take_log();
+    press(&mut node, &plugins, 0);
+    assert_eq!(
+        next(&mut node, &plugins),
+        None,
+        "the household's value does not count"
+    );
+
+    // `artist` on the screen, and an item that is inside nothing: it plays alone, and nothing is said of it.
+    let (mut node, plugins) = start("artist");
+    node.take_log();
+    press(&mut node, &plugins, 2);
+    assert_eq!(next(&mut node, &plugins), None);
+    let log = node.take_log().join("\n");
+    assert!(!log.contains("artist"), "{log}");
+}

@@ -54,8 +54,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
     ARTIST, BY_TITLE, Behaviours, CONTAINER, Context, FAVOURITE_TO_ACCOUNT, GROUP, GROUPED, HIDDEN,
-    LABEL, LETTER_GROUPS, LONG_PRESS, NARROW, NEXT, NEXTS, NONE, ON_ENTER, PLAY, RESUME, SERIES,
-    SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME, Value,
+    LABEL, LETTER_GROUPS, LONG_PRESS, NARROW, NEXT, NEXTS, NONE, ON_ENTER, PLAY, Place, RESUME,
+    SERIES, SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME, Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
@@ -3779,7 +3779,20 @@ impl Core {
                     placement: from.map(|from| &from.placement),
                     ..Context::default()
                 };
-                match next_word(self.behaviours.value(NEXT, &context)) {
+                // Only the screen's and the placement's own values count here: one for the household, a profile or
+                // a mode is meant for lists, and would make every press on the library go on.
+                let key = NEXT.parse().expect("the core's behaviours have valid keys");
+                let value = (self.behaviours.explain(&key, &context))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .find(|resolved| {
+                        matches!(
+                            resolved.place,
+                            Place::Screen { .. } | Place::Placement { .. }
+                        )
+                    })
+                    .map(|resolved| resolved.value);
+                match next_word(value) {
                     next @ (GROUP | ARTIST) => self.queue_among(s, item, next, listed),
                     _ => None,
                 }
