@@ -521,9 +521,11 @@ fn run(
                 drop(answer.send((position, state.collect())));
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            // The server stopped: where every session is in its item is kept before the node ends (ADR 0012).
+            // The server stopped: where every session is in its item is kept before the node ends (ADR 0012). The
+            // tick runs once more, so that what the stop logged is printed as every other line of the node is.
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 node.shut_down();
+                tick(&mut node);
                 return;
             }
         }
