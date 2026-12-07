@@ -3887,23 +3887,25 @@ impl Node {
                     item,
                     plan,
                     start_ms,
+                    account,
                 }) => {
                     let title = self.titles.get(&item).cloned().unwrap_or_default();
-                    self.play(&output, play, &plan, title, start_ms, None);
+                    let account = account.map(|account| account.to_string());
+                    self.play(&output, play, &plan, title, (start_ms, account), None);
                 }
                 CoreOutput::Effect(Effect::PlayClip {
                     output,
                     play,
                     plan,
                     title,
-                }) => self.play(&output, play, &plan, title, 0, None),
+                }) => self.play(&output, play, &plan, title, (0, None), None),
                 CoreOutput::Effect(Effect::Overlay {
                     output,
                     play,
                     plan,
                     title,
                     strategy,
-                }) => self.play(&output, play, &plan, title, 0, Some(strategy)),
+                }) => self.play(&output, play, &plan, title, (0, None), Some(strategy)),
                 CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
                 CoreOutput::Effect(Effect::Pause { output }) => self.pause_output(&output, true),
                 CoreOutput::Effect(Effect::Resume { output }) => self.pause_output(&output, false),
@@ -5724,7 +5726,8 @@ impl Node {
         play: PlayId,
         plan: &Plan,
         title: String,
-        start_ms: u64,
+        // Where to start, and the account of the request (contract 0.14).
+        (start_ms, account): (u64, Option<String>),
         overlay: Option<jukelet_core::announce::Strategy>,
     ) {
         let found = self.outputs.values_mut().find_map(|instance| {
@@ -5783,6 +5786,7 @@ impl Node {
                         form,
                         title,
                         start_ms,
+                        account,
                     },
                 ),
                 Some(strategy) => {

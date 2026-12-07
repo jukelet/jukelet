@@ -1487,3 +1487,45 @@ screens:
         "{log}"
     );
 }
+
+/// A request names the account the profile hears the item with (contract 0.14): the source's default, or what the
+/// station's mode or the item says, and none for a source without accounts.
+#[test]
+fn a_request_names_the_account_the_profile_hears_the_item_with() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let document = two_accounts()
+        + "modes:\n  guests:\n    name: Goście\n    behaviours: { core.account.streaming: kids }\n";
+    let mut node = Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+    node.advance(MOMENT);
+    let output = plugins.output.borrow().clone().unwrap();
+    let account = |node: &mut Node, column: u8| {
+        let events = press(node, &plugins, column);
+        assert!(played(&events), "{column}: {events:?}");
+        (output.borrow().taken("tab").cloned()).and_then(|request| request.account)
+    };
+    assert_eq!(
+        account(&mut node, 1).as_deref(),
+        Some("family"),
+        "the default"
+    );
+    assert_eq!(account(&mut node, 0).as_deref(), Some("kids"), "the item's");
+    node.start_mode(&jukelet_api::station::StartMode {
+        station: "demo".parse().unwrap(),
+        mode: "guests".parse().unwrap(),
+        until: None,
+        lasting: None,
+    })
+    .expect("the mode starts");
+    assert_eq!(account(&mut node, 1).as_deref(), Some("kids"), "the mode's");
+
+    // A source without accounts names none.
+    let plugins = Simulators::default();
+    let mut node = Node::start(&parse(HOUSEHOLD, "home.yaml").unwrap(), &plugins, None).unwrap();
+    node.advance(MOMENT);
+    let output = plugins.output.borrow().clone().unwrap();
+    assert!(played(&press(&mut node, &plugins, 0)));
+    let request = output.borrow().taken("tab").cloned().expect("a request");
+    assert_eq!(request.account, None);
+}

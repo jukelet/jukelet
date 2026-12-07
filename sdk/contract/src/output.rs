@@ -26,6 +26,13 @@ pub trait Harness {
     /// speaker, and leaves it playing, if the harness can: a simulator can; a harness of a device that nobody else
     /// plays on, such as the node's own output, or of a real device without a person at hand, returns `false`.
     fn take_over(&mut self, device: &Device) -> bool;
+
+    /// The account a request for the device names (contract 0.14): for an output that plays with the account of
+    /// whoever listens, one that sees the device. None for an output that plays with a sign-in of its own, or with
+    /// none, as this default says.
+    fn account(&mut self, _device: &Device) -> Option<String> {
+        None
+    }
 }
 
 /// Takes an output through its contract. The suite plays on every device, so on real hardware it makes sound.
@@ -34,7 +41,9 @@ pub trait Harness {
 ///
 /// - List devices with distinct identifiers, the same way twice, naming the containers and codecs they play in
 ///   words (`crate::is_word`).
-/// - Take a play request and report its transport with the request's number, ending in `playing`.
+/// - Take a play request and report its transport with the request's number, ending in `playing`; a request names
+///   the account [`Harness::account`] gives, which an output that plays with a sign-in of its own ignores
+///   (contract 0.14).
 /// - Replace what plays when asked to play again; of the replaced request it may then only report `stopped`.
 /// - Stop on request and report `stopped`; stopping a silent device succeeds and reports nothing.
 /// - Refuse a form it does not accept with `not-supported`, changing nothing.
@@ -79,11 +88,13 @@ pub fn check(harness: &mut dyn Harness) {
 
     for device in &devices {
         let id = &device.id;
+        let account = harness.account(device);
         let request = |play, form| PlayRequest {
             play,
             form,
             title: "Jukelet's contract suite".into(),
             start_ms: 0,
+            account: account.clone(),
         };
 
         // Play, and hear about that request only.
@@ -179,6 +190,7 @@ pub fn check(harness: &mut dyn Harness) {
             form: harness.playable(device),
             title: "Jukelet's contract suite".into(),
             start_ms: 0,
+            account: harness.account(device),
         };
         assert_eq!(
             harness.output().play(gone.clone(), request),
@@ -211,6 +223,7 @@ fn check_taken_over(harness: &mut dyn Harness, device: &Device) {
         form: harness.playable(device),
         title: "Jukelet's contract suite".into(),
         start_ms: 0,
+        account: harness.account(device),
     };
     assert_eq!(harness.output().play(id.clone(), request), Ok(()));
     harness.settle();
@@ -349,6 +362,7 @@ fn check_foreign(harness: &mut dyn Harness, device: &Device) {
         form: harness.playable(device),
         title: "Jukelet's contract suite".into(),
         start_ms: 0,
+        account: harness.account(device),
     };
     assert_eq!(harness.output().play(id.clone(), request), Ok(()));
     harness.settle();

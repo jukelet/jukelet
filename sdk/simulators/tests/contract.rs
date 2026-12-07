@@ -590,6 +590,7 @@ fn the_simulated_transport_moves_one_step_per_tick() {
                 form: file("a.mp3"),
                 title: "A story".into(),
                 start_ms: 0,
+                account: None,
             },
         )
         .unwrap();
@@ -630,6 +631,7 @@ fn the_simulated_transport_moves_one_step_per_tick() {
                 form: file("a.mp3"),
                 title: "A story".into(),
                 start_ms: 0,
+                account: None,
             },
         )
         .unwrap();
@@ -642,6 +644,7 @@ fn the_simulated_transport_moves_one_step_per_tick() {
                 form: file("b.mp3"),
                 title: "A story".into(),
                 start_ms: 0,
+                account: None,
             },
         )
         .unwrap();
@@ -699,6 +702,7 @@ fn a_form_in_an_encoding_the_device_does_not_list_is_refused() {
         form,
         title: "Radio".into(),
         start_ms: 0,
+        account: None,
     };
     assert_eq!(
         output.play(
@@ -727,6 +731,7 @@ fn where_a_request_began_is_said_once() {
         form: stream("http://files.example/story.mp3"),
         title: "Story".into(),
         start_ms: 52_000,
+        account: None,
     };
     output.play("jack".into(), request).unwrap();
     while output.tick() {}
@@ -857,6 +862,7 @@ fn a_simulated_device_says_which_request_it_has_and_whether_it_plays() {
         form: file("/media/story.mp3"),
         title: "Story".into(),
         start_ms: 0,
+        account: None,
     };
     output.play("jack".into(), request).unwrap();
     assert_eq!(output.current("jack"), Some((7, false)), "still starting");

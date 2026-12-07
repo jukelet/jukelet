@@ -998,6 +998,7 @@ mod tests {
             }),
             title: "Story".into(),
             start_ms,
+            account: None,
         }
     }
 

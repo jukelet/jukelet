@@ -249,6 +249,7 @@ fn a_press_on_a_tile_plays_its_item_and_the_tile_follows_the_output() {
                 via: None
             },
             start_ms: 0,
+            account: None,
         })
     );
     assert_eq!(outputs.len(), 3);

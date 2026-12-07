@@ -1106,6 +1106,10 @@ pub enum Effect {
         plan: Plan,
         /// Where to start, in milliseconds: where the session's owner left the item, or 0 (F-PRG-1, D25).
         start_ms: u64,
+        /// The account at the item's source that the session's owner hears the item with, under the mode of the
+        /// station whose output it is (`core.account.<source>`), for an output that plays with an account of its
+        /// own (contract 0.14, D210); none for a source without accounts.
+        account: Option<Slug>,
     },
     /// Tell the output to play an announcement's clip as a request, replacing what it plays now: `pause-resume` and
     /// `when-silent`. The output reports its transport with [`Input::TransportChanged`] and the same `play`, as for
@@ -2478,6 +2482,18 @@ impl Core {
             Some(Value::Text(account)) => account.parse().ok(),
             _ => None,
         }
+    }
+
+    /// The account that the owner of the session on `output` hears `item` with, under the mode of the first station
+    /// whose output it is: what a request names (contract 0.14, D210). None for an item of a source without
+    /// accounts, and for an output that plays nothing of Jukelet's.
+    fn account_of_play(&self, output: &ConfigKey, item: ItemId) -> Option<Slug> {
+        let owner = &self.playback.session(output)?.owner;
+        let source = self.playback.source_of(item)?;
+        let mode = (self.stations.iter())
+            .find(|station| station.output == *output)
+            .and_then(|station| self.modes.active(&station.key));
+        self.account_of_profile(source, owner, mode, item)
     }
 
     /// What an attached output declared that it plays.
@@ -7051,6 +7067,19 @@ impl Core {
                 &self.collections,
                 &locked[s],
             ));
+        }
+        // A request names the account its owner hears the item with (contract 0.14), whichever part of the core
+        // asked for it.
+        for effect in &mut effects {
+            if let Output::Effect(Effect::Play {
+                output,
+                item,
+                account,
+                ..
+            }) = effect
+            {
+                *account = self.account_of_play(output, *item);
+            }
         }
         // What the step asked to keep goes last, as one batch, after what anyone sees or hears.
         let kept = (!self.pending.is_empty()).then(|| {

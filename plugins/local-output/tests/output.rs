@@ -146,6 +146,7 @@ fn request(play: u64, form: PlayableForm) -> PlayRequest {
         form,
         title: "A story".into(),
         start_ms: 0,
+        account: None,
     }
 }
 

@@ -9,7 +9,8 @@
 //! live one as a radio station, any other as a track. It plays an item of the Spotify service with its own client
 //! of the service: the item is put into the speaker's queue in the speaker's form and the queue is played once, in
 //! its order, which replaces what the queue held and the play mode the household had set (shuffle, repeat). The
-//! account is the one the speaker holds at the service, whoever listens; the plugin asks the service nothing. A
+//! account is the one the speaker holds at the service, whoever listens (D88), so the account a request names
+//! (contract 0.14) is ignored; the plugin asks the service nothing. A
 //! speaker whose household has not added the service refuses the item, and the request ends; a household without
 //! the service says so with [`Sonos::without_spotify`], and then no speaker says that it plays such items.
 
@@ -804,6 +805,7 @@ mod tests {
                     }),
                     title: "A story".into(),
                     start_ms: 0,
+                    account: None,
                 },
             )
             .unwrap();
@@ -903,6 +905,7 @@ mod tests {
             }),
             title: "A story".into(),
             start_ms: 0,
+            account: None,
         };
         plugin.play("salon".into(), request(1)).unwrap();
         plugin.play("salon".into(), request(2)).unwrap();
