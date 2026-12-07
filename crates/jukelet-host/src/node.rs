@@ -1166,7 +1166,10 @@ impl Node {
             &mut sources,
             config,
             &BTreeMap::new(),
-            None,
+            Which {
+                only: None,
+                in_sight: &homes_of(config),
+            },
             SignIns {
                 refusing: &BTreeSet::new(),
                 signed_in: &signed_in,
@@ -2097,7 +2100,10 @@ impl Node {
             &mut self.sources,
             config,
             &known,
-            None,
+            Which {
+                only: None,
+                in_sight: &self.core.items_in_sight(),
+            },
             SignIns {
                 refusing: &self.refusing,
                 signed_in: &signed_in,
@@ -2376,8 +2382,17 @@ impl Node {
             Some(left) if !left.is_zero() => self.describe_all = left,
             _ => {
                 self.describe_all = DESCRIBE_EVERY;
-                let ids = self.config.items.iter().map(|item| item.id);
-                self.sweep = ids.collect::<BTreeSet<_>>().into_iter().collect();
+                // The tiles in sight first, so that a source that answers a few at a time keeps them fresh first.
+                let in_sight = self.core.items_in_sight();
+                let ids: BTreeSet<ItemId> = self.config.items.iter().map(|item| item.id).collect();
+                let mut ids: Vec<ItemId> = ids.into_iter().collect();
+                ids.sort_by_key(|id| {
+                    in_sight
+                        .iter()
+                        .position(|seen| seen == id)
+                        .unwrap_or(usize::MAX)
+                });
+                self.sweep = ids.into_iter().collect();
             }
         }
         for (surface, (item, waited)) in std::mem::take(&mut self.listing) {
@@ -2548,7 +2563,10 @@ impl Node {
             &mut self.sources,
             &config,
             &known,
-            Some(&only),
+            Which {
+                only: Some(&only),
+                in_sight: &self.core.items_in_sight(),
+            },
             SignIns {
                 refusing: &self.refusing,
                 signed_in: &self.accounts,
@@ -2645,7 +2663,10 @@ impl Node {
             &mut self.sources,
             &config,
             &BTreeMap::new(),
-            Some(batch),
+            Which {
+                only: Some(batch),
+                in_sight: &self.core.items_in_sight(),
+            },
             SignIns {
                 refusing: &self.refusing,
                 signed_in: &self.accounts,
@@ -6385,16 +6406,17 @@ fn account_to_describe(
     }
 }
 
-/// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked
-/// of their sources, as the sources describe them now. An item that a source does not have is left out and
-/// what is said is said of the item it is about; whether some were left out because their source could not be
-/// reached, or did not answer in time, is returned too, so that they are asked for again, and which were left out
-/// because their source does not have them.
+/// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked of
+/// their sources, as the sources describe them now, those `in_sight` first, so that the tiles a surface shows are
+/// drawn before the others when a source answers a few at a time; they are given in the configuration's order. An
+/// item that a source does not have is left out and what is said is said of the item it is about; whether some were
+/// left out because their source could not be reached, or did not answer in time, is returned too, so that they are
+/// asked for again, and which were left out because their source does not have them.
 fn describe(
     sources: &mut BTreeMap<ConfigKey, SourceInstance>,
     config: &Config,
     known: &BTreeMap<ItemId, Item>,
-    only: Option<&BTreeSet<ItemId>>,
+    Which { only, in_sight }: Which,
     SignIns {
         refusing,
         signed_in,
@@ -6416,7 +6438,14 @@ fn describe(
     let mut asked = BTreeSet::new();
     let mut unsigned_items = BTreeSet::new();
     let now = wall();
-    for item in &config.items {
+    let mut order: Vec<_> = config.items.iter().collect();
+    order.sort_by_key(|item| {
+        in_sight
+            .iter()
+            .position(|id| *id == item.id)
+            .unwrap_or(usize::MAX)
+    });
+    for item in order {
         if let Some(known) = known.get(&item.id) {
             items.push(known.clone());
             continue;
@@ -6562,6 +6591,7 @@ fn describe(
             }
         }
     }
+    items.sort_by_key(|item| config.items.iter().position(|at| at.id == item.id));
     Described {
         items,
         unreached,
@@ -6595,6 +6625,25 @@ impl Default for Told {
             away: BTreeSet::new(),
         }
     }
+}
+
+/// Which items [`describe`] asks for: all, or `only` these; and those `in_sight` first, in this order.
+struct Which<'a> {
+    only: Option<&'a BTreeSet<ItemId>>,
+    in_sight: &'a [ItemId],
+}
+
+/// The items placed on the home screen of each station's default profile, which its surfaces show when they come:
+/// those a node that starts asks its sources for first.
+fn homes_of(config: &Config) -> Vec<ItemId> {
+    (config.stations.iter())
+        .filter_map(|station| config.screens.get(&station.profiles.default_profile().home))
+        .flat_map(|screen| screen.placements())
+        .filter_map(|placement| match placement.target {
+            Some(jukelet_domain::screen::Target::Item(item)) => Some(item),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The line of the log that says which items the cache gave, if any.
