@@ -338,8 +338,8 @@ impl Node {
                     }
                 }
             }
-            // Neither the plugin's own count nor its service's wait is told apart in the contract: the source asks
-            // the marks of this account to wait, and nothing else of it waits for that.
+            // The service asks to wait (a source that paces itself answers `timeout` instead, as above): the marks
+            // of this account wait that long, and nothing else of it waits for that.
             Err(PluginError::RateLimited(seconds)) => {
                 let wait = Duration::from_secs(u64::from(seconds.max(1)));
                 let held = (self.marks.waits)

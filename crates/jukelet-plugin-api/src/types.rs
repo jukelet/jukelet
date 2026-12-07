@@ -160,7 +160,9 @@ pub enum Error {
     /// The call needs an account that is not signed in. Shown as "authorisation needed" (F-SRC-9); the host asks
     /// [`Source::accounts`](crate::source::Source::accounts) at once for which.
     AuthorisationNeeded,
-    /// Retry after this many seconds.
+    /// The service asks to wait this many seconds, as with HTTP 429 or a spent quota; the host holds the source back
+    /// for that long. Not for a count of the plugin's own: a plugin that paces itself answers [`Error::Timeout`] and
+    /// asks when its count has room.
     RateLimited(u32),
     NotFound,
     NotSupported,
