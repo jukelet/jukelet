@@ -2412,7 +2412,13 @@ impl Node {
         }
         for ((profile, item), mut marking) in std::mem::take(&mut self.marking) {
             marking.waited += elapsed;
-            self.mark_favourite(profile, item, marking);
+            match marking.waited < marking.until {
+                // The source's service asked to wait: it is not asked again before the wait is over.
+                true => {
+                    self.marking.insert((profile, item), marking);
+                }
+                false => self.mark_favourite(profile, item, marking),
+            }
         }
         for ((output, item), (profile, mode, waited)) in std::mem::take(&mut self.listing_artists) {
             self.list_artist(output, profile, mode, item, waited + elapsed);
@@ -3937,6 +3943,7 @@ impl Node {
                         favourite,
                         mode,
                         waited: Duration::ZERO,
+                        until: Duration::ZERO,
                     };
                     self.mark_favourite(profile, item, marking);
                 }
@@ -4776,9 +4783,11 @@ impl Node {
 
     /// Marks a favourite that `profile` changed at the account the profile hears the item with under the station's
     /// mode, or takes the mark away (row C2 of plan 0.4), where the item's source has the permission `favourites`; a
-    /// source without it is not asked, and the log says why. A source that answers `timeout` is asked again as time
-    /// goes by, for [`LISTING_WAIT`]; what it could not do is said in the log. The favourite stays the node's whatever
-    /// comes of it.
+    /// source without it is not asked, and the log says why. The mark is asked as a press to play is, also while the
+    /// source's service asked the host to wait: the source keeps to its own ceilings. A source that answers `timeout` is
+    /// asked again as time goes by, and one that answers `rate-limited` once its wait is over, both for [`LISTING_WAIT`]
+    /// since the change. What it could not do is said in the log, and nothing asks for it later: the favourite stays the
+    /// node's whatever comes of it.
     fn mark_favourite(&mut self, profile: ConfigKey, item: ItemId, marking: Marking) {
         self.marking.remove(&(profile.clone(), item));
         let Marking {
@@ -4818,28 +4827,42 @@ impl Node {
             .map(|account| account.to_string());
         let answer = match self.sources.get_mut(&source) {
             Some(instance) => {
-                (instance.plugin).set_favourite(external.clone(), favourite, account.clone())
+                let before = std::mem::replace(&mut instance.plugin.through, true);
+                let answer =
+                    (instance.plugin).set_favourite(external.clone(), favourite, account.clone());
+                instance.plugin.through = before;
+                answer
             }
             None => Err(PluginError::Other(format!(
                 "there is no source '{source}' any more"
             ))),
         };
         let whose = account.map_or_else(String::new, |account| format!(" '{account}'"));
+        let not = format!(
+            "source '{source}': '{external}' was not {what} at the account{whose} of '{profile}'"
+        );
         match answer {
             Ok(()) => self.log.push(format!(
                 "source '{source}': '{external}' {what} at the account{whose} of '{profile}'"
             )),
-            Err(PluginError::Timeout | PluginError::RateLimited(_)) if waited < LISTING_WAIT => {
-                self.marking.insert((profile, item), marking);
+            Err(PluginError::Timeout) if waited < LISTING_WAIT => {
+                self.marking.insert((profile, item), Marking { until: waited, ..marking });
             }
-            Err(PluginError::Timeout | PluginError::RateLimited(_)) => self.log.push(format!(
-                "source '{source}': '{external}' was not {what} at the account{whose} of '{profile}': it did not \
-                 answer within {} s",
+            Err(PluginError::RateLimited(seconds))
+                if waited + Duration::from_secs(u64::from(seconds)) <= LISTING_WAIT =>
+            {
+                let until = waited + Duration::from_secs(u64::from(seconds));
+                self.marking.insert((profile, item), Marking { until, ..marking });
+            }
+            // The source may still do what it was asked after the node stopped waiting for its answer.
+            Err(PluginError::Timeout) => self.log.push(format!(
+                "{not}: it did not answer within {} s, and may yet do it; it stays a favourite on the node only",
                 LISTING_WAIT.as_secs()
             )),
-            Err(error) => self.log.push(format!(
-                "source '{source}': '{external}' was not {what} at the account{whose} of '{profile}': {error:?}"
+            Err(PluginError::RateLimited(seconds)) => self.log.push(format!(
+                "{not}: its service asks to wait {seconds} s; it stays a favourite on the node only"
             )),
+            Err(error) => self.log.push(format!("{not}: {error:?}")),
         }
     }
 
@@ -6826,12 +6849,14 @@ pub const ARTWORK_AT_ONCE: usize = 4;
 pub const ENTRIES: usize = 500;
 
 /// A favourite to mark at an account that waits for its source ([`Node::mark_favourite`]): whether it is marked or
-/// taken away, the station's mode the account is chosen under, and how long it has been waited for.
+/// taken away, the station's mode the account is chosen under, how long it has been waited for, and until when the
+/// source's service asked to wait, on the same clock.
 #[derive(Debug, Clone)]
 struct Marking {
     favourite: bool,
     mode: Option<ConfigKey>,
     waited: Duration,
+    until: Duration,
 }
 
 /// How many albums of an artist play after an item of the artist (`core.next: artist`), from one page the source is

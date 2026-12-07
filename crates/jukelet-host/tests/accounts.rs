@@ -781,3 +781,61 @@ fn a_favourite_is_marked_at_the_account_as_the_stations_mode_says() {
     let log = node.take_log().join("\n");
     assert!(log.contains("at the account 'kids' of 'family'"), "{log}");
 }
+
+/// A service that asks to wait is not asked again before the wait is over, and one that asks to wait longer than a
+/// mark is waited for is said in the log for what it is.
+#[test]
+fn a_mark_waits_as_long_as_the_service_asks() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.take_log();
+    plugins.throttle.wait(3);
+    mark(&mut node, "songs/1", true);
+    let asked = plugins.favourites.asked();
+    node.advance(Duration::from_secs(2));
+    assert_eq!(
+        plugins.favourites.asked(),
+        asked,
+        "not asked within the wait"
+    );
+    plugins.throttle.wait(0);
+    node.advance(Duration::from_secs(1));
+    node.advance(MOMENT);
+    assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"]);
+
+    plugins.throttle.wait(60);
+    mark(&mut node, "songs/1", false);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("its service asks to wait 60 s; it stays a favourite on the node only"),
+        "{log}"
+    );
+    assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"]);
+}
+
+/// A mark is asked as a press to play is: while the service asked the node to leave it alone after a call that no
+/// press to play needed, the mark is asked all the same, and the source keeps to its own ceilings.
+#[test]
+fn a_mark_is_asked_while_the_service_asked_to_wait_for_what_no_press_needed() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.advance(MOMENT);
+    // The list of a folder pressed to open it is no press to play, and the service asks the node to wait.
+    plugins.throttle.wait(30);
+    let asked = plugins.throttle.asked();
+    press(&mut node, &plugins, 2);
+    assert!(plugins.throttle.asked() > asked, "the folder was listed");
+    plugins.throttle.wait(0);
+    node.take_log();
+    mark(&mut node, "songs/1", true);
+    assert_eq!(
+        plugins.favourites.of(Some("home")),
+        ["songs/1"],
+        "{:?}",
+        node.take_log()
+    );
+}
