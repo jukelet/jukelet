@@ -1161,3 +1161,78 @@ fn a_mode_started_while_a_mark_waits_stops_it() {
         "{log}"
     );
 }
+
+/// A kept mark is written only to the account the profile hears the item with when it is sent: not after a mode
+/// that names another account starts, nor after a reload that gives the profile another account or takes the
+/// account away from the source. The source is not asked then.
+#[test]
+fn a_kept_mark_is_written_only_to_the_account_the_profile_hears_the_item_with_at_the_send() {
+    let wish = "    behaviours: { core.favourite.to-account: true }\n";
+    let kids =
+        "    behaviours: { core.favourite.to-account: true, core.account.streaming: kids }\n";
+    type Change = Box<dyn Fn(&mut Node, &Simulators, &str)>;
+    let cases: [(&str, Change, &str); 3] = [
+        (
+            wish,
+            Box::new(|node, _, _| {
+                node.start_mode(&jukelet_api::station::StartMode {
+                    station: "demo".parse().unwrap(),
+                    mode: "guests".parse().unwrap(),
+                    until: None,
+                    lasting: None,
+                })
+                .expect("the mode starts");
+            }),
+            "'songs/1' was not marked as a favourite at the account 'family' of 'family': 'family' hears it with \
+             the account 'kids' now; it stays a favourite on the node only",
+        ),
+        (
+            wish,
+            Box::new(|node, plugins, document| {
+                let changed = document.replace(
+                    "    behaviours: { core.favourite.to-account: true }\n",
+                    "    behaviours: { core.favourite.to-account: true, core.account.streaming: kids }\n",
+                );
+                (node.apply(&parse(&changed, "home.yaml").unwrap(), plugins)).expect("reloaded");
+            }),
+            "'songs/1' was not marked as a favourite at the account 'family' of 'family': 'family' hears it with \
+             the account 'kids' now; it stays a favourite on the node only",
+        ),
+        (
+            kids,
+            Box::new(|node, plugins, document| {
+                let changed = (document.replace(
+                    "    behaviours: { core.favourite.to-account: true, core.account.streaming: kids }\n",
+                    "    behaviours: { core.favourite.to-account: true }\n",
+                ))
+                .replace("accounts: { family: {}, kids: {} }", "accounts: { family: {} }");
+                // Without the mode, which names the account too.
+                let changed = &changed[..changed.find("modes:\n").unwrap()];
+                (node.apply(&parse(changed, "home.yaml").unwrap(), plugins)).expect("reloaded");
+            }),
+            "'songs/1' was not marked as a favourite at the account 'kids' of 'family': the account is no longer \
+             in the configuration; it stays a favourite on the node only",
+        ),
+    ];
+    for (behaviours, change, line) in cases {
+        let document =
+            favourites_under_a_mode("core.account.streaming: kids").replace(wish, behaviours);
+        let plugins = Simulators::default();
+        plugins.accounts.sign_in("family");
+        plugins.accounts.sign_in("kids");
+        let mut node =
+            Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+        plugins.throttle.wait(30);
+        mark(&mut node, "songs/1", true);
+        let asked = plugins.favourites.asked();
+        change(&mut node, &plugins, &document);
+        plugins.throttle.wait(0);
+        node.take_log();
+        node.advance(Duration::from_secs(31));
+        assert_eq!(plugins.favourites.asked(), asked, "{line}");
+        assert!(plugins.favourites.of(Some("family")).is_empty());
+        assert!(plugins.favourites.of(Some("kids")).is_empty());
+        let log = node.take_log().join("\n");
+        assert!(log.contains(line), "{log}");
+    }
+}
