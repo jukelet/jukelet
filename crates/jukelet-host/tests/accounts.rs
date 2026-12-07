@@ -1155,8 +1155,9 @@ fn a_mode_started_while_a_mark_waits_stops_it() {
     let log = node.take_log().join("\n");
     assert!(
         log.contains(
-            "'songs/1' was not marked as a favourite at the account 'family' of 'family': \
-             'core.favourite.to-account' does not say so any more; it stays a favourite on the node only"
+            "'songs/1' was not marked as a favourite at the account 'family' of 'family': the mode 'guests' of \
+             a station where 'family' is active now wants no marks at the account; it stays a favourite on the \
+             node only"
         ),
         "{log}"
     );
@@ -1349,4 +1350,51 @@ fn a_wish_that_replaces_a_kept_one_starts_its_age_again() {
     plugins.throttle.wait(0);
     node.advance(Duration::from_secs(61));
     assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"]);
+}
+
+/// A kept mark whose source a reload took away is given up for that, and the log says so.
+#[test]
+fn a_kept_mark_whose_source_is_gone_is_given_up_for_that() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    plugins.throttle.wait(30);
+    mark(&mut node, "songs/1", true);
+    let document = r#"
+schema: 1
+sources:
+  files: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family:
+    name: Rodzina
+    home: music
+    behaviours: { core.favourite.to-account: true }
+screens:
+  music:
+    name: Music
+    placements:
+      gap: { order: 10, label: "-" }
+"#;
+    node.apply(&parse(document, "home.yaml").unwrap(), &plugins)
+        .expect("reloaded");
+    plugins.throttle.wait(0);
+    node.take_log();
+    node.advance(Duration::from_secs(31));
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'songs/1' was not marked as a favourite at the account 'home' of 'family': its source is no longer \
+             in the configuration; it stays a favourite on the node only"
+        ),
+        "{log}"
+    );
 }
