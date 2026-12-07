@@ -1236,3 +1236,36 @@ fn a_kept_mark_is_written_only_to_the_account_the_profile_hears_the_item_with_at
         assert!(log.contains(line), "{log}");
     }
 }
+
+/// A mark the source was asked for, and answered that its answer is on its way, may still be made after the node
+/// gives it up: the log says so whatever it is given up for, and says once that it is kept.
+#[test]
+fn a_mark_given_up_after_the_source_was_asked_may_still_be_made() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    plugins.favourites.answer_after(1000);
+    node.take_log();
+    mark(&mut node, "songs/1", true);
+    node.advance(MOMENT);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "source 'streaming' has not answered yet: 'songs/1' is kept to be marked as a favourite at the \
+             account 'home' for 'family', and asked again"
+        ),
+        "{log}"
+    );
+    let changed = parse(&favourites_at_the_account(false, true), "home.yaml").unwrap();
+    node.apply(&changed, &plugins).expect("reloaded");
+    node.advance(MOMENT);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "its source has not the permission 'favourites' any more; it stays a favourite on the node only, \
+             unless the source still makes the change it was asked for before"
+        ),
+        "{log}"
+    );
+}
