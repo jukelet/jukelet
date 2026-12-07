@@ -3610,7 +3610,12 @@ impl Core {
         );
         if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
             self.stations[s].navigation.refuse(surface, key);
-        } else if artist {
+        }
+        // The artist's albums are listed only for an item that was asked to play.
+        let requested = (outputs.iter()).any(|output| {
+            matches!(output, Output::Event(Event::PlayRequested { item: asked, .. }) if *asked == item)
+        });
+        if artist && requested {
             let mode = self.modes.active(&self.stations[s].key).cloned();
             outputs.push(Output::Effect(Effect::ListArtist {
                 output,
@@ -3845,11 +3850,14 @@ impl Core {
             }
             _ => {}
         }
+        // Only an item inside something can be of an artist: one inside nothing, as a station or a file of the
+        // configuration, plays alone without its source being asked.
+        let inside = (self.playback.item(item)).is_some_and(|known| !known.ancestors.is_empty());
         Some(Queue {
             items,
             at,
             goes_on: next != NONE,
-            artist: next == ARTIST,
+            artist: next == ARTIST && inside,
         })
     }
 
