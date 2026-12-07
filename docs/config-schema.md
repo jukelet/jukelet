@@ -485,7 +485,7 @@ What becomes what:
 | An entry with `file` | A placement with `item: { source: files, path }`; the source `files` is `local-files` with the media folder as its root |
 | An entry with `stream` | A station of the source `radio` (`directory: false`) and a placement with `item: { source: radio, path: station/<key> }`; two entries with one address share a station |
 | `icon` and `image` | `icon: { emoji, file }`. A picture is named by the path the PoC has it at, and copied on request; an entry's emoji is shown in place of its picture, as in the PoC, and a genre's stands in for it |
-| `continue: none` on a genre, a collection or an entry | `behaviours: { core.next: none }` on the screen or the placement |
+| `continue: none`, `group` or `artist` on a genre, a collection or an entry | `behaviours: { core.next: none }`, `group` or `artist` on the screen or the placement; `artist` goes on with the tracks of the first 10 albums of the artist, not with its top tracks, which a new app does not get (D171, D205 of `plan-0.4.md`), and the report says so |
 | `daily_limit: true` with the limit and the grace period of the PoC's settings page | One rule `daily-limit` of the template `daily-count-limit`, `scope: household`, whose `items` are the local files and stations of every genre with the limit; the words a refused press hears as its `say`, and their recording in `speech.recorded` |
 | The highest volume and the volume step of the PoC's environment | `profiles.<profile>.volume.max` and the `by` of the volume keys |
 | The speaker of the PoC's environment | The output `sonos` and the station `jukebox` with one `streamdeck` surface |
@@ -501,7 +501,6 @@ What waits, and for what; each is an element of the pending file:
 | An entry with a name only | The PoC searches Spotify for it each time it builds the screen; a placement names its item | Rows B2 to C2; the migration looks nothing up |
 | `track_icons` and `episodes` | They are overrides of items (`core.icon`, `core.label`, `core.hidden`), keyed by an identifier that is derived from what the source calls the item | Row C1 |
 | The artist settings (`autoplay`, `allow_navigation`, `show_albums`, `show_top_tracks`, `top_tracks_limit`) | No behaviour says what an artist's key does or what its screen shows | Rows C1 and E1; top tracks are for the parity list (D94) |
-| `continue: group` and `continue: artist` | `core.next` has no such value | Row C2 (D32) |
 | `continue: album` | No value of `core.next` continues a key of a library screen with its album | The parity list (D94) |
 | The keys "followed artists" and "my playlists", and favourites kept in the account | They are the account's library | Rows C2 and E1 |
 | The items of Spotify that the limit counts | They are added to the rule's `items` when they are written. A limit whose items all wait is not written, since a limit without items counts everything | Rows B2 to C2 |
