@@ -850,9 +850,9 @@ fn a_picture_as_given_keeps_clear_of_what_a_moved_device_cuts() {
 }
 
 /// The least size of a picture shown as given (D206 of `plan-0.4.md`): the square it is fitted in is never smaller
-/// than a third of the side the key shows, rounded, unless the label is required. Below that the label gives way,
-/// one line first and then all of it, and the marks stay. Checked on every side from 12 to 160 pixels and on the
-/// largest ones, with the hidden edges and shifts a station may set and the marks a tile of an item has.
+/// than a third of the side the key shows, rounded down, unless the label is required. Below that the label gives
+/// way, one line first and then all of it, and the marks stay. Checked on every side from 12 to 160 pixels and on
+/// the largest ones, with the hidden edges and shifts a station may set and the marks a tile of an item has.
 #[test]
 fn a_picture_as_given_is_never_smaller_than_a_third_of_the_key() {
     let badge = |kind, corner| Badge { kind, corner };
@@ -890,7 +890,7 @@ fn a_picture_as_given_is_never_smaller_than_a_third_of_the_key() {
                             .unwrap();
                     let (left, top, right_edge, bottom, _) =
                         own_pixels(&image).expect("the picture is drawn");
-                    let least = (f32::from(shown) / 3.0).round() as u16;
+                    let least = (f32::from(shown) / 3.0).floor() as u16;
                     let side = (right_edge - left + 1).max(bottom - top + 1);
                     if side < least {
                         smaller.push((size, percent, (right, down), side, least));
@@ -943,15 +943,46 @@ fn a_crowded_tile_gives_its_picture_as_given_the_room_of_a_line_of_its_label() {
     }
 }
 
+/// A pixel lost to rounding takes no label away: a key of 96 pixels whose station hides 2 of each edge shows 92, a
+/// third of which is 30.67, and a picture of 30 pixels with one line of the label under it is enough (the review of
+/// 2026-12-07 found the label gone where the least was rounded to 31).
+#[test]
+fn a_pixel_lost_to_rounding_keeps_the_label() {
+    let profile = Profile::hiding(96, 2);
+    assert_eq!(profile.hidden, 2);
+    let tile = given_tile(
+        "Baśnie braci Grimm i inne opowieści",
+        Live::Idle,
+        vec![Badge {
+            kind: BadgeKind::Count {
+                done: 12,
+                total: 120,
+            },
+            corner: Corner::TopRight,
+        }],
+    );
+    let image = render(
+        &tile,
+        Some(&own(40, 40)),
+        &profile,
+        &Theme::default(),
+        &fonts(),
+    )
+    .unwrap();
+    let (left, _, right, _, _) = own_pixels(&image).expect("the picture is drawn");
+    assert!(right - left + 1 >= 30, "{}", right - left + 1);
+    assert!(label_lines_under_the_picture(&image, 96) >= 1);
+}
+
 /// Where one line of the label still leaves less than the least size, the label goes, unless it is required: an
 /// item whose source asks that it be named where it is shown (`metadata-required`) keeps its line, and its picture
-/// is as small as the marks and that line leave. A key of 72 pixels whose station hides 7 per cent of each edge
-/// is such a key.
+/// is as small as the marks and that line leave. A key of 75 pixels is such a key, one of the three sides from 40 to
+/// 200 where the label still goes (42, 45 and 75 since the least is rounded down, 2026-12-07).
 #[test]
 fn a_required_label_keeps_its_line_where_any_other_gives_way() {
-    let profile = Profile::hiding(72, 7);
-    let shown = 72 - 2 * profile.hidden;
-    let least = (f32::from(shown) / 3.0).round() as u16;
+    let profile = Profile::hiding(75, 0);
+    let shown = 75 - 2 * profile.hidden;
+    let least = (f32::from(shown) / 3.0).floor() as u16;
     let tile = |required| Tile {
         label_required: required,
         ..given_tile(
@@ -982,9 +1013,9 @@ fn a_required_label_keeps_its_line_where_any_other_gives_way() {
     };
     let (other, required) = (draw(false), draw(true));
     assert!(side(&other) >= least, "{} < {least}", side(&other));
-    assert_eq!(label_lines_under_the_picture(&other, 72), 0);
+    assert_eq!(label_lines_under_the_picture(&other, 75), 0);
     assert!(side(&required) < least, "{} >= {least}", side(&required));
-    assert_eq!(label_lines_under_the_picture(&required, 72), 1);
+    assert_eq!(label_lines_under_the_picture(&required, 75), 1);
 }
 
 /// How many lines of text a tile of `size` pixels has under its picture shown as given: the height of what is

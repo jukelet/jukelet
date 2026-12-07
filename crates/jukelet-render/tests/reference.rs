@@ -621,8 +621,10 @@ fn hiding_cases() -> Vec<(&'static str, Tile, Option<Picture>, u8)> {
             Some(painting()),
             8,
         ),
-        // A key whose hidden edge leaves one line of the label less room for a picture shown as given than a third
-        // of the key, on 72 pixels: there the label goes, unless it is required, and the count stays (D206).
+        // A key whose hidden edge leaves a picture shown as given little room, with a count: one line of the label
+        // leaves it a third of the key rounded down, on every side these images are drawn at, so the label keeps a
+        // line, required or not (D206; until 2026-12-07 the third was rounded half up and the label went on 72
+        // pixels). Where the line is not enough, on a key of 75 pixels, the renderer's tests show the label going.
         (
             "hidden-edge-picture-as-given-count",
             given_count(false),

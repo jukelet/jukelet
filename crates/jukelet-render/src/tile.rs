@@ -113,8 +113,9 @@ const ICON_SIZE_ALONE: f32 = 0.6;
 const FRAME: f32 = 0.04;
 /// The side of a badge's disc.
 const BADGE: f32 = 0.3;
-/// The least side of the square a picture shown as given is fitted in, as a part of the tile's side: below it the
-/// label gives way, to one line first, then entirely unless the tile's label is required (D206 of `plan-0.4.md`).
+/// The least side of the square a picture shown as given is fitted in, as a part of the tile's side, rounded down:
+/// below it the label gives way, to one line first, then entirely unless the tile's label is required (D206 of
+/// `plan-0.4.md`). Rounded down, so that a pixel lost to rounding never takes a label away.
 const LEAST_GIVEN: f32 = 1.0 / 3.0;
 
 /// The side of the largest tile a host draws, in pixels: the one bound on the size of a key, which the plugin
@@ -209,7 +210,8 @@ fn draw(
     // A picture shown as given that the label leaves less than the least room has the label give way: one line
     // first, then, unless the label is required, all of it. The count and the other marks stay.
     if given.is_some() {
-        let least = round(side * LEAST_GIVEN);
+        // A side is never negative: dropping the fraction rounds it down.
+        let least = (side * LEAST_GIVEN) as i32 as f32;
         let room = |label: &Option<Label>| {
             let bottom = label.as_ref().map_or(side - margin, |label| label.top);
             given_room(label.is_some(), bottom, margin, side, cut, &marked).0
