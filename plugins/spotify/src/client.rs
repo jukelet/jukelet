@@ -74,9 +74,12 @@ pub enum Failure {
     CodeRefused,
     /// The service refuses the account (403), in its words.
     NotAllowed(String),
-    /// Too many requests of the app, as the service said or by the plugin's own count; what was asked is not
-    /// asked for this many seconds.
+    /// Too many requests of the app, as the service said; what was asked is not asked for this many seconds.
     RateLimited { seconds: u32 },
+    /// The plugin's own count of requests (D176) has no room for one of this urgency for this many seconds: it was
+    /// not sent, and the service asked for no wait. Said to the host as `timeout`, never as `rate-limited`, so that
+    /// the host does not take the plugin's own pacing for its service's and hold back the whole source.
+    Held { seconds: u32 },
     /// The quota of the developer account is used up; nothing is asked for this many seconds.
     QuotaExceeded { seconds: u32 },
     /// The service could not be reached, in the host's words, or answered that it is not well (5xx).
@@ -115,6 +118,8 @@ impl From<Failure> for jukelet_plugin_api::types::Error {
             Failure::RateLimited { seconds } | Failure::QuotaExceeded { seconds } => {
                 Error::RateLimited(seconds)
             }
+            // Not now: the question is asked when the count has room, and the host asks again meanwhile.
+            Failure::Held { .. } => Error::Timeout,
             Failure::Unreachable(said) => Error::Unreachable(said),
             // The service does not serve the account for now, and nothing the household does would change
             // that: the host tries again later, as when the service is not well, and asks for no sign-in.
@@ -676,21 +681,23 @@ impl Client {
         path: &str,
         body: Option<&str>,
     ) -> Result<Response, Failure> {
-        let Some(mut kept) = self.kept()? else {
-            return Err(Failure::SignInNeeded(Why::NeverSignedIn));
-        };
+        // What costs nothing to look at first: a request that is not to be sent reads no tokens from the store.
         if let Some(wait) = self.limits.waiting(self.now()) {
             return Err(wait.into());
         }
         if let Some(refused) = self.refused() {
             return Err(refused);
         }
+        (self.limits.room(self.now(), urgency)).map_err(|seconds| Failure::Held { seconds })?;
+        let Some(mut kept) = self.kept()? else {
+            return Err(Failure::SignInNeeded(Why::NeverSignedIn));
+        };
         if self.now().saturating_add(RENEW_BEFORE) >= kept.access_until {
             kept = self.renew(&kept)?;
         }
         let admit = |client: &Self| {
             (client.limits.admit(client.now(), urgency))
-                .map_err(|seconds| Failure::RateLimited { seconds })
+                .map_err(|seconds| Failure::Held { seconds })
         };
         admit(self)?;
         let mut response = self.ask(method, path, body, &kept)?;

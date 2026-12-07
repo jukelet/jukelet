@@ -1094,11 +1094,11 @@ fn screens_do_not_take_the_requests_of_playback() {
     listed(&mut source, "spotify:album:madeUpAlbum1");
     listed(&mut source, "library/albums");
     assert_eq!(world.api.asked().len(), 3);
-    // The fourth is not, and says for how long.
-    let window = u32::try_from(WINDOW).unwrap();
+    // The fourth is not. The plugin's own count is no wait its service asked for: the host is told the answer has
+    // not come, not that the service asks to wait, and asks again.
     assert_eq!(
         source.children("library/shows".into(), first(50), None),
-        Err(Error::RateLimited(window))
+        Err(Error::Timeout)
     );
     assert_eq!(world.api.asked().len(), 3);
     // What is remembered is still given.
@@ -1159,7 +1159,8 @@ fn a_deep_page_of_a_long_playlist_asked_alone_has_no_repeats() {
     let last = loop {
         match ask("600") {
             Ok(page) => break page,
-            Err(Error::Timeout) => {}
+            // Not come, or held back by the plugin's own count until the window has room: time passes.
+            Err(Error::Timeout) => world.later(1),
             Err(Error::RateLimited(seconds)) => world.later(u64::from(seconds)),
             Err(error) => panic!("the page: {error:?}"),
         }
@@ -1417,12 +1418,16 @@ fn a_panic_around_a_request_costs_that_question_only() {
     assert!(settled(|| shows(&mut source)).is_ok());
 }
 
-/// A source asked as the host asks it: again when the answer has not come, and after the wait a refusal names.
+/// A source asked as the host asks it: again when the answer has not come, and after the wait a refusal names. An
+/// answer that does not come for a while was held back by the plugin's own count: a second passes on the clock.
 struct Patient {
     source: Spotify,
     now: Arc<AtomicU64>,
     waited: u32,
 }
+
+/// How many times a [`Patient`] asks before a second passes on the clock.
+const ASKED_IN_A_SECOND: u32 = 20;
 
 impl Patient {
     fn ask<T>(
@@ -1430,9 +1435,17 @@ impl Patient {
         mut ask: impl FnMut(&mut Spotify) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let began = std::time::Instant::now();
+        let mut asked = 0;
         loop {
             match ask(&mut self.source) {
-                Err(Error::Timeout) => std::thread::sleep(std::time::Duration::from_millis(1)),
+                Err(Error::Timeout) => {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    asked += 1;
+                    if asked % ASKED_IN_A_SECOND == 0 {
+                        self.waited += 1;
+                        self.now.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
                 Err(Error::RateLimited(seconds)) => {
                     self.waited += 1;
                     self.now.fetch_add(u64::from(seconds), Ordering::SeqCst);
@@ -2549,12 +2562,15 @@ fn marks_one_after_another_leave_playback_its_requests() {
     for id in &ids[..jukelet_plugin_spotify::library::MARKS] {
         assert_eq!(source.set_favourite(id.clone(), true, None), Ok(()));
     }
-    // One more within the window waits for the oldest to leave it, as a service that asks to wait does.
+    // One more within the window waits for the oldest to leave it; that is the plugin's own count, so the host hears
+    // `timeout`, not a wait of the service's, and nothing is sent meanwhile.
     let last = ids.last().unwrap().clone();
+    let sent = world.api.asked().len();
     assert_eq!(
         source.set_favourite(last.clone(), true, None),
-        Err(Error::RateLimited(WINDOW as u32))
+        Err(Error::Timeout)
     );
+    assert_eq!(world.api.asked().len(), sent);
     world.later(WINDOW);
     assert_eq!(source.set_favourite(last, true, None), Ok(()));
 }
@@ -2589,4 +2605,211 @@ fn a_mark_held_back_is_not_counted_among_those_sent() {
             "{number}"
         );
     }
+}
+
+/// The stand-in with `count` artists more, as a configuration that places many items has.
+fn with_artists(api: Host, count: u32) -> Host {
+    for number in 1..=count {
+        let path = format!("/v1/artists/madeUpArtist{number}");
+        api.at(&path, Route::One(artist(number)));
+    }
+    api
+}
+
+fn artist_id(number: u32) -> String {
+    format!("spotify:artist:madeUpArtist{number}")
+}
+
+/// While the node describes the items it places, a hundred and more, a list that a press opens is asked as soon as
+/// the request under way has its answer: before every description that waits (row D176, 2026-12-07).
+#[test]
+fn a_press_is_asked_before_the_descriptions_that_wait() {
+    let world = World::over(
+        with_artists(service(), 120),
+        Budget {
+            all: 100_000,
+            exploration: 100_000,
+        },
+    );
+    let mut source = Spotify::new(world.client());
+    let held = world.api.hold();
+    for number in 1..=120 {
+        assert_eq!(source.get(artist_id(number), None), Err(Error::Timeout));
+    }
+    until_asked(&world.api, 1);
+    let album = |source: &mut Spotify| {
+        source.children("spotify:album:madeUpAlbum1".into(), first(50), None)
+    };
+    assert_eq!(album(&mut source), Err(Error::Timeout));
+    held.let_go();
+    assert!(settled(|| album(&mut source)).is_ok());
+    // The press waited for the one description under way, and for none of those that wait.
+    let asked = world.api.asked();
+    assert_eq!(asked[0], "/v1/artists/madeUpArtist1");
+    assert_eq!(asked[1], "/v1/albums/madeUpAlbum1");
+    assert!(
+        asked[2].starts_with("/v1/albums/madeUpAlbum1/tracks"),
+        "{asked:?}"
+    );
+    // The descriptions are asked after it, and given.
+    assert!(settled(|| source.get(artist_id(2), None)).is_ok());
+}
+
+/// Descriptions the node asks for by itself take no more of exploration's ceiling than leaves room for the lists of
+/// presses (`LEFT_FOR_PRESSES`); one beyond it is answered as one that has not come, not as a wait the service asked
+/// for, and is asked when the count has room again (row D176, 2026-12-07).
+#[test]
+fn descriptions_leave_room_for_a_press_in_the_count() {
+    use jukelet_plugin_spotify::limits::LEFT_FOR_PRESSES;
+    let world = World::over(with_artists(service(), 30), Budget::default());
+    let mut source = world.source();
+    let answers: Vec<_> = (1..=30)
+        .map(|number| source.get(artist_id(number), None))
+        .collect();
+    let described = Budget::default().exploration - LEFT_FOR_PRESSES;
+    assert_eq!(
+        answers.iter().filter(|answer| answer.is_ok()).count(),
+        described as usize
+    );
+    assert!(
+        (answers.iter()).all(|answer| answer.is_ok() || *answer == Err(Error::Timeout)),
+        "{answers:?}"
+    );
+    assert_eq!(world.api.asked().len(), described as usize);
+    // A press is listed at once.
+    assert!(!listed(&mut source, "spotify:album:madeUpAlbum1").is_empty());
+    // The rest when the window has passed.
+    world.later(WINDOW);
+    assert!(source.get(artist_id(30), None).is_ok());
+}
+
+/// The lookup the plugin makes itself to list what a track holds is asked for the press that opened it, not as a
+/// description: it is answered while descriptions fill their part of the count (row D172, 2026-12-08).
+#[test]
+fn a_lookup_for_a_press_is_not_held_back_with_descriptions() {
+    let world = World::over(with_artists(service(), 30), Budget::default());
+    let mut source = world.source();
+    let held = (1..=30)
+        .map(|number| source.get(artist_id(number), None))
+        .filter(|answer| *answer == Err(Error::Timeout))
+        .count();
+    assert!(held > 0, "the descriptions fill their part of the count");
+    let page = source.children("spotify:track:madeUpTrack11".into(), first(50), None);
+    assert_eq!(page.map(|page| page.items.len()), Ok(0));
+}
+
+/// A mark the plugin's own count holds back stays asked, and the worker sends it when the count has room again,
+/// without being asked again (row D176, 2026-12-07).
+#[test]
+fn a_mark_held_back_by_the_count_is_sent_when_there_is_room() {
+    let world = World::over(
+        service(),
+        Budget {
+            all: 1,
+            exploration: 1,
+        },
+    );
+    world.api.at("/v1/me/library", Route::Changed);
+    let mut source = Spotify::new(world.client());
+    let mark = |source: &mut Spotify, number: u32| {
+        source.set_favourite(format!("spotify:track:madeUpHeld{number}"), true, None)
+    };
+    assert_eq!(settled(|| mark(&mut source, 1)), Ok(()));
+    let sent = world.api.asked().len();
+    assert_eq!(mark(&mut source, 2), Err(Error::Timeout));
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(
+        world.api.asked().len(),
+        sent,
+        "nothing is sent while the count is full"
+    );
+    assert_eq!(source.questions_open(), 1, "the mark is still asked");
+    world.later(WINDOW);
+    until_asked(&world.api, sent + 1);
+    assert_eq!(settled(|| mark(&mut source, 2)), Ok(()));
+}
+
+/// The lookup the plugin makes for what is played, the forms of a track, is asked as playback, not as a description:
+/// it is answered while descriptions fill their part of the count (row D172, 2026-12-08).
+#[test]
+fn a_lookup_to_play_is_not_held_back_with_descriptions() {
+    let world = World::over(with_artists(service(), 30), Budget::default());
+    let mut source = world.source();
+    let held = (1..=30)
+        .map(|number| source.get(artist_id(number), None))
+        .filter(|answer| *answer == Err(Error::Timeout))
+        .count();
+    assert!(held > 0, "the descriptions fill their part of the count");
+    assert_eq!(
+        source.forms("spotify:track:madeUpTrack11".into(), None),
+        Ok(vec![PlayableForm::ServiceUri(ServiceUri {
+            service: "spotify".into(),
+            uri: "spotify:track:madeUpTrack11".into(),
+        })])
+    );
+}
+
+/// A question the count held back is asked soon after the count has room again, within a quarter of a second as the
+/// worker looks again (`LOOK_AGAIN`), not at the next time the host asks: the host hears of the answer only when it
+/// asks, and asks every 30 s (row D176, after the review of 2026-12-08).
+#[test]
+fn a_held_question_is_asked_soon_after_there_is_room() {
+    let world = World::over(
+        service(),
+        Budget {
+            all: 1,
+            exploration: 1,
+        },
+    );
+    world.api.at("/v1/me/library", Route::Changed);
+    let mut source = Spotify::new(world.client());
+    let mark = |source: &mut Spotify, number: u32| {
+        source.set_favourite(format!("spotify:track:madeUpHeld{number}"), true, None)
+    };
+    assert_eq!(settled(|| mark(&mut source, 1)), Ok(()));
+    let sent = world.api.asked().len();
+    assert_eq!(mark(&mut source, 2), Err(Error::Timeout));
+    // The worker has looked once and found no room; it rests now.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let room = std::time::Instant::now();
+    world.later(WINDOW);
+    until_asked(&world.api, sent + 1);
+    let took = room.elapsed();
+    // A quarter of a second and room to spare for a slow machine; a worker that looked once a second would take
+    // most of a second here.
+    assert!(took < std::time::Duration::from_millis(700), "{took:?}");
+}
+
+/// An item that a question for another asker had described while a description of it waited is not asked again:
+/// the description is answered from what was had (row D222, after the review of 2026-12-08).
+#[test]
+fn an_item_described_while_its_description_waited_is_not_asked_again() {
+    let world = World::over(with_artists(service(), 30), Budget::default());
+    let mut source = Spotify::new(world.client());
+    for number in 1..=30 {
+        assert_eq!(source.get(artist_id(number), None), Err(Error::Timeout));
+    }
+    let descriptions = |api: &Host| {
+        (api.asked().iter())
+            .filter(|path| path.starts_with("/v1/artists/"))
+            .count()
+    };
+    until("the descriptions to fill their part of the count", || {
+        (descriptions(&world.api) >= 15).then_some(())
+    });
+    let track = "spotify:track:madeUpTrack11";
+    // Its description waits behind the others for room.
+    assert_eq!(source.get(track.into(), None), Err(Error::Timeout));
+    // A press asks what the track holds: a lookup of its own, asked at once.
+    assert_eq!(
+        settled(|| source.children(track.into(), first(50), None)).map(|page| page.items.len()),
+        Ok(0)
+    );
+    world.later(WINDOW);
+    until_answered(&source);
+    let lookups = (world.api.asked().iter())
+        .filter(|path| path.starts_with("/v1/tracks/madeUpTrack11"))
+        .count();
+    assert_eq!(lookups, 1);
+    assert!(source.get(track.into(), None).is_ok());
 }

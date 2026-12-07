@@ -469,7 +469,7 @@ fn two_handles_of_a_client_are_one_client() {
     let asked = world.api.seen().len();
     assert!(matches!(
         client.get(Urgency::Exploration, "/me"),
-        Err(Failure::RateLimited { .. })
+        Err(Failure::Held { .. })
     ));
     assert_eq!(world.api.seen().len(), asked);
 }
@@ -641,18 +641,31 @@ fn exploration_leaves_room_for_playback_in_the_count_of_requests() {
     let window = u32::try_from(WINDOW).unwrap();
     assert_eq!(
         client.get(Urgency::Exploration, "/me"),
-        Err(Failure::RateLimited { seconds: window })
+        Err(Failure::Held { seconds: window })
     );
     assert_eq!(world.api.seen().len(), asked);
     world.api.will_say(me());
     assert!(client.get(Urgency::Playback, "/me").is_ok());
     assert_eq!(
         client.get(Urgency::Playback, "/me"),
-        Err(Failure::RateLimited { seconds: window })
+        Err(Failure::Held { seconds: window })
     );
     assert_eq!(world.api.seen().len(), asked + 1);
-    // The plugin's own count is no wait the service asked for: it ends with the window.
+    // A request the count holds back reads nothing from the store of tokens: that is looked at only for a request
+    // that is sent.
+    world.store.cannot_be_read(true);
+    assert_eq!(
+        client.get(Urgency::Playback, "/me"),
+        Err(Failure::Held { seconds: window })
+    );
+    world.store.cannot_be_read(false);
+    // The plugin's own count is no wait the service asked for: it ends with the window, and the host is told that
+    // the answer has not come, not that the service asks to wait.
     assert_eq!(limits.waiting(START), None);
+    assert_eq!(
+        jukelet_plugin_api::types::Error::from(Failure::Held { seconds: window }),
+        jukelet_plugin_api::types::Error::Timeout
+    );
     world.later(WINDOW);
     world.api.will_say(me());
     assert!(client.get(Urgency::Exploration, "/me").is_ok());

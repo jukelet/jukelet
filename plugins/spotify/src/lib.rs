@@ -47,7 +47,6 @@ use jukelet_plugin_api::types::{
 use library::{Library, REMEMBERED, Shelf};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// How many items and how many pages the source remembers at most; beyond that what is no longer fresh is
@@ -60,9 +59,16 @@ const PAGES_REMEMBERED: usize = 400;
 const FAILURE_KEPT: u64 = 60;
 const FAILURES_KEPT: usize = 200;
 
-/// How many questions wait for the worker at most. One more is answered `timeout` without being taken, and is
-/// taken when the host asks it again and there is room.
+/// How many questions of one class ([`Question::class`]) wait for the worker at most. One more is answered
+/// `timeout` without being taken, and is taken when the host asks it again and there is room: the descriptions the
+/// host asks for by itself never take the room of a list a press opens.
 pub const QUESTIONS_WAITING: usize = 32;
+
+/// How long the worker waits at most before it looks again whether the plugin's own count has room for a question
+/// it held back, if no other question comes meanwhile. The count has room at the turn of a second of its clock, and
+/// the host hears of an answer only when it asks again: a short look asks the question soon after the room comes. A
+/// look that finds no room sends nothing and reads nothing from the store of tokens.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// How the service is asked.
 #[derive(Debug, Clone, Copy)]
@@ -74,12 +80,112 @@ enum Asking {
 /// A question the source has for the service.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Question {
-    Item(ExternalId),
+    /// The description of an item, and who it is for.
+    Item(ExternalId, For),
     Children(ExternalId, Option<String>, u32),
     /// A page of a search: the query as it is asked, the kinds, the cursor and the limit.
     Search(String, Vec<ItemKind>, Option<String>, u32),
     /// A mark of an item as a favourite, or its taking away.
     Favourite(ExternalId, bool),
+}
+
+/// Who the description of an item is asked for: the class of its question follows who asks, not what is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum For {
+    /// What is played: the forms of an item a press plays.
+    Playing,
+    /// A press: what a track or an episode holds, which is asked for itself.
+    Press,
+    /// The host, which asks by itself for the items it places, to draw and refresh their tiles.
+    Description,
+}
+
+impl Question {
+    /// The class of the question, the most urgent first: a mark, which someone pressed; a list or a search, which a
+    /// press or a screen waits for; and the description of an item, which the host asks for by itself to draw and
+    /// refresh its tiles (D176). The worker asks the questions of a class in the order they came, and those of a more
+    /// urgent class first.
+    fn class(&self) -> usize {
+        match self {
+            Question::Favourite(..) | Question::Item(_, For::Playing) => 0,
+            Question::Children(..) | Question::Search(..) | Question::Item(_, For::Press) => 1,
+            Question::Item(_, For::Description) => 2,
+        }
+    }
+
+    /// What the requests of the question are for.
+    fn urgency(&self) -> limits::Urgency {
+        match self.class() {
+            0 => limits::Urgency::Playback,
+            1 => limits::Urgency::Exploration,
+            _ => limits::Urgency::Background,
+        }
+    }
+}
+
+/// The questions that wait for the worker, by class, and whether the source that asks them is gone.
+#[derive(Default)]
+struct Waiting {
+    classes: [std::collections::VecDeque<(Question, u64)>; 3],
+    dropped: bool,
+}
+
+/// The questions shared between the source and its worker, and the signal that one came.
+#[derive(Default)]
+struct Queue {
+    waiting: Mutex<Waiting>,
+    came: std::sync::Condvar,
+}
+
+impl Queue {
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Lines a question up behind those of its class, or ahead of them for one held back.
+    fn push(&self, question: Question, generation: u64, ahead: bool) {
+        let mut waiting = self.waiting();
+        let class = &mut waiting.classes[question.class()];
+        match ahead {
+            true => class.push_front((question, generation)),
+            false => class.push_back((question, generation)),
+        }
+        self.came.notify_all();
+    }
+
+    /// The most urgent question that waits, as soon as there is one; `None` once the source is gone.
+    fn next(&self) -> Option<(Question, u64)> {
+        let mut waiting = self.waiting();
+        loop {
+            if waiting.dropped {
+                return None;
+            }
+            if let Some(question) = (waiting.classes.iter_mut()).find_map(|class| class.pop_front())
+            {
+                return Some(question);
+            }
+            waiting = (self.came.wait(waiting)).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Waits until a question comes, the source is gone, or `longest` has passed; not at all while a question more
+    /// urgent than those of `class` waits.
+    fn rest(&self, longest: std::time::Duration, class: usize) {
+        let waiting = self.waiting();
+        let urgent = waiting.classes[..class]
+            .iter()
+            .any(|class| !class.is_empty());
+        if !waiting.dropped && !urgent {
+            let _ = self.came.wait_timeout(waiting, longest);
+        }
+    }
+
+    fn drop_all(&self) {
+        let mut waiting = self.waiting();
+        waiting.dropped = true;
+        waiting.classes = Default::default();
+        self.came.notify_all();
+    }
 }
 
 enum Answer {
@@ -140,7 +246,7 @@ impl Answers {
         }
         let fresh = |asked: u64| now.saturating_sub(asked) < REMEMBERED;
         let known = match question {
-            Question::Item(id) => (self.items.get(id))
+            Question::Item(id, _) => (self.items.get(id))
                 .filter(|(asked, _)| fresh(*asked))
                 .map(|(_, item)| Answer::Item(item.clone())),
             Question::Favourite(..) => (self.done.remove(question))
@@ -258,17 +364,32 @@ impl Shared {
     }
 
     /// Asks the service a question and keeps what came of it, unless the account may have changed meanwhile:
-    /// then the answer is of another account, and is dropped.
-    fn work(&self, question: Question, generation: u64) {
+    /// then the answer is of another account, and is dropped. When the plugin's own count held a request of it back,
+    /// nothing is kept and the question stays asked: the seconds until the count has room are returned, and the
+    /// question is to be asked again.
+    fn work(&self, question: Question, generation: u64) -> Option<u32> {
         if self.generation() != generation {
-            return;
+            return None;
         }
+        if let Question::Item(id, _) = &question {
+            // Asked for another who waits, and answered while this one waited: not asked twice.
+            let now = (self.clock)();
+            let mut answers = self.answers();
+            let fresh = (answers.items.get(id))
+                .is_some_and(|(asked, _)| now.saturating_sub(*asked) < REMEMBERED);
+            if fresh && answers.generation == generation {
+                answers.asked.remove(&question);
+                return None;
+            }
+        }
+        let mut held = None;
         // Where panics unwind, a request that panics is a failed one, which is said to who asked.
         let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut library = self.library.lock().unwrap_or_else(PoisonError::into_inner);
             library.of(generation);
-            match &question {
-                Question::Item(id) => library.item(id).map(Answer::Item),
+            library.asking_as(question.urgency());
+            let answer = match &question {
+                Question::Item(id, _) => library.item(id).map(Answer::Item),
                 Question::Children(id, cursor, limit) => library
                     .children(id, cursor.as_deref(), *limit)
                     .map(Answer::Page),
@@ -278,19 +399,25 @@ impl Shared {
                 Question::Favourite(id, favourite) => {
                     library.set_favourite(id, *favourite).map(|()| Answer::Done)
                 }
-            }
+            };
+            held = library.held();
+            answer
         }))
         .unwrap_or_else(|_| Err(Error::Other("a request of the service failed".into())));
+        if held.is_some() {
+            return held;
+        }
         let now = (self.clock)();
         let mut answers = self.answers();
         if answers.generation != generation || self.generation() != generation {
-            return;
+            return None;
         }
         answers.asked.remove(&question);
         match answer {
             Ok(answer) => answers.remember(now, question, answer),
             Err(error) => answers.fail(now, question, error),
         }
+        None
     }
 }
 
@@ -298,8 +425,9 @@ impl Shared {
 pub struct Spotify {
     shared: Shared,
     asking: Asking,
-    /// The way to the worker, once there is one.
-    worker: Option<mpsc::Sender<(Question, u64)>>,
+    /// The questions for the worker, and whether it was started.
+    queue: Arc<Queue>,
+    worker: bool,
     /// Set when the source is dropped: the worker ends after the request under way, and asks none of the
     /// questions that still wait.
     dropped: Arc<AtomicBool>,
@@ -337,7 +465,8 @@ impl Spotify {
                 audiobooks: false,
             },
             asking,
-            worker: None,
+            queue: Arc::default(),
+            worker: false,
             dropped: Arc::default(),
             audiobooks: false,
             thread: "jukelet-spotify".into(),
@@ -398,8 +527,14 @@ impl Spotify {
             if let Some(answer) = answers.known(now, &question) {
                 return answer;
             }
-            if answers.asked.contains(&question) || answers.asked.len() >= QUESTIONS_WAITING {
-                // Not come yet, or no room to wait: the host asks again in a moment.
+            if answers.asked.contains(&question) {
+                // Not come yet: the host asks again in a moment.
+                return Err(Error::Timeout);
+            }
+            let class = question.class();
+            let of_class = (answers.asked.iter()).filter(|asked| asked.class() == class);
+            if of_class.count() >= QUESTIONS_WAITING {
+                // No room to wait: the host asks again in a moment.
                 return Err(Error::Timeout);
             }
             answers.number(&question);
@@ -407,64 +542,78 @@ impl Spotify {
         }
         match self.asking {
             Asking::AtOnce => {
-                self.shared.work(question.clone(), generation);
+                if self.shared.work(question.clone(), generation).is_some() {
+                    // Held back by the plugin's own count: asked again when the host asks again.
+                    self.shared.answers().asked.remove(&question);
+                    return Err(Error::Timeout);
+                }
                 let known = self.shared.answers().known(now, &question);
                 known.unwrap_or(Err(Error::Timeout))
             }
             Asking::Background => {
-                let sent = self.worker().and_then(|worker| {
-                    (worker.send((question.clone(), generation))).map_err(|_| ())
-                });
-                if sent.is_err() {
+                if self.start_worker().is_err() {
                     // No worker: the question is not left waiting, and the next one tries for a worker again.
-                    self.worker = None;
                     self.shared.answers().asked.remove(&question);
                     return Err(Error::Other("no thread to ask the service".into()));
                 }
+                self.queue.push(question, generation, false);
                 Err(Error::Timeout)
             }
         }
     }
 
-    /// The way to the worker, which is started with the first question.
-    fn worker(&mut self) -> Result<&mpsc::Sender<(Question, u64)>, ()> {
-        if self.worker.is_none() {
-            let (sender, questions) = mpsc::channel::<(Question, u64)>();
-            let shared = self.shared.clone();
-            let dropped = self.dropped.clone();
-            std::thread::Builder::new()
-                .name(self.thread.clone())
-                .spawn(move || {
-                    // Ends when the source, which holds the other end, is dropped.
-                    for (question, generation) in questions {
-                        if dropped.load(Ordering::SeqCst) {
-                            return;
+    /// Starts the worker with the first question. It asks the most urgent question that waits; one that the plugin's
+    /// own count holds back is put back ahead of its class, and the worker rests until another question comes or a
+    /// moment passes, and then takes the most urgent again: a list a press opens is asked while descriptions wait for
+    /// room.
+    fn start_worker(&mut self) -> Result<(), ()> {
+        if self.worker {
+            return Ok(());
+        }
+        let shared = self.shared.clone();
+        let dropped = self.dropped.clone();
+        let queue = self.queue.clone();
+        std::thread::Builder::new()
+            .name(self.thread.clone())
+            .spawn(move || {
+                // Ends when the source, which holds the other end, is dropped.
+                while let Some((question, generation)) = queue.next() {
+                    if dropped.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    // Where panics unwind, whatever panics around a request costs that question only: it is no
+                    // longer taken as asked, so it is asked again, and the worker goes on with the questions that
+                    // wait. A build that aborts on a panic ends with it.
+                    let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        shared.work(question.clone(), generation)
+                    }));
+                    match worked {
+                        Ok(Some(seconds)) => {
+                            let class = question.class();
+                            queue.push(question, generation, true);
+                            let longest = std::time::Duration::from_secs(seconds.into());
+                            queue.rest(LOOK_AGAIN.min(longest), class);
                         }
-                        // Where panics unwind, whatever panics around a request costs that question only: it
-                        // is no longer taken as asked, so it is asked again, and the worker goes on with the
-                        // questions that wait. A build that aborts on a panic ends with it.
-                        let worked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            shared.work(question.clone(), generation);
-                        }));
-                        if worked.is_err() {
+                        Ok(None) => {}
+                        Err(_) => {
                             shared.answers().asked.remove(&question);
                         }
                     }
-                })
-                .map_err(|_| ())?;
-            self.worker = Some(sender);
-        }
-        self.worker.as_ref().ok_or(())
+                }
+            })
+            .map_err(|_| ())?;
+        self.worker = true;
+        Ok(())
     }
 
-    fn item(&mut self, id: ExternalId) -> Result<Item, Error> {
+    fn item(&mut self, id: ExternalId, asker: For) -> Result<Item, Error> {
         if let Some(shelf) = Shelf::of(&id) {
             return match self.shelf(&id) {
                 Some(_) => Ok(shelf.item()),
                 None => Err(Error::NotFound),
             };
         }
-        match self.answer(Question::Item(id))? {
+        match self.answer(Question::Item(id, asker))? {
             Answer::Item(item) => Ok(item),
             _ => Err(Error::Other("an item was asked for".into())),
         }
@@ -474,6 +623,7 @@ impl Spotify {
 impl Drop for Spotify {
     fn drop(&mut self) {
         self.dropped.store(true, Ordering::SeqCst);
+        self.queue.drop_all();
     }
 }
 
@@ -495,7 +645,7 @@ impl Source for Spotify {
         id: ExternalId,
         _account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<Item, Error> {
-        self.item(id)
+        self.item(id, For::Description)
     }
 
     fn children(
@@ -510,7 +660,7 @@ impl Source for Spotify {
         // What is played holds nothing; it is asked for itself, so that one the service does not have is said so,
         // and one that is remembered asks nothing.
         if library::holds_nothing(&id) {
-            return self.item(id).map(|_| ItemPage {
+            return self.item(id, For::Press).map(|_| ItemPage {
                 items: Vec::new(),
                 next: None,
             });
@@ -527,7 +677,7 @@ impl Source for Spotify {
         id: ExternalId,
         _account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<Vec<PlayableForm>, Error> {
-        let item = self.item(id)?;
+        let item = self.item(id, For::Playing)?;
         Ok(match item.playable {
             true => vec![PlayableForm::ServiceUri(ServiceUri {
                 service: library::SERVICE.into(),

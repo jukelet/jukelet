@@ -39,8 +39,10 @@
 //! A favourite is marked and taken away with `PUT` and `DELETE /me/library`, which take the URI of any of the
 //! service's things; a shelf is the plugin's own and is not marked.
 //!
-//! Every request to read is one of exploration ([`Urgency::Exploration`]), the question who the account is among
-//! them; a mark is asked as playback is, as someone pressed a key for it.
+//! Every request to read a list or to search is one of exploration ([`Urgency::Exploration`]), the question who the
+//! account is among them; the description of one item, which the host asks for by itself to draw and refresh its
+//! tiles, is one of background ([`Urgency::Background`]), which leaves room for a list a press opens; a mark is asked
+//! as playback is, as someone pressed a key for it.
 
 use crate::client::{Client, Failure};
 use crate::http::{Method, encoded};
@@ -490,6 +492,9 @@ pub(crate) struct Library {
     tries: HashMap<String, (u64, String)>,
     /// When the last marks of favourites were sent, the oldest first, as many as [`MARKS`].
     marks: VecDeque<u64>,
+    /// What the question asked now is for, and the seconds the plugin's own count held a request of it back for.
+    urgency: Urgency,
+    held: Option<u32>,
 }
 
 /// How many marks of favourites one account sends within the window of the ceilings ([`WINDOW`]) at most: marks are
@@ -505,6 +510,8 @@ impl Library {
             listed: HashMap::new(),
             tries: HashMap::new(),
             marks: VecDeque::new(),
+            urgency: Urgency::Exploration,
+            held: None,
         }
     }
 
@@ -537,7 +544,24 @@ impl Library {
     }
 
     fn ask(&mut self, path: &str) -> Result<Value, Failure> {
-        self.client.get(Urgency::Exploration, path)
+        let asked = self.client.get(self.urgency, path);
+        if let Err(Failure::Held { seconds }) = &asked {
+            self.held = Some(*seconds);
+        }
+        asked
+    }
+
+    /// Asks what follows with `urgency`: a question for a screen, or the description of an item the host asks for by
+    /// itself ([`Urgency::Background`]).
+    pub(crate) fn asking_as(&mut self, urgency: Urgency) {
+        self.urgency = urgency;
+        self.held = None;
+    }
+
+    /// The seconds after which the plugin's own count has room again, if it held back a request of the question
+    /// asked last: the question is then asked again, and nothing of it is remembered.
+    pub(crate) fn held(&mut self) -> Option<u32> {
+        self.held.take()
     }
 
     fn now(&self) -> u64 {
@@ -982,8 +1006,11 @@ impl Library {
             self.marks.pop_front();
         }
         if let Some(oldest) = self.marks.front().filter(|_| self.marks.len() >= MARKS) {
+            // The plugin's own count, as the ceilings of `limits` are: the mark is held back and asked when the count
+            // has room, and the host hears `timeout` meanwhile, not a wait its service asked for (D172).
             let left = WINDOW.saturating_sub(now.saturating_sub(*oldest)).max(1);
-            return Err(Error::RateLimited(u32::try_from(left).unwrap_or(u32::MAX)));
+            self.held = Some(u32::try_from(left).unwrap_or(u32::MAX));
+            return Err(Error::Timeout);
         }
         let changed = (self.client).change(Urgency::Playback, method, &path);
         // Only a request the service may have acted on counts: one the client held back itself, for a wait, its
@@ -992,6 +1019,7 @@ impl Library {
             changed,
             Err(Failure::SignInNeeded(_)
                 | Failure::RateLimited { .. }
+                | Failure::Held { .. }
                 | Failure::QuotaExceeded { .. }
                 | Failure::TokenRefused { .. }
                 | Failure::Store(_)
@@ -999,6 +1027,9 @@ impl Library {
         );
         if !held_back {
             self.marks.push_back(now);
+        }
+        if let Err(Failure::Held { seconds }) = &changed {
+            self.held = Some(*seconds);
         }
         changed.map_err(unknown)
     }

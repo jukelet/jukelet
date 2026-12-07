@@ -37,9 +37,17 @@ pub const WINDOW: u64 = 30;
 pub enum Urgency {
     /// Someone pressed a key to hear something, or what plays is watched: asked before anything else.
     Playback,
-    /// Lists and descriptions for screens: asked while the count leaves room for playback.
+    /// Lists for screens, as a press opens them, and searches: asked while the count leaves room for playback.
     Exploration,
+    /// The description of an item, which the host asks for by itself to draw its tiles and to keep them fresh: asked
+    /// while the count leaves room for exploration too ([`LEFT_FOR_PRESSES`]).
+    Background,
 }
+
+/// How many requests of exploration's ceiling in a window background descriptions leave for the lists a press opens:
+/// a press is never held back by the node describing its screens (row D176 of `plan-0.4.md`, put to the owner on
+/// 2026-12-07). Of a ceiling of exploration no larger than this, background descriptions may use one.
+pub const LEFT_FOR_PRESSES: u32 = 5;
 
 /// How many requests the plugin sends within one [`WINDOW`]. These are the plugin's own ceilings, not numbers of
 /// the service, which publishes none.
@@ -82,9 +90,19 @@ impl Limits {
         })))
     }
 
+    /// Whether the count has room at `now` for a request of `urgency`, without counting one: the seconds after which
+    /// it has room, if it has none. A client looks before it reads its tokens, which costs a read of the store.
+    pub fn room(&self, now: u64, urgency: Urgency) -> Result<(), u32> {
+        self.decide(now, urgency, false)
+    }
+
     /// Counts a request that is about to be sent at `now`, or refuses it: the seconds after which the count has
     /// room for one of its urgency again. A refused request is not counted.
     pub fn admit(&self, now: u64, urgency: Urgency) -> Result<(), u32> {
+        self.decide(now, urgency, true)
+    }
+
+    fn decide(&self, now: u64, urgency: Urgency, count: bool) -> Result<(), u32> {
         let mut counted = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         // What left the window is forgotten, and so is what a clock that was set back put in the future.
         counted
@@ -93,15 +111,20 @@ impl Limits {
         let ceiling = match urgency {
             Urgency::Playback => counted.budget.all,
             Urgency::Exploration => counted.budget.exploration.min(counted.budget.all),
+            Urgency::Background => (counted.budget.exploration.min(counted.budget.all))
+                .saturating_sub(LEFT_FOR_PRESSES)
+                .max(1),
         };
-        let count = counted.sent.len();
+        let sent = counted.sent.len();
         let ceiling = usize::try_from(ceiling).unwrap_or(usize::MAX);
-        if count < ceiling {
-            counted.sent.push_back(now);
+        if sent < ceiling {
+            if count {
+                counted.sent.push_back(now);
+            }
             return Ok(());
         }
         // Room comes when as many have left the window as are over the ceiling, and one more.
-        let leaves = counted.sent.get(count - ceiling).copied().unwrap_or(now);
+        let leaves = counted.sent.get(sent - ceiling).copied().unwrap_or(now);
         let seconds = (leaves + WINDOW).saturating_sub(now).clamp(1, WINDOW);
         Err(u32::try_from(seconds).unwrap_or(1))
     }
@@ -191,6 +214,28 @@ mod tests {
         assert_eq!(limits.admit(10, Urgency::Exploration), Ok(()));
         assert_eq!(Budget::default().all, 30);
         assert!(Budget::default().exploration < Budget::default().all);
+    }
+
+    #[test]
+    fn background_leaves_room_for_exploration() {
+        let limits = Limits::default();
+        let background = Budget::default().exploration - LEFT_FOR_PRESSES;
+        for _ in 0..background {
+            assert_eq!(limits.admit(100, Urgency::Background), Ok(()));
+        }
+        assert_eq!(limits.admit(100, Urgency::Background), Err(30));
+        for _ in 0..LEFT_FOR_PRESSES {
+            assert_eq!(limits.admit(100, Urgency::Exploration), Ok(()));
+        }
+        assert_eq!(limits.admit(100, Urgency::Exploration), Err(30));
+        assert_eq!(limits.admit(100, Urgency::Playback), Ok(()));
+        // A ceiling of exploration no larger than the share leaves background one request.
+        let small = Limits::with(Budget {
+            all: 5,
+            exploration: 3,
+        });
+        assert_eq!(small.admit(100, Urgency::Background), Ok(()));
+        assert_eq!(small.admit(100, Urgency::Background), Err(30));
     }
 
     #[test]
