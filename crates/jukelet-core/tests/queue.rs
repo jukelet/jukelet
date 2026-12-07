@@ -526,3 +526,73 @@ fn oops_stops_the_queue_that_a_press_in_silence_started() {
     assert_eq!(core.progress(&family, id(APPLE)), None);
     assert_eq!(core.progress(&family, id(MANGO)), None);
 }
+
+#[test]
+fn group_plays_the_entries_after_the_one_pressed_and_then_those_before_it() {
+    let mut core = start(&with_keys(
+        json!({ "behaviours": { "folder": { "core.next": "group" } } }),
+    ));
+    let (mut play, _) = play_entry(&mut core, "apple");
+    let mut played = vec![id(APPLE)];
+    while let Some((next, item, _)) = asked(&ends(&mut core, play)) {
+        played.push(item);
+        report(&mut core, next, Transport::Playing);
+        play = next;
+    }
+    // Mango after apple, then round to Zebra, and no more: each once.
+    assert_eq!(played, [id(APPLE), id(MANGO), id(ZEBRA)]);
+}
+
+#[test]
+fn artist_plays_the_entry_pressed_and_asks_for_the_albums_of_its_artist() {
+    let mut core = start(&with_keys(
+        json!({ "behaviours": { "folder": { "core.next": "artist" } } }),
+    ));
+    let list = enter_folder(&mut core);
+    let outputs = core.step(press(key_of(&list, "Mango")));
+    let (play, item, _) = asked(&outputs).expect("the entry plays");
+    assert_eq!(item, id(MANGO));
+    assert!(
+        effects(&outputs).contains(&&Effect::ListArtist {
+            output: key("speaker"),
+            profile: key("family"),
+            item: id(MANGO),
+        }),
+        "{outputs:?}"
+    );
+    report(&mut core, play, Transport::Playing);
+    // What the host lists is what follows, in its order, the entry that plays passed over.
+    let albums = vec![
+        item_of(ZEBRA, "Zebra"),
+        item_of(MANGO, "Mango"),
+        item_of(APPLE, "apple"),
+    ];
+    core.step(Input::ArtistListed {
+        output: key("speaker"),
+        item: id(MANGO),
+        entries: albums.clone(),
+    });
+    let (play, item, _) = asked(&ends(&mut core, play)).expect("the artist goes on");
+    assert_eq!(item, id(ZEBRA));
+    report(&mut core, play, Transport::Playing);
+    // An answer that comes for what no longer waits for it changes nothing.
+    core.step(Input::ArtistListed {
+        output: key("speaker"),
+        item: id(MANGO),
+        entries: albums,
+    });
+    let (play, item, _) = asked(&ends(&mut core, play)).expect("the artist goes on");
+    assert_eq!(item, id(APPLE));
+    report(&mut core, play, Transport::Playing);
+    assert_eq!(asked(&ends(&mut core, play)), None);
+}
+
+fn item_of(external: &str, title: &str) -> Item {
+    item(
+        external,
+        title,
+        Some(ItemType::File),
+        false,
+        stream(external),
+    )
+}

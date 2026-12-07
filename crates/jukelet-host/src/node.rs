@@ -872,6 +872,9 @@ pub struct Node {
     /// The favourites to mark at an account whose source answered `timeout`, by profile and item: whether to mark or
     /// take away, and how long they have been waited for. A later change of the same takes the place of one waiting.
     marking: BTreeMap<(ConfigKey, ItemId), (bool, Duration)>,
+    /// The items whose artist's albums are listed for what plays after them, with the profile they play for, whose
+    /// source answered `timeout`, by output and item, with how long they have been waited for.
+    listing_artists: BTreeMap<(ConfigKey, ItemId), (ConfigKey, Duration)>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
     /// Of [`Self::unreached`], the items whose sources said they could not reach them: their tiles are offline, with
@@ -1284,6 +1287,7 @@ impl Node {
             ahead: BTreeSet::new(),
             listing_series: BTreeMap::new(),
             marking: BTreeMap::new(),
+            listing_artists: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
             published: BTreeMap::new(),
@@ -2408,6 +2412,9 @@ impl Node {
         }
         for ((profile, item), (favourite, waited)) in std::mem::take(&mut self.marking) {
             self.mark_favourite(profile, item, favourite, waited + elapsed);
+        }
+        for ((output, item), (profile, waited)) in std::mem::take(&mut self.listing_artists) {
+            self.list_artist(output, profile, item, waited + elapsed);
         }
         if !self.sweep.is_empty() {
             let count = self.sweep.len().min(DESCRIBE_AT_ONCE);
@@ -3913,6 +3920,11 @@ impl Node {
                 CoreOutput::Effect(Effect::ListSeries { series }) => {
                     self.list_series(series, Duration::ZERO);
                 }
+                CoreOutput::Effect(Effect::ListArtist {
+                    output,
+                    profile,
+                    item,
+                }) => self.list_artist(output, profile, item, Duration::ZERO),
                 CoreOutput::Effect(Effect::MarkFavourite {
                     profile,
                     item,
@@ -4680,6 +4692,75 @@ impl Node {
     /// configuration does not have.
     pub fn series(&self, key: &ConfigKey) -> Option<jukelet_core::series::Series> {
         self.core.series(key)
+    }
+
+    /// Lists the tracks of the albums of the artist of `item`, which plays on `output` for `profile` (`core.next:
+    /// artist`), with the account the profile hears the item with, and gives them to the core as what plays after
+    /// it. A source that answers `timeout` is asked again as time goes by, for [`ARTIST_WAIT`]; what it could not list
+    /// is said in the log, and the item plays alone.
+    fn list_artist(
+        &mut self,
+        output: ConfigKey,
+        profile: ConfigKey,
+        item: ItemId,
+        waited: Duration,
+    ) {
+        self.listing_artists.remove(&(output.clone(), item));
+        let at = (self.config.items.iter())
+            .find(|known| known.id == item)
+            .map(|known| (known.source.clone(), known.external.clone()))
+            .or_else(|| self.entries_at.get(&item).cloned());
+        let title = self.titles.get(&item).cloned().unwrap_or_default();
+        let Some((source, external)) = at else {
+            self.log.push(format!(
+                "the node does not know where '{title}' is at its source any more; its artist's albums do not \
+                 follow it"
+            ));
+            return;
+        };
+        let account = (self.core)
+            .account_of_profile(&source, &profile, item)
+            .map(|account| account.to_string());
+        let mut said = Vec::new();
+        let listed = match self.sources.get_mut(&source) {
+            Some(instance) => artist_albums(instance, &external, account.as_deref(), &mut said),
+            None => Err(Listing::Failed(format!(
+                "there is no source '{source}' any more"
+            ))),
+        };
+        (self.log).extend(
+            said.into_iter()
+                .map(|line| format!("source '{source}', {line}")),
+        );
+        let why = match listed {
+            Err(Listing::Wait) if waited < ARTIST_WAIT => {
+                self.listing_artists
+                    .insert((output, item), (profile, waited));
+                return;
+            }
+            Err(Listing::Wait) => format!("it did not answer within {} s", ARTIST_WAIT.as_secs()),
+            Err(Listing::Failed(reason)) => reason,
+            Ok(None) => "it names no artist that the item is of".into(),
+            Ok(Some(listed)) => {
+                let mut entries = Vec::with_capacity(listed.len());
+                for entry in listed {
+                    self.titles.insert(entry.item.id, entry.item.title.clone());
+                    self.entries_at
+                        .insert(entry.item.id, (source.clone(), entry.external));
+                    self.note_listed_for(entry.item.id, account.as_deref());
+                    entries.push(entry.item);
+                }
+                self.step(Input::ArtistListed {
+                    output,
+                    item,
+                    entries,
+                });
+                return;
+            }
+        };
+        self.log.push(format!(
+            "source '{source}' did not list the albums of the artist of '{title}': {why}; it plays alone"
+        ));
     }
 
     /// Marks a favourite that `profile` changed at the account the profile hears the item with, or takes the mark
@@ -6732,6 +6813,14 @@ pub const ARTWORK_AT_ONCE: usize = 4;
 /// stations may have tens of thousands, which no surface pages through.
 pub const ENTRIES: usize = 500;
 
+/// How many albums of an artist play after an item of the artist (`core.next: artist`), from one page the source is
+/// asked for: each costs a service a request or more.
+pub const ARTIST_ALBUMS: usize = 10;
+
+/// How long the node asks a source that answers `timeout` again for the albums of an artist: longer than for a list,
+/// as a service that counts its requests over a window of time may hold back the ten albums for most of one.
+pub const ARTIST_WAIT: Duration = Duration::from_secs(30);
+
 /// How long the node asks a source that answers `timeout` again for the entries of a container a press entered,
 /// before it gives up and marks the key.
 pub const LISTING_WAIT: Duration = Duration::from_secs(10);
@@ -7112,6 +7201,64 @@ fn children(
     });
     instance.plugin.through = before;
     listed
+}
+
+/// The tracks of the albums of the artist of the item `external` at its source (`core.next: artist`): the artist is the
+/// first of the item's ancestors that the source describes as one, its albums the first [`ARTIST_ALBUMS`] of its
+/// entries that hold entries, as the source lists them, and their entries are listed as a press to play lists a
+/// container's. None if no ancestor is an artist.
+fn artist_albums(
+    instance: &mut SourceInstance,
+    external: &str,
+    account: Option<&str>,
+    said: &mut Vec<String>,
+) -> Result<Option<Vec<Listed>>, Listing> {
+    // What follows an item that plays is asked as a press to play asks, also while the service asks to wait.
+    let before = std::mem::replace(&mut instance.plugin.through, true);
+    let albums = albums_of_the_artist(instance, external, account);
+    instance.plugin.through = before;
+    let Some(albums) = albums? else {
+        return Ok(None);
+    };
+    let mut listed = Vec::new();
+    for album in albums {
+        listed.extend(children(instance, &album, account, said, false, true)?);
+    }
+    Ok(Some(listed))
+}
+
+/// The identifiers of the first albums of the artist of the item `external`, as [`artist_albums`] finds them.
+fn albums_of_the_artist(
+    instance: &mut SourceInstance,
+    external: &str,
+    account: Option<&str>,
+) -> Result<Option<Vec<String>>, Listing> {
+    let whom = || account.map(str::to_owned);
+    let source = &mut instance.plugin;
+    let described = source.get(external.to_owned(), whom()).map_err(failed)?;
+    let mut artist = None;
+    for ancestor in described.ancestors {
+        let ancestor = source.get(ancestor, whom()).map_err(failed)?;
+        if ancestor.kind == Some(jukelet_plugin_api::types::ItemKind::Artist) {
+            artist = Some(ancestor.external);
+            break;
+        }
+    }
+    let Some(artist) = artist else {
+        return Ok(None);
+    };
+    let page = Page {
+        cursor: None,
+        limit: ARTIST_ALBUMS as u32,
+    };
+    let albums = source.children(artist, page, whom()).map_err(failed)?;
+    Ok(Some(
+        (albums.items.into_iter())
+            .filter(|album| album.has_children)
+            .take(ARTIST_ALBUMS)
+            .map(|album| album.external)
+            .collect(),
+    ))
 }
 
 /// Why a call that lists failed: a source that answers `timeout` is waited for, and so is one whose service asks to

@@ -53,9 +53,9 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
-    BY_TITLE, Behaviours, CONTAINER, Context, FAVOURITE_TO_ACCOUNT, HIDDEN, LABEL, LETTER_GROUPS,
-    LONG_PRESS, NARROW, NEXT, NEXTS, NONE, ON_ENTER, PLAY, RESUME, SERIES, SERIES_MODE, SHUFFLE,
-    SORT, SPEAK_NAME, Value,
+    ARTIST, BY_TITLE, Behaviours, CONTAINER, Context, FAVOURITE_TO_ACCOUNT, GROUP, GROUPED, HIDDEN,
+    LABEL, LETTER_GROUPS, LONG_PRESS, NARROW, NEXT, NEXTS, NONE, ON_ENTER, PLAY, RESUME, SERIES,
+    SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME, Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
@@ -335,6 +335,13 @@ pub enum Input {
     /// The source did not list the entries: the key that was pressed is marked as refused, if the surface still shows
     /// it.
     EntriesNotListed { surface: SurfaceId, item: ItemId },
+    /// The source listed the tracks of the albums of the artist of `item`, as [`Effect::ListArtist`] asked, in the
+    /// order of the albums: what plays on `output` after `item`, if it still plays from a queue that waits for them.
+    ArtistListed {
+        output: ConfigKey,
+        item: ItemId,
+        entries: Vec<Item>,
+    },
     /// The tree of a source listed what is below a node that a press on `surface` opened, as [`Effect::ListNode`]
     /// asked: its child nodes and its entries, each in the provider's order, the entries described as the setup's
     /// items are. They are shown on a screen of their own ([`ScreenId::Tree`]): the child nodes first, each a key that
@@ -1151,6 +1158,15 @@ pub enum Effect {
     /// entries, each a season (D64); a container without such entries is one season. Answer with
     /// [`Input::SeriesListed`] or [`Input::SeriesNotListed`].
     ListSeries { series: ConfigKey },
+    /// List the albums of the artist of `item`, which plays on `output` for `profile` from a queue that waits for them
+    /// (`core.next: artist`), and the entries of each, with the account the profile hears the item with, and answer
+    /// with [`Input::ArtistListed`]: the artist is the first of the item's ancestors that its source describes as one.
+    /// What could not be listed is said in the host's log and not answered: the item then plays alone.
+    ListArtist {
+        output: ConfigKey,
+        profile: ConfigKey,
+        item: ItemId,
+    },
     /// Mark `item` as a favourite at the account `profile` hears it with, or take the mark away (row C2 of plan 0.4):
     /// the profile changed the favourite, and `core.favourite.to-account` says that it changes at the account too.
     /// The host does so only where the item's source has the permission `favourites`; what comes of it is said in
@@ -3383,7 +3399,12 @@ impl Core {
                 let item = items[at];
                 // The queue is those entries, from the one that plays: those before it are what `playback.previous`
                 // goes back to.
-                let queue = Some(Queue { items, at, goes_on });
+                let queue = Some(Queue {
+                    items,
+                    at,
+                    goes_on,
+                    artist: false,
+                });
                 // The entry that plays now, pressed again by its owner, goes on from where it is, as an item's key
                 // does. Otherwise `next` starts it from its beginning, `resume` where the profile left it.
                 let start_ms = match self.playback.here(&output, item, &active) {
@@ -3559,7 +3580,8 @@ impl Core {
         let active = self.stations[s].active.clone();
         let start_ms = (self.playback.here(&output, item, &active))
             .unwrap_or_else(|| self.progresses.start(&active, item));
-        let outputs = self.play(
+        let artist = queue.as_ref().is_some_and(|queue| queue.artist);
+        let mut outputs = self.play(
             s,
             Some(surface),
             item,
@@ -3571,6 +3593,12 @@ impl Core {
         );
         if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
             self.stations[s].navigation.refuse(surface, key);
+        } else if artist {
+            outputs.push(Output::Effect(Effect::ListArtist {
+                output,
+                profile: active,
+                item,
+            }));
         }
         outputs
     }
@@ -3706,6 +3734,32 @@ impl Core {
                 };
                 self.queue_among(s, item, next, listed)
             }
+            // A placement of a library screen plays alone, but where `core.next` names its group or its artist
+            // for the screen or the placement.
+            ScreenId::Library(_) => {
+                let station = &self.stations[s];
+                let listed = (station
+                    .navigation
+                    .screen(&from?.screen)?
+                    .placements()
+                    .iter())
+                .filter_map(|placement| match placement.target {
+                    Some(Target::Item(item)) => Some(item),
+                    _ => None,
+                })
+                .collect();
+                let context = Context {
+                    profile: Some(&station.active),
+                    mode: self.modes.active(&station.key),
+                    screen: from?.screen.library(),
+                    placement: from.map(|from| &from.placement),
+                    ..Context::default()
+                };
+                match next_word(self.behaviours.value(NEXT, &context)) {
+                    next @ (GROUP | ARTIST) => self.queue_among(s, item, next, listed),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -3746,19 +3800,37 @@ impl Core {
                 .collect(),
         };
         let mut at = items.iter().position(|entry| *entry == item)?;
-        if next == SHUFFLE {
-            // The pressed item first, the others after it in an order drawn now.
-            items.swap(0, at);
-            at = 0;
-            for last in (2..items.len()).rev() {
-                let other = 1 + self.draw(last);
-                items.swap(last, other);
+        match next {
+            SHUFFLE => {
+                // The pressed item first, the others after it in an order drawn now.
+                items.swap(0, at);
+                at = 0;
+                for last in (2..items.len()).rev() {
+                    let other = 1 + self.draw(last);
+                    items.swap(last, other);
+                }
             }
+            // The pressed item, those after it, then those before it, going round as far as the most it takes, each
+            // once: a screen may place an item twice.
+            GROUP => {
+                items.rotate_left(at);
+                let mut seen = BTreeSet::new();
+                items.retain(|entry| seen.insert(*entry));
+                items.truncate(1 + GROUPED);
+                at = 0;
+            }
+            // The pressed item alone, until its artist's albums are listed.
+            ARTIST => {
+                items = vec![item];
+                at = 0;
+            }
+            _ => {}
         }
         Some(Queue {
             items,
             at,
             goes_on: next != NONE,
+            artist: next == ARTIST,
         })
     }
 
@@ -6280,6 +6352,21 @@ impl Core {
                 released,
             } => self.listed(surface, item, entries, &released),
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
+            Input::ArtistListed {
+                output,
+                item,
+                entries,
+            } => {
+                self.playback.learn(&entries);
+                let playable: Vec<ItemId> = (entries.iter())
+                    .filter(|entry| !entry.has_children && self.playback.playable(&output, entry))
+                    .map(|entry| entry.id)
+                    .collect();
+                if !playable.is_empty() {
+                    self.playback.follow_with(&output, item, &playable);
+                }
+                Vec::new()
+            }
             Input::NodeListed {
                 surface,
                 node,
