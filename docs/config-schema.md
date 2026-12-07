@@ -436,9 +436,17 @@ Rules for packs:
 }
 ```
 
-Validation beyond the schema (references between entities, plugin schemas, capability requirements, rule
-consistency such as "no alarm on `no-alarm` content") is done on the merged configuration and reported with the
-layer, document and position of the offending value.
+Validation beyond the schema (references between entities, plugin schemas, capability requirements) is done on the
+merged configuration and reported with the layer, document and position of the offending value.
+
+What depends on what a source says of its items is not in the documents and is checked by the node when it applies a
+change, not by `jukelet config check`, which runs no plugins and so knows no item's content policy. As built (D204 of
+`plan-0.4.md`), a change that saves a rule of the clock that would play an item flagged `no-alarm` is refused by the
+node as a whole: `jukeletd` says so in its log when a file changed, and `config.change` answers with the kind
+`unavailable` and the reason `not-applied`. The problem names the rule, the item's title, and its source and path
+(`rule 'wake-up': it would play 'Blue in Green' (shelf/song) at a set time, which its source does not allow
+(no-alarm)`), not the layer, the document or the position: the node applies the merged configuration, which keeps
+no positions.
 
 ## 9. Migration from the PoC (C-16)
 
