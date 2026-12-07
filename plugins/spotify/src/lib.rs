@@ -105,7 +105,9 @@ struct Answers {
     done: HashMap<Question, u64>,
     /// The number of the last mark asked for each item, and of the mark each question in flight asked: an answer
     /// to a mark is said only while no later mark of the same item was asked, so that an answer that came after the
-    /// caller moved on is never said for a mark asked again.
+    /// caller moved on is never said for a mark asked again. An item's numbers go once its latest mark was answered
+    /// and said; what stays is one of each for an item whose answer nobody asked for again, until the account
+    /// changes.
     marked: u64,
     latest: HashMap<ExternalId, u64>,
     numbers: HashMap<Question, u64>,
@@ -148,10 +150,31 @@ impl Answers {
                 .filter(|(asked, _)| fresh(*asked))
                 .map(|(_, page)| Answer::Page(page.clone())),
         };
-        known.map(Ok).or_else(|| {
+        let said = known.map(Ok).or_else(|| {
             let (failed, error) = self.failed.remove(question)?;
             (now.saturating_sub(failed) < FAILURE_KEPT).then_some(Err(error))
-        })
+        });
+        if let (Some(_), Question::Favourite(id, favourite)) = (&said, question) {
+            // The item's latest mark is answered and said: its numbers are not needed any more, and nor is what
+            // came of a mark before it, which nobody is to hear.
+            let other = Question::Favourite(id.clone(), !favourite);
+            self.done.remove(&other);
+            self.failed.remove(&other);
+            self.latest.remove(id);
+            self.numbers.remove(question);
+        }
+        said
+    }
+
+    /// Numbers a mark asked for now as the item's latest: what came of any before it is not said any more.
+    fn number(&mut self, question: &Question) {
+        if let Question::Favourite(id, favourite) = question {
+            self.marked += 1;
+            self.latest.insert(id.clone(), self.marked);
+            self.numbers.insert(question.clone(), self.marked);
+            self.numbers
+                .remove(&Question::Favourite(id.clone(), !favourite));
+        }
     }
 
     fn fail(&mut self, now: u64, question: Question, error: Error) {
@@ -379,13 +402,7 @@ impl Spotify {
                 // Not come yet, or no room to wait: the host asks again in a moment.
                 return Err(Error::Timeout);
             }
-            // A mark asked for now is the item's latest: what came of any before it is not said any more.
-            if let Question::Favourite(id, _) = &question {
-                answers.marked += 1;
-                let number = answers.marked;
-                answers.latest.insert(id.clone(), number);
-                answers.numbers.insert(question.clone(), number);
-            }
+            answers.number(&question);
             answers.asked.insert(question.clone());
         }
         match self.asking {
@@ -627,5 +644,37 @@ impl TreeProvider for Spotify {
     ) -> Result<ItemPage, Error> {
         self.shelf(&key).ok_or(Error::NotFound)?;
         Err(Error::NotSupported)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mark asked, answered and said leaves no number behind, and nor does one taken back before its answer came.
+    #[test]
+    fn the_numbers_of_a_mark_go_once_it_is_said() {
+        let mut answers = Answers::default();
+        let mark = Question::Favourite("spotify:track:madeUpTrack1".into(), true);
+        let unmark = Question::Favourite("spotify:track:madeUpTrack1".into(), false);
+        answers.number(&mark);
+        answers.asked.insert(mark.clone());
+        // Taken back before the service answered the mark.
+        answers.number(&unmark);
+        answers.asked.insert(unmark.clone());
+        answers.asked.remove(&mark);
+        answers.remember(1, mark.clone(), Answer::Done);
+        assert!(
+            answers.known(1, &mark).is_none(),
+            "an answer to a mark taken back"
+        );
+        answers.asked.remove(&unmark);
+        answers.remember(2, unmark.clone(), Answer::Done);
+        assert!(matches!(answers.known(2, &unmark), Some(Ok(Answer::Done))));
+        assert!(answers.latest.is_empty() && answers.numbers.is_empty());
+        assert!(
+            answers.done.is_empty(),
+            "what came of the mark taken back is not kept either"
+        );
     }
 }
