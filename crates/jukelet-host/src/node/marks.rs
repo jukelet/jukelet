@@ -2,8 +2,8 @@
 //!
 //! A mark is asked of the source at once, as a press to play is. One the source cannot take now is kept, in memory
 //! only, as the latest wish for its source, account and item: a later wish for the same item takes its place, and
-//! one that comes back to what the node had before the wish was kept takes it back, so that nothing is sent, unless
-//! the source was asked already and answered that its answer is on its way. A source that answers `rate-limited`
+//! the latest is always sent, since a mark asked twice is made once and the node cannot know what the account has
+//! meanwhile. A source that answers `rate-limited`
 //! to a mark holds back the marks of that account for the seconds it said, and nothing else of the source: its other
 //! calls are asked as before. A source that answers `timeout` is asked again as time goes by. What is kept is sent
 //! once the wait is over, the oldest first, for [`MARK_KEPT_FOR`] at most, and no more than [`MARKS_KEPT`] are kept;
@@ -35,10 +35,6 @@ pub(super) struct Marks {
 struct Wish {
     /// Whether the item is to be marked or the mark taken away.
     favourite: bool,
-    /// What the node had before the first wish that was kept: a later wish that comes back to it takes the wish back.
-    /// None once the source was asked and answered `timeout`: what it was asked may be done all the same, so a
-    /// later wish is sent whatever it is.
-    before: Option<bool>,
     /// Who changed the favourite last, and the modes under which the profile's wish is read again.
     profile: ConfigKey,
     modes: Vec<Option<ConfigKey>>,
@@ -121,19 +117,17 @@ impl Node {
         let account = accounts.into_iter().next().flatten();
         let at = (source.clone(), account.clone(), item);
         if let Some(wish) = self.marks.wishes.get_mut(&at) {
-            if wish.before == Some(favourite) {
-                let taken = self::what(wish.favourite);
-                self.marks.wishes.remove(&at);
-                self.log.push(format!(
-                    "source '{source}': '{external}' was kept to be {taken} at the account{} of '{profile}'; \
-                     that is taken back before it was sent, and nothing is sent",
-                    whose(&account)
-                ));
-                return;
-            }
+            // The latest wish takes the place of the one kept, and is sent in its turn.
+            let kept = self::what(wish.favourite);
             wish.favourite = favourite;
-            wish.profile = profile;
+            wish.profile = profile.clone();
             wish.modes = modes;
+            wish.kept = Duration::ZERO;
+            self.log.push(format!(
+                "source '{source}': '{external}' is kept to be {what} at the account{} for '{profile}', in place \
+                 of being {kept} there",
+                whose(&account)
+            ));
             return;
         }
         if self.marks.wishes.len() >= MARKS_KEPT
@@ -145,7 +139,6 @@ impl Node {
         }
         let wish = Wish {
             favourite,
-            before: Some(!favourite),
             profile: profile.clone(),
             modes,
             external: external.clone(),
@@ -260,7 +253,6 @@ impl Node {
             Err(PluginError::Timeout) => {
                 if let Some(kept) = self.marks.wishes.get_mut(&at) {
                     kept.why = ", as the source did not answer, and it may yet do it";
-                    kept.before = None;
                 }
             }
             // Neither the plugin's own count nor its service's wait is told apart in the contract: the source asks
