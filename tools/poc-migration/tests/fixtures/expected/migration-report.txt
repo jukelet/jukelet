@@ -8,9 +8,8 @@ Carried over into the documents:
      2  pictures the documents name
      1  rules
 
-Not carried over yet, 29 in all, kept in migration-pending.yaml.txt:
+Not carried over yet, 25 in all, kept in migration-pending.yaml.txt:
      2  artist-settings: waits for what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94)
-     4  continue: waits for `core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)
      1  continue: waits for the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album
      1  continue-default: waits for the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track with its album, or with its artist's tracks, unasked
      3  item-overrides: waits for the identifiers of Spotify's items: row C1 of docs/plan-0.4.md
@@ -29,18 +28,6 @@ Each element that was not carried over:
   [artist-settings] settings.artist -> behaviours
       the settings say what a press on any artist does and what an artist's screen shows; Jukelet has no behaviours of an artist yet
       Waits for what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for the parity list of row F2 (D94).
-  [continue] genres.fairy_tales.artists[1] -> screens.fairy-tales.placements.zolw-i-zajac.behaviours
-      the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen
-      Waits for `core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32).
-  [continue] genres.fairy_tales.artists[3] -> screens.fairy-tales-przygody-misia.behaviours
-      the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen
-      Waits for `core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32).
-  [continue] genres.fairy_tales.artists[3].items[0] -> screens.fairy-tales-przygody-misia-sezon-1.behaviours
-      the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen
-      Waits for `core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32).
-  [continue] genres.children.artists[0] -> screens.children.placements.zespol-wesole-nutki.behaviours
-      the PoC plays the artist's top tracks after a track of Spotify, and nothing after anything else
-      Waits for `core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32).
   [continue] genres.children.artists[2] -> screens.children.placements.piosenka-o-deszczu.behaviours
       the PoC plays the rest of the album after a track of Spotify, and nothing after anything else
       Waits for the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues a key of a library screen with its album.
@@ -119,7 +106,8 @@ Notes:
   - The daily limit counts every listening, a repeat too (D106 of docs/plan-0.3.md); the PoC counts each different story once a day.
   - The daily limit closes the items it names; the PoC also closes the artists, shows and collections of a genre with the limit. Jukelet shows 🌙 on a screen or a collection once everything in it is closed.
   - 2 artists have no `continue`, their own or handed down. In the PoC a track pressed on such an artist's screen is followed by the rest of its album, or by the artist's tracks when its album has that one track; what follows it in Jukelet is settled with the artist's screen (rows C1 and C2 of docs/plan-0.4.md, and D94).
-  - An episode, a local file and a radio station play alone in the PoC unless `continue: group` is over them, and a placement of a library screen plays alone in Jukelet: nothing changes for them.
+  - `continue: artist` is written as `core.next: artist`, which follows a track with the tracks of the first 10 albums of its artist; the PoC follows it with the artist's top tracks, which a new app of Spotify does not get (D171 and D205 of docs/plan-0.4.md).
+  - An episode, a local file and a radio station play alone in the PoC unless `continue: group` is over them, as they do in Jukelet, where `continue: group` is written as `core.next: group`: nothing changes for them.
   - 4 of the 9 screens have nothing to press until what waits is written, and are not attached to the profile, which hides them and the keys that open them: fairy-tales-przygody-misia-sezon-2, children, podcasts, home-2. Add each to `profiles.family.screens` when it has a placement, or remove that list once all have.
   - settings.playlist.autoplay is `behaviours.playlist.core.on-enter: play`; it has nothing to act on until a source has playlists.
   - The name of the collection of favourites, 'Ulubione utwory', is the Polish one the PoC's program has for its key, whatever --language says; the names of genres and entries are the configuration's own.

@@ -22,7 +22,6 @@ const SPOTIFY_ITEMS: &str = "the identifiers of Spotify's items: row C1 of docs/
 const SPOTIFY_LIBRARY: &str = "the account's library as a tree: rows C2 and E1 of docs/plan-0.4.md";
 const ARTISTS: &str = "what an artist's key does and shows: rows C1 and E1 of docs/plan-0.4.md; top tracks are for \
                        the parity list of row F2 (D94)";
-const NEXT: &str = "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)";
 const NEXT_ALBUM: &str = "the parity list of row F2 of docs/plan-0.4.md (D94): no value of `core.next` continues \
                           a key of a library screen with its album";
 const NEXT_DEFAULT: &str = "the parity list of row F2 of docs/plan-0.4.md (D94): nothing continues a single track \
@@ -403,6 +402,8 @@ struct Migrator<'a> {
     limited_unnamed: Vec<String>,
     /// The artists that have no `continue`, their own or handed down.
     artists_without_next: usize,
+    /// Whether `continue: artist` was written as `core.next: artist` anywhere.
+    artist_next: bool,
     files: usize,
     spotify: usize,
     pending: Vec<Pending>,
@@ -482,32 +483,23 @@ impl Migrator<'_> {
         (!icon.is_empty()).then_some(Yaml::Map(icon))
     }
 
-    /// What `continue` is in Jukelet, where it is written at a screen or a placement: the behaviour, or nothing
+    /// What `continue` is in Jukelet, where it is written at a screen or a placement: the behaviour `core.next`
+    /// of the same word, or for `album`, which no value of `core.next` is for a key of a library screen, nothing
     /// and a pending element.
     fn next(&mut self, mode: Continue, from: &str, at: &str) -> Option<(String, Yaml)> {
-        let (reason, waits_for) = match mode {
-            Continue::None => return Some(("core.next".to_owned(), "none".into())),
-            Continue::Group => (
-                "the PoC plays the following playable entries of the screen, up to ten, and starts again at \
-                 the first; `core.next` has no value yet for the keys of a library screen",
-                NEXT,
-            ),
-            Continue::Artist => (
-                "the PoC plays the artist's top tracks after a track of Spotify, and nothing after anything else",
-                NEXT,
-            ),
-            Continue::Album => (
-                "the PoC plays the rest of the album after a track of Spotify, and nothing after anything else",
-                NEXT_ALBUM,
-            ),
-        };
-        let write = (mode != Continue::Album).then(|| map([("core.next", mode.word().into())]));
+        if mode != Continue::Album {
+            self.artist_next |= mode == Continue::Artist;
+            return Some(("core.next".to_owned(), mode.word().into()));
+        }
         self.wait(
             "continue",
             from,
             format!("{at}.behaviours"),
-            (reason, waits_for),
-            write,
+            (
+                "the PoC plays the rest of the album after a track of Spotify, and nothing after anything else",
+                NEXT_ALBUM,
+            ),
+            None,
             Some(map([("continue", mode.word().into())])),
         );
         None
@@ -923,6 +915,7 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
         limited_pending: Vec::new(),
         limited_unnamed: Vec::new(),
         artists_without_next: 0,
+        artist_next: false,
         files: 0,
         spotify: 0,
         pending: Vec::new(),
@@ -1228,9 +1221,18 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
             migrator.artists_without_next
         ));
     }
+    if migrator.artist_next {
+        migrator.notes.push(
+            "`continue: artist` is written as `core.next: artist`, which follows a track with the tracks of the \
+             first 10 albums of its artist; the PoC follows it with the artist's top tracks, which a new app of \
+             Spotify does not get (D171 and D205 of docs/plan-0.4.md)."
+                .to_owned(),
+        );
+    }
     migrator.notes.push(
         "An episode, a local file and a radio station play alone in the PoC unless `continue: group` is over \
-         them, and a placement of a library screen plays alone in Jukelet: nothing changes for them."
+         them, as they do in Jukelet, where `continue: group` is written as `core.next: group`: nothing changes \
+         for them."
             .to_owned(),
     );
 
