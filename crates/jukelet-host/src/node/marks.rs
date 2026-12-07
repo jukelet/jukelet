@@ -88,7 +88,8 @@ impl Node {
             .find(|known| known.id == item)
             .map(|known| (known.source.clone(), known.external.clone()))
             .or_else(|| self.entries_at.get(&item).cloned());
-        let title = self.titles.get(&item).cloned().unwrap_or_default();
+        // An item the node has no title for is named by its identifier.
+        let title = (self.titles.get(&item).cloned()).unwrap_or_else(|| item.to_string());
         let what = what(favourite);
         let Some((source, external)) = at else {
             self.log.push(format!(
@@ -239,6 +240,10 @@ impl Node {
             ..
         } = wish;
         let (what, whose) = (what(favourite), whose(account));
+        if !self.config.sources.contains_key(source) {
+            self.give_up_mark(&at, ": its source is no longer in the configuration");
+            return;
+        }
         if !self.may_mark(source) {
             self.give_up_mark(
                 &at,
@@ -249,13 +254,20 @@ impl Node {
         // The wish holds under the modes the change was made under, and under those of the stations where the
         // profile is active now: a mode started meanwhile that wants no marks stops one not yet written.
         let now = self.core.modes_where_active(profile);
-        let wished = (wish.modes.iter().chain(&now))
-            .all(|mode| (self.core).favourite_to_account(profile, mode.as_ref(), *item));
-        if !wished {
-            self.give_up_mark(
-                &at,
-                ": 'core.favourite.to-account' does not say so any more",
-            );
+        let wished = |mode: &Option<ConfigKey>| {
+            (self.core).favourite_to_account(profile, mode.as_ref(), *item)
+        };
+        let refused = match (wish.modes.iter()).all(wished) {
+            false => Some("'core.favourite.to-account' does not say so any more".to_owned()),
+            true => (now.iter()).find(|mode| !wished(mode)).map(|mode| match mode {
+                Some(mode) => format!(
+                    "the mode '{mode}' of a station where '{profile}' is active now wants no marks at the account"
+                ),
+                None => format!("'core.favourite.to-account' says no where '{profile}' is active now"),
+            }),
+        };
+        if let Some(refused) = refused {
+            self.give_up_mark(&at, &format!(": {refused}"));
             return;
         }
         // The account is the one the profile hears the item with at the send, under the same modes: a mark kept for
