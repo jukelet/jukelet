@@ -1607,9 +1607,10 @@ speech:
     fake: { command: [sh, -c, '{ printf ''RIFF\0\0\0\0WAVE''; cat; } > "$1"', engine, '{output}'] }
 "#;
 
-/// The song, flagged `no-overlap` as the Spotify plugin flags its tracks, and the story, a file of the node's own.
+/// The song, flagged `no-overlap` and `no-alarm` as the Spotify plugin flags its tracks, and the story, a file of the
+/// node's own.
 fn shelf() -> jukelet_plugin_simulators::SimulatedSource {
-    use jukelet_plugin_api::types::{Encoding, LocalFile, PlayableForm, ServiceUri};
+    use jukelet_plugin_api::types::{ContentPolicy, Encoding, LocalFile, PlayableForm, ServiceUri};
     use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
     let song = PlayableForm::ServiceUri(ServiceUri {
         service: "spotify".into(),
@@ -1623,7 +1624,11 @@ fn shelf() -> jukelet_plugin_simulators::SimulatedSource {
         },
     });
     SimulatedSource::new(vec![
-        Entry::track("song", "Blue in Green", song).without_overlap(),
+        Entry::track("song", "Blue in Green", song).with_policy(ContentPolicy {
+            no_overlap: true,
+            no_alarm: true,
+            ..ContentPolicy::default()
+        }),
         Entry::track("story", "The big fire", story),
     ])
 }
@@ -1656,7 +1661,7 @@ fn whats_this(node: &mut Node, plugins: &Simulators) -> (Strategy, Option<String
 /// over it pauses the song, says its words in its place and plays it again from where it was, though the speaker can
 /// lower it under the clip (ADR 0015, ADR 0021, F-OUT-7, F-OUT-8). Over a story from the node's own files on the
 /// same speaker the clip is heard over it, which is lowered and goes on. The scenario's third point, an alarm rule
-/// over an item flagged "no alarm use", waits for row D6's second half.
+/// over an item flagged "no alarm use", is [`s_29_an_alarm_over_an_item_flagged_no_alarm_use_is_refused`].
 #[test]
 fn s_29_announcement_over_service_content() {
     let folder = std::env::temp_dir().join(format!("jukelet-0-4-s-29-{}", std::process::id()));
@@ -1719,6 +1724,108 @@ fn s_29_announcement_over_service_content() {
     assert!((node.take_events().iter()).any(|event| matches!(event, Event::Announced { .. })));
     assert_eq!(speaker.borrow().current("tab"), Some((story, true)));
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// A clock that the test moves, synchronised.
+#[derive(Clone, Default)]
+struct Moved(std::sync::Arc<std::sync::atomic::AtomicU64>);
+
+impl Clock for Moved {
+    fn read(&self) -> WallClock {
+        WallClock {
+            unix_ms: self.0.load(std::sync::atomic::Ordering::Relaxed),
+            synchronised: true,
+        }
+    }
+}
+
+/// S-29's third point (row D6, D204): a rule that would play the song, whose terms say that nothing plays it by itself
+/// at a set time, at a time of day is refused when the configuration is applied, naming the rule and the item (ADR
+/// 0015). A node that has such a rule all the same, as one started with it, does not play the song when the rule
+/// fires: the rule log and the node's log say why.
+#[test]
+fn s_29_an_alarm_over_an_item_flagged_no_alarm_use_is_refused() {
+    let alarm = format!(
+        "{ANNOUNCING}{}",
+        r#"household: { timezone: Europe/Warsaw }
+rules:
+  wake-up:
+    scope: { station: demo }
+    when: { time: "13:30" }
+    then:
+      - do: play
+        with: { item: { source: shelf, path: song } }
+"#
+    );
+    let alarm = parse(&alarm, "home.yaml").unwrap();
+
+    // Applied: refused, and the node runs on as it was.
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(shelf));
+    let config = format!("{ANNOUNCING}household: {{ timezone: Europe/Warsaw }}\n");
+    let config = parse(&config, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let problems = node
+        .apply(&alarm, &plugins)
+        .expect_err("the rule is refused");
+    assert_eq!(
+        problems,
+        [
+            "rule 'wake-up': it would play 'Blue in Green' (shelf/song) at a set time, which its source does not \
+             allow (no-alarm)"
+        ]
+    );
+    assert_eq!(node.apply(&config, &plugins), Ok(false), "nothing changed");
+    drop(node);
+
+    // Fired: nothing plays.
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(shelf));
+    let mut node = Node::start(&alarm, &plugins, None).expect("the node starts");
+    let clock = Moved::default();
+    // 13:29:57 in Warsaw, then the clock goes on as the node's running time does, past 13:30.
+    let before = 1_796_299_200_000 + 30 * 60_000 - 3_000;
+    clock.0.store(before, std::sync::atomic::Ordering::Relaxed);
+    node.use_clock(Box::new(clock.clone()));
+    node.advance(READ_CLOCK_EVERY);
+    node.take_events();
+    node.take_log();
+    let later = before + READ_CLOCK_EVERY.as_millis() as u64;
+    clock.0.store(later, std::sync::atomic::Ordering::Relaxed);
+    node.advance(READ_CLOCK_EVERY);
+    let events = node.take_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::PlayRefused { reason: Refusal::NoAlarm { rule }, .. } if rule.to_string() == "wake-up"
+        )),
+        "{events:?}"
+    );
+    let speaker = plugins.output.borrow().clone().unwrap();
+    assert_eq!(speaker.borrow().current("tab"), None, "nothing plays");
+    let log = node.take_log();
+    assert!(
+        log.iter().any(|line| line
+            == "the rule 'wake-up' did not play 'Blue in Green': its source does not let it play by itself at a \
+                set time (no-alarm)"),
+        "{log:?}"
+    );
+    let logged = node.rules_log(&jukelet_api::rules::Log::default()).unwrap();
+    assert!(
+        logged.entries.iter().any(|entry| matches!(
+            &entry.what,
+            jukelet_api::rules::RuleDid::Acted {
+                action,
+                outcome: jukelet_api::rules::Outcome::Refused {
+                    reason: jukelet_api::rules::RefusedBecause::NoAlarm,
+                    rule: None
+                },
+                ..
+            } if action == "play"
+        )),
+        "{:?}",
+        logged.entries
+    );
 }
 
 /// The living room of S-22: the family and Mia on one deck, the family's ceiling of the volume at 40, a story that
