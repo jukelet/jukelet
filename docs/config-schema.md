@@ -497,13 +497,14 @@ What waits, and for what; each is an element of the pending file:
 
 | The PoC | Why it waits | Waits for |
 |---|---|---|
-| An entry with `track_id`, `episode_id`, `show_id` or `spotify_id` | The item is `{ source: spotify, uri: "spotify:<kind>:<id>" }`, as section 4 writes it; the program has no Spotify source, and a node does not apply a configuration that names a plugin it does not have | Rows B2 to C2 of `plan-0.4.md` |
-| An entry with a name only | The PoC searches Spotify for it each time it builds the screen; a placement names its item | Rows B2 to C2; the migration looks nothing up |
-| `track_icons` and `episodes` | They are overrides of items (`core.icon`, `core.label`, `core.hidden`), keyed by an identifier that is derived from what the source calls the item | Row C1 |
-| The artist settings (`autoplay`, `allow_navigation`, `show_albums`, `show_top_tracks`, `top_tracks_limit`) | No behaviour says what an artist's key does or what its screen shows | Rows C1 and E1; top tracks are for the parity list (D94) |
+| An entry with `track_id`, `episode_id`, `show_id` or `spotify_id` | The item is `{ source: spotify, uri: "spotify:<kind>:<id>" }`, as section 4 writes it. A node does not start a source `spotify` without the client ID of the household's app and its accounts, which the PoC's file does not have | The household: `--spotify write`, and the source's `client-id` and `accounts` added (`jukelet accounts spotify-app`) |
+| An entry with a name only | The PoC searches Spotify for it each time it builds the screen; a placement names its item | The household: the item found once and written as `item`; the migration looks nothing up, and a node's search of the catalogue is row E3 of `plan-0.4.md` |
+| `track_icons` and `episodes` | They are overrides of items (`core.icon`, `core.label`, `core.hidden`), keyed by an identifier that is derived from what the source calls the item, which the source says since row C1 | Row F1: the migration does not derive the identifiers yet |
+| The artist settings (`autoplay`, `allow_navigation`, `show_albums`, `show_top_tracks`, `top_tracks_limit`) | No behaviour says what an artist's key does or what its screen shows | No row builds it; top tracks are for the parity list (D94) |
 | `continue: album` | No value of `core.next` continues a key of a library screen with its album | The parity list (D94) |
-| The keys "followed artists" and "my playlists", and favourites kept in the account | They are the account's library | Rows C2 and E1 |
-| The items of Spotify that the limit counts | They are added to the rule's `items` when they are written. A limit whose items all wait is not written, since a limit without items counts everything | Rows B2 to C2 |
+| The keys "followed artists" and "my playlists" | They are shelves of the source's tree since row C2, to be explored; the migration does not write such placements yet | Row F1 |
+| Favourites kept in the account | The documents have Jukelet's own favourites; a mark reaches the account where the source has the permission `favourites` and the profile the behaviour `core.favourite.to-account` (row C2) | The household |
+| The items of Spotify that the limit counts | They are added to the rule's `items` when they are written. A limit whose items all wait is not written, since a limit without items counts everything | As the entries with an identifier |
 | A track of Spotify with no `continue`, its own or handed down | The PoC follows it with the rest of its album, or with its artist's tracks when the album has that one track; a placement of a library screen plays alone | The parity list (D94) |
 | A picture at an address, an absolute path or of another kind than PNG and JPEG | Section 10: pictures are files of the configuration's folder | The household; remote pictures are in no row |
 
@@ -513,25 +514,28 @@ genre of which nothing plays; the report names them.
 
 What the PoC's file says and the PoC never does is not carried over, and the report says so for each place: an
 `image` beside an `icon` on an entry, `continue: artist` or `album` on a file or an episode, a key that the PoC does
-not read for an entry of its kind, an entry with neither an identifier nor a name. Whether an artist or a show among
-a rule's `items` covers its tracks and episodes is not known before row C1, and the pending file says so where it
-matters.
+not read for an entry of its kind, an entry with neither an identifier nor a name. An artist among a rule's `items`
+covers the albums and tracks the source keeps under it, those whose first artist it is, and a show its episodes (row
+C2), where the PoC counts every tile of such a genre; the pending file and the report say so where it matters.
 
 The PoC's file is read as YAML 1.2, and the PoC reads it as YAML 1.1. A text is taken as it is written: an unquoted
 `no`, `012`, `1:30` or a date in a name or a label stays that text, where the PoC would have made a truth value, a
 number or a date of it and refused it or shown it otherwise. `daily_limit` is `true` or `false`.
 
-With `--spotify write` the items of Spotify are written into the documents instead, with a source `spotify`. `jukelet
-config check` accepts that today, because it does not know which plugins a node has; no node applies it. Which of
-the two is the default is a decision of `plan-0.4.md`, section 2.
+With `--spotify write` the items of Spotify are written into the documents instead, with a source `spotify` that names
+its plugin only. `jukelet config check` accepts that; a node starts the source once its `settings.client-id` and its
+`accounts` are added, which the report shows and `jukelet accounts spotify-app` walks through. Which of the two is the
+default is a decision of `plan-0.4.md`, section 2. The PoC's Spotify Connect device is not written as an output.
 
 What this section said before the program was written, and what changed (2026-12-04):
 
-- "Artists and `items` become placements and nested screens": collections do; artists wait for the Spotify source.
+- "Artists and `items` become placements and nested screens": collections do; artists wait with the other items of
+  Spotify, as the table above says.
 - "`continue` becomes `core.next` at the matching rung": only `none` has a value today.
 - "The artist settings become `core.on-enter` and related behaviours": they wait, since `core.on-enter` does not
   apply to an artist; only the playlist setting is written.
-- "`track_icons` and episode labels become item overrides": they will, once a Spotify source says the identifiers.
+- "`track_icons` and episode labels become item overrides": they will, once the migration derives the identifiers
+  that the source says since row C1 (2026-12-07).
 - "`daily_limit` becomes a rule from the daily-count template": it does. The number and the grace period are not in
   `config.yaml`, and neither are the speaker, the media folder, the volume ceiling and step, or the words of the
   limit's message; the program takes each as an option, with the PoC's own defaults. An option of the limit without

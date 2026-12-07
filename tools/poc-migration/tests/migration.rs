@@ -944,7 +944,9 @@ fn nothing_given_for_the_limit_is_dropped_and_no_half_of_it_is_written() {
     );
     assert!(!pending.contains("found by the name"), "{pending}");
     assert!(
-        limit[0].reason.contains("is not known before row C1"),
+        limit[0]
+            .reason
+            .contains("covers the albums and tracks the Spotify source"),
         "{:?}",
         limit[0]
     );
