@@ -23,6 +23,7 @@ pub mod worker;
 pub mod xml;
 
 use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::naming::device_word;
 use jukelet_plugin_api::output::{
     AcceptedForms, AnnounceStrategies, Device, Output, PlayRequest, Transport,
 };
@@ -45,57 +46,9 @@ pub const CODECS: [&str; 6] = ["aac", "alac", "flac", "mp3", "pcm", "vorbis"];
 /// The device identifier of a speaker: its room as a word, lower case, letters without their diacritics and
 /// anything else a hyphen; the UDN as a word if the room's name gives none.
 pub fn device_id(description: &Description) -> String {
-    let word = |text: &str| {
-        let mut word = String::new();
-        // Marks written after a letter, as a name in decomposed form has them, are left out with the letter kept.
-        let letters = (text.chars())
-            .flat_map(char::to_lowercase)
-            .filter(|character| !('\u{300}'..='\u{36f}').contains(character));
-        for character in letters {
-            let plain = match character {
-                'a'..='z' | '0'..='9' => Some(character),
-                'æ' => {
-                    word.push('a');
-                    Some('e')
-                }
-                'œ' => {
-                    word.push('o');
-                    Some('e')
-                }
-                'đ' | 'ð' => Some('d'),
-                'ı' => Some('i'),
-                'à'..='å' | 'ā' | 'ă' | 'ą' => Some('a'),
-                'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => Some('c'),
-                'ď' => Some('d'),
-                'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => Some('e'),
-                'ĝ' | 'ğ' | 'ġ' | 'ģ' => Some('g'),
-                'ĥ' | 'ħ' => Some('h'),
-                'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' => Some('i'),
-                'ĵ' => Some('j'),
-                'ķ' => Some('k'),
-                'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => Some('l'),
-                'ñ' | 'ń' | 'ņ' | 'ň' => Some('n'),
-                'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => Some('o'),
-                'ŕ' | 'ŗ' | 'ř' => Some('r'),
-                'ß' | 'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => Some('s'),
-                'ţ' | 'ť' | 'ŧ' | 'ț' => Some('t'),
-                'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => Some('u'),
-                'ŵ' => Some('w'),
-                'ý' | 'ÿ' | 'ŷ' => Some('y'),
-                'ź' | 'ż' | 'ž' => Some('z'),
-                _ => None,
-            };
-            match plain {
-                Some(letter) => word.push(letter),
-                None if !word.is_empty() && !word.ends_with('-') => word.push('-'),
-                None => {}
-            }
-        }
-        word.trim_end_matches('-').to_owned()
-    };
-    let room = word(&description.room);
+    let room = device_word(&description.room);
     if room.is_empty() {
-        word(&description.udn)
+        device_word(&description.udn)
     } else {
         room
     }

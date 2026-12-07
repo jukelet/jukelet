@@ -23,6 +23,7 @@ extern crate alloc;
 use jukelet_api as _;
 
 pub mod host_events;
+pub mod naming;
 pub mod output;
 pub mod source;
 pub mod surface;
