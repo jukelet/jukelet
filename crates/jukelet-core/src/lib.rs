@@ -1272,9 +1272,10 @@ pub struct Core {
     modes: mode::Modes,
     /// What happened in the step that may set off rules' triggers, for its end (D100), with how many rules in a row
     /// led to each.
-    occurred: Vec<(Occurrence, u8)>,
-    /// While the actions of a rule run, how many rules in a row led to them, for what they set off; 0 otherwise.
-    depth: u8,
+    occurred: Vec<(Occurrence, playback::Cause)>,
+    /// While the actions of a rule run, what led to them, for what they set off: how many rules in a row, and whether
+    /// the clock set off the first; nothing otherwise.
+    chain: playback::Cause,
     /// The requests of rules asked for while the rules one occurrence set off fire, each by its rule and how many
     /// times the firing asked for it before: a request is sent as often as its rule asks for it each time the rule
     /// fires, its scenes' steps included, not as often on each station it fires on.
@@ -1630,7 +1631,7 @@ impl Core {
             mode_setups: by_mode(setup.modes),
             modes: mode::Modes::default(),
             occurred: Vec::new(),
-            depth: 0,
+            chain: playback::Cause::default(),
             requested: BTreeSet::new(),
             asked: BTreeMap::new(),
             logged: Vec::new(),
@@ -2500,7 +2501,7 @@ impl Core {
                 s,
                 profile: profile.clone(),
             },
-            self.depth,
+            self.chain,
         ));
         let mut outputs = vec![Output::Event(Event::ProfileSwitched {
             station: self.stations[s].key.clone(),
@@ -2827,7 +2828,7 @@ impl Core {
                 screen,
                 placement,
             };
-            self.occurred.push((pressed, self.depth));
+            self.occurred.push((pressed, self.chain));
         }
         if let Some(before) = before {
             // A container entered to play its entries starts one once its source lists them (D74): the state before
@@ -6135,7 +6136,8 @@ impl Core {
             // A counter the household does not have changes nothing, not even a count kept under its name.
             Input::ResetCounter { counter, .. } if !self.counters.has(&counter) => Vec::new(),
             Input::WebhookCalled { hook } => {
-                self.occurred.push((Occurrence::Called(hook.clone()), 0));
+                self.occurred
+                    .push((Occurrence::Called(hook.clone()), playback::Cause::default()));
                 vec![Output::Event(Event::WebhookCalled { hook })]
             }
             Input::Say {
@@ -6806,7 +6808,7 @@ impl Core {
                 passed
                     .fire
                     .into_iter()
-                    .map(|rule| (Occurrence::Scheduled(rule), 0)),
+                    .map(|rule| (Occurrence::Scheduled(rule), playback::Cause::CLOCK)),
             );
             let (due, writes) = self.timers.run_out(now.unix_ms);
             self.pending.extend(writes);
@@ -6824,7 +6826,7 @@ impl Core {
                         s,
                         timer: timer.clone(),
                     };
-                    self.occurred.push((timed_out, 0));
+                    self.occurred.push((timed_out, playback::Cause::CLOCK));
                 }
                 self.logged.push(rule_log::What::TimerRanOut {
                     station: station.clone(),
@@ -6862,7 +6864,7 @@ impl Core {
                 let inactive = Occurrence::Inactive { s, rule: *rule };
                 if !self.set_off(&inactive).is_empty() {
                     self.stations[s].quiet_fired.insert(key.clone());
-                    self.occurred.push((inactive, 0));
+                    self.occurred.push((inactive, playback::Cause::default()));
                 }
             }
         }
@@ -6874,17 +6876,17 @@ impl Core {
             let lived = self.playback.take_lived();
             self.forget_quiet(&lived);
             (self.occurred).extend(lived.into_iter().map(|lived| {
-                let depth = lived.depth;
-                (Occurrence::Lived(lived), depth)
+                let cause = lived.cause;
+                (Occurrence::Lived(lived), cause)
             }));
             let occurred = core::mem::take(&mut self.occurred);
             if occurred.is_empty() {
                 break;
             }
-            for (occurrence, depth) in occurred {
+            for (occurrence, cause) in occurred {
                 self.requested.clear();
                 for (rule, s) in self.set_off(&occurrence) {
-                    if depth > RULE_ROUNDS {
+                    if cause.depth > RULE_ROUNDS {
                         let rule = (self.rules.get(rule)).map(|rule| rule.key.clone());
                         let rule = rule.expect("a rule that was found");
                         let station = self.stations[s].key.clone();
@@ -6895,11 +6897,11 @@ impl Core {
                         outputs.push(Output::Event(Event::RuleChainCut { rule, station }));
                         continue;
                     }
-                    self.depth = depth + 1;
-                    self.playback.cause = depth + 1;
+                    self.chain = cause.next();
+                    self.playback.cause = self.chain;
                     outputs.extend(self.fire(rule, s));
-                    self.depth = 0;
-                    self.playback.cause = 0;
+                    self.chain = playback::Cause::default();
+                    self.playback.cause = playback::Cause::default();
                 }
             }
         }
@@ -7137,12 +7139,10 @@ impl Core {
         match action {
             rules::Action::VolumeSet(percent) => self.volumes.set(None, &output, *percent),
             rules::Action::VolumeStep(by) => self.volumes.step(None, &output, *by),
-            // An item whose source does not let it play by itself at a set time is refused to a rule of the clock,
-            // as far as the node knows the item's policy now (ADR 0015).
-            rules::Action::Play(item)
-                if (self.rules.iter()).any(|known| known.key == *rule && known.clocked())
-                    && self.no_alarm(*item) =>
-            {
+            // An item whose source does not let it play by itself at a set time is refused to a chain of rules that
+            // the clock set off, as far as the node knows the item's policy now (ADR 0015, D204). The chain is known
+            // through what its requests start and stop on the outputs, as their sessions carry it.
+            rules::Action::Play(item) if self.chain.clock && self.no_alarm(*item) => {
                 vec![Output::Event(Event::PlayRefused {
                     surface: None,
                     item: *item,

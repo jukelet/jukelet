@@ -1429,3 +1429,110 @@ fn a_rule_of_the_clock_does_not_play_an_item_flagged_no_alarm() {
         Some(id(SONG))
     );
 }
+
+/// The core of [`a_rule_of_the_clock_does_not_play_an_item_flagged_no_alarm`]'s kind: the song flagged `no-alarm`,
+/// the speaker attached, the deck at the hall, the clock at noon, with the scenes given beside the rules.
+fn flagged(rules: Json, scenes: Json) -> (Config, Core) {
+    let mut written = document(rules);
+    written["scenes"] = scenes;
+    let config =
+        validate(&serde_json::from_value(written).unwrap()).expect("the document is valid");
+    let mut setup = setup(&config);
+    setup.items[0].policy.no_alarm = true;
+    let mut core = Core::new(setup);
+    core.step(Input::OutputAttached {
+        output: output(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 4).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    clock(&mut core, NOON, true);
+    (config, core)
+}
+
+/// Whether the outputs refuse the song to the rule as an alarm, and play nothing.
+fn refused_as_alarm(outputs: &[Output], rule: &str) -> bool {
+    played(outputs).is_none()
+        && outputs.contains(&Output::Event(Event::PlayRefused {
+            surface: None,
+            item: id(SONG),
+            reason: Refusal::NoAlarm { rule: key(rule) },
+        }))
+}
+
+/// A chain of rules that the clock set off does not play a `no-alarm` item further down: through a switch of profile
+/// within the step, and through what the clock's rule started, once the output reports that it plays (found by the
+/// review of D204).
+#[test]
+fn a_chain_the_clock_set_off_does_not_play_an_item_flagged_no_alarm() {
+    let (_, mut core) = flagged(
+        json!({
+            "dad-at-half-past": {
+                "scope": "household",
+                "when": { "time": "12:30" },
+                "then": [ { "do": "profile.switch", "with": { "profile": "dad" } } ]
+            },
+            "song-for-dad": {
+                "scope": "household",
+                "when": { "profile": "switched", "to": "dad" },
+                "then": [ { "do": "play", "with": { "item": SONG } } ]
+            }
+        }),
+        json!({}),
+    );
+    let outputs = clock(&mut core, at(12, 30) + 1_000, true);
+    assert_eq!(fired(&outputs), ["dad-at-half-past", "song-for-dad"]);
+    assert!(refused_as_alarm(&outputs, "song-for-dad"), "{outputs:?}");
+
+    let (_, mut core) = flagged(
+        json!({
+            "episode-at-half-past": {
+                "scope": "household",
+                "when": { "time": "12:30" },
+                "then": [ { "do": "play", "with": { "item": EPISODE } } ]
+            },
+            "song-after-episode": {
+                "scope": "household",
+                "when": { "playback": "started", "items": [EPISODE] },
+                "then": [ { "do": "play", "with": { "item": SONG } } ]
+            }
+        }),
+        json!({}),
+    );
+    let (episode, item) =
+        played(&clock(&mut core, at(12, 30) + 1_000, true)).expect("the episode plays");
+    assert_eq!(item, id(EPISODE));
+    let outputs = transport(&mut core, episode, Transport::Playing);
+    assert_eq!(fired(&outputs), ["song-after-episode"]);
+    assert!(
+        refused_as_alarm(&outputs, "song-after-episode"),
+        "{outputs:?}"
+    );
+
+    // The same chain set off by a press plays the song.
+    let (_, mut core) = flagged(
+        json!({
+            "episode-on-up": {
+                "scope": "household",
+                "when": { "press": "home/up" },
+                "then": [ { "do": "play", "with": { "item": EPISODE } } ]
+            },
+            "song-after-episode": {
+                "scope": "household",
+                "when": { "playback": "started", "items": [EPISODE] },
+                "then": [ { "do": "play", "with": { "item": SONG } } ]
+            }
+        }),
+        json!({}),
+    );
+    let (episode, _) = played(&press(&mut core, UP_KEY)).expect("the episode plays");
+    let outputs = transport(&mut core, episode, Transport::Playing);
+    assert_eq!(played(&outputs).map(|(_, item)| item), Some(id(SONG)));
+}
