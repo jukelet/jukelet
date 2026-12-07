@@ -238,6 +238,47 @@ impl Node {
             );
             return;
         }
+        // The account is the one the profile hears the item with at the send, under the same modes: a mark kept for
+        // another account, or for one the configuration no longer has, is not sent.
+        let configured = |kept: &str| {
+            (self.config.sources.get(source))
+                .is_some_and(|written| written.accounts.keys().any(|key| key.as_str() == kept))
+        };
+        if let Some(kept) = account
+            && !configured(kept)
+        {
+            self.give_up_mark(&at, ": the account is no longer in the configuration");
+            return;
+        }
+        let hears = |modes: &[Option<ConfigKey>]| -> BTreeSet<Option<String>> {
+            (modes.iter())
+                .map(|mode| {
+                    (self.core)
+                        .account_of_profile(source, profile, mode.as_ref(), *item)
+                        .map(|account| account.to_string())
+                })
+                .collect()
+        };
+        let kept = BTreeSet::from([account.clone()]);
+        let (then, now) = (hears(&wish.modes), hears(&now));
+        let other = match (now != kept, then != kept) {
+            (true, _) => Some((now, "")),
+            (false, true) => Some((then, " under the modes it was changed under")),
+            (false, false) => None,
+        };
+        if let Some((accounts, under)) = other {
+            let named = (accounts.iter())
+                .map(self::whose)
+                .collect::<Vec<_>>()
+                .join(",");
+            let which = match accounts.len() {
+                1 => "the account",
+                _ => "the accounts",
+            };
+            let why = format!(": '{profile}' hears it with {which}{named}{under} now");
+            self.give_up_mark(&at, &why);
+            return;
+        }
         let answer = match self.sources.get_mut(source) {
             Some(instance) => {
                 (instance.plugin).set_favourite(external.clone(), favourite, account.clone())
