@@ -2910,10 +2910,12 @@ impl Node {
         }
     }
 
-    /// The node is about to stop: where every session is in its item is kept, as a pause keeps it (ADR 0012). The
-    /// program that runs the node calls it before it ends.
+    /// The node is about to stop: where every session is in its item is kept, as a pause keeps it (ADR 0012), and the
+    /// marks of favourites kept to send are given up. The program that runs the node calls it before it ends.
     pub fn shut_down(&mut self) {
         self.step(Input::ShuttingDown);
+        // The marks kept to send are in memory only: each is given up, and the log says where it stays.
+        self.give_up_marks(": the node stopped");
     }
 
     /// Makes an announcement heard on an output (ADR 0021): it waits for the output with the others asked for there,

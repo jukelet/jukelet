@@ -1269,3 +1269,24 @@ fn a_mark_given_up_after_the_source_was_asked_may_still_be_made() {
         "{log}"
     );
 }
+
+/// The marks kept to send are given up when the node stops, and the log says where each favourite stays.
+#[test]
+fn a_kept_mark_is_given_up_when_the_node_stops() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    plugins.throttle.wait(30);
+    mark(&mut node, "songs/1", true);
+    node.take_log();
+    node.shut_down();
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'songs/1' was not marked as a favourite at the account 'home' of 'family': the node stopped; it \
+             stays a favourite on the node only"
+        ),
+        "{log}"
+    );
+}
