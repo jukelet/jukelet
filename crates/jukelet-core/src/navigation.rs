@@ -1249,6 +1249,7 @@ fn shows(
                     badges: favourite.into_iter().chain(owner(lead, playback)).collect(),
                     widget: Some(widget),
                     double_press: false,
+                    label_required: false,
                 }
             }
         },
@@ -1536,6 +1537,12 @@ fn tile(
         }],
         _ => Vec::new(),
     };
+    // An item whose source asks that what plays be named where it is shown keeps a line of its label beside a
+    // picture shown as given.
+    let label_required = match target {
+        Some(Target::Item(item)) => playback.metadata_required(*item),
+        _ => false,
+    };
     Tile {
         icon,
         label,
@@ -1543,5 +1550,6 @@ fn tile(
         badges,
         widget: None,
         double_press: false,
+        label_required,
     }
 }
