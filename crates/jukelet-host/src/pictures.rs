@@ -53,6 +53,11 @@ const LIMITS: Limits = Limits {
 pub fn kept_side() -> u16 {
     icon_side(LARGEST_TILE)
 }
+/// How many pictures of items are fetched at once, each on a thread of its own: a bound of their own, apart from
+/// what a source counts of the requests it makes of its service, as the pictures come from where the source said
+/// they are and not from the source.
+pub const ARTWORK_FETCHES: usize = 4;
+
 /// How many pictures of items are kept decoded: those of the tiles shown last. A list of many entries with artwork
 /// would otherwise keep them all, and a decoded picture takes hundreds of kilobytes.
 pub const ARTWORKS: usize = 64;
@@ -693,29 +698,40 @@ impl Pictures {
     }
 }
 
-/// Starts the threads that read pictures: one for the files of the configuration and one for the artwork of items,
-/// which may wait for the network as long as the node's HTTP client lets it, so that a changed icon is not held up
-/// behind covers that take their time (found by the review of A3's artwork). The second is handed its jobs by the
-/// first and ends after it. Both end when the node drops its end of the jobs; nobody waits for them, so that a file
-/// system or a server that stopped answering cannot hold the program when it ends.
+/// Starts the threads that read pictures: one for the files of the configuration and [`ARTWORK_FETCHES`] for the
+/// artwork of items, which may wait for the network as long as the node's HTTP client lets it, so that a changed icon
+/// is not held up behind covers that take their time (found by the review of A3's artwork). Those of the artwork are
+/// handed their jobs by the first and end after it. Both end when the node drops its end of the jobs; nobody waits
+/// for them, so that a file system or a server that stopped answering cannot hold the program when it ends.
 fn start() -> std::io::Result<Worker> {
     let (jobs, inbox) = mpsc::channel::<Job>();
     let (outbox, done) = mpsc::channel();
     let (fetches, fetched) = mpsc::channel::<Job>();
-    let fetcher = outbox.clone();
-    // Without its own thread the artwork is read on the first one, as the files are.
-    let fetches = std::thread::Builder::new()
-        .name("jukelet-artwork".into())
-        .spawn(move || {
-            while let Ok(job) = fetched.recv() {
-                let outcome = answer(&job.image, job.folder, job.seen, job.full, job.artwork);
-                if fetcher.send((job.image, outcome)).is_err() {
-                    return;
+    // The artwork is fetched on a few threads at once, as the pictures of a screen come from a server each: a slow
+    // answer holds up one of them, not all. Without any thread of its own it is read on the first one, as the files
+    // are.
+    let fetched = std::sync::Arc::new(std::sync::Mutex::new(fetched));
+    let started = (0..ARTWORK_FETCHES).filter(|number| {
+        let (fetched, fetcher) = (fetched.clone(), outbox.clone());
+        std::thread::Builder::new()
+            .name(format!("jukelet-artwork-{number}"))
+            .spawn(move || {
+                loop {
+                    // One thread waits for the next job at a time; the others fetch meanwhile.
+                    let job = match fetched.lock() {
+                        Ok(fetched) => fetched.recv(),
+                        Err(_) => return,
+                    };
+                    let Ok(job) = job else { return };
+                    let outcome = answer(&job.image, job.folder, job.seen, job.full, job.artwork);
+                    if fetcher.send((job.image, outcome)).is_err() {
+                        return;
+                    }
                 }
-            }
-        })
-        .is_ok()
-        .then_some(fetches);
+            })
+            .is_ok()
+    });
+    let fetches = (started.count() > 0).then_some(fetches);
     std::thread::Builder::new()
         .name("jukelet-pictures".into())
         .spawn(move || {
