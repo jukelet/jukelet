@@ -91,7 +91,7 @@ pub struct Shown {
 pub struct Key {
     /// The content hash of the rendered tile; the image is at `/api/v1/tiles/{hash}` and never changes.
     pub tile: String,
-    /// The label on the tile; empty if it has none.
+    /// The tile's label, empty if it has none. The image may show it cut, or leave it out to give a picture room.
     pub label: String,
     pub live: Live,
     /// The tile in words, for assistive technology and as the accessible name of the button: "Fireman Sam,

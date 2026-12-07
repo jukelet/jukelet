@@ -948,7 +948,7 @@ export interface components {
              *     a press only once the window of a double press has passed without a second one, and two as a double press.
              */
             "double-press": boolean;
-            /** @description The label on the tile; empty if it has none. */
+            /** @description The tile's label, empty if it has none. The image may show it cut, or leave it out to give a picture room. */
             label: string;
             live: components["schemas"]["Live"];
             /**

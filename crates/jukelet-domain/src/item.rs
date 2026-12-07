@@ -35,8 +35,8 @@ pub struct Policy {
     /// No other sound may be heard over it: an announcement over it ends it, plays alone, and plays it again from
     /// where it was, never mixed with it or over it lowered.
     pub no_overlap: bool,
-    /// It may not be used as an alarm: nothing plays it by itself at a set time. Carried for the rule that refuses
-    /// such a play; nothing reads it yet.
+    /// It may not be used as an alarm: nothing plays it by itself at a set time. A rule of the clock that would
+    /// play it is refused, when it is saved and when it fires.
     pub no_alarm: bool,
     /// What plays must be named where it is shown, with its title and whose it is. A tile of the item keeps at least
     /// one line of its label beside a picture shown as given ([`crate::tile::Tile::label_required`]).
