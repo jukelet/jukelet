@@ -2410,6 +2410,28 @@ impl Core {
         }
     }
 
+    /// Whether a favourite that `profile` changes for `item` under the station's mode `mode` is to change at the account
+    /// too, as `core.favourite.to-account` says ([`Effect::MarkFavourite`]); the host reads it again before it sends
+    /// a mark that waited.
+    pub fn favourite_to_account(
+        &self,
+        profile: &ConfigKey,
+        mode: Option<&ConfigKey>,
+        item: ItemId,
+    ) -> bool {
+        let context = Context {
+            profile: Some(profile),
+            mode,
+            item_type: self.playback.item(item).and_then(|known| known.item_type),
+            item: Some(item),
+            ..Context::default()
+        };
+        matches!(
+            self.behaviours.value(FAVOURITE_TO_ACCOUNT, &context),
+            Some(Value::Boolean(true))
+        )
+    }
+
     /// The account at `source` that `core.account.<source>` names for `profile` under the station's mode `mode`, for
     /// `item`: whom a favourite the profile marked is marked at ([`Effect::MarkFavourite`]), and with whom what
     /// follows an item of an artist is listed ([`Effect::ListArtist`]). Nothing for a source without accounts.
@@ -3482,7 +3504,6 @@ impl Core {
         mode: Option<ConfigKey>,
     ) -> Vec<Output> {
         let described = self.playback.item(item);
-        let item_type = described.and_then(|known| known.item_type);
         let source = self.playback.source_of(item);
         match self
             .favourites
@@ -3491,17 +3512,7 @@ impl Core {
             Some(write) => {
                 self.keep(write);
                 self.keep_sources();
-                let context = Context {
-                    profile: Some(&profile),
-                    mode: mode.as_ref(),
-                    item_type,
-                    item: Some(item),
-                    ..Context::default()
-                };
-                let to_account = matches!(
-                    self.behaviours.value(FAVOURITE_TO_ACCOUNT, &context),
-                    Some(Value::Boolean(true))
-                );
+                let to_account = self.favourite_to_account(&profile, mode.as_ref(), item);
                 let mut outputs = vec![Output::Event(Event::FavouriteChanged {
                     profile: profile.clone(),
                     item,
