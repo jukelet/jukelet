@@ -28,6 +28,8 @@ type At = (ConfigKey, Option<String>, ItemId);
 pub(super) struct Marks {
     wishes: BTreeMap<At, Wish>,
     waits: BTreeMap<(ConfigKey, Option<String>), Duration>,
+    /// How many wishes were kept or replaced: each takes the next number, which orders wishes of the same age.
+    made: u64,
 }
 
 /// The latest wish for an item at an account that could not be sent yet.
@@ -43,6 +45,8 @@ struct Wish {
     /// Whether the source was asked for it and answered `timeout`: with no way in the contract to take a question
     /// back, the source may still make the change it was asked for after the wish is given up.
     asked: bool,
+    /// The order of the press that made it among those of the same age, the first lowest.
+    number: u64,
     /// How long it has been kept, and why it waits, as `, as …`, for the log when it is given up.
     kept: Duration,
     why: &'static str,
@@ -126,6 +130,8 @@ impl Node {
             wish.profile = profile.clone();
             wish.modes = modes;
             wish.kept = Duration::ZERO;
+            self.marks.made += 1;
+            wish.number = self.marks.made;
             self.log.push(format!(
                 "source '{source}': '{external}' is kept to be {what} at the account{} for '{profile}', in place \
                  of being {kept} there",
@@ -135,12 +141,14 @@ impl Node {
         }
         if self.marks.wishes.len() >= MARKS_KEPT
             && let Some(oldest) = (self.marks.wishes.iter())
-                .max_by_key(|(_, wish)| wish.kept)
+                .min_by_key(|(_, wish)| (std::cmp::Reverse(wish.kept), wish.number))
                 .map(|(at, _)| at.clone())
         {
             self.give_up_mark(&oldest, &format!(": more than {MARKS_KEPT} marks waited"));
         }
+        self.marks.made += 1;
         let wish = Wish {
+            number: self.marks.made,
             favourite,
             profile: profile.clone(),
             modes,
@@ -179,10 +187,10 @@ impl Node {
             let within = format!(" within {} min{why}", MARK_KEPT_FOR.as_secs() / 60);
             self.give_up_mark(&at, &within);
         }
-        let mut due: Vec<(Duration, At)> = (self.marks.wishes.iter())
-            .map(|(at, wish)| (wish.kept, at.clone()))
+        let mut due: Vec<((std::cmp::Reverse<Duration>, u64), At)> = (self.marks.wishes.iter())
+            .map(|(at, wish)| ((std::cmp::Reverse(wish.kept), wish.number), at.clone()))
             .collect();
-        due.sort_by_key(|(kept, _)| std::cmp::Reverse(*kept));
+        due.sort_by_key(|(order, _)| *order);
         for (_, at) in due {
             if !self.marks.waits.contains_key(&(at.0.clone(), at.1.clone())) {
                 self.send_mark(at);
