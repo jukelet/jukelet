@@ -40,6 +40,9 @@ struct Wish {
     modes: Vec<Option<ConfigKey>>,
     /// The item's identifier at its source.
     external: String,
+    /// Whether the source was asked for it and answered `timeout`: with no way in the contract to take a question
+    /// back, the source may still make the change it was asked for after the wish is given up.
+    asked: bool,
     /// How long it has been kept, and why it waits, as `, as …`, for the log when it is given up.
     kept: Duration,
     why: &'static str,
@@ -142,6 +145,7 @@ impl Node {
             profile: profile.clone(),
             modes,
             external: external.clone(),
+            asked: false,
             kept: Duration::ZERO,
             why: ", as the source asked the marks of the account to wait",
         };
@@ -297,7 +301,13 @@ impl Node {
             // Asked again at the next step: the answer is on its way.
             Err(PluginError::Timeout) => {
                 if let Some(kept) = self.marks.wishes.get_mut(&at) {
-                    kept.why = ", as the source did not answer, and it may yet do it";
+                    kept.why = ", as the source did not answer";
+                    if !std::mem::replace(&mut kept.asked, true) {
+                        self.log.push(format!(
+                            "source '{source}' has not answered yet: '{external}' is kept to be {what} at the \
+                             account{whose} for '{profile}', and asked again"
+                        ));
+                    }
                 }
             }
             // Neither the plugin's own count nor its service's wait is told apart in the contract: the source asks
@@ -330,8 +340,12 @@ impl Node {
             return;
         };
         let (source, account, _) = at;
+        let unless = match wish.asked {
+            true => ", unless the source still makes the change it was asked for before",
+            false => "",
+        };
         self.log.push(format!(
-            "source '{source}': '{}' was not {} at the account{} of '{}'{why}; {}",
+            "source '{source}': '{}' was not {} at the account{} of '{}'{why}; {}{unless}",
             wish.external,
             what(wish.favourite),
             whose(account),
