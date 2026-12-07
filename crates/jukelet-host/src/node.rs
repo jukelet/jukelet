@@ -5509,6 +5509,13 @@ impl Node {
             None if self.from_cache.contains(&item) => {
                 Had::Kept("its source has not described it since the node started")
             }
+            // So is one the cache trusts, whose source was not asked for it (D223): the cache has its picture, as it
+            // trusts only a description whose picture it has.
+            None if (self.cache.as_ref())
+                .is_some_and(|cache| cache.trusted(item, wall()).is_some()) =>
+            {
+                Had::Kept("the cache trusts what it kept of it")
+            }
             // Had before in this run and kept: its source is not asked again for it (found by the review of A3's
             // artwork).
             None if self.pictures.had(item)
@@ -6406,12 +6413,13 @@ fn account_to_describe(
     }
 }
 
-/// The items the screens of a configuration show. One that is `known` is taken as it is; the others are asked of
-/// their sources, as the sources describe them now, those `in_sight` first, so that the tiles a surface shows are
-/// drawn before the others when a source answers a few at a time; they are given in the configuration's order. An
-/// item that a source does not have is left out and what is said is said of the item it is about; whether some were
-/// left out because their source could not be reached, or did not answer in time, is returned too, so that they are
-/// asked for again, and which were left out because their source does not have them.
+/// The items the screens of a configuration show. One that is `known` is taken as it is, and so is one the cache
+/// trusts (D223); the others are asked of their sources, as the sources describe them now, those `in_sight` first, so
+/// that the tiles a surface shows are drawn before the others when a source answers a few at a time; they are given
+/// in the configuration's order. An item that a source does not have is left out and what is said is said of the
+/// item it is about; whether some were left out because their source could not be reached, or did not answer in
+/// time, is returned too, so that they are asked for again, and which were left out because their source does not
+/// have them.
 fn describe(
     sources: &mut BTreeMap<ConfigKey, SourceInstance>,
     config: &Config,
@@ -6451,6 +6459,12 @@ fn describe(
             continue;
         }
         if only.is_some_and(|only| !only.contains(&item.id)) {
+            continue;
+        }
+        // What the cache keeps from the first half of its life is taken as its source would say it now: the source is
+        // not asked for it, at a start or by the minute's pass (D223).
+        if let Some(trusted) = cache.and_then(|cache| cache.trusted(item.id, now)) {
+            items.push(trusted);
             continue;
         }
         let instance = sources

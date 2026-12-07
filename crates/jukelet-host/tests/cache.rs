@@ -148,9 +148,109 @@ fn what_a_source_lets_be_kept_for_no_time_is_not_kept() {
     let _node = node(&folder, &plugins);
     let surface = plugins.surface.borrow().clone().unwrap();
     let key = |row, column| surface.borrow().image("deck", row, column).cloned();
-    assert_eq!(key(0, 0), offline_with(Some("🚒"), "Wielki pożar"));
+    // Kept a moment ago for an hour, so taken as its source would say it now: the source is not asked, and the tile
+    // does not know it is away (D223).
+    assert_eq!(key(0, 0), drawn(Some("🚒"), "Wielki pożar", Live::Idle));
     // The album has no title of its source's: its placement gives none, and the cache kept none.
     assert_ne!(key(0, 2), offline_with(None, "Kind of Blue"));
+}
+
+/// The radio of the household, which its tile shows with its artwork, kept for a while, with a picture that the
+/// source hands over.
+fn pictured_for_a_while() -> SimulatedSource {
+    SimulatedSource::new(vec![
+        Entry::track(
+            "trojka",
+            "Trójka",
+            stream("https://stream.example/trojka.aac"),
+        )
+        .kept_for(3600)
+        .with_picture(picture()),
+    ])
+}
+
+/// The same item, whose picture the source cannot hand over now, as a source whose pictures are at an address it
+/// gives with the description: asked for it, it answers `not-found`.
+fn unpictured_for_a_while() -> SimulatedSource {
+    SimulatedSource::new(vec![
+        Entry::track(
+            "trojka",
+            "Trójka",
+            stream("https://stream.example/trojka.aac"),
+        )
+        .kept_for(3600),
+    ])
+}
+
+/// A picture of 2 × 2 pixels, as a PNG file.
+fn picture() -> jukelet_plugin_api::types::Picture {
+    let mut file = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut file, 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer
+            .write_image_data(&[40, 60, 200, 255].repeat(4))
+            .unwrap();
+        writer.finish().unwrap();
+    }
+    jukelet_plugin_api::types::Picture {
+        media_type: "image/png".into(),
+        bytes: file,
+    }
+}
+
+/// The picture of an item the cache trusts is the cache's too: its source, which is not asked for the description,
+/// is not asked for the picture either, and the log says nothing of it (D223; found by the second reading of the
+/// review of C1).
+#[test]
+fn the_picture_of_a_trusted_item_comes_from_the_cache() {
+    let folder = folder("trusted-picture");
+    let first = Simulators::default();
+    first.changed.set(Some(pictured_for_a_while));
+    let mut node_before = node(&folder, &first);
+    node_before.advance(DESCRIBE_SOON);
+    assert!(node_before.wait_for_pictures(std::time::Duration::from_secs(5)));
+    node_before.advance(DESCRIBE_SOON);
+    let cache = Cache::open(&folder.join("cache")).unwrap();
+    let id = jukelet_domain::id::ItemId::derive(&"simulated-source".parse().unwrap(), "trojka");
+    assert!(cache.has_artwork(id), "the first node kept the picture");
+    drop(node_before);
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(unpictured_for_a_while));
+    let mut node = node(&folder, &plugins);
+    assert!(node.wait_for_pictures(std::time::Duration::from_secs(5)));
+    node.advance(DESCRIBE_SOON);
+    assert!(node.wait_for_pictures(std::time::Duration::from_secs(5)));
+    let log = node.take_log();
+    assert!(!log.iter().any(|line| line.contains("artwork")), "{log:?}");
+    assert!(!plugins.gotten.borrow().contains(&"trojka".to_owned()));
+}
+
+/// A description its source let be kept for a while is taken from the cache in the first half of that while: a node
+/// that restarts does not ask for it, nor does the minute's pass; what its source let be kept by the cache's own rule
+/// is asked as before (D223).
+#[test]
+fn a_restart_takes_what_was_kept_a_short_while_ago_without_asking() {
+    let folder = folder("trusted");
+    let first = Simulators::default();
+    first.changed.set(Some(kept_for_a_while));
+    drop(node(&folder, &first));
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(kept_for_a_while));
+    let mut node = node(&folder, &plugins);
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let key = |row, column| surface.borrow().image("deck", row, column).cloned();
+    assert_eq!(key(0, 0), drawn(Some("🚒"), "Wielki pożar", Live::Idle));
+    let asked = plugins.gotten.borrow().clone();
+    assert!(!asked.contains(&"sam/1".to_owned()), "{asked:?}");
+    assert!(asked.contains(&"trojka".to_owned()), "{asked:?}");
+    plugins.gotten.borrow_mut().clear();
+    node.advance(DESCRIBE_EVERY + DESCRIBE_SOON);
+    let asked = plugins.gotten.borrow().clone();
+    assert!(!asked.contains(&"sam/1".to_owned()), "{asked:?}");
+    assert!(asked.contains(&"trojka".to_owned()), "{asked:?}");
 }
 
 /// An item that came from the cache stays offline, and asked for again, while its source is away, even when its file

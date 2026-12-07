@@ -125,6 +125,26 @@ impl Cache {
         item
     }
 
+    /// What the cache holds of an item at `now` that is trusted as its source would say it now, without asking it:
+    /// a description its source gave a lifetime, in the first half of that life, with its picture if it has one
+    /// (D223). A source that says no lifetime, as a folder of files the node reads at no cost, is asked as before.
+    pub fn trusted(&self, id: ItemId, now: SystemTime) -> Option<Item> {
+        let path = self.file(id);
+        let kept = read(&path, id)?;
+        let lives_s = kept.lives_s?;
+        let age = seconds(now).saturating_sub(kept.kept_s);
+        if !(0..=life_of(lives_s) / 2).contains(&age) {
+            return None;
+        }
+        let item = kept.item.to_item(id)?;
+        if item.artwork && !self.has_artwork(id) {
+            return None;
+        }
+        touch(&path);
+        self.lifetime(id, Some(lives_s));
+        Some(item)
+    }
+
     /// Notes how long the source of an item lets it be kept, for the picture that is fetched for it later, on
     /// another thread: none for the cache's own rule. The cache notes it itself for what it keeps and reads; the
     /// host says it for every item a source answers with. A picture kept by the cache's own rule, as before its
@@ -996,6 +1016,39 @@ mod tests {
         assert!(!cache.has_artwork(item.id));
         cache.keep_artwork(item.id, b"a picture");
         assert_eq!(cache.artwork(item.id), None);
+    }
+
+    #[test]
+    fn the_first_half_of_a_life_its_source_said_is_trusted() {
+        let cache = Cache::open(&folder("trusted")).unwrap();
+        let now = UNIX_EPOCH + Duration::from_secs(1_796_299_200);
+        let item = station("Trójka");
+        cache.keep_for(&item, Some(24 * 3600), now).unwrap();
+        assert_eq!(cache.trusted(item.id, now), Some(item.clone()));
+        assert_eq!(cache.trusted(item.id, now + DAY / 2), Some(item.clone()));
+        assert_eq!(
+            cache.trusted(item.id, now + DAY / 2 + Duration::from_secs(1)),
+            None
+        );
+        // Read all the same while its life is not over, for a source that cannot be reached.
+        assert_eq!(
+            cache.item(item.id, now + DAY / 2 + Duration::from_secs(1)),
+            Some(item.clone())
+        );
+        // Kept at a time after now, as by a clock that was ahead: asked again.
+        assert_eq!(cache.trusted(item.id, now - Duration::from_secs(1)), None);
+        // Kept by the cache's own rule, as for a source that says no lifetime: asked as before.
+        cache.keep(&item, now).unwrap();
+        assert_eq!(cache.trusted(item.id, now), None);
+        // A description with a picture is trusted only with its picture.
+        let pictured = Item {
+            artwork: true,
+            ..item
+        };
+        cache.keep_for(&pictured, Some(24 * 3600), now).unwrap();
+        assert_eq!(cache.trusted(pictured.id, now), None);
+        cache.keep_artwork(pictured.id, b"a picture");
+        assert_eq!(cache.trusted(pictured.id, now), Some(pictured));
     }
 
     #[test]
