@@ -960,9 +960,10 @@ export interface components {
             tile: string;
         };
         /**
-         * @description The live state of a tile: `refused` when a press on it was refused because the item cannot be played now,
-         *     `failed` when its item was asked for and did not play, because the node gave its start up, and `pressed` while a
-         *     key that has a double press waits to see whether a second press follows.
+         * @description The live state of a tile: `starting` while what a press asked for is not there yet, an item that is not audible
+         *     yet or a list that has not opened yet (ADR 0038); `refused` when a press on it was refused because the item cannot
+         *     be played now, `failed` when its item was asked for and did not play, because the node gave its start up, and
+         *     `pressed` while a key that has a double press waits to see whether a second press follows.
          */
         Live: ("idle" | "starting" | "playing" | "paused" | "refused" | "failed") | "pressed";
         /**

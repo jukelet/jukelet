@@ -15,7 +15,7 @@ use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
-use jukelet_domain::tile::{Badge, BadgeKind, Corner, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Live, Tile};
 use serde_json::{Value as Json, json};
 
 const DECK: SurfaceId = SurfaceId(1);
@@ -1003,6 +1003,56 @@ fn a_folder_is_not_entered_for_an_account_that_is_not_signed_in() {
             item: id(FOLDER),
         })]
     );
+}
+
+/// A key whose list the host says it waits for is busy, in that step, until the list opens or the press is refused
+/// (ADR 0038); a press elsewhere meanwhile takes the mark away, as the list will not open then. A list that comes in
+/// the step of the press is not waited for, and the key is not drawn busy.
+#[test]
+fn a_key_whose_list_is_awaited_is_busy_until_it_comes() {
+    let started = || start_with_folder(with_folder());
+    let (mut core, home) = started();
+    let folder = key_of(&home, "Songs");
+    let live = |outputs: &[Output]| tiles(outputs)[folder].live;
+    let awaited = |core: &mut Core| {
+        let pressed = press(core, folder);
+        assert!(
+            !(pressed.iter())
+                .any(|output| matches!(output, Output::Effect(Effect::ShowTiles { .. }))),
+            "nothing is drawn before the host says whether the list is there: {pressed:?}"
+        );
+        core.step(Input::ListAwaited { surface: DECK })
+    };
+    assert_eq!(live(&awaited(&mut core)), Live::Starting);
+    // The list comes: it is shown, and no key of it is busy.
+    let list = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![track(ONE, "One", ItemType::Track)],
+        released: Default::default(),
+    });
+    assert!(
+        tiles(&list).iter().all(|tile| tile.live != Live::Starting),
+        "{list:?}"
+    );
+
+    // Refused: the busy mark gives way to the refusal's.
+    let (mut core, _) = started();
+    assert_eq!(live(&awaited(&mut core)), Live::Starting);
+    let refused = core.step(Input::EntriesNotListed {
+        surface: DECK,
+        item: id(FOLDER),
+    });
+    assert_eq!(live(&refused), Live::Refused);
+
+    // Another key pressed meanwhile: the list will not open, and the mark goes.
+    let (mut core, _) = started();
+    assert_eq!(live(&awaited(&mut core)), Live::Starting);
+    let elsewhere = press(&mut core, LULLABY_KEY);
+    assert_ne!(live(&elsewhere), Live::Starting);
+    // Said of a surface that waits for nothing, or after the list came, it marks nothing.
+    let (mut core, _) = started();
+    assert_eq!(core.step(Input::ListAwaited { surface: DECK }), []);
 }
 
 /// The host asks a source for the account of whoever the call is made for (plugin contract 0.11): the active

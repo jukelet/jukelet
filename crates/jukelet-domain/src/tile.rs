@@ -102,8 +102,10 @@ pub enum Live {
     /// Nothing to show.
     #[default]
     Idle,
-    /// The item was asked for and the output has not made it audible yet. The renderer draws the busy indicator of
-    /// ADR 0022 for it. It ends when the output plays or pauses the item, or when the core gives the start up.
+    /// The item was asked for and the output has not made it audible yet, or the list of a key was asked for and is
+    /// not shown yet (ADR 0038). The renderer draws the busy indicator of ADR 0022 for it. It ends when the output
+    /// plays or pauses the item, or when the core gives the start up; for a list, when the list opens or the press is
+    /// refused.
     Starting,
     Playing,
     Paused,
