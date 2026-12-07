@@ -556,6 +556,7 @@ fn artist_plays_the_entry_pressed_and_asks_for_the_albums_of_its_artist() {
         effects(&outputs).contains(&&Effect::ListArtist {
             output: key("speaker"),
             profile: key("family"),
+            mode: None,
             item: id(MANGO),
         }),
         "{outputs:?}"

@@ -733,3 +733,51 @@ fn a_favourite_stays_on_the_node_without_the_permission_or_the_profiles_wish() {
         );
     }
 }
+
+/// [`TWO_ACCOUNTS`] whose source may change favourites, whose profile wants its favourites at its account, and with a
+/// mode `guests` that sets `values` (as the household's behaviours are written).
+fn favourites_under_a_mode(values: &str) -> String {
+    TWO_ACCOUNTS
+        .replace(
+            "    default-account: family\n",
+            "    default-account: family\n    permissions: [favourites]\n",
+        )
+        .replace(
+            "  family: { name: Rodzina, home: music }\n",
+            "  family:\n    name: Rodzina\n    home: music\n    behaviours: { core.favourite.to-account: true }\n",
+        )
+        + &format!("modes:\n  guests:\n    name: Goście\n    behaviours: {{ {values} }}\n")
+}
+
+fn under_mode(values: &str) -> (Node, Simulators) {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let config = parse(&favourites_under_a_mode(values), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.start_mode(&jukelet_api::station::StartMode {
+        station: "demo".parse().unwrap(),
+        mode: "guests".parse().unwrap(),
+        until: None,
+        lasting: None,
+    })
+    .expect("the mode starts");
+    node.take_log();
+    (node, plugins)
+}
+
+/// The station's mode counts for a favourite's mark as for everything else: a mode that does not want marks at the
+/// account keeps them on the node, and one that names another account has them marked there.
+#[test]
+fn a_favourite_is_marked_at_the_account_as_the_stations_mode_says() {
+    let (mut node, plugins) = under_mode("core.favourite.to-account: false");
+    mark(&mut node, "songs/1", true);
+    assert_eq!(plugins.favourites.asked(), 0, "the mode wants no marks");
+
+    let (mut node, plugins) = under_mode("core.account.streaming: kids");
+    mark(&mut node, "songs/1", true);
+    assert_eq!(plugins.favourites.of(Some("kids")), ["songs/1"]);
+    assert!(plugins.favourites.of(Some("family")).is_empty());
+    let log = node.take_log().join("\n");
+    assert!(log.contains("at the account 'kids' of 'family'"), "{log}");
+}

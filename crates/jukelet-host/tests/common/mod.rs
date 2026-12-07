@@ -241,7 +241,8 @@ impl Output for Fickle {
 /// What a simulated source with `settings: { service: true }` offers: a streaming service that asks for a sign-in,
 /// with the accounts of [`Simulators::accounts`]. Its identifiers are none of the catalogue's. Two of its tracks only
 /// the account `kids` has, and its library holds a track for everyone, one of `kids`, with a cover, and one of
-/// `family`. The third of its songs has a cover and may not be kept by a host.
+/// `family`. The third of its songs has a cover and may not be kept by a host. Its artist `band` has an album that
+/// only `kids` has.
 pub fn service() -> SimulatedSource {
     SimulatedSource::new(vec![
         Entry::folder(
@@ -284,6 +285,32 @@ pub fn service() -> SimulatedSource {
             ],
         ),
         Entry::track("tune", "Tune", stream("https://service.example/tune")),
+        // An artist with an album for everyone and one that only `kids` has.
+        Entry::folder(
+            "band",
+            "Band",
+            vec![
+                Entry::folder(
+                    "band/one",
+                    "One",
+                    vec![
+                        Entry::track("band/one/1", "One 1", stream("https://service.example/o1")),
+                        Entry::track("band/one/2", "One 2", stream("https://service.example/o2")),
+                    ],
+                ),
+                Entry::folder(
+                    "band/two",
+                    "Two",
+                    vec![Entry::track(
+                        "band/two/1",
+                        "Two 1",
+                        stream("https://service.example/t1"),
+                    )],
+                )
+                .only_for("kids"),
+            ],
+        )
+        .with_kind(Some(jukelet_plugin_api::types::ItemKind::Artist)),
         Entry::track("rhyme", "Rhyme", stream("https://service.example/rhyme")).only_for("kids"),
         Entry::track("verse", "Verse", stream("https://service.example/verse")).only_for("kids"),
     ])

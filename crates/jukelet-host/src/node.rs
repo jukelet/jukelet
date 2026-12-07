@@ -871,10 +871,10 @@ pub struct Node {
     listing_series: BTreeMap<ConfigKey, Duration>,
     /// The favourites to mark at an account whose source answered `timeout`, by profile and item: whether to mark or
     /// take away, and how long they have been waited for. A later change of the same takes the place of one waiting.
-    marking: BTreeMap<(ConfigKey, ItemId), (bool, Duration)>,
+    marking: BTreeMap<(ConfigKey, ItemId), Marking>,
     /// The items whose artist's albums are listed for what plays after them, with the profile they play for, whose
     /// source answered `timeout`, by output and item, with how long they have been waited for.
-    listing_artists: BTreeMap<(ConfigKey, ItemId), (ConfigKey, Duration)>,
+    listing_artists: BTreeMap<(ConfigKey, ItemId), (ConfigKey, Option<ConfigKey>, Duration)>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
     /// Of [`Self::unreached`], the items whose sources said they could not reach them: their tiles are offline, with
@@ -2410,11 +2410,12 @@ impl Node {
         for (series, waited) in std::mem::take(&mut self.listing_series) {
             self.list_series(series, waited + elapsed);
         }
-        for ((profile, item), (favourite, waited)) in std::mem::take(&mut self.marking) {
-            self.mark_favourite(profile, item, favourite, waited + elapsed);
+        for ((profile, item), mut marking) in std::mem::take(&mut self.marking) {
+            marking.waited += elapsed;
+            self.mark_favourite(profile, item, marking);
         }
-        for ((output, item), (profile, waited)) in std::mem::take(&mut self.listing_artists) {
-            self.list_artist(output, profile, item, waited + elapsed);
+        for ((output, item), (profile, mode, waited)) in std::mem::take(&mut self.listing_artists) {
+            self.list_artist(output, profile, mode, item, waited + elapsed);
         }
         if !self.sweep.is_empty() {
             let count = self.sweep.len().min(DESCRIBE_AT_ONCE);
@@ -3923,13 +3924,22 @@ impl Node {
                 CoreOutput::Effect(Effect::ListArtist {
                     output,
                     profile,
+                    mode,
                     item,
-                }) => self.list_artist(output, profile, item, Duration::ZERO),
+                }) => self.list_artist(output, profile, mode, item, Duration::ZERO),
                 CoreOutput::Effect(Effect::MarkFavourite {
                     profile,
+                    mode,
                     item,
                     favourite,
-                }) => self.mark_favourite(profile, item, favourite, Duration::ZERO),
+                }) => {
+                    let marking = Marking {
+                        favourite,
+                        mode,
+                        waited: Duration::ZERO,
+                    };
+                    self.mark_favourite(profile, item, marking);
+                }
                 CoreOutput::Effect(Effect::SendRequest {
                     rule,
                     station,
@@ -4702,6 +4712,7 @@ impl Node {
         &mut self,
         output: ConfigKey,
         profile: ConfigKey,
+        mode: Option<ConfigKey>,
         item: ItemId,
         waited: Duration,
     ) {
@@ -4719,7 +4730,7 @@ impl Node {
             return;
         };
         let account = (self.core)
-            .account_of_profile(&source, &profile, item)
+            .account_of_profile(&source, &profile, mode.as_ref(), item)
             .map(|account| account.to_string());
         let mut said = Vec::new();
         let listed = match self.sources.get_mut(&source) {
@@ -4735,7 +4746,7 @@ impl Node {
         let why = match listed {
             Err(Listing::Wait) if waited < ARTIST_WAIT => {
                 self.listing_artists
-                    .insert((output, item), (profile, waited));
+                    .insert((output, item), (profile, mode, waited));
                 return;
             }
             Err(Listing::Wait) => format!("it did not answer within {} s", ARTIST_WAIT.as_secs()),
@@ -4763,18 +4774,19 @@ impl Node {
         ));
     }
 
-    /// Marks a favourite that `profile` changed at the account the profile hears the item with, or takes the mark
-    /// away (row C2 of plan 0.4), where the item's source has the permission `favourites`; a source without it is not
-    /// asked, and the log says why. A source that answers `timeout` is asked again as time goes by, for
-    /// [`LISTING_WAIT`]; what it could not do is said in the log. The favourite stays the node's whatever comes of it.
-    fn mark_favourite(
-        &mut self,
-        profile: ConfigKey,
-        item: ItemId,
-        favourite: bool,
-        waited: Duration,
-    ) {
+    /// Marks a favourite that `profile` changed at the account the profile hears the item with under the station's
+    /// mode, or takes the mark away (row C2 of plan 0.4), where the item's source has the permission `favourites`; a
+    /// source without it is not asked, and the log says why. A source that answers `timeout` is asked again as time
+    /// goes by, for [`LISTING_WAIT`]; what it could not do is said in the log. The favourite stays the node's whatever
+    /// comes of it.
+    fn mark_favourite(&mut self, profile: ConfigKey, item: ItemId, marking: Marking) {
         self.marking.remove(&(profile.clone(), item));
+        let Marking {
+            favourite,
+            ref mode,
+            waited,
+            ..
+        } = marking;
         let at = (self.config.items.iter())
             .find(|known| known.id == item)
             .map(|known| (known.source.clone(), known.external.clone()))
@@ -4802,7 +4814,7 @@ impl Node {
         }
         // A source without accounts has no behaviour that names one, and is asked for no account.
         let account = (self.core)
-            .account_of_profile(&source, &profile, item)
+            .account_of_profile(&source, &profile, mode.as_ref(), item)
             .map(|account| account.to_string());
         let answer = match self.sources.get_mut(&source) {
             Some(instance) => {
@@ -4818,7 +4830,7 @@ impl Node {
                 "source '{source}': '{external}' {what} at the account{whose} of '{profile}'"
             )),
             Err(PluginError::Timeout | PluginError::RateLimited(_)) if waited < LISTING_WAIT => {
-                self.marking.insert((profile, item), (favourite, waited));
+                self.marking.insert((profile, item), marking);
             }
             Err(PluginError::Timeout | PluginError::RateLimited(_)) => self.log.push(format!(
                 "source '{source}': '{external}' was not {what} at the account{whose} of '{profile}': it did not \
@@ -6812,6 +6824,15 @@ pub const ARTWORK_AT_ONCE: usize = 4;
 /// How many entries of a container a list shows at most. A folder or an album has far fewer; a directory of radio
 /// stations may have tens of thousands, which no surface pages through.
 pub const ENTRIES: usize = 500;
+
+/// A favourite to mark at an account that waits for its source ([`Node::mark_favourite`]): whether it is marked or
+/// taken away, the station's mode the account is chosen under, and how long it has been waited for.
+#[derive(Debug, Clone)]
+struct Marking {
+    favourite: bool,
+    mode: Option<ConfigKey>,
+    waited: Duration,
+}
 
 /// How many albums of an artist play after an item of the artist (`core.next: artist`), from one page the source is
 /// asked for: each costs a service a request or more.

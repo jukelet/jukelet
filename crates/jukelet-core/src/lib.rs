@@ -1162,17 +1162,21 @@ pub enum Effect {
     /// (`core.next: artist`), and the entries of each, with the account the profile hears the item with, and answer
     /// with [`Input::ArtistListed`]: the artist is the first of the item's ancestors that its source describes as one.
     /// What could not be listed is said in the host's log and not answered: the item then plays alone.
+    /// `mode` is the station's mode at the press, under which the account is chosen.
     ListArtist {
         output: ConfigKey,
         profile: ConfigKey,
+        mode: Option<ConfigKey>,
         item: ItemId,
     },
     /// Mark `item` as a favourite at the account `profile` hears it with, or take the mark away (row C2 of plan 0.4):
     /// the profile changed the favourite, and `core.favourite.to-account` says that it changes at the account too.
     /// The host does so only where the item's source has the permission `favourites`; what comes of it is said in
     /// its log, and the favourite stays the node's whatever the service answers.
+    /// `mode` is the mode of the station where it changed, under which the account is chosen.
     MarkFavourite {
         profile: ConfigKey,
+        mode: Option<ConfigKey>,
         item: ItemId,
         favourite: bool,
     },
@@ -2406,16 +2410,19 @@ impl Core {
         }
     }
 
-    /// The account at `source` that `core.account.<source>` names for `profile`, for `item`: whom a favourite the
-    /// profile marked is marked at ([`Effect::MarkFavourite`]). Nothing for a source without accounts.
+    /// The account at `source` that `core.account.<source>` names for `profile` under the station's mode `mode`, for
+    /// `item`: whom a favourite the profile marked is marked at ([`Effect::MarkFavourite`]), and with whom what
+    /// follows an item of an artist is listed ([`Effect::ListArtist`]). Nothing for a source without accounts.
     pub fn account_of_profile(
         &self,
         source: &ConfigKey,
         profile: &ConfigKey,
+        mode: Option<&ConfigKey>,
         item: ItemId,
     ) -> Option<Slug> {
         let context = Context {
             profile: Some(profile),
+            mode,
             item_type: self.playback.item(item).and_then(|known| known.item_type),
             item: Some(item),
             ..Context::default()
@@ -3459,13 +3466,21 @@ impl Core {
                 };
                 let profile = self.stations[s].active.clone();
                 let favourite = !self.favourites.is(&profile, item);
-                self.set_favourite(profile, item, favourite)
+                let mode = self.modes.active(&self.stations[s].key).cloned();
+                self.set_favourite(profile, item, favourite, mode)
             }
         }
     }
 
-    /// Marks `item` as a favourite of `profile`, or takes the mark away, and says so if that changed anything.
-    fn set_favourite(&mut self, profile: ConfigKey, item: ItemId, favourite: bool) -> Vec<Output> {
+    /// Marks `item` as a favourite of `profile`, or takes the mark away, and says so if that changed anything; at the
+    /// account too, where `core.favourite.to-account` says so under the station's mode `mode`.
+    fn set_favourite(
+        &mut self,
+        profile: ConfigKey,
+        item: ItemId,
+        favourite: bool,
+        mode: Option<ConfigKey>,
+    ) -> Vec<Output> {
         let described = self.playback.item(item);
         let item_type = described.and_then(|known| known.item_type);
         let source = self.playback.source_of(item);
@@ -3478,6 +3493,7 @@ impl Core {
                 self.keep_sources();
                 let context = Context {
                     profile: Some(&profile),
+                    mode: mode.as_ref(),
                     item_type,
                     item: Some(item),
                     ..Context::default()
@@ -3494,6 +3510,7 @@ impl Core {
                 if to_account {
                     outputs.push(Output::Effect(Effect::MarkFavourite {
                         profile,
+                        mode,
                         item,
                         favourite,
                     }));
@@ -3594,9 +3611,11 @@ impl Core {
         if matches!(outputs[..], [Output::Event(Event::PlayRefused { .. })]) {
             self.stations[s].navigation.refuse(surface, key);
         } else if artist {
+            let mode = self.modes.active(&self.stations[s].key).cloned();
             outputs.push(Output::Effect(Effect::ListArtist {
                 output,
                 profile: active,
+                mode,
                 item,
             }));
         }
@@ -6434,7 +6453,14 @@ impl Core {
                 profile,
                 item,
                 favourite,
-            } => self.set_favourite(profile, item, favourite),
+            } => {
+                // Through the API, under the mode of the first station where the profile is active, if one is.
+                let mode = (self.stations.iter())
+                    .find(|station| station.active == profile)
+                    .and_then(|station| self.modes.active(&station.key))
+                    .cloned();
+                self.set_favourite(profile, item, favourite, mode)
+            }
             Input::RefreshSeries { series } => match self.series.refresh(&series) {
                 Some(true) => vec![Output::Effect(Effect::ListSeries { series })],
                 _ => Vec::new(),
