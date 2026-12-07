@@ -112,6 +112,9 @@ pub(crate) struct Queue {
     pub(crate) at: usize,
     /// Whether the next plays by itself when an item comes to its end (`core.next` other than `none`).
     pub(crate) goes_on: bool,
+    /// Whether what follows is the albums of the item's artist, which the host lists after the item starts
+    /// (`core.next: artist`): until they come, the item is the queue.
+    pub(crate) artist: bool,
 }
 
 impl Queue {
@@ -1185,6 +1188,38 @@ impl Playback {
         };
         let played = (session.position_ms).map(|at| at.saturating_sub(session.from_ms));
         Some((following, played))
+    }
+
+    /// Puts `items` after the item of `output`'s session as its queue, where the session still plays `item` from a
+    /// queue that waits for the item's artist (`core.next: artist`), and the item last asked for there too. An item
+    /// that is in `items` too is passed over there: it plays first.
+    pub(crate) fn follow_with(&mut self, output: &ConfigKey, item: ItemId, items: &[ItemId]) {
+        let waits = |queue: &Option<Queue>| {
+            queue
+                .as_ref()
+                .is_some_and(|queue| queue.artist && queue.items == [item])
+        };
+        let mut queue = Queue {
+            items: vec![item],
+            at: 0,
+            goes_on: true,
+            artist: false,
+        };
+        queue
+            .items
+            .extend(items.iter().copied().filter(|entry| *entry != item));
+        let Some(session) = (self.outputs.get_mut(output))
+            .and_then(|attached| attached.playing.as_mut())
+            .filter(|session| session.asked.item == item && waits(&session.queue))
+        else {
+            return;
+        };
+        session.queue = Some(queue.clone());
+        if let Some(last) =
+            (self.last.get_mut(output)).filter(|last| last.item == item && waits(&last.queue))
+        {
+            last.queue = Some(queue);
+        }
     }
 
     /// Where sessions are in their items since this was last asked.

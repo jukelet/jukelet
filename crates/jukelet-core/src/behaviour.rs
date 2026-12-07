@@ -320,9 +320,12 @@ pub const BY_TITLE: &str = "title";
 /// `core.next`: what plays after an entry of a container that a press started there comes to its end (F-BEH-2, D32;
 /// row D3): `container`, the next entry of the container in the order of its list, `none`, nothing, `shuffle`, the
 /// entries in an order drawn when the press started them, and `series`, the entries that follow it in the series it is
-/// an entry of, or else the container's (row D4). After an entry that "continue series" started, every value but
-/// `none` plays the series' next entries. The keys of `playback.next` and `playback.previous` go through the same
-/// order, whatever it says.
+/// an entry of, or else the container's (row D4); `artist`, the albums of the entry's artist, which its source lists
+/// once the entry plays, and `group`, the entries that follow it in the list it was pressed in and then those before
+/// it, [`GROUPED`] at most (row C2, D32). These two are set on a library screen or a placement too, where a press of
+/// any other value plays its item alone. After an entry that "continue series" started, every value but `none` plays
+/// the series' next entries. The keys of `playback.next` and `playback.previous` go through the same order, whatever
+/// it says.
 pub const NEXT: &str = "core.next";
 /// `core.series.mode`: what "continue series" plays (F-PRG-3, ADR 0012): `next`, the first entry the active profile has
 /// not finished, from its start; `resume`, the unfinished entry the profile played last, where it left it, or else as
@@ -386,7 +389,11 @@ pub const CONTAINER: &str = "container";
 pub const NONE: &str = "none";
 pub const SHUFFLE: &str = "shuffle";
 pub const SERIES: &str = "series";
-pub(crate) const NEXTS: [&str; 4] = [CONTAINER, NONE, SHUFFLE, SERIES];
+pub const ARTIST: &str = "artist";
+pub const GROUP: &str = "group";
+pub(crate) const NEXTS: [&str; 6] = [CONTAINER, NONE, SHUFFLE, SERIES, ARTIST, GROUP];
+/// How many entries `group` plays after the one pressed at most, as the proof of concept did.
+pub const GROUPED: usize = 10;
 /// The item types whose rungs set [`ON_ENTER`], [`SORT`] and [`NEXT`]: the kinds of items that hold entries, a
 /// collection among them (F-COL-1).
 pub const CONTAINERS: [ItemType; 5] = [

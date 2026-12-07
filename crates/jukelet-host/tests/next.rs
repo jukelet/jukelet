@@ -1,0 +1,164 @@
+//! What plays after an item that a press on a library screen started, where `core.next` says `artist` or `group`
+//! (row C2 of plan 0.4, D32): the albums of the item's artist, which its source lists once the item plays, or the
+//! items that follow it on its screen.
+
+mod common;
+
+use common::*;
+use jukelet_core::Event;
+use jukelet_domain::id::ItemId;
+use jukelet_host::config::parse;
+use jukelet_host::node::{ARTIST_WAIT, Node};
+use jukelet_plugin_api::types::ItemKind;
+use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+use std::time::Duration;
+
+/// A catalogue with an artist of two albums and an album of no artist. Every identifier is made up.
+fn with_an_artist() -> SimulatedSource {
+    let track = |id: &str| Entry::track(id, id, stream(&format!("https://files.example/{id}")));
+    SimulatedSource::new(vec![
+        Entry::folder(
+            "band",
+            "The Band",
+            vec![
+                Entry::folder(
+                    "band/one",
+                    "One",
+                    vec![track("band/one/1"), track("band/one/2")],
+                ),
+                Entry::folder("band/two", "Two", vec![track("band/two/1")]),
+            ],
+        )
+        .with_kind(Some(ItemKind::Artist)),
+        Entry::folder("loose", "Loose", vec![track("loose/1")]),
+        track("single"),
+    ])
+}
+
+/// A library screen whose placements play the artist's albums or the group after them, as `next` says, with the key
+/// of `playback.next` last.
+fn household(next: &str) -> String {
+    format!(
+        r#"
+schema: 1
+sources:
+  music: {{ plugin: simulated-source }}
+outputs:
+  browser: {{ plugin: simulated-output }}
+stations:
+  demo:
+    surfaces:
+      - {{ plugin: virtual-surface, settings: {{ rows: 2, columns: 3, size: 72 }} }}
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: {{ name: Rodzina, home: music }}
+screens:
+  music:
+    name: Music
+    behaviours: {{ core.next: {next} }}
+    placements:
+      first: {{ order: 10, item: {{ source: music, path: band/one/2 }} }}
+      second: {{ order: 20, item: {{ source: music, path: loose/1 }} }}
+      third: {{ order: 30, item: {{ source: music, path: single }} }}
+      next: {{ order: 40, action: playback.next }}
+"#
+    )
+}
+
+fn start(next: &str) -> (Node, Simulators) {
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(with_an_artist));
+    let config = parse(&household(next), "home.yaml").unwrap();
+    let node = Node::start(&config, &plugins, None).unwrap();
+    (node, plugins)
+}
+
+fn press(node: &mut Node, plugins: &Simulators, column: u8) -> Vec<Event> {
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, column).unwrap();
+    node.pump();
+    node.take_events()
+}
+
+/// What a press on the key of `playback.next` plays, if anything.
+fn next(node: &mut Node, plugins: &Simulators) -> Option<ItemId> {
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 1, 0).unwrap();
+    node.pump();
+    (node.take_events().into_iter()).find_map(|event| match event {
+        Event::PlayRequested { item, .. } => Some(item),
+        _ => None,
+    })
+}
+
+#[test]
+fn an_item_of_an_artist_is_followed_by_the_artists_albums() {
+    let (mut node, plugins) = start("artist");
+    let events = press(&mut node, &plugins, 0);
+    assert!(
+        (events.iter()).any(
+            |event| matches!(event, Event::PlayRequested { item: played, .. }
+            if *played == item("band/one/2"))
+        ),
+        "{events:?}"
+    );
+    // The albums in the order the source lists them, the item pressed passed over.
+    assert_eq!(next(&mut node, &plugins), Some(item("band/one/1")));
+    assert_eq!(next(&mut node, &plugins), Some(item("band/two/1")));
+    assert_eq!(next(&mut node, &plugins), None, "the last");
+
+    // An item of no artist plays alone, and the log says why.
+    node.take_log();
+    press(&mut node, &plugins, 1);
+    assert_eq!(next(&mut node, &plugins), None);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("it names no artist that the item is of"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_source_that_answers_timeout_is_asked_for_the_artist_again() {
+    let (mut node, plugins) = start("artist");
+    // Each container's entries are answered `timeout` once more, as a source that asks on a thread of its own.
+    plugins.waiting.set(2);
+    press(&mut node, &plugins, 0);
+    assert_eq!(next(&mut node, &plugins), None, "not listed yet");
+    node.advance(Duration::from_millis(1));
+    node.advance(Duration::from_millis(1));
+    node.advance(Duration::from_millis(1));
+    assert_eq!(next(&mut node, &plugins), Some(item("band/one/1")));
+
+    // One that never answers is given up after a while, and the item plays alone.
+    plugins.waiting.set(u32::MAX);
+    node.take_log();
+    press(&mut node, &plugins, 0);
+    node.advance(ARTIST_WAIT);
+    node.advance(Duration::from_millis(1));
+    assert_eq!(next(&mut node, &plugins), None);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains("it did not answer within 30 s; it plays alone"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_group_goes_on_with_the_items_after_the_one_pressed_and_then_round() {
+    let (mut node, plugins) = start("group");
+    press(&mut node, &plugins, 1);
+    assert_eq!(next(&mut node, &plugins), Some(item("single")));
+    assert_eq!(next(&mut node, &plugins), Some(item("band/one/2")));
+    assert_eq!(next(&mut node, &plugins), None, "once round");
+}
+
+#[test]
+fn a_press_on_a_library_screen_plays_alone_for_the_other_values() {
+    for value in ["container", "shuffle", "none"] {
+        let (mut node, plugins) = start(value);
+        press(&mut node, &plugins, 1);
+        assert_eq!(next(&mut node, &plugins), None, "{value}");
+    }
+}
