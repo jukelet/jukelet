@@ -473,8 +473,8 @@ fn failed(failure: Failure) -> AuthError {
                 .into(),
         ),
         Failure::NotAllowed(said) => AuthError::Refused(format!(
-            "the service refuses the account, which is not on the list of the app's users; the sign-in is \
-             kept and holds once the account is on it: {said}"
+            "the service refuses the account, which is neither the app's owner nor on the list of the app's \
+             users; the sign-in is kept and holds once the account is on it: {said}"
         )),
         Failure::SignInNeeded(_) => {
             AuthError::Refused("the service took the sign-in back at once".into())

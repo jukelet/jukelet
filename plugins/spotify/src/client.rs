@@ -13,8 +13,8 @@
 //!   it is the quota of the developer account the app belongs to, otherwise the rate limit of the app. Either way
 //!   no client of the app ([`Limits`]) asks anything more until the time the answer names has passed. The one
 //!   request made within a wait is the change of a code for tokens, since a code holds for minutes only.
-//! - 403: the service refuses the account: it is not on the list of the app's users, or the app's owner has no
-//!   Premium subscription. The service's documents do not tell the two apart.
+//! - 403: the service refuses the account: it is neither the app's owner nor on the list of the app's users, or the
+//!   app's owner has no Premium subscription. The service's documents do not tell the two apart.
 //! - 5xx: the service is not well. It is said as a service that cannot be reached, which is asked again later.
 //!
 //! Tokens the service has given are never lost to a store that fails: the client keeps them in its memory, goes on
