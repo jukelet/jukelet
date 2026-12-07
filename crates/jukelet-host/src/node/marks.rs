@@ -204,6 +204,14 @@ impl Node {
             .retain(|(at, kept), _| !(at == source && kept.as_deref() == Some(account)));
     }
 
+    /// Gives up every mark that is kept, for `why`, as `: …`.
+    pub(super) fn give_up_marks(&mut self, why: &str) {
+        let kept: Vec<At> = self.marks.wishes.keys().cloned().collect();
+        for at in kept {
+            self.give_up_mark(&at, why);
+        }
+    }
+
     /// Whether the household lets `source` change favourites at its service.
     fn may_mark(&self, source: &ConfigKey) -> bool {
         (self.config.sources.get(source))
