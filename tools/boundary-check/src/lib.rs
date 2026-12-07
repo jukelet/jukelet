@@ -111,6 +111,9 @@ pub struct Package {
     pub manifest: String,
     /// The crate's description; a first-party plugin says its kind in its first words (`Jukelet output plugin:`).
     pub description: String,
+    /// The outputs that a plugin of more than one kind names in its manifest (`[package.metadata.jukelet]`,
+    /// `outputs = ["…"]`): the slugs a configuration calls them by.
+    pub outputs: Vec<String>,
 }
 
 /// Reads the workspace crates from the JSON printed by `cargo metadata --format-version 1 --no-deps`.
@@ -150,12 +153,18 @@ pub fn packages(metadata: &Value) -> Result<Vec<Package>, String> {
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
+            let outputs = (package["metadata"]["jukelet"]["outputs"].as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|output| output.as_str().map(str::to_owned))
+                .collect();
             Ok(Package {
                 name: name.to_owned(),
                 dependencies,
                 library,
                 manifest,
                 description,
+                outputs,
             })
         })
         .collect()
@@ -251,11 +260,28 @@ pub fn core_code(crate_name: &str) -> bool {
         && !TOOLING.contains(&crate_name)
 }
 
-/// Whether a first-party plugin is an output, as the first words of its description say. The description is the
-/// plugin's own statement of its kind, which a test double in its sources cannot change.
+/// Whether a first-party plugin is an output alone, as the first words of its description say. The description is
+/// the plugin's own statement of its kind, which a test double in its sources cannot change.
 pub fn is_output(package: &Package) -> bool {
     plugin_name(&package.name).is_some()
         && package.description.starts_with("Jukelet output plugin:")
+}
+
+/// The names of the outputs a first-party plugin is, which core code may not say: the plugin's name for an output
+/// alone; for a plugin of more than one kind, as a service's source and output, the outputs its manifest names,
+/// since its own name is the service's, which the core says as the name of a service (the service `spotify` of a
+/// playable form). None for a plugin that is no output.
+pub fn output_names(package: &Package) -> Vec<String> {
+    if is_output(package) {
+        return plugin_name(&package.name)
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
+    }
+    match kinds(package).contains(&"output") {
+        true => package.outputs.clone(),
+        false => Vec::new(),
+    }
 }
 
 /// The spellings of a plugin's name: as written, with underscores, with spaces, and joined, as in an identifier
@@ -384,9 +410,9 @@ fn binary(path: &Path) -> bool {
 /// The kinds of plugin, each with its contract suite in the SDK (`jukelet_sdk::<kind>::check`).
 pub const KINDS: &[&str] = &["source", "output", "surface"];
 
-/// The kinds a first-party plugin says it is in the first words of its description (`Jukelet output plugin:`);
-/// the simulators are one of each. Empty for a crate that is no plugin, and for a plugin that names no kind, which
-/// [`suites_run`] reports.
+/// The kinds a first-party plugin says it is in the first words of its description (`Jukelet output plugin:`, or
+/// for a plugin of two kinds `Jukelet source and output plugin:`); the simulators are one of each. Empty for a crate
+/// that is no plugin, and for a plugin that names no kind, or a word that is no kind, which [`suites_run`] reports.
 pub fn kinds(package: &Package) -> Vec<&'static str> {
     if package.name == SIMULATORS {
         return KINDS.to_vec();
@@ -394,15 +420,19 @@ pub fn kinds(package: &Package) -> Vec<&'static str> {
     if plugin_name(&package.name).is_none() {
         return Vec::new();
     }
-    KINDS
-        .iter()
-        .copied()
-        .filter(|kind| {
-            package
-                .description
-                .starts_with(&format!("Jukelet {kind} plugin:"))
-        })
-        .collect()
+    let Some(said) = (package.description.strip_prefix("Jukelet "))
+        .and_then(|rest| rest.split_once(" plugin:"))
+        .map(|(said, _)| said)
+    else {
+        return Vec::new();
+    };
+    let named: Vec<Option<&'static str>> = (said.split(" and "))
+        .map(|word| KINDS.iter().copied().find(|kind| *kind == word))
+        .collect();
+    named
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 /// Whether a test file runs the contract suite of a kind in a test that runs, and must pass, on every change: a call
@@ -443,8 +473,9 @@ pub fn runs_suite(source: &str, kind: &str) -> bool {
     })
 }
 
-/// One message for every plugin that names no kind, and for every kind of a plugin whose suite none of the plugin's
-/// tests runs. `tests` gives the text files of a crate's `tests` folder.
+/// One message for every plugin that names no kind, for a plugin of more than one kind that is an output and names
+/// no output in its manifest, whose outputs core code could then name unseen, and for every kind of a plugin whose
+/// suite none of the plugin's tests runs. `tests` gives the text files of a crate's `tests` folder.
 pub fn suites_run(packages: &[Package], tests: impl Fn(&Package) -> Vec<String>) -> Vec<String> {
     let mut found = Vec::new();
     for package in packages {
@@ -459,6 +490,15 @@ pub fn suites_run(packages: &[Package], tests: impl Fn(&Package) -> Vec<String>)
                 package.name
             ));
             continue;
+        }
+        // The simulators are one of each kind for tests, and core code names none of them.
+        let several = kinds.len() > 1 && package.name != SIMULATORS;
+        if several && kinds.contains(&"output") && package.outputs.is_empty() {
+            found.push(format!(
+                "`{}` is an output among other kinds and names no output: its manifest must list them as \
+                 `outputs = [\"…\"]` under `[package.metadata.jukelet]`",
+                package.name
+            ));
         }
         let files = tests(package);
         for kind in kinds {
@@ -490,6 +530,7 @@ mod tests {
             library: None,
             manifest: format!("/w/{name}/Cargo.toml"),
             description: String::new(),
+            outputs: Vec::new(),
         }
     }
 
@@ -631,6 +672,7 @@ mod tests {
                 library: Some("/w/crates/jukelet-core/src/lib.rs".to_owned()),
                 manifest: "/w/crates/jukelet-core/Cargo.toml".to_owned(),
                 description: "Jukelet application core".to_owned(),
+                outputs: Vec::new(),
             }]
         );
     }
@@ -801,6 +843,41 @@ mod tests {
             kinds(&described("jukelet-host", "Jukelet output plugin: no")),
             Vec::<&str>::new()
         );
+        let both = described(
+            "jukelet-plugin-service",
+            "Jukelet source and output plugin: a service",
+        );
+        assert_eq!(kinds(&both), ["source", "output"]);
+        assert!(!is_output(&both));
+        assert_eq!(output_names(&both), Vec::<String>::new());
+        let named = Package {
+            outputs: vec!["service-connect".into()],
+            ..both.clone()
+        };
+        assert_eq!(output_names(&named), ["service-connect"]);
+        let source = Package {
+            outputs: vec!["service-connect".into()],
+            ..described("jukelet-plugin-radio", "Jukelet source plugin: radio")
+        };
+        assert_eq!(output_names(&source), Vec::<String>::new());
+        assert_eq!(
+            output_names(&described(
+                "jukelet-plugin-sonos",
+                "Jukelet output plugin: Sonos"
+            )),
+            ["sonos"]
+        );
+        for unknown in [
+            "Jukelet source and speaker plugin: no",
+            "Jukelet source and plugin: no",
+            "Jukelet sources plugin: no",
+        ] {
+            assert_eq!(
+                kinds(&described("jukelet-plugin-new", unknown)),
+                Vec::<&str>::new(),
+                "{unknown}"
+            );
+        }
     }
 
     #[test]
@@ -848,12 +925,22 @@ mod tests {
                 "Jukelet Stream Deck plugin, portable part",
             ),
             described("jukelet-host", "Jukelet host"),
+            described(
+                "jukelet-plugin-service",
+                "Jukelet source and output plugin: a service",
+            ),
         ];
-        let tests = |package: &Package| match package.name.as_str() {
+        let tests = |package: &Package| {
+            match package.name.as_str() {
             "jukelet-plugin-radio" => {
                 vec!["#[test]\nfn s() {\n    source::check(&mut r, \"x\");\n}\n".to_owned()]
             }
+            "jukelet-plugin-service" => vec![
+                "#[test]\nfn s() {\n    source::check(&mut r, \"x\");\n    output::check(&mut r);\n}\n"
+                    .to_owned(),
+            ],
             _ => vec!["#[test]\n#[ignore]\nfn s() {\n    output::check(&mut r);\n}\n".to_owned()],
+        }
         };
         assert_eq!(
             suites_run(&packages, tests),
@@ -862,6 +949,8 @@ mod tests {
                  of its tests does",
                 "`jukelet-plugin-new` names no kind: its description must begin `Jukelet <source|output|surface> \
                  plugin:`",
+                "`jukelet-plugin-service` is an output among other kinds and names no output: its manifest must \
+                 list them as `outputs = [\"…\"]` under `[package.metadata.jukelet]`",
             ]
         );
     }

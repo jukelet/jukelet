@@ -1,8 +1,8 @@
 //! Runs the boundary check of ADR 0003 on this repository's workspace.
 
 use jukelet_boundary_check::{
-    Package, core_code, declares_no_std, is_output, layer, mentions, packages, plugin_name,
-    suites_run, text_files, violations,
+    Package, core_code, declares_no_std, layer, mentions, output_names, packages, suites_run,
+    text_files, violations,
 };
 use std::path::Path;
 use std::process::Command;
@@ -73,11 +73,8 @@ fn portable_crates_declare_no_std() {
 fn no_core_code_names_an_output() {
     let workspace = workspace();
     let folder = |package: &Package| Path::new(&package.manifest).parent().unwrap().to_path_buf();
-    let outputs: Vec<String> = workspace
-        .iter()
-        .filter(|package| is_output(package))
-        .filter_map(|package| plugin_name(&package.name).map(str::to_owned))
-        .collect();
+    let mut outputs: Vec<String> = workspace.iter().flat_map(output_names).collect();
+    outputs.sort();
     assert_eq!(
         outputs,
         ["local-output", "sonos"],
