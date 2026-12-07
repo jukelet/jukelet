@@ -244,7 +244,11 @@ impl Output for Fickle {
 /// `family`. The third of its songs has a cover and may not be kept by a host. Its artist `band` has an album that
 /// only `kids` has.
 pub fn service() -> SimulatedSource {
-    SimulatedSource::new(vec![
+    SimulatedSource::new(service_entries())
+}
+
+fn service_entries() -> Vec<Entry> {
+    vec![
         Entry::folder(
             "library",
             "Library",
@@ -313,7 +317,7 @@ pub fn service() -> SimulatedSource {
         .with_kind(Some(jukelet_plugin_api::types::ItemKind::Artist)),
         Entry::track("rhyme", "Rhyme", stream("https://service.example/rhyme")).only_for("kids"),
         Entry::track("verse", "Verse", stream("https://service.example/verse")).only_for("kids"),
-    ])
+    ]
 }
 
 /// A small picture that a source hands over as a cover: 2 × 2 pixels of one colour, as a PNG file.
@@ -596,9 +600,29 @@ impl Plugins for Simulators {
             "simulated-source" => {
                 self.sources.set(self.sources.get() + 1);
                 let catalogue = match settings.get("service").and_then(|value| value.as_bool()) {
-                    Some(true) => service()
-                        .with_accounts(self.accounts.clone())
-                        .with_favourites(self.favourites.clone()),
+                    // `many: <n>` adds a folder `many` of n tracks, `many/1` and on, for a test that needs many items.
+                    Some(true) => {
+                        let many = settings.get("many").and_then(|value| value.as_u64());
+                        let mut entries = service_entries();
+                        if let Some(many) = many {
+                            let track = |n: u64| {
+                                let id = format!("many/{n}");
+                                Entry::track(
+                                    &id,
+                                    &id,
+                                    stream(&format!("https://service.example/{id}")),
+                                )
+                            };
+                            entries.push(Entry::folder(
+                                "many",
+                                "Many",
+                                (1..=many).map(track).collect(),
+                            ));
+                        }
+                        SimulatedSource::new(entries)
+                            .with_accounts(self.accounts.clone())
+                            .with_favourites(self.favourites.clone())
+                    }
                     _ => catalogue(),
                 }
                 .with_throttle(self.throttle.clone());

@@ -1290,3 +1290,63 @@ fn a_kept_mark_is_given_up_when_the_node_stops() {
         "{log}"
     );
 }
+
+/// No more than 50 marks are kept: one more gives up the oldest, which the log says, and the others are sent once
+/// the wait is over.
+#[test]
+fn no_more_than_fifty_marks_are_kept() {
+    let document = favourites_at_the_account(true, true)
+        .replace(
+            "settings: { service: true }",
+            "settings: { service: true, many: 51 }",
+        )
+        .replace("path: songs }", "path: many }");
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let mut node = Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+    node.advance(MOMENT);
+    press(&mut node, &plugins, 2);
+    node.advance(MOMENT);
+    plugins.throttle.wait(30);
+    for n in 1..=jukelet_host::node::MARKS_KEPT + 1 {
+        mark(&mut node, &format!("many/{n}"), true);
+    }
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'many/1' was not marked as a favourite at the account 'home' of 'family': more than 50 marks \
+             waited; it stays a favourite on the node only"
+        ),
+        "{log}"
+    );
+    plugins.throttle.wait(0);
+    node.advance(Duration::from_secs(31));
+    let marked = plugins.favourites.of(Some("home"));
+    assert_eq!(marked.len(), jukelet_host::node::MARKS_KEPT);
+    assert!(!marked.contains(&"many/1".to_owned()), "{marked:?}");
+}
+
+/// A later wish that takes the place of a kept one is as old as the press that made it: it is not given up for
+/// the age of the one it replaced.
+#[test]
+fn a_wish_that_replaces_a_kept_one_starts_its_age_again() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    plugins.throttle.wait(60);
+    mark(&mut node, "songs/1", true);
+    for _ in 0..4 {
+        node.advance(Duration::from_secs(60));
+    }
+    mark(&mut node, "songs/1", false);
+    mark(&mut node, "songs/1", true);
+    node.take_log();
+    node.advance(Duration::from_secs(60));
+    node.advance(Duration::from_secs(60));
+    let log = node.take_log().join("\n");
+    assert!(!log.contains("was not marked"), "{log}");
+    plugins.throttle.wait(0);
+    node.advance(Duration::from_secs(61));
+    assert_eq!(plugins.favourites.of(Some("home")), ["songs/1"]);
+}
