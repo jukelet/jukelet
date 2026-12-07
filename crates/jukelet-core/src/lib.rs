@@ -2539,6 +2539,39 @@ impl Core {
         self.surfaces.get(&surface)
     }
 
+    /// The items placed on the library screens the surfaces show now, then those on the home screen of each
+    /// station's active profile, which a surface shows when it comes: those whose tiles are in sight, which a host
+    /// asks its sources for before the others, in this order. Each is given once.
+    pub fn items_in_sight(&self) -> Vec<ItemId> {
+        let mut screens: Vec<&ConfigKey> = Vec::new();
+        for (surface, station) in &self.surfaces {
+            let Some(s) = self.station(station) else {
+                continue;
+            };
+            if let Some((screen, _)) = self.stations[s].navigation.at(*surface)
+                && let Some(key) = screen.library()
+                && let Some((key, _)) = self.screens.get_key_value(key)
+            {
+                screens.push(key);
+            }
+        }
+        screens.extend(
+            self.stations
+                .iter()
+                .map(|station| &station.active_profile().home),
+        );
+        let mut seen = BTreeSet::new();
+        (screens.into_iter())
+            .filter_map(|key| self.screens.get(key))
+            .flat_map(|screen| screen.placements())
+            .filter_map(|placement| match placement.target {
+                Some(Target::Item(item)) => Some(item),
+                _ => None,
+            })
+            .filter(|item| seen.insert(*item))
+            .collect()
+    }
+
     /// The keys of the node's stations, in the order of the setup.
     pub fn stations(&self) -> impl Iterator<Item = &ConfigKey> {
         self.stations.iter().map(|station| &station.key)

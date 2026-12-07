@@ -400,3 +400,92 @@ fn the_list_of_a_series_is_not_asked_for_while_the_service_asks_to_wait() {
     advance(&mut home, Duration::from_secs(2));
     assert_eq!(throttle.asked(), asked);
 }
+
+/// Thirty-six tracks of the catalogue's folder `many`, in three twelves by their identifiers, which is the order of
+/// the configuration's items: the first on the attic, the second on the shelf, the third on the home screen, after a
+/// key that opens the shelf. So the configuration names the attic's first, then the shelf's, then the home screen's.
+fn in_sight() -> (String, Vec<String>, Vec<String>) {
+    let mut paths: Vec<String> = (1..=36).map(|n| format!("many/{n}")).collect();
+    paths.sort_by_key(|path| item(path));
+    let (attic, rest) = paths.split_at(12);
+    let (shelf, home) = rest.split_at(12);
+    let placements = |paths: &[String]| {
+        (paths.iter().enumerate())
+            .map(|(order, path)| {
+                let name = path.replace('/', "-");
+                format!(
+                    "      {name}: {{ order: {}, item: {{ source: catalogue, path: {path} }} }}\n",
+                    order + 1
+                )
+            })
+            .collect::<String>()
+    };
+    let document = format!(
+        r#"
+schema: 1
+sources:
+  catalogue: {{ plugin: simulated-source, settings: {{ many: 36 }} }}
+outputs:
+  browser: {{ plugin: simulated-output }}
+stations:
+  demo:
+    surfaces:
+      - {{ plugin: virtual-surface, settings: {{ rows: 2, columns: 3, size: 72 }} }}
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: {{ name: Rodzina, home: stories }}
+screens:
+  attic:
+    name: Attic
+    placements:
+{}  shelf:
+    name: Shelf
+    placements:
+{}  stories:
+    name: Stories
+    placements:
+      to-shelf: {{ order: 0, screen: shelf }}
+{}"#,
+        placements(attic),
+        placements(shelf),
+        placements(home)
+    );
+    (document, shelf.to_vec(), home.to_vec())
+}
+
+/// The items of the screens in sight are asked for before the others, at the start and in the minute's pass, so that
+/// a source that answers a few a time draws the tiles that are seen first (row C1, 2026-12-07). There are more of
+/// them than the pass asks for in one tick, and the configuration names the others first.
+#[test]
+fn the_items_in_sight_are_asked_for_first() {
+    let (document, shelf, home) = in_sight();
+    let mut home_screen = household(&document);
+    let gotten = |household: &Household| household.plugins.gotten.borrow().clone();
+    let sorted = |mut paths: Vec<String>| {
+        paths.sort();
+        paths
+    };
+    // At the start the home screen's items come first, though the configuration names the shelf's before them.
+    let asked = gotten(&home_screen);
+    assert_eq!(asked.len(), 36, "{asked:?}");
+    assert_eq!(sorted(asked[..12].to_vec()), sorted(home.clone()));
+
+    // On the shelf, the minute's pass asks for its items first, then the home screen's.
+    home_screen.press(0, 0);
+    assert_eq!(
+        (home_screen.node)
+            .screen(&Screen {
+                surface: "deck".parse().unwrap()
+            })
+            .unwrap()
+            .screen,
+        ScreenId::Library("shelf".parse().unwrap())
+    );
+    home_screen.plugins.gotten.borrow_mut().clear();
+    advance(&mut home_screen, DESCRIBE_EVERY + TICK * 4);
+    let asked = gotten(&home_screen);
+    assert_eq!(asked.len(), 36, "{asked:?}");
+    assert_eq!(sorted(asked[..12].to_vec()), sorted(shelf));
+    assert_eq!(sorted(asked[12..24].to_vec()), sorted(home));
+}

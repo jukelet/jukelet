@@ -82,6 +82,27 @@ pub fn catalogue() -> SimulatedSource {
     ])
 }
 
+/// The catalogue with a folder `many` of `many` tracks, `many/1` and on, for a test that needs many items.
+pub fn catalogue_with_many(many: u64) -> SimulatedSource {
+    let track = |n: u64| {
+        let id = format!("many/{n}");
+        Entry::track(&id, &id, stream(&format!("https://service.example/{id}")))
+    };
+    let entries = vec![
+        Entry::folder(
+            "sam",
+            "Strażak Sam",
+            vec![Entry::track(
+                "sam/1",
+                "Wielki pożar",
+                stream("http://files/sam-1.mp3"),
+            )],
+        ),
+        Entry::folder("many", "Many", (1..=many).map(track).collect()),
+    ];
+    SimulatedSource::new(entries)
+}
+
 /// A plugin that the test keeps a hand on after the node has taken it.
 pub struct Shared<T>(Rc<RefCell<T>>);
 
@@ -347,6 +368,7 @@ struct Remote {
     catalogue: SimulatedSource,
     offline: Rc<std::cell::Cell<bool>>,
     asked: Rc<std::cell::Cell<usize>>,
+    gotten: Rc<RefCell<Vec<String>>>,
     changed: Changed,
     broken: Rc<std::cell::Cell<bool>>,
     waiting: Rc<std::cell::Cell<u32>>,
@@ -393,6 +415,7 @@ impl Source for Remote {
     ) -> Result<jukelet_plugin_api::types::Item, Error> {
         self.called();
         self.asked.set(self.asked.get() + 1);
+        self.gotten.borrow_mut().push(id.clone());
         self.reach()?.get(id, account)
     }
     fn children(
@@ -545,6 +568,8 @@ pub struct Simulators {
     /// How many sources were created, and how often any of them was asked for an item.
     pub sources: std::cell::Cell<usize>,
     pub asked: Rc<std::cell::Cell<usize>>,
+    /// The items the sources were asked for, by their paths, in the order they were asked.
+    pub gotten: Rc<RefCell<Vec<String>>>,
     /// When set, the catalogue the source has from the next time it is asked, as a folder whose files changed.
     pub changed: Changed,
     /// While set, every source of this program fails to read its catalogue, as a folder it may not read.
@@ -623,13 +648,18 @@ impl Plugins for Simulators {
                             .with_accounts(self.accounts.clone())
                             .with_favourites(self.favourites.clone())
                     }
-                    _ => catalogue(),
+                    // `many: <n>` without `service` adds the same folder to the catalogue.
+                    _ => match settings.get("many").and_then(|value| value.as_u64()) {
+                        Some(many) => catalogue_with_many(many),
+                        None => catalogue(),
+                    },
                 }
                 .with_throttle(self.throttle.clone());
                 Ok(Box::new(Remote {
                     catalogue,
                     offline: self.offline.clone(),
                     asked: self.asked.clone(),
+                    gotten: self.gotten.clone(),
                     changed: self.changed.clone(),
                     broken: self.broken.clone(),
                     waiting: self.waiting.clone(),
