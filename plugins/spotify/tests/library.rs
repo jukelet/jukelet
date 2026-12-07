@@ -2467,7 +2467,9 @@ fn a_favourite_is_marked_and_taken_away_at_the_account() {
         ]
     );
 
-    // A refusal of the service is said as the contract says it, as one of a list is.
+    // A refusal of the service is said as the contract says it, as one of a list is. (The window of the marks sent
+    // so far is let pass first.)
+    world.later(WINDOW);
     world.api.at("/v1/me/library", refusal(403));
     assert_eq!(
         source.set_favourite("spotify:album:madeUpAlbum3".into(), false, None),
@@ -2519,6 +2521,7 @@ fn a_mark_is_never_answered_with_what_came_of_an_earlier_one() {
     assert_eq!(marks(&world), 3);
 
     // So for a failure: one that came for a mark the caller moved on from is not said for the next.
+    world.later(WINDOW);
     world.api.at("/v1/me/library", refusal(503));
     let held = world.api.hold();
     assert_eq!(source.set_favourite(id(), false, None), Err(Error::Timeout));
@@ -2534,4 +2537,24 @@ fn a_mark_is_never_answered_with_what_came_of_an_earlier_one() {
     assert_eq!(source.set_favourite(id(), false, None), Err(Error::Timeout));
     until_answered(&source);
     assert_eq!(source.set_favourite(id(), false, None), Ok(()));
+}
+
+#[test]
+fn marks_one_after_another_leave_playback_its_requests() {
+    let world = World::new();
+    let mut source = world.source();
+    let ids = (1..=jukelet_plugin_spotify::library::MARKS + 1)
+        .map(|number| format!("spotify:track:madeUpMark{number}"))
+        .collect::<Vec<_>>();
+    for id in &ids[..jukelet_plugin_spotify::library::MARKS] {
+        assert_eq!(source.set_favourite(id.clone(), true, None), Ok(()));
+    }
+    // One more within the window waits for the oldest to leave it, as a service that asks to wait does.
+    let last = ids.last().unwrap().clone();
+    assert_eq!(
+        source.set_favourite(last.clone(), true, None),
+        Err(Error::RateLimited(WINDOW as u32))
+    );
+    world.later(WINDOW);
+    assert_eq!(source.set_favourite(last, true, None), Ok(()));
 }
