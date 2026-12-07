@@ -4,7 +4,7 @@
 use jukelet_core::config::{Config, validate};
 use jukelet_core::{Core, Effect, Input, Output, Setup, StationSetup, SurfaceId};
 use jukelet_domain::id::{ConfigKey, ItemId};
-use jukelet_domain::item::Item;
+use jukelet_domain::item::{Item, Policy};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use jukelet_domain::tile::{Icon, ImageRef, Tile};
@@ -200,6 +200,51 @@ fn an_items_artwork_is_its_icon_only_where_nothing_else_gives_one() {
             tile("Bookworm", emoji("📖")),
             tile("Our song", emoji("🎵")),
             tile("Intro", artwork(INTRO)),
+        ]
+    );
+}
+
+/// An item whose source asks that what plays be named where it is shown (the policy `metadata-required`) has a tile
+/// whose label is required, so that the label keeps a line beside a picture shown as given (D206); the tiles of
+/// other items do not, whatever else their policy says.
+#[test]
+fn the_tile_of_an_item_its_source_asks_to_be_named_says_that_its_label_is_required() {
+    let config = config(json!({}));
+    let mut setup = setup(&config);
+    for item in &mut setup.items {
+        item.artwork = true;
+    }
+    setup.items[0].policy = Policy {
+        artwork_as_given: true,
+        no_alarm: true,
+        ..Policy::default()
+    };
+    setup.items[2].policy = Policy {
+        artwork_as_given: true,
+        metadata_required: true,
+        ..Policy::default()
+    };
+    let mut core = Core::new(setup);
+    let outputs = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 3).unwrap(),
+        name: "deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    let tiles = outputs.iter().rev().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles { tiles, .. }) => Some(tiles.clone()),
+        _ => None,
+    });
+    let required: Vec<(String, bool)> = (tiles.expect("the deck is shown its tiles").iter())
+        .filter(|tile| **tile != Tile::default())
+        .map(|tile| (tile.label.clone(), tile.label_required))
+        .collect();
+    assert_eq!(
+        required,
+        [
+            ("Bookworm".into(), false),
+            ("Our song".into(), false),
+            ("Intro".into(), true),
         ]
     );
 }

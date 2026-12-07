@@ -27,6 +27,10 @@ pub struct Tile {
     /// (F-ACT-7). Not drawn: a client that shows the key elsewhere reads it to know whether a click may be the first of
     /// two.
     pub double_press: bool,
+    /// The label names an item whose source asks that what plays be named where it is shown (the policy
+    /// `metadata-required` of the item). A picture shown as given that is short of room takes the label's room down
+    /// to one line and no further; the label of any other tile gives way entirely if the picture needs it.
+    pub label_required: bool,
 }
 
 /// A tile whose content changes by itself (F-ACT-6). Others of F-ACT-6 (clock, timer, remaining limit, series

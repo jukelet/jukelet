@@ -1602,6 +1602,11 @@ impl<'a> OnOutput<'a> {
         (self.playback.item(item)).is_some_and(|item| item.policy.artwork_as_given)
     }
 
+    /// Whether what plays of the item is to be named where it is shown (the policy `metadata-required`).
+    pub(crate) fn metadata_required(&self, item: ItemId) -> bool {
+        (self.playback.item(item)).is_some_and(|item| item.policy.metadata_required)
+    }
+
     /// The rule of `denials` that refuses to play `item`, as the node knows the item: with the containers its source
     /// keeps it in (D99) and those it was listed through (D95), as the command gate checks it.
     pub(crate) fn denial(
