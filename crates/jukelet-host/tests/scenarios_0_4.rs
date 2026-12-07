@@ -1828,6 +1828,60 @@ rules:
     );
 }
 
+/// The configuration of [`s_29_an_alarm_over_an_item_flagged_no_alarm_use_is_refused`] with the alarm at `time`, if
+/// any, and the song's key labelled `label`.
+fn alarm_at(time: Option<&str>, label: &str) -> jukelet_host::config::Config {
+    let mut written = format!("{ANNOUNCING}household: {{ timezone: Europe/Warsaw }}\n")
+        .replace("label: Song", &format!("label: {label}"));
+    if let Some(time) = time {
+        written.push_str(&format!(
+            "rules:\n  wake-up:\n    scope: {{ station: demo }}\n    when: {{ time: \"{time}\" }}\n    then:\n      \
+             - do: play\n        with: {{ item: {{ source: shelf, path: song }} }}\n"
+        ));
+    }
+    parse(&written, "home.yaml").unwrap()
+}
+
+/// An alarm the node runs already, as one it started with, is not saved again by a change of something else: the
+/// change is applied, and the node's log says at the start and at the change that the rule is refused when it fires.
+/// A change of the rule saves it and is refused, and going back to a configuration the node ran is never refused
+/// (found by the review of D204).
+#[test]
+fn s_29_an_alarm_the_node_runs_does_not_hold_up_other_changes() {
+    let said = "the rule 'wake-up' would play 'Blue in Green' (shelf/song) at a set time, which its source does not \
+                allow (no-alarm): it is refused each time it fires";
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(shelf));
+    let mut node =
+        Node::start(&alarm_at(Some("13:30"), "Song"), &plugins, None).expect("the node starts");
+    let log = node.take_log();
+    assert!(log.iter().any(|line| line == said), "{log:?}");
+
+    // Something else changes: applied, and said again.
+    assert_eq!(
+        node.apply(&alarm_at(Some("13:30"), "A song"), &plugins),
+        Ok(true)
+    );
+    let log = node.take_log();
+    assert!(log.iter().any(|line| line == said), "{log:?}");
+    // The rule changes: saved, and refused.
+    let problems = (node.apply(&alarm_at(Some("13:45"), "A song"), &plugins))
+        .expect_err("the changed rule is refused");
+    assert_eq!(
+        problems,
+        [
+            "rule 'wake-up': it would play 'Blue in Green' (shelf/song) at a set time, which its source does not \
+             allow (no-alarm)"
+        ]
+    );
+    // The rule goes, and comes back as the node ran it before, as the managed layer's rollback brings it.
+    assert_eq!(node.apply(&alarm_at(None, "A song"), &plugins), Ok(true));
+    assert_eq!(
+        node.apply(&alarm_at(Some("13:30"), "A song"), &plugins),
+        Ok(true)
+    );
+}
+
 /// The living room of S-22: the family and Mia on one deck, the family's ceiling of the volume at 40, a story that
 /// counts towards a limit, the key of play and pause, the now-playing widget and two keys of the volume. Mia may play
 /// nothing now.
