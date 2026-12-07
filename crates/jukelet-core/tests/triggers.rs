@@ -1575,3 +1575,26 @@ fn a_scene_of_a_rule_of_the_clock_does_not_play_an_item_flagged_no_alarm() {
         })
     );
 }
+
+/// What D204 leaves open: a trigger of inactivity fires after a lapse of time without a press, and is not one of the
+/// clock's (`time`, `timer`), so its rule plays a `no-alarm` item (found by the review of D204; the question is the
+/// owner's, row D6).
+#[test]
+fn a_rule_of_inactivity_plays_an_item_flagged_no_alarm() {
+    let (_, mut core) = flagged(
+        json!({
+            "song-when-quiet": {
+                "scope": { "station": "hall" },
+                "when": { "inactivity": "20m" },
+                "then": [ { "do": "play", "with": { "item": SONG } } ]
+            }
+        }),
+        json!({}),
+    );
+    play(&mut core, EPISODE_KEY);
+    let outputs = core.step(Input::TimePassed {
+        millis: 20 * 60_000,
+    });
+    assert_eq!(fired(&outputs), ["song-when-quiet"]);
+    assert_eq!(played(&outputs).map(|(_, item)| item), Some(id(SONG)));
+}
