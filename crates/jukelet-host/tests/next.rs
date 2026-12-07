@@ -162,3 +162,64 @@ fn a_press_on_a_library_screen_plays_alone_for_the_other_values() {
         assert_eq!(next(&mut node, &plugins), None, "{value}");
     }
 }
+
+/// The albums of an artist are listed for the account the profile hears the item with under the station's mode.
+#[test]
+fn the_artists_albums_are_listed_for_the_account_of_the_stations_mode() {
+    let document = r#"
+schema: 1
+sources:
+  streaming:
+    plugin: simulated-source
+    settings: { service: true }
+    accounts: { family: {}, kids: {} }
+    default-account: family
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Rodzina, home: music }
+screens:
+  music:
+    name: Music
+    behaviours: { core.next: artist }
+    placements:
+      first: { order: 10, item: { source: streaming, path: band/one/1 } }
+      gap1: { order: 20, label: "-" }
+      gap2: { order: 30, label: "-" }
+      next: { order: 40, action: playback.next }
+modes:
+  guests:
+    name: Goście
+    behaviours: { core.account.streaming: kids }
+"#;
+    for mode in [false, true] {
+        let plugins = Simulators::default();
+        plugins.accounts.sign_in("family");
+        plugins.accounts.sign_in("kids");
+        let mut node = Node::start(&parse(document, "home.yaml").unwrap(), &plugins, None).unwrap();
+        if mode {
+            node.start_mode(&jukelet_api::station::StartMode {
+                station: "demo".parse().unwrap(),
+                mode: "guests".parse().unwrap(),
+                until: None,
+                lasting: None,
+            })
+            .expect("the mode starts");
+        }
+        press(&mut node, &plugins, 0);
+        assert_eq!(
+            next(&mut node, &plugins),
+            Some(item("band/one/2")),
+            "{mode}"
+        );
+        // The album that only `kids` has follows under the mode, which hears the source with that account.
+        let after = next(&mut node, &plugins);
+        assert_eq!(after, mode.then(|| item("band/two/1")), "{mode}");
+    }
+}
