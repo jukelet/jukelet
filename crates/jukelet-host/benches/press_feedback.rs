@@ -22,6 +22,11 @@
 //! its first page on the node's thread before the screen is drawn. Warm is into the node and back, cold the first
 //! opening on a new node.
 //!
+//! It measures the **busy key of an awaited list** (ADR 0038): the same press when the tree does not answer at once,
+//! as a source that asks its service on a thread of its own does, to the pressed key's busy image being handed to
+//! the surface, within the budget of press feedback; the node's screen then comes when the tree answers. A list that
+//! is there at once, as in the transition above, opens without the busy image.
+//!
 //! It measures the screen transition once more to a screen whose tiles show **pictures** from files (F-TILE-1):
 //! cold is a screen never drawn whose pictures the image service has read, which is the most work a transition
 //! does on the node's thread with pictures; until a picture is read its tile shows what stands in for it, which
@@ -55,7 +60,9 @@ use jukelet_plugin_api::output::{AcceptedForms, Device as Speaker, Output, PlayR
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::{Device as Deck, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{Error, HttpStream, PlayableForm};
-use jukelet_plugin_simulators::{Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface};
+use jukelet_plugin_simulators::{
+    Node as Entry, SimulatedOutput, SimulatedSource, Throttle, VirtualSurface,
+};
 use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -167,6 +174,8 @@ struct Bench {
     clock: Rc<Clock>,
     surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
     output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
+    /// Holds the source's tree back, so that a list is awaited.
+    throttle: Throttle,
 }
 
 impl Plugins for Bench {
@@ -197,9 +206,10 @@ impl Plugins for Bench {
             )
         });
         let folder = Entry::folder("explored", "Explored", stories.collect());
-        Ok(Box::new(SimulatedSource::new(
-            tracks.chain([folder]).collect(),
-        )))
+        Ok(Box::new(
+            SimulatedSource::new(tracks.chain([folder]).collect())
+                .with_throttle(self.throttle.clone()),
+        ))
     }
 
     fn output(
@@ -421,6 +431,7 @@ fn start_in(grid: (u8, u8, u16), document: &str, folder: Option<&Path>) -> Runni
         clock: Rc::default(),
         surface: RefCell::default(),
         output: RefCell::default(),
+        throttle: Throttle::default(),
     };
     let mut node = match folder {
         Some(folder) => Node::start_in(folder, &config, &plugins, None),
@@ -579,6 +590,7 @@ fn main() -> ExitCode {
     let mut applies = Vec::new();
     let mut transitions = Vec::new();
     let mut explored = Vec::new();
+    let mut awaited = Vec::new();
     let mut pictured = Vec::new();
     let mut read = Vec::new();
     let mut widgets = Vec::new();
@@ -618,6 +630,32 @@ fn main() -> ExitCode {
             .collect::<Vec<_>>();
         explored.push((grid, "warm", warm));
         explored.push((grid, "cold", cold));
+
+        // The same press while the tree holds its answer back: the pressed key's busy image, and then, once the tree
+        // answers, the node's screen. Each sample on a new node, as the node's screen is drawn once.
+        let busy = (0..COLD_SAMPLES)
+            .map(|_| {
+                let mut running = start_with(grid, &exploring(keys));
+                running.plugins.throttle.wait_to_explore(1);
+                let handed = running.surface.borrow().received("deck");
+                let took = running.press_watching(last.0, last.1, last);
+                assert_eq!(
+                    running.surface.borrow().received("deck") - handed,
+                    1,
+                    "only the pressed key's busy image is handed while the list is awaited"
+                );
+                running.plugins.throttle.wait_to_explore(0);
+                let handed = running.surface.borrow().received("deck");
+                let mut ticks = 0;
+                while running.surface.borrow().received("deck") - handed < keys {
+                    assert!(ticks < 200, "the node's screen comes when the tree answers");
+                    running.tick();
+                    ticks += 1;
+                }
+                took
+            })
+            .collect::<Vec<_>>();
+        awaited.push((grid, busy));
 
         // The same with pictures on the second screen. Cold: the pictures were read, the tiles never drawn.
         let (document, folder) = with_pictures(keys);
@@ -811,6 +849,27 @@ fn main() -> ExitCode {
             times.len(),
             milliseconds(percentile(times, 50)),
             milliseconds(transition_95),
+            milliseconds(*times.last().expect("there are samples")),
+        );
+    }
+    println!("\n### Busy key of an awaited list\n");
+    println!(
+        "The same press while the source's tree does not answer at once, to the pressed key's busy image being \
+         handed to the surface; the node's screen comes when the tree answers. Cold, each sample on a new node; times \
+         in milliseconds.\n"
+    );
+    println!("| Keys | Tile | Samples | Feedback p50 | Feedback p95 | Feedback max |");
+    println!("|---|---|---|---|---|---|");
+    for (grid, times) in &mut awaited {
+        let (rows, columns, size) = *grid;
+        let feedback_95 = percentile(times, 95);
+        within &= feedback_95 <= PRESS_FEEDBACK;
+        println!(
+            "| {} | {size} px | {} | {} | {} | {} |",
+            u32::from(rows) * u32::from(columns),
+            times.len(),
+            milliseconds(percentile(times, 50)),
+            milliseconds(feedback_95),
             milliseconds(*times.last().expect("there are samples")),
         );
     }

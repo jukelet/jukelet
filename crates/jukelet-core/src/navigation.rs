@@ -161,6 +161,9 @@ struct Shown {
     /// The key that was pressed and waits to see whether a second press follows (D58); drawn as pressed until it acts
     /// or the surface's screen changes.
     pressed: Option<usize>,
+    /// The key whose list was asked for and is not shown yet (ADR 0038): drawn busy until the list opens, the press
+    /// is refused, or the surface's screen changes.
+    awaited: Option<usize>,
     /// Counts the changes of what the keys of the surface stand for: another screen or page, or the screen shown made
     /// again, or the configuration changed. A gesture formed over a while acts only if this has not changed since
     /// its key went down (F-ACT-7).
@@ -328,6 +331,7 @@ impl Navigation {
             if !marks {
                 shown.refused = None;
                 shown.pressed = None;
+                shown.awaited = None;
                 shown.view = shown.view.wrapping_add(1);
             }
             let moved = shown.trail.settle(&self.screens, &self.home);
@@ -338,6 +342,7 @@ impl Navigation {
             };
             if (moved || turned) && marks {
                 shown.pressed = None;
+                shown.awaited = None;
                 shown.view = shown.view.wrapping_add(1);
             }
             if !moved && !turned {
@@ -369,6 +374,7 @@ impl Navigation {
         };
         shown.refused = None;
         shown.pressed = None;
+        shown.awaited = None;
         shown.view = shown.view.wrapping_add(1);
         let to = shown.trail.visit(id.clone());
         let mut events = vec![Output::Event(Event::ScreenShown {
@@ -392,6 +398,7 @@ impl Navigation {
                 continue;
             }
             shown.pressed = None;
+            shown.awaited = None;
             shown.view = shown.view.wrapping_add(1);
             if let Some((_, page)) = resolve(&self.screens, at, shown.grid)
                 && core::mem::replace(&mut at.page, page.number) != page.number
@@ -415,6 +422,7 @@ impl Navigation {
             }
             shown.refused = None;
             shown.pressed = None;
+            shown.awaited = None;
             shown.view = shown.view.wrapping_add(1);
             let mut to = shown.trail.leave(&self.home);
             if let Some((_, page)) = resolve(&self.screens, &to, shown.grid) {
@@ -492,6 +500,7 @@ impl Navigation {
         for shown in self.surfaces.values_mut() {
             if shown.trail.at.screen == *id {
                 shown.pressed = None;
+                shown.awaited = None;
                 shown.view = shown.view.wrapping_add(1);
             }
         }
@@ -532,6 +541,7 @@ impl Navigation {
         for (&surface, shown) in &mut self.surfaces {
             shown.refused = None;
             shown.pressed = None;
+            shown.awaited = None;
             shown.view = shown.view.wrapping_add(1);
             if at_home(&shown.trail, &self.home) {
                 continue;
@@ -574,6 +584,7 @@ impl Navigation {
                 trail,
                 refused: None,
                 pressed: None,
+                awaited: None,
                 view,
                 sent: None,
             },
@@ -614,6 +625,7 @@ impl Navigation {
         };
         shown.refused = None;
         shown.pressed = None;
+        shown.awaited = None;
         let Some((screen, current)) = resolve(&self.screens, &shown.trail.at, shown.grid) else {
             return Pressed::Handled(Vec::new());
         };
@@ -820,6 +832,20 @@ impl Navigation {
         }
     }
 
+    /// Marks the key whose list was asked for as busy until the list opens or the press is refused (ADR 0038).
+    pub(crate) fn await_list(&mut self, surface: SurfaceId, key: usize) {
+        if let Some(shown) = self.surfaces.get_mut(&surface) {
+            shown.awaited = Some(key);
+        }
+    }
+
+    /// Takes away the busy mark of a key whose list was asked for: it came, or it was refused.
+    pub(crate) fn listed(&mut self, surface: SurfaceId) {
+        if let Some(shown) = self.surfaces.get_mut(&surface) {
+            shown.awaited = None;
+        }
+    }
+
     /// How many times what the keys of the surface stand for has changed; 0 for a surface that is not attached.
     pub(crate) fn view(&self, surface: SurfaceId) -> u32 {
         self.surfaces.get(&surface).map_or(0, |shown| shown.view)
@@ -916,9 +942,12 @@ impl Navigation {
                                 }
                                 _ => false,
                             };
-                            let live = match shown.pressed == Some(key) {
-                                true => Live::Pressed,
-                                false => tile.live,
+                            let live = match key {
+                                _ if shown.pressed == Some(key) => Live::Pressed,
+                                _ if shown.awaited == Some(key) && shown.refused != Some(key) => {
+                                    Live::Starting
+                                }
+                                _ => tile.live,
                             };
                             Tile {
                                 live,

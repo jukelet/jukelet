@@ -80,12 +80,26 @@ fn a_tree_that_answers_later_is_asked_again_until_it_lists() {
         shown(&home).screen,
         ScreenId::Library("stories".parse().unwrap())
     );
+    // The tree did not answer at once: the key is busy from the press on, before the node's next tick (ADR 0038).
+    assert_eq!(shown(&home).keys[1].live, Live::Starting);
     for _ in 0..3 {
         home.node.advance(Duration::from_millis(20));
         home.node.pump();
     }
     assert_eq!(shown(&home).screen.to_string(), "@tree/catalogue/sam");
     assert_eq!(home.node.take_log(), Vec::<String>::new());
+}
+
+/// A list there at once opens without the busy mark: the surface is handed the new screen's keys and nothing before
+/// them, so that a press on a folder costs no picture more than the screen (ADR 0038, NF-PERF-1).
+#[test]
+fn a_tree_that_lists_at_once_opens_without_the_busy_mark() {
+    let mut home = household(DOCUMENT);
+    let before = home.surface.borrow().received("deck");
+    home.press(0, 1);
+    assert_eq!(shown(&home).screen.to_string(), "@tree/catalogue/sam");
+    // The two keys the node's screen changes, "back" and the story, each handed once.
+    assert_eq!(home.surface.borrow().received("deck") - before, 2);
 }
 
 #[test]
@@ -102,6 +116,19 @@ fn a_tree_out_of_reach_marks_the_key_and_says_why() {
             "the tree of source 'catalogue' did not list the node 'sam': Unreachable(\"the catalogue does not answer\")"
         ]
     );
+}
+
+/// A list that does not come within the time a listing is waited for: the busy key gives way to the refusal's mark.
+#[test]
+fn a_busy_key_whose_list_does_not_come_is_marked_refused() {
+    let mut home = household(DOCUMENT);
+    home.plugins.waiting.set(u32::MAX);
+    home.press(0, 1);
+    assert_eq!(shown(&home).keys[1].live, Live::Starting);
+    home.node
+        .advance(jukelet_host::node::LISTING_WAIT + Duration::from_millis(20));
+    home.node.pump();
+    assert_eq!(shown(&home).keys[1].live, Live::Refused);
 }
 
 #[test]

@@ -42,6 +42,7 @@ project owner accepts them.
 | [0035](0035-steps-do-not-wait-for-a-failure.md) | Steps of a sequence do not wait for what fails later | A step that fails after it was handed to its device does not stop the steps after it; `on-error` stays unread; changes ADR 0009 – **accepted** 2026-12-04 |
 | [0036](0036-member-role.md) | The user role Parent is named Member | Administrator, Member, Guest; the permissions of ADR 0013 stay – **accepted** 2026-12-06 |
 | [0037](0037-demo-node-in-the-browser.md) | The demo's node runs in the visitor's browser | The same `Node` compiled to WebAssembly; `native` feature in the host, a host crate `jukelet-web` – **accepted** 2026-12-06 |
+| [0038](0038-busy-mark-for-an-awaited-list.md) | A key whose list is awaited shows the busy mark | The busy mark of ADR 0022 means "asked for and not shown yet", a list too; until it opens or the press is refused – **proposed** 2026-12-08 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
@@ -52,4 +53,5 @@ speaker (D4 of `plan-0.1.md`), ADR 0030 with the node's own audio output (D5) an
 found not to build for the core's targets (D125), and ADR 0035 for a step of a sequence that fails after it was
 handed over (D129). ADR 0036 renames a role of ADR 0013 before users are built, so that the documents describe
 any household or venue. ADR 0037 was added when the owner asked for the demo on the project's website
-([`plan-browser-demo.md`](../plan-browser-demo.md)).
+([`plan-browser-demo.md`](../plan-browser-demo.md)). ADR 0038 was added when a service that counts its requests made
+a press wait for its list (D224 of `plan-0.4.md`).

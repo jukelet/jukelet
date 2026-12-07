@@ -4120,6 +4120,10 @@ impl Node {
         let listed = match listed {
             Err(Listing::Wait) if waited < LISTING_WAIT => {
                 self.listing.insert(surface, (item, waited));
+                // Not there at once: the core marks the key busy while it is waited for (ADR 0038).
+                if waited.is_zero() {
+                    self.step(Input::ListAwaited { surface });
+                }
                 return;
             }
             Err(Listing::Wait) => Err(format!(
@@ -4272,6 +4276,11 @@ impl Node {
                 }
                 false => {
                     self.listing_nodes.insert(surface, (pending, waited));
+                    // Not there at once, nor kept by the cache: the core marks the key busy while it is waited for
+                    // (ADR 0038).
+                    if waited.is_zero() {
+                        self.step(Input::ListAwaited { surface });
+                    }
                 }
             }
             return;

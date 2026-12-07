@@ -335,6 +335,11 @@ pub enum Input {
     /// The source did not list the entries: the key that was pressed is marked as refused, if the surface still shows
     /// it.
     EntriesNotListed { surface: SurfaceId, item: ItemId },
+    /// A list a press on `surface` asked for, with [`Effect::ListEntries`] or [`Effect::ListNode`], did not come at
+    /// once: its sources are waited for. The key that was pressed is drawn busy until the list comes or the press is
+    /// refused, if the surface still shows what it showed at the press (ADR 0038). A list that comes at once opens
+    /// without it.
+    ListAwaited { surface: SurfaceId },
     /// The source listed the tracks of the albums of the artist of `item`, as [`Effect::ListArtist`] asked, in the
     /// order of the albums: what plays on `output` after `item`, if it still plays from a queue that waits for them.
     ArtistListed {
@@ -4367,6 +4372,7 @@ impl Core {
         let Some(exploring) = self.exploring.remove(&surface) else {
             return Vec::new();
         };
+        self.no_longer_awaited(surface);
         let Some(s) = self.station_of(surface) else {
             return Vec::new();
         };
@@ -4513,6 +4519,7 @@ impl Core {
         else {
             return Vec::new();
         };
+        self.no_longer_awaited(surface);
         if let Some(s) = self.station_of(surface) {
             let navigation = &mut self.stations[s].navigation;
             if navigation.at(surface) == exploring.at {
@@ -5461,6 +5468,7 @@ impl Core {
         else {
             return Vec::new();
         };
+        self.no_longer_awaited(surface);
         let Some(s) = self.station_of(surface) else {
             return Vec::new();
         };
@@ -5654,6 +5662,32 @@ impl Core {
         })
     }
 
+    /// Marks busy the key whose list a surface waits for, while the surface shows what it showed at the press
+    /// (ADR 0038).
+    fn list_awaited(&mut self, surface: SurfaceId) -> Vec<Output> {
+        let pressed = (self
+            .entering
+            .get(&surface)
+            .map(|entering| (entering.key, entering.at.clone())))
+        .or_else(|| {
+            (self.exploring.get(&surface)).map(|exploring| (exploring.key, exploring.at.clone()))
+        });
+        if let (Some((key, at)), Some(s)) = (pressed, self.station_of(surface)) {
+            let navigation = &mut self.stations[s].navigation;
+            if navigation.at(surface) == at {
+                navigation.await_list(surface, key);
+            }
+        }
+        Vec::new()
+    }
+
+    /// Takes away the busy mark of the key whose list a surface waited for (ADR 0038).
+    fn no_longer_awaited(&mut self, surface: SurfaceId) {
+        if let Some(s) = self.station_of(surface) {
+            self.stations[s].navigation.listed(surface);
+        }
+    }
+
     /// The source did not list the entries of a container a press entered.
     fn not_listed(&mut self, surface: SurfaceId, item: ItemId) -> Vec<Output> {
         let Some(entering) = self
@@ -5663,6 +5697,7 @@ impl Core {
         else {
             return Vec::new();
         };
+        self.no_longer_awaited(surface);
         if let Some(s) = self.station_of(surface) {
             let navigation = &mut self.stations[s].navigation;
             if navigation.at(surface) == entering.at {
@@ -6456,6 +6491,7 @@ impl Core {
                 released,
             } => self.listed(surface, item, entries, &released),
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
+            Input::ListAwaited { surface } => self.list_awaited(surface),
             Input::ArtistListed {
                 output,
                 item,

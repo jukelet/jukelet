@@ -107,9 +107,10 @@ pub struct Key {
     pub artwork_as_given: bool,
 }
 
-/// The live state of a tile: `refused` when a press on it was refused because the item cannot be played now,
-/// `failed` when its item was asked for and did not play, because the node gave its start up, and `pressed` while a
-/// key that has a double press waits to see whether a second press follows.
+/// The live state of a tile: `starting` while what a press asked for is not there yet, an item that is not audible
+/// yet or a list that has not opened yet (ADR 0038); `refused` when a press on it was refused because the item cannot
+/// be played now, `failed` when its item was asked for and did not play, because the node gave its start up, and
+/// `pressed` while a key that has a double press waits to see whether a second press follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Live {
