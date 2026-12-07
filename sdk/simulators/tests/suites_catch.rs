@@ -43,6 +43,9 @@ enum SourceFault {
     AnswersForAnyAccount,
     RenamesForAnAccount,
     ListsForAnyAccount,
+    FindsBeyondItsKinds,
+    RenamesWhatItFinds,
+    MarksTheUnknown,
 }
 
 /// An item inside something besides what it is inside, which the source does not have.
@@ -208,6 +211,41 @@ impl Source for BrokenSource {
         }
     }
 
+    fn search(
+        &mut self,
+        query: String,
+        kinds: Vec<jukelet_plugin_api::types::ItemKind>,
+        page: Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
+        let account = self.asked_for(account);
+        // Asked for some kinds, it answers with what it has of the others.
+        let (query, kinds) = match self.fault {
+            SourceFault::FindsBeyondItsKinds if !kinds.is_empty() => ("Track".into(), Vec::new()),
+            _ => (query, kinds),
+        };
+        let mut found = self.inner.search(query, kinds, page, account)?;
+        if self.fault == SourceFault::RenamesWhatItFinds {
+            for item in &mut found.items {
+                item.title = item.title.to_uppercase();
+            }
+        }
+        Ok(found)
+    }
+
+    fn set_favourite(
+        &mut self,
+        id: ExternalId,
+        favourite: bool,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<(), Error> {
+        let account = self.asked_for(account);
+        match self.fault {
+            SourceFault::MarksTheUnknown => Ok(()),
+            _ => self.inner.set_favourite(id, favourite, account),
+        }
+    }
+
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
         let kids = |authorised| AccountState {
             account: "kids".into(),
@@ -269,6 +307,30 @@ impl Source for BrokenSource {
             _ => self.inner.continue_auth(account, input),
         }
     }
+}
+
+#[test]
+#[should_panic(expected = "a search for 'Album' among Folder found 't")]
+fn a_source_that_finds_beyond_the_kinds_asked_for() {
+    source::check(
+        &mut broken_source(SourceFault::FindsBeyondItsKinds),
+        "nothing",
+    );
+}
+
+#[test]
+#[should_panic(expected = "`get` describes 'album' as the search for 'Album' found it")]
+fn a_source_that_describes_what_it_finds_otherwise() {
+    source::check(
+        &mut broken_source(SourceFault::RenamesWhatItFinds),
+        "nothing",
+    );
+}
+
+#[test]
+#[should_panic(expected = "a mark of an unknown identifier as a favourite is `not-found`")]
+fn a_source_that_marks_what_it_does_not_have() {
+    source::check(&mut broken_source(SourceFault::MarksTheUnknown), "nothing");
 }
 
 #[test]

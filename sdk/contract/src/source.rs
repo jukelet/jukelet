@@ -1,7 +1,7 @@
 //! The contract suite for sources.
 
 use jukelet_plugin_api::source::{AccountState, AuthError, SignedIn, Source};
-use jukelet_plugin_api::types::{Artwork, Error, Item, Page, PlayableForm};
+use jukelet_plugin_api::types::{Artwork, Error, Item, ItemPage, Page, PlayableForm};
 use std::collections::BTreeSet;
 
 /// How many items the suite visits at most, so that it ends on a source with a large or endless catalogue.
@@ -30,6 +30,11 @@ const VISIT_LIMIT: usize = 200;
 /// - Without accounts, answer the same whatever account a call names (contract 0.11). This suite asks a source
 ///   with accounts for nobody in particular; what such a source does with the account of a call is
 ///   [`check_account_of_a_call`], which the tests of a source with accounts run beside this.
+/// - Search or answer `not-supported` (contract 0.13): what [`check_search`] checks, for a word of the title of an
+///   item it lists. It does not say what a search must find, which is the service's.
+/// - Answer `not-found` or `not-supported` to a mark of a favourite of an identifier it does not have (contract
+///   0.13). The suite marks nothing else, since a mark changes an account; [`check_favourite`] marks an item, for the
+///   tests of a source that marks.
 pub fn check(source: &mut dyn Source, unknown: &str) {
     let roots = source.roots(None).expect("roots succeeds");
     assert_eq!(
@@ -41,6 +46,7 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
 
     let mut queue = roots;
     let mut visited = BTreeSet::new();
+    let mut titled: Option<String> = None;
     while let Some(item) = queue.pop() {
         if visited.len() == VISIT_LIMIT || !visited.insert(item.external.clone()) {
             continue;
@@ -51,6 +57,13 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
             Ok(&item),
             "`get` describes '{id}' as its listing did"
         );
+        if titled.is_none() {
+            titled = (item
+                .title
+                .split(|character: char| !character.is_alphanumeric()))
+            .find(|word| !word.is_empty())
+            .map(str::to_owned);
+        }
 
         let forms = source
             .forms(id.clone(), None)
@@ -124,7 +137,152 @@ pub fn check(source: &mut dyn Source, unknown: &str) {
         Err(Error::NotFound),
         "`children` of an unknown identifier"
     );
+    let marked = source.set_favourite(unknown.into(), true, None);
+    assert!(
+        matches!(marked, Err(Error::NotFound | Error::NotSupported)),
+        "a mark of an unknown identifier as a favourite is `not-found`, or `not-supported` by a source that marks \
+         nothing: {marked:?}"
+    );
+    if let Some(word) = titled {
+        check_search(source, &word);
+    }
     check_accounts(source);
+}
+
+/// Takes a source through a search for `query` (contract 0.13), for nobody in particular.
+///
+/// What a source must do:
+///
+/// - Search, or answer `not-supported` to every search.
+/// - Page without repeats, with no more items on a page than asked for, a cursor that moves, and an empty page as the
+///   last; reach the same items in pages of another size.
+/// - Describe an item it finds as `get` describes it, and the same when the search is asked again.
+/// - Find only items of the kinds asked for, when it is asked for some.
+/// - Find nothing for a query of spaces.
+pub fn check_search(source: &mut dyn Source, query: &str) {
+    let first = Page {
+        cursor: None,
+        limit: 10,
+    };
+    match source.search(query.into(), Vec::new(), first.clone(), None) {
+        Err(Error::NotSupported) => {
+            assert_eq!(
+                source.search("   ".into(), Vec::new(), first, None),
+                Err(Error::NotSupported),
+                "a source that does not search answers `not-supported` to every search"
+            );
+            return;
+        }
+        Err(error) => panic!("search for '{query}': {error:?}"),
+        Ok(_) => {}
+    }
+    let found = all_found(source, query, &[], 10);
+    assert_distinct(&found, &format!("what '{query}' found"));
+    assert_eq!(
+        all_found(source, query, &[], 10),
+        found,
+        "a search for '{query}' is stable"
+    );
+    if found.len() <= 12 {
+        assert_eq!(
+            all_found(source, query, &[], 3),
+            found,
+            "what '{query}' found, in pages of 3"
+        );
+    }
+    for item in &found {
+        let id = &item.external;
+        assert_eq!(
+            source.get(id.clone(), None).as_ref(),
+            Ok(item),
+            "`get` describes '{id}' as the search for '{query}' found it"
+        );
+    }
+    if let Some(kind) = found.iter().find_map(|item| item.kind) {
+        for item in all_found(source, query, &[kind], 10) {
+            assert_eq!(
+                item.kind,
+                Some(kind),
+                "a search for '{query}' among {kind:?} found '{}'",
+                item.external
+            );
+        }
+    }
+    let nothing = source
+        .search("   ".into(), Vec::new(), first, None)
+        .unwrap_or_else(|error| panic!("a search for spaces: {error:?}"));
+    assert_eq!(
+        nothing,
+        ItemPage {
+            items: Vec::new(),
+            next: None
+        },
+        "a search for spaces finds nothing"
+    );
+}
+
+/// Everything a search for `query` among `kinds` finds, in pages of `limit`.
+fn all_found(
+    source: &mut dyn Source,
+    query: &str,
+    kinds: &[jukelet_plugin_api::types::ItemKind],
+    limit: u32,
+) -> Vec<Item> {
+    let mut found = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = Page {
+            cursor: cursor.clone(),
+            limit,
+        };
+        let answer = source
+            .search(query.into(), kinds.to_vec(), page, None)
+            .unwrap_or_else(|error| panic!("search for '{query}' at {cursor:?}: {error:?}"));
+        assert!(
+            answer.items.len() <= limit as usize,
+            "a page of what '{query}' found has more than {limit} items"
+        );
+        assert!(
+            !answer.items.is_empty() || answer.next.is_none(),
+            "an empty page of what '{query}' found names a next page"
+        );
+        found.extend(answer.items);
+        match answer.next {
+            Some(next) => {
+                assert_ne!(
+                    Some(&next),
+                    cursor.as_ref(),
+                    "the cursor of a search for '{query}' does not move"
+                );
+                cursor = Some(next);
+            }
+            None => return found,
+        }
+        assert!(found.len() <= 2_000, "what '{query}' found does not end");
+    }
+}
+
+/// Takes a source that marks favourites through marking `id` for `account` and taking the mark away again (contract
+/// 0.13). It changes what the account has at the service while it runs, and leaves `id` unmarked.
+///
+/// What a source must do:
+///
+/// - Mark an item it has, and take the mark away; asked for what is so already, change nothing and succeed.
+/// - Answer `not-found` for an identifier it does not have (`unknown`).
+pub fn check_favourite(source: &mut dyn Source, id: &str, unknown: &str, account: Option<&str>) {
+    let whom = || account.map(str::to_owned);
+    for favourite in [true, true, false, false] {
+        assert_eq!(
+            source.set_favourite(id.into(), favourite, whom()),
+            Ok(()),
+            "'{id}' is marked {favourite} for {account:?}, also when it is so already"
+        );
+    }
+    assert_eq!(
+        source.set_favourite(unknown.into(), true, whom()),
+        Err(Error::NotFound),
+        "an identifier the source does not have is not marked"
+    );
 }
 
 /// The accounts are named once each, by words, and the same when asked again.
@@ -163,8 +321,8 @@ fn check_accounts(source: &mut dyn Source) {
 ///
 /// - Without accounts, answer the same whatever account a call names.
 /// - With accounts, answer `authorisation-needed` to a call for an account that is not signed in or that it does not
-///   name, whichever of `roots`, `get`, `children`, `forms` and `artwork` it is, and list its roots for one that is,
-///   the same twice.
+///   name, whichever of `roots`, `get`, `children`, `forms`, `artwork`, `search` and `set-favourite` it is (the last
+///   two may be `not-supported` by a source that does neither), and list its roots for one that is, the same twice.
 /// - Describe an item the same way for every account that can read it: with `get` as the account's roots listed it,
 ///   and for another account that is signed in as that item or as `not-found`.
 pub fn check_account_of_a_call(source: &mut dyn Source) {
@@ -249,6 +407,32 @@ pub fn check_account_of_a_call(source: &mut dyn Source) {
                     Some(Error::AuthorisationNeeded),
                     "`{call}` of '{}' for '{account}', which is not signed in, needs a sign-in",
                     item.external
+                );
+            }
+            // A search and a mark need the sign-in too, unless the source does neither (contract 0.13).
+            let first = Page {
+                cursor: None,
+                limit: 1,
+            };
+            let refused = [
+                (
+                    "search",
+                    source
+                        .search(item.title.clone(), Vec::new(), first, whom())
+                        .err(),
+                ),
+                (
+                    "set-favourite",
+                    source.set_favourite(id(), true, whom()).err(),
+                ),
+            ];
+            for (call, answer) in refused {
+                assert!(
+                    matches!(
+                        answer,
+                        Some(Error::AuthorisationNeeded | Error::NotSupported)
+                    ),
+                    "`{call}` for '{account}', which is not signed in, needs a sign-in: {answer:?}"
                 );
             }
         }

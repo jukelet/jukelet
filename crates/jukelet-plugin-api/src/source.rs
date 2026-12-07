@@ -17,9 +17,16 @@
 //! A sign-in is begun and finished through the source (contract 0.10): `begin_auth` gives the address a person opens
 //! in a browser and says what they bring back from there, and `continue_auth` takes what they brought. The source
 //! keeps what the service gives; the host keeps none of it.
+//!
+//! A source may search its catalogue (contract 0.13), as its service searches, and may mark an item as a favourite at
+//! an account, as a listener's "like" or "save" is there. The host asks a source to mark one only when the
+//! household's configuration gives the source the permission `favourites`: a source without it changes nothing on an
+//! account.
 
 use crate::tree_provider::TreeProvider;
-use crate::types::{AccountId, Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm};
+use crate::types::{
+    AccountId, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture, PlayableForm,
+};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -101,6 +108,38 @@ pub trait Source {
     /// The picture of an item whose artwork is [`Artwork::FromSource`](crate::types::Artwork::FromSource);
     /// [`Error::NotFound`] for any other.
     fn artwork(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Picture, Error>;
+    /// What the source's catalogue has for `query`, words as a person types them, in the source's order (contract
+    /// 0.13): an item found is described as `get` describes it. `kinds` are the kinds of items to find, every kind when
+    /// it is empty: an item of another kind is not found, nor one whose kind the source does not say unless `kinds` is
+    /// empty. A page holds at most `limit` items and may hold fewer though more follow, as a service that gives a few
+    /// results a request does; an empty page is the last, and a cursor is the source's own, as for `children`. A query
+    /// that is empty or only spaces finds nothing. A source that does not search answers `not-supported`, as this
+    /// does.
+    fn search(
+        &mut self,
+        query: String,
+        kinds: Vec<ItemKind>,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error> {
+        let _ = (query, kinds, page, account);
+        Err(Error::NotSupported)
+    }
+    /// Marks the item as a favourite of the account at the source's service, or takes the mark away (contract 0.13):
+    /// what the service's own apps show as liked or saved. Asking for what is so already changes nothing and
+    /// succeeds. The host calls it only for a source that the household gives the permission `favourites`. A source
+    /// that marks nothing answers `not-supported`, as this does, and so does one for an item that cannot be marked
+    /// there; an item the account cannot read is `not-found`. A source that asks its service answers `timeout` until
+    /// the service has answered, and the host calls again with the same.
+    fn set_favourite(
+        &mut self,
+        id: ExternalId,
+        favourite: bool,
+        account: Option<AccountId>,
+    ) -> Result<(), Error> {
+        let _ = (id, favourite, account);
+        Err(Error::NotSupported)
+    }
     /// The accounts the source knows, each once, and whether each is signed in (contract 0.9): answered from what
     /// the plugin knows, without asking its service, as the host asks often. A source without accounts answers an
     /// empty list, as this does. An account of the configuration that the source does not name is taken for one

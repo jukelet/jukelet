@@ -5,7 +5,7 @@ use jukelet_plugin_api::types::{
     PlayableForm,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// When an account's sign-in runs out, why it is not kept, and why the source cannot say when it runs out.
@@ -278,6 +278,73 @@ impl Throttle {
     }
 }
 
+/// The favourites that a simulated source's service keeps for each account (contract 0.13), for a test to read while the
+/// source is in use: a copy is a hand on the same marks. The marks of nobody in particular, for a source without
+/// accounts, are under none.
+#[derive(Debug, Clone, Default)]
+pub struct Favourites {
+    marked: Rc<RefCell<BTreeMap<Option<String>, BTreeSet<String>>>>,
+    /// How many times the source answers `timeout` to a mark before it answers, as a source that asks its service
+    /// does.
+    slow: Rc<Cell<u32>>,
+    /// The mark being asked for and how many more times it is answered `timeout`.
+    asking: Rc<RefCell<Option<(Mark, u32)>>>,
+    /// How many marks reached the source, answered or not.
+    asked: Rc<Cell<u64>>,
+}
+
+/// A mark as a source is asked for it: the account, the identifier, and whether it is marked or taken away.
+type Mark = (Option<String>, String, bool);
+
+impl Favourites {
+    /// The identifiers of what `account` has marked, in the order of the identifiers.
+    pub fn of(&self, account: Option<&str>) -> Vec<String> {
+        (self.marked.borrow().get(&account.map(str::to_owned)))
+            .map(|marked| marked.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// The source answers `timeout` this many times to a mark before it marks, from now on: the host asks the same
+    /// again meanwhile.
+    pub fn answer_after(&self, timeouts: u32) {
+        self.slow.set(timeouts);
+    }
+
+    /// How many times the source was asked to mark or unmark something.
+    pub fn asked(&self) -> u64 {
+        self.asked.get()
+    }
+
+    fn set(&self, account: Option<&str>, id: &str, favourite: bool) -> Result<(), Error> {
+        self.asked.set(self.asked.get() + 1);
+        let account = account.map(str::to_owned);
+        if self.slow.get() > 0 {
+            let mut asking = self.asking.borrow_mut();
+            let mark = (account.clone(), id.to_owned(), favourite);
+            match asking.as_mut() {
+                Some((asked, left)) if *asked == mark => {
+                    if *left > 0 {
+                        *left -= 1;
+                        return Err(Error::Timeout);
+                    }
+                    *asking = None;
+                }
+                _ => {
+                    *asking = Some((mark, self.slow.get() - 1));
+                    return Err(Error::Timeout);
+                }
+            }
+        }
+        let mut marked = self.marked.borrow_mut();
+        let marked = marked.entry(account).or_default();
+        match favourite {
+            true => marked.insert(id.to_owned()),
+            false => marked.remove(id),
+        };
+        Ok(())
+    }
+}
+
 /// One entry of a simulated catalogue: an item with the forms it can be played in and what is inside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
@@ -444,6 +511,26 @@ impl Node {
         }
     }
 
+    /// This entry and every entry inside it that `account` has, as items, in the order of the catalogue, this one
+    /// first: this one inside `ancestors`.
+    fn all_of<'a>(
+        &'a self,
+        ancestors: Vec<ExternalId>,
+        account: Option<&str>,
+        all: &mut Vec<(&'a Node, Item)>,
+    ) {
+        if !self.is_of(account) {
+            return;
+        }
+        let within: Vec<ExternalId> = core::iter::once(self.id.clone())
+            .chain(ancestors.iter().cloned())
+            .collect();
+        all.push((self, self.item(ancestors)));
+        for child in &self.children {
+            child.all_of(within.clone(), account, all);
+        }
+    }
+
     /// The entry `id` inside this one in the library of `account`, with the entries it is inside of, the nearest
     /// first, up to this one.
     fn find_of(&self, id: &str, account: Option<&str>) -> Option<(&Node, Vec<ExternalId>)> {
@@ -475,6 +562,7 @@ pub struct SimulatedSource {
     roots: Vec<Node>,
     accounts: Accounts,
     throttle: Throttle,
+    favourites: Favourites,
 }
 
 impl SimulatedSource {
@@ -485,7 +573,14 @@ impl SimulatedSource {
             roots,
             accounts: Accounts::default(),
             throttle: Throttle::default(),
+            favourites: Favourites::default(),
         }
+    }
+
+    /// The same source, keeping the favourites its service is asked to mark in these, which the caller keeps a hand
+    /// on.
+    pub fn with_favourites(self, favourites: Favourites) -> Self {
+        Self { favourites, ..self }
     }
 
     /// The same source as a service with these accounts, which the caller keeps a hand on.
@@ -715,6 +810,66 @@ impl Source for SimulatedSource {
 
     fn artwork(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Picture, Error> {
         (self.find(&id, account.as_deref())?.picture.clone()).ok_or(Error::NotFound)
+    }
+
+    /// The entries of the library of `account`, at any depth, in the order of the catalogue, of which each word of
+    /// the query starts a word of the title, ignoring case. The cursor is the index of the first found of the page.
+    fn search(
+        &mut self,
+        query: String,
+        kinds: Vec<ItemKind>,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error> {
+        let account = account.as_deref();
+        self.exploring(account)?;
+        let words = |text: &str| -> Vec<String> {
+            (text.split(|character: char| !character.is_alphanumeric()))
+                .filter(|word| !word.is_empty())
+                .map(str::to_lowercase)
+                .collect()
+        };
+        let asked = words(&query);
+        if asked.is_empty() {
+            return Ok(ItemPage {
+                items: Vec::new(),
+                next: None,
+            });
+        }
+        let mut all = Vec::new();
+        for root in &self.roots {
+            root.all_of(Vec::new(), account, &mut all);
+        }
+        let found: Vec<Item> = (all.into_iter())
+            .filter(|(node, _)| match &node.only {
+                Some(only) => self.accounts.is_signed_in(only),
+                None => true,
+            })
+            .filter(|(node, _)| {
+                kinds.is_empty() || node.kind.is_some_and(|kind| kinds.contains(&kind))
+            })
+            .filter(|(node, _)| {
+                let title = words(&node.title);
+                (asked.iter()).all(|word| title.iter().any(|own| own.starts_with(word)))
+            })
+            .map(|(_, item)| item)
+            .collect();
+        let (items, next) = paged(&found, &page)?;
+        Ok(ItemPage { items, next })
+    }
+
+    /// Marks an entry of the library of `account` at the simulated service, which a test reads with
+    /// [`Favourites::of`]. Every entry can be marked.
+    fn set_favourite(
+        &mut self,
+        id: ExternalId,
+        favourite: bool,
+        account: Option<AccountId>,
+    ) -> Result<(), Error> {
+        let account = account.as_deref();
+        self.locate(&id, account)?;
+        let whose = account.filter(|_| self.accounts.has_some());
+        self.favourites.set(whose, &id, favourite)
     }
 
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
