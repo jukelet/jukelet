@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// The key of the account the tests sign in.
@@ -22,6 +22,8 @@ pub struct Seen {
     pub line: String,
     pub headers: Vec<(String, String)>,
     pub body: String,
+    /// When the host had read the request and answered it.
+    pub at: std::time::Instant,
 }
 
 impl Seen {
@@ -54,6 +56,8 @@ pub struct Host {
     replies: Arc<Mutex<Vec<Reply>>>,
     routes: Arc<Mutex<HashMap<String, Route>>>,
     held: Arc<Mutex<Vec<Held>>>,
+    /// How many milliseconds the host takes over every request before it answers, as a service far away does.
+    slow: Arc<AtomicU64>,
 }
 
 /// An answer the host keeps back until the test lets it go, so that a test decides what happens while a request
@@ -208,10 +212,12 @@ impl Host {
             replies: Arc::default(),
             routes: Arc::default(),
             held: Arc::default(),
+            slow: Arc::default(),
         };
         let held = host.held.clone();
         let (seen, replies) = (host.seen.clone(), host.replies.clone());
         let routes = host.routes.clone();
+        let slow = host.slow.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { return };
@@ -232,10 +238,14 @@ impl Host {
                     .map_or(0, |(_, value)| value.parse().unwrap());
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(
+                    slow.load(Ordering::SeqCst),
+                ));
                 seen.lock().unwrap().push(Seen {
                     line: line.trim_end().to_owned(),
                     headers,
                     body: String::from_utf8(body).unwrap(),
+                    at: std::time::Instant::now(),
                 });
                 // A path the test gave a route is answered by it; any other by the answers the test lined up,
                 // and when there are none, as a thing the service does not have if the host has routes.
@@ -291,6 +301,12 @@ impl Host {
             }
         });
         host
+    }
+
+    /// Takes `millis` milliseconds over every request from now on before it answers; one request at a time.
+    pub fn slow(&self, millis: u64) -> &Self {
+        self.slow.store(millis, Ordering::SeqCst);
+        self
     }
 
     /// Answers every request for `path`, a path without its query, as the route says.
