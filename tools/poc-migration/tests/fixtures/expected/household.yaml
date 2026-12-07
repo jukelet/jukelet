@@ -22,6 +22,14 @@ outputs:
   sonos:
     plugin: sonos
     settings: { hosts: ["192.0.2.10"] }
+  # The PoC's Spotify Connect device, which it played on when no speaker was set, as an output that is not used yet. The
+  # device's name as the PoC's configuration has it: 'Głośnik w kuchni'. The household confirms that its accounts see
+  # the device by that name and gives `source` the key of its source `spotify`, which these documents do not have yet,
+  # with the household's app and accounts. It then takes the `# ` away from the three lines below and, to play there,
+  # sets the station's `output` to `spotify-connect/glosnik-w-kuchni`.
+  # spotify-connect:
+  #   plugin: spotify-connect
+  #   settings: { source: spotify }
 
 stations:
   jukebox:

@@ -32,6 +32,9 @@ with a report and a file of what could not be carried over yet. The PoC's file i
                           node applies the documents. write: they go into the documents with a source
                           `spotify`, which a node starts once its `client-id` and `accounts` are added; the
                           report says how.
+  --spotify-device <name> The Spotify Connect device the PoC plays on when no speaker is set (its
+                          SPOTIFY_PREFERRED_DEVICE, or the name of its machine without it). It is written as a
+                          commented output `spotify-connect`, which the household confirms and takes the `#` from.
   --force                 Replace files of an earlier run.
 ";
 
@@ -79,6 +82,7 @@ fn arguments() -> Result<Arguments, String> {
                     other => return Err(format!("--spotify is pending or write, not '{other}'")),
                 }
             }
+            "--spotify-device" => options.spotify_device = Some(value()?),
             "--force" => force = true,
             option if option.starts_with("--") => {
                 return Err(format!("there is no option '{option}'"));
@@ -95,8 +99,9 @@ fn arguments() -> Result<Arguments, String> {
     let out = out.ok_or("name the folder to write into with --out")?;
     if options.sonos.is_empty() {
         return Err(
-            "name the speaker with --sonos: the PoC's other output, a Spotify Connect device, has no \
-             counterpart before row D3 of docs/plan-0.4.md"
+            "name the speaker with --sonos: the migration writes the Sonos output. The PoC's other output, a \
+             Spotify Connect device, is written as a commented output `spotify-connect` (--spotify-device), which \
+             the household confirms"
                 .to_owned(),
         );
     }

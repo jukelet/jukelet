@@ -6,6 +6,7 @@
 
 use crate::poc::{self, Continue, Entry, GenreType, Kind};
 use crate::yaml::{Yaml, map, texts};
+use jukelet_plugin_api::naming::device_word;
 use std::collections::{BTreeMap, BTreeSet};
 use unicode_normalization::UnicodeNormalization;
 
@@ -154,6 +155,9 @@ pub struct Options {
     pub language: Option<String>,
     pub timezone: Option<String>,
     pub spotify: Spotify,
+    /// The Spotify Connect device the PoC plays on when no speaker is set: its `SPOTIFY_PREFERRED_DEVICE`, or the
+    /// name of the machine it runs on without it. Written as a commented output, which the household confirms.
+    pub spotify_device: Option<String>,
 }
 
 impl Options {
@@ -174,6 +178,7 @@ impl Options {
             language: None,
             timezone: None,
             spotify: Spotify::Pending,
+            spotify_device: None,
         }
     }
 
@@ -202,6 +207,23 @@ impl Options {
         }
         if self.profile_name.trim().is_empty() {
             return Err("the profile needs a name".to_owned());
+        }
+        // The name is written into a comment of the documents and into the report, where a control character
+        // would break the line or the terminal that shows it.
+        if let Some(device) = &self.spotify_device
+            && device.chars().any(char::is_control)
+        {
+            return Err(format!(
+                "the Spotify Connect device {device:?} has a control character: give its name as the service's app \
+                 shows it"
+            ));
+        }
+        if let Some(device) = &self.spotify_device
+            && device_word(device).is_empty()
+        {
+            return Err(format!(
+                "the Spotify Connect device '{device}' has no letter or digit, by which the output would name it"
+            ));
         }
         let within = |what: &str, value: i64, from: i64, to: i64| {
             if (from..=to).contains(&value) {
@@ -1424,6 +1446,12 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
          unless told to.",
         &sections,
     );
+    let household = with_connect_device(
+        household,
+        options,
+        options.spotify == Spotify::Write && spotify > 0,
+        &mut notes,
+    );
 
     // The document of the screens.
     let written: Vec<(String, Yaml)> = (screens.iter())
@@ -1564,6 +1592,80 @@ pub fn migrate(text: &str, options: &Options) -> Result<Migration, String> {
     let report = crate::report::text(&migration);
     migration.files.push((REPORT, report));
     Ok(migration)
+}
+
+/// The household's document with the PoC's Spotify Connect device as a commented output beside the Sonos output,
+/// and a note of it. The output is left commented: the name is the PoC's, which the household's accounts may list
+/// otherwise, and the output plays only over a source `spotify` with the household's app and accounts.
+fn with_connect_device(
+    mut household: String,
+    options: &Options,
+    source_written: bool,
+    notes: &mut Vec<String>,
+) -> String {
+    let (name, word) = match &options.spotify_device {
+        Some(name) => (format!("'{name}'"), device_word(name)),
+        None => (
+            "its SPOTIFY_PREFERRED_DEVICE, or the name of the machine it ran on without it, which --spotify-device \
+             names here"
+                .to_owned(),
+            "<the device's name as a word>".to_owned(),
+        ),
+    };
+    let source = if source_written {
+        "which these documents name and which needs the household's app and accounts, as the report says"
+    } else {
+        "which these documents do not have yet, with the household's app and accounts"
+    };
+    let explanation = format!(
+        "The PoC's Spotify Connect device, which it played on when no speaker was set, as an output that is not \
+         used yet. The device's name as the PoC's configuration has it: {name}. The household confirms that its \
+         accounts see the device by that name and gives `source` the key of its source `spotify`, {source}. It then \
+         takes the `# ` away from the three lines below and, to play there, sets the station's `output` to \
+         `spotify-connect/{word}`."
+    );
+    let mut block = String::new();
+    for line in wrapped(&explanation, 120 - "  # ".len()) {
+        block.push_str(&format!("  # {line}\n"));
+    }
+    for line in [
+        "spotify-connect:",
+        "  plugin: spotify-connect",
+        "  settings: { source: spotify }",
+    ] {
+        block.push_str(&format!("  # {line}\n"));
+    }
+    // The outputs are followed by the stations, which every document of the household has.
+    if let Some(at) = household.find("\n\nstations:") {
+        household.insert_str(at + 1, &block);
+    }
+    notes.push(format!(
+        "{HOUSEHOLD} holds the PoC's Spotify Connect device as a commented output `spotify-connect` beside the \
+         Sonos output. A node does not use it until the household confirms the device's name ({name}), gives \
+         `source` the key of a source `spotify` with its app and accounts{}, and takes the `# ` away; a station \
+         then plays there with `output: spotify-connect/{word}`.",
+        if source_written {
+            ""
+        } else {
+            ", which these documents do not have yet"
+        }
+    ));
+    household
+}
+
+/// A text in lines of at most `width` characters, broken between words.
+fn wrapped(text: &str, width: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if line.chars().count() + 1 + word.chars().count() <= width => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
 }
 
 /// The file of pending elements: YAML, and no document of the layer.

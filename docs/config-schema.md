@@ -489,6 +489,7 @@ What becomes what:
 | `daily_limit: true` with the limit and the grace period of the PoC's settings page | One rule `daily-limit` of the template `daily-count-limit`, `scope: household`, whose `items` are the local files and stations of every genre with the limit; the words a refused press hears as its `say`, and their recording in `speech.recorded` |
 | The highest volume and the volume step of the PoC's environment | `profiles.<profile>.volume.max` and the `by` of the volume keys |
 | The speaker of the PoC's environment | The output `sonos` and the station `jukebox` with one `streamdeck` surface |
+| The Spotify Connect device of the PoC's environment, which it plays on when no speaker is set (its `SPOTIFY_PREFERRED_DEVICE`, or the name of its machine; `--spotify-device`) | A commented output `spotify-connect` with `source: spotify` beside the output `sonos`, and a line of explanation: the household confirms that its accounts see the device by the PoC's name, gives `source` the key of its source `spotify` with its app and accounts, and takes the `#` away; a station then plays there with `output: spotify-connect/<the name as a word>`. The report says so (D221 of `plan-0.4.md`) |
 | `settings.playlist.autoplay: true` | `behaviours.playlist.core.on-enter: play` |
 
 The PoC has no profiles: the documents have one, which every key is for.
@@ -525,7 +526,7 @@ number or a date of it and refused it or shown it otherwise. `daily_limit` is `t
 With `--spotify write` the items of Spotify are written into the documents instead, with a source `spotify` that names
 its plugin only. `jukelet config check` accepts that; a node starts the source once its `settings.client-id` and its
 `accounts` are added, which the report shows and `jukelet accounts spotify-app` walks through. Which of the two is the
-default is a decision of `plan-0.4.md`, section 2. The PoC's Spotify Connect device is not written as an output.
+default is a decision of `plan-0.4.md`, section 2.
 
 What this section said before the program was written, and what changed (2026-12-04):
 

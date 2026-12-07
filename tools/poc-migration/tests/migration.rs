@@ -23,6 +23,7 @@ fn options() -> Options {
         story_recording: Some("sounds/limit.mp3".to_owned()),
         language: Some("pl".to_owned()),
         timezone: Some("Europe/Warsaw".to_owned()),
+        spotify_device: Some("Głośnik w kuchni".to_owned()),
         ..Options::new("pokoj-dzieci")
     }
 }
@@ -142,8 +143,12 @@ fn every_item_of_spotify_is_pending_with_what_it_waits_for() {
     }
     let (documents, rest): (Vec<_>, Vec<_>) =
         (migration.files.iter()).partition(|(name, _)| [HOUSEHOLD, SCREENS].contains(name));
+    // The commented output of the PoC's Connect device is no part of what a node reads.
     for (name, text) in documents {
-        assert!(!text.contains("spotify"), "{name} names Spotify");
+        let read = (text.lines()).filter(|line| !line.trim_start().starts_with('#'));
+        for line in read {
+            assert!(!line.contains("spotify"), "{name} names Spotify: {line}");
+        }
     }
     // Each identifier of the PoC's file is in the file of pending elements, so that nothing is lost.
     let pending = &rest.iter().find(|(name, _)| *name == PENDING).unwrap().1;
@@ -402,6 +407,20 @@ fn what_the_pocs_file_does_not_hold_is_asked_for() {
                 ..options()
             },
             "100",
+        ),
+        (
+            Options {
+                spotify_device: Some("?!".to_owned()),
+                ..options()
+            },
+            "'?!'",
+        ),
+        (
+            Options {
+                spotify_device: Some("Kitchen\n# plugin: other".to_owned()),
+                ..options()
+            },
+            "control character",
         ),
         (
             Options {
@@ -757,6 +776,58 @@ fn file<'a>(migration: &'a Migration, name: &str) -> &'a str {
         .find(|(file, _)| *file == name)
         .unwrap()
         .1
+}
+
+#[test]
+fn the_pocs_connect_device_is_a_commented_output_the_household_confirms() {
+    for spotify in [Spotify::Pending, Spotify::Write] {
+        let migration = migrate(
+            POC,
+            &Options {
+                spotify,
+                ..options()
+            },
+        )
+        .unwrap();
+        let household = file(&migration, HOUSEHOLD);
+        let block = concat!(
+            "  # spotify-connect:\n",
+            "  #   plugin: spotify-connect\n",
+            "  #   settings: { source: spotify }\n\nstations:",
+        );
+        assert!(household.contains(block), "{household}");
+        assert!(household.contains("'Głośnik w kuchni'"), "{household}");
+        assert!(
+            household.contains("`spotify-connect/glosnik-w-kuchni`"),
+            "{household}"
+        );
+        assert!(household.lines().all(|line| line.chars().count() <= 120));
+        // A node reads the Sonos output alone.
+        let folder = folder(&format!("connect-{spotify:?}"));
+        write(&migration, &folder, false).unwrap();
+        let outputs: Vec<String> = (checked(&folder).outputs.keys())
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(outputs, ["sonos"]);
+        let report = file(&migration, REPORT);
+        assert!(
+            report.contains("commented output `spotify-connect`"),
+            "{report}"
+        );
+        assert_eq!(
+            report.contains("which these documents do not have yet"),
+            spotify == Spotify::Pending,
+            "{report}"
+        );
+    }
+    // Without the device's name the block says where the PoC keeps it.
+    let migration = migrate(POC, &plain()).unwrap();
+    let household = file(&migration, HOUSEHOLD);
+    assert!(
+        household.contains("SPOTIFY_PREFERRED_DEVICE")
+            && household.contains("#   plugin: spotify-connect"),
+        "{household}"
+    );
 }
 
 /// The fewest options: a speaker and the folder of the files.

@@ -74,9 +74,13 @@ pub fn layer(name: &str) -> Option<Layer> {
         FIRMWARE => (true, PORTABLE),
         // The SDK is what a plugin author builds against: the contract and nothing behind it.
         "jukelet-sdk" => (false, &["jukelet-plugin-api"]),
-        // The migration of the PoC's configuration reads what it wrote as a node reads it, and checks a speaker's
-        // address as the plugin of the household's speakers does: it uses their code and nothing uses it.
-        "jukelet-poc-migration" => (false, &["jukelet-host", "jukelet-plugin-sonos"]),
+        // The migration of the PoC's configuration reads what it wrote as a node reads it, checks a speaker's
+        // address as the plugin of the household's speakers does, and names a device by the word of the contract's
+        // naming: it uses their code and nothing uses it.
+        "jukelet-poc-migration" => (
+            false,
+            &["jukelet-host", "jukelet-plugin-api", "jukelet-plugin-sonos"],
+        ),
         // Other repository tooling stands outside the layers and uses none of them.
         name if TOOLING.contains(&name) => (false, &[]),
         // The portable protocol part of a first-party plugin (ADR 0003): what the device speaks, without a
