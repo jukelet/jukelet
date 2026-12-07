@@ -1,14 +1,14 @@
 //! Favourites marked at a source's account, or taken away there (row C2 of plan 0.4; [`Effect::MarkFavourite`]).
 //!
 //! A mark is asked of the source at once, as a press to play is. One the source cannot take now is kept, in memory
-//! only, as the latest wish for its source, account and item: a later wish for the same item takes its place, and
-//! the latest is always sent, since a mark asked twice is made once and the node cannot know what the account has
-//! meanwhile. A source that answers `rate-limited`
-//! to a mark holds back the marks of that account for the seconds it said, and nothing else of the source: its other
-//! calls are asked as before. A source that answers `timeout` is asked again as time goes by. What is kept is sent
-//! once the wait is over, the oldest first, for [`MARK_KEPT_FOR`] at most, and no more than [`MARKS_KEPT`] are kept;
-//! the permission and the profile's wish, under the modes it was made under, are read again before each send. The
-//! log says at each step where the favourite is: kept to be sent, written, or given up, and then where it stays.
+//! only, as the latest wish for its source, account and item: a later wish for the same item takes its place, and the
+//! latest is always sent, since a mark asked twice is made once and the node cannot know what the account has
+//! meanwhile. A source that answers `rate-limited` to a mark holds back the marks of that account for the seconds it
+//! said, and nothing else of the source: its other calls are asked as before. A source that answers `timeout` is asked
+//! again as time goes by. What is kept is sent once the wait is over, the oldest first, for [`MARK_KEPT_FOR`] at most,
+//! and no more than [`MARKS_KEPT`] are kept; the permission and the profile's wish, under the modes it was made under
+//! and those of the stations where the profile is active now, are read again before each send. The log says at each
+//! step where the favourite is: kept to be sent, written, or given up, and then where it stays.
 //!
 //! [`Effect::MarkFavourite`]: jukelet_core::Effect::MarkFavourite
 
@@ -226,7 +226,10 @@ impl Node {
             );
             return;
         }
-        let wished = (wish.modes.iter())
+        // The wish holds under the modes the change was made under, and under those of the stations where the
+        // profile is active now: a mode started meanwhile that wants no marks stops one not yet written.
+        let now = self.core.modes_where_active(profile);
+        let wished = (wish.modes.iter().chain(&now))
             .all(|mode| (self.core).favourite_to_account(profile, mode.as_ref(), *item));
         if !wished {
             self.give_up_mark(
