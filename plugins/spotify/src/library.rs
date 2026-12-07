@@ -985,10 +985,22 @@ impl Library {
             let left = WINDOW.saturating_sub(now.saturating_sub(*oldest)).max(1);
             return Err(Error::RateLimited(u32::try_from(left).unwrap_or(u32::MAX)));
         }
-        self.marks.push_back(now);
-        (self.client)
-            .change(Urgency::Playback, method, &path)
-            .map_err(unknown)
+        let changed = (self.client).change(Urgency::Playback, method, &path);
+        // Only a request the service may have acted on counts: one the client held back itself, for a wait, its
+        // own count or a sign-in, or that the service answered with a wait of its own, changed nothing there.
+        let held_back = matches!(
+            changed,
+            Err(Failure::SignInNeeded(_)
+                | Failure::RateLimited { .. }
+                | Failure::QuotaExceeded { .. }
+                | Failure::TokenRefused { .. }
+                | Failure::Store(_)
+                | Failure::Superseded)
+        );
+        if !held_back {
+            self.marks.push_back(now);
+        }
+        changed.map_err(unknown)
     }
 }
 
