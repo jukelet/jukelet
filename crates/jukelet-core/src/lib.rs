@@ -2413,6 +2413,22 @@ impl Core {
         }
     }
 
+    /// The modes of the stations where `profile` is active now, each once, `None` for a station without one; only
+    /// `None` for a profile active on no station, which has the household's and its own values.
+    pub fn modes_where_active(&self, profile: &ConfigKey) -> Vec<Option<ConfigKey>> {
+        let mut modes: Vec<Option<ConfigKey>> = Vec::new();
+        for station in (self.stations.iter()).filter(|station| station.active == *profile) {
+            let mode = self.modes.active(&station.key).cloned();
+            if !modes.contains(&mode) {
+                modes.push(mode);
+            }
+        }
+        if modes.is_empty() {
+            modes.push(None);
+        }
+        modes
+    }
+
     /// Whether a favourite that `profile` changes for `item` under the station's mode `mode` is to change at the account
     /// too, as `core.favourite.to-account` says ([`Effect::MarkFavourite`]); the host reads it again before it sends
     /// a mark that waited.
@@ -6491,17 +6507,8 @@ impl Core {
                 favourite,
             } => {
                 // Through the API, under the modes of every station where the profile is active: the most
-                // restrictive of them holds. A profile active nowhere has the household's and its own values.
-                let mut modes: Vec<Option<ConfigKey>> = Vec::new();
-                for station in (self.stations.iter()).filter(|station| station.active == profile) {
-                    let mode = self.modes.active(&station.key).cloned();
-                    if !modes.contains(&mode) {
-                        modes.push(mode);
-                    }
-                }
-                if modes.is_empty() {
-                    modes.push(None);
-                }
+                // restrictive of them holds.
+                let modes = self.modes_where_active(&profile);
                 self.set_favourite(profile, item, favourite, modes)
             }
             Input::RefreshSeries { series } => match self.series.refresh(&series) {

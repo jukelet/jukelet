@@ -1129,3 +1129,35 @@ fn a_kept_mark_is_not_sent_once_the_permission_or_the_wish_is_gone() {
         );
     }
 }
+
+/// A mode started on the station after a mark was kept, one that wants no marks at the account, stops the mark not
+/// yet written.
+#[test]
+fn a_mode_started_while_a_mark_waits_stops_it() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let document = favourites_under_a_mode("core.favourite.to-account: false");
+    let mut node = Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+    plugins.throttle.wait(30);
+    mark(&mut node, "songs/1", true);
+    node.start_mode(&jukelet_api::station::StartMode {
+        station: "demo".parse().unwrap(),
+        mode: "guests".parse().unwrap(),
+        until: None,
+        lasting: None,
+    })
+    .expect("the mode starts");
+    plugins.throttle.wait(0);
+    node.take_log();
+    node.advance(Duration::from_secs(31));
+    assert!(plugins.favourites.of(Some("family")).is_empty());
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'songs/1' was not marked as a favourite at the account 'family' of 'family': \
+             'core.favourite.to-account' does not say so any more; it stays a favourite on the node only"
+        ),
+        "{log}"
+    );
+}
