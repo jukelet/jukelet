@@ -31,3 +31,8 @@ jukelet-sdk = { workspace = true }
 # The tests speak to a stand-in for the service on this machine through the node's own client (ADR 0031).
 jukelet-core = { workspace = true }
 jukelet-host = { workspace = true, features = ["native", "test-support"] }
+# A node with the simulated source and a virtual deck, for the test that a press plays on a Connect device with the
+# account whoever listens hears the item with.
+jukelet-api = { workspace = true }
+jukelet-domain = { workspace = true }
+jukelet-plugin-simulators = { workspace = true }
