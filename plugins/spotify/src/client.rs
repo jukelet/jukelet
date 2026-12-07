@@ -662,6 +662,12 @@ impl Client {
         })
     }
 
+    /// Asks the Web API to change something, as `PUT` or `DELETE` on a path under `/v1`, and gives nothing but
+    /// whether it did: the body of its answer is not read.
+    pub fn change(&mut self, urgency: Urgency, method: Method, path: &str) -> Result<(), Failure> {
+        self.answered(urgency, method, path, None).map(|_| ())
+    }
+
     /// Asks the Web API and gives its answer if it is one of success; any other is the failure it means.
     fn answered(
         &mut self,

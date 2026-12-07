@@ -94,6 +94,11 @@ pub enum Route {
     Followed(Vec<Value>),
     /// A refusal.
     Refused(u16, Value),
+    /// The service's search over these things: those of the `type` asked whose name has every word of `q` in it,
+    /// ignoring case, paged by `limit` (ten at most) and `offset` (a thousand at most).
+    Search(Vec<Value>),
+    /// A change, as `PUT` or `DELETE` on the library, answered with no body.
+    Changed,
 }
 
 /// The answer of a route to a request with this query.
@@ -133,6 +138,37 @@ fn routed(route: &Route, query: &str) -> Reply {
                 "href": "https://api.example/made-up", "limit": limit, "offset": offset,
                 "previous": null, "next": next, "total": items.len(), "items": items[from..to],
             });
+            json(200, &body.to_string())
+        }
+        Route::Changed => (200, Vec::new(), String::new()),
+        Route::Search(things) => {
+            let (Some(limit), Some(offset)) = (number("limit", 20), number("offset", 0)) else {
+                return refused(400);
+            };
+            let (Some(query), Some(kind)) = (field("q"), field("type")) else {
+                return refused(400);
+            };
+            if limit == 0 || limit > 10 || offset > 1000 || kind.contains(',') {
+                return refused(400);
+            }
+            let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+            let found: Vec<&Value> = (things.iter())
+                .filter(|thing| thing["type"] == kind)
+                .filter(|thing| {
+                    let name = thing["name"].as_str().unwrap_or_default().to_lowercase();
+                    words.iter().all(|word| name.contains(word.as_str()))
+                })
+                .collect();
+            let from = usize::try_from(offset).unwrap().min(found.len());
+            let to = (from + usize::try_from(limit).unwrap()).min(found.len());
+            let next = match to < found.len() {
+                true => Value::String("https://api.example/made-up-next".into()),
+                false => Value::Null,
+            };
+            let body = serde_json::json!({format!("{kind}s"): {
+                "href": "https://api.example/made-up", "limit": limit, "offset": offset,
+                "previous": null, "next": next, "total": found.len(), "items": found[from..to],
+            }});
             json(200, &body.to_string())
         }
         Route::Followed(artists) => {

@@ -1,5 +1,6 @@
 //! The Spotify source: the sign-in of an account, the client of the service's Web API, and the account's library
-//! (rows B2 and C1 of the plan of milestone 0.4; F-SRC-9, R-01). Search and playback come with later rows.
+//! (rows B2, C1 and C2 of the plan of milestone 0.4; F-SRC-1, F-SRC-9, R-01): its library, a search of the service's
+//! catalogue, and favourites marked at the account.
 //!
 //! Every household registers an app of its own with the service, in development mode, and signs its accounts in to
 //! that app (`docs/risks.md`, R-01). This crate makes no connection of its own (A-6): the host gives it a function
@@ -24,7 +25,9 @@
 //! a household and answers a call from the library of the account it names (contract 0.11).
 //!
 //! The source offers its library as a tree too (ADR 0032): a node for each shelf, whose entries are the shelf's
-//! items. It does not search yet.
+//! items. It does not search a shelf, which the service cannot; it searches the service's catalogue (contract 0.13),
+//! ten results a request, with each page remembered as a list is. A favourite is marked through the worker too, and
+//! what the shelves listed is asked for again after a mark, as it may have changed.
 
 pub mod accounts;
 pub mod client;
@@ -39,7 +42,7 @@ use client::{Client, Clock};
 use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::tree_provider::{Node, NodeKind, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
-    Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm, ServiceUri,
+    AccountId, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture, PlayableForm, ServiceUri,
 };
 use library::{Library, REMEMBERED, Shelf};
 use std::collections::{HashMap, HashSet};
@@ -73,11 +76,17 @@ enum Asking {
 enum Question {
     Item(ExternalId),
     Children(ExternalId, Option<String>, u32),
+    /// A page of a search: the query as it is asked, the kinds, the cursor and the limit.
+    Search(String, Vec<ItemKind>, Option<String>, u32),
+    /// A mark of an item as a favourite, or its taking away.
+    Favourite(ExternalId, bool),
 }
 
 enum Answer {
     Item(Item),
     Page(ItemPage),
+    /// The service did what it was asked.
+    Done,
 }
 
 /// What was asked and what came of it, for the account as it is under one generation of its client.
@@ -92,6 +101,8 @@ struct Answers {
     items: HashMap<ExternalId, (u64, Item)>,
     /// The pages it listed, with the time it did.
     pages: HashMap<Question, (u64, ItemPage)>,
+    /// The marks the service made, with the time: each is said once to who asks next, as a failure is.
+    done: HashMap<Question, u64>,
 }
 
 impl Answers {
@@ -112,6 +123,9 @@ impl Answers {
             Question::Item(id) => (self.items.get(id))
                 .filter(|(asked, _)| fresh(*asked))
                 .map(|(_, item)| Answer::Item(item.clone())),
+            Question::Favourite(..) => (self.done.remove(question))
+                .filter(|done| now.saturating_sub(*done) < FAILURE_KEPT)
+                .map(|_| Answer::Done),
             question => (self.pages.get(question))
                 .filter(|(asked, _)| fresh(*asked))
                 .map(|(_, page)| Answer::Page(page.clone())),
@@ -145,6 +159,17 @@ impl Answers {
             }
         }
         match answer {
+            Answer::Done => {
+                (self.done).retain(|_, done| now.saturating_sub(*done) < FAILURE_KEPT);
+                if self.done.len() >= FAILURES_KEPT {
+                    self.done.clear();
+                }
+                self.done.insert(question, now);
+                // What the shelves of the library listed may have changed with the mark.
+                (self.pages).retain(|asked, _| {
+                    !matches!(asked, Question::Children(id, ..) if Shelf::of(id).is_some())
+                });
+            }
             Answer::Item(item) => {
                 self.items.insert(item.external.clone(), (now, item));
             }
@@ -177,6 +202,8 @@ struct Shared {
     client: Client,
     /// The times the source was told to forget what it knows.
     resets: Arc<AtomicU64>,
+    /// Whether an album the service finds may be an audiobook (D177).
+    audiobooks: bool,
 }
 
 impl Shared {
@@ -204,6 +231,12 @@ impl Shared {
                 Question::Children(id, cursor, limit) => library
                     .children(id, cursor.as_deref(), *limit)
                     .map(Answer::Page),
+                Question::Search(query, kinds, cursor, limit) => library
+                    .search(query, kinds, cursor.as_deref(), *limit, self.audiobooks)
+                    .map(Answer::Page),
+                Question::Favourite(id, favourite) => {
+                    library.set_favourite(id, *favourite).map(|()| Answer::Done)
+                }
             }
         }))
         .unwrap_or_else(|_| Err(Error::Other("a request of the service failed".into())));
@@ -260,6 +293,7 @@ impl Spotify {
                 answers: Arc::default(),
                 client,
                 resets: Arc::default(),
+                audiobooks: false,
             },
             asking,
             worker: None,
@@ -282,6 +316,7 @@ impl Spotify {
     #[must_use]
     pub fn with_audiobooks(mut self, audiobooks: bool) -> Self {
         self.audiobooks = audiobooks;
+        self.shared.audiobooks = audiobooks;
         self
     }
 
@@ -325,6 +360,12 @@ impl Spotify {
             if answers.asked.contains(&question) || answers.asked.len() >= QUESTIONS_WAITING {
                 // Not come yet, or no room to wait: the host asks again in a moment.
                 return Err(Error::Timeout);
+            }
+            // A mark asked for now says nothing of the opposite one asked before.
+            if let Question::Favourite(id, favourite) = &question {
+                let opposite = Question::Favourite(id.clone(), !favourite);
+                answers.done.remove(&opposite);
+                answers.failed.remove(&opposite);
             }
             answers.asked.insert(question.clone());
         }
@@ -389,7 +430,7 @@ impl Spotify {
         }
         match self.answer(Question::Item(id))? {
             Answer::Item(item) => Ok(item),
-            Answer::Page(_) => Err(Error::Other("an item was asked for".into())),
+            _ => Err(Error::Other("an item was asked for".into())),
         }
     }
 }
@@ -440,7 +481,7 @@ impl Source for Spotify {
         }
         match self.answer(Question::Children(id, page.cursor, page.limit))? {
             Answer::Page(page) => Ok(page),
-            Answer::Item(_) => Err(Error::Other("a page was asked for".into())),
+            _ => Err(Error::Other("a page was asked for".into())),
         }
     }
 
@@ -467,6 +508,49 @@ impl Source for Spotify {
         _account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<Picture, Error> {
         Err(Error::NotFound)
+    }
+
+    /// What the service's catalogue has for the query, ten results a request at most ([`library`] says how).
+    fn search(
+        &mut self,
+        query: String,
+        mut kinds: Vec<ItemKind>,
+        page: Page,
+        _account: Option<AccountId>,
+    ) -> Result<ItemPage, Error> {
+        if query.trim().is_empty() {
+            return Ok(ItemPage {
+                items: Vec::new(),
+                next: None,
+            });
+        }
+        // The same search is one question whatever the order its kinds are named in.
+        kinds.sort_by_key(|kind| *kind as u8);
+        kinds.dedup();
+        let question = Question::Search(query.trim().to_owned(), kinds, page.cursor, page.limit);
+        match self.answer(question)? {
+            Answer::Page(page) => Ok(page),
+            _ => Err(Error::Other("a page was asked for".into())),
+        }
+    }
+
+    /// Marks the item at the account: `PUT` or `DELETE /me/library`.
+    fn set_favourite(
+        &mut self,
+        id: ExternalId,
+        favourite: bool,
+        _account: Option<AccountId>,
+    ) -> Result<(), Error> {
+        if Shelf::of(&id).is_some() {
+            return match self.shelf(&id) {
+                Some(_) => Err(Error::NotSupported),
+                None => Err(Error::NotFound),
+            };
+        }
+        match self.answer(Question::Favourite(id, favourite))? {
+            Answer::Done => Ok(()),
+            _ => Err(Error::Other("a mark was asked for".into())),
+        }
     }
 
     fn tree(&mut self) -> Option<&mut dyn TreeProvider> {

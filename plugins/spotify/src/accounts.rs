@@ -25,7 +25,7 @@ use crate::sign_in::{NotACode, Pending};
 use jukelet_plugin_api::source::{AccountState, AuthBegun, AuthError, BringBack, SignedIn, Source};
 use jukelet_plugin_api::tree_provider::{Node, NodePage, TreeProvider};
 use jukelet_plugin_api::types::{
-    AccountId, Error, ExternalId, Item, ItemPage, Page, Picture, PlayableForm,
+    AccountId, Error, ExternalId, Item, ItemKind, ItemPage, Page, Picture, PlayableForm,
 };
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -236,6 +236,26 @@ impl Source for Accounts {
 
     fn artwork(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Picture, Error> {
         self.library(account)?.artwork(id, None)
+    }
+
+    fn search(
+        &mut self,
+        query: String,
+        kinds: Vec<ItemKind>,
+        page: Page,
+        account: Option<AccountId>,
+    ) -> Result<ItemPage, Error> {
+        self.library(account)?.search(query, kinds, page, None)
+    }
+
+    /// Marks the item at the account the call names, with that account's tokens.
+    fn set_favourite(
+        &mut self,
+        id: ExternalId,
+        favourite: bool,
+        account: Option<AccountId>,
+    ) -> Result<(), Error> {
+        self.library(account)?.set_favourite(id, favourite, None)
     }
 
     /// Whether each account is signed in, from the tokens that are kept: the service is not asked. An account whose

@@ -26,11 +26,24 @@
 //! One request describes one item: the service has no request for several. A list is asked in pages of at most
 //! fifty, and an item is described the same from every list it is in, so an album's tracks and a show's episodes,
 //! which the service lists without their album or show, are described with a request for that album or show, kept
-//! for [`REMEMBERED`] seconds. Every request here is one of exploration ([`Urgency::Exploration`]), the question
-//! who the account is among them.
+//! for [`REMEMBERED`] seconds. An album is kept under its first artist, and a track under its album and that artist,
+//! as their ancestors, so that what plays after a track by its artist can be found (`core.next: artist`). An album
+//! that a list describes is remembered as the container of its tracks, as one asked for is, so that its tracks are
+//! listed with one request.
+//!
+//! A search (`GET /search`) asks for one kind of the service at a time, ten results a request at most, and pages
+//! through the kinds one after another: artists, albums, playlists, tracks, shows, and audiobooks where the account
+//! has them. It finds no episodes: the service describes an episode it finds without its show, which every other
+//! answer names, and asking for each would cost a request an episode.
+//!
+//! A favourite is marked and taken away with `PUT` and `DELETE /me/library`, which take the URI of any of the
+//! service's things; a shelf is the plugin's own and is not marked.
+//!
+//! Every request to read is one of exploration ([`Urgency::Exploration`]), the question who the account is among
+//! them; a mark is asked as playback is, as someone pressed a key for it.
 
 use crate::client::{Client, Failure};
-use crate::http::encoded;
+use crate::http::{Method, encoded};
 use crate::limits::Urgency;
 use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, Item, ItemKind, ItemNumber, ItemPage,
@@ -62,6 +75,10 @@ pub const POLICY: ContentPolicy = ContentPolicy {
 /// The most items the service gives in one request of a list, and of an artist's albums.
 const MOST: u32 = 50;
 const MOST_ALBUMS_OF_AN_ARTIST: u32 = 10;
+
+/// The most results of a search in one request, and the furthest offset the service pages a search to.
+const MOST_FOUND: u32 = 10;
+const FURTHEST_FOUND: u64 = 1000;
 
 /// How many requests one try at a page may take when the service's pages hold nothing that can be shown. A page
 /// that is not found within them is answered `timeout`, and the next try goes on where this one came to.
@@ -280,6 +297,7 @@ fn album(value: &Value) -> Option<Item> {
         subtitle: names(value, "artists"),
         has_children: true,
         released: released(value),
+        ancestors: first_artist(value).into_iter().collect(),
         ..item(Thing::Album, value, ItemKind::Album)?
     })
 }
@@ -327,6 +345,8 @@ struct Parent {
     uri: String,
     name: Option<String>,
     artwork: Option<Artwork>,
+    /// The artist an album is kept under, which its tracks are inside too.
+    artist: Option<String>,
 }
 
 impl Parent {
@@ -335,12 +355,33 @@ impl Parent {
             uri: thing.uri(key(value)?),
             name: name(value).map(str::to_owned),
             artwork: picture(value),
+            artist: (thing == Thing::Album)
+                .then(|| first_artist(value))
+                .flatten(),
         })
+    }
+
+    /// The album an item describes, as the container of its tracks.
+    fn of_album(item: &Item) -> Option<Self> {
+        (item.kind == Some(ItemKind::Album) && thing(&item.external)?.0 == Thing::Album).then(
+            || Self {
+                uri: item.external.clone(),
+                name: Some(item.title.clone()),
+                artwork: item.artwork.clone(),
+                artist: item.ancestors.first().cloned(),
+            },
+        )
     }
 }
 
-/// A track, with its album's picture and inside its album. The album is in the track where the service describes
-/// a track whole, and is `given` where it lists the tracks of an album.
+/// The URI of the first artist an object names, as an album's: the artist it is kept under.
+fn first_artist(value: &Value) -> Option<String> {
+    let artist = value.get("artists")?.as_array()?.first()?;
+    Some(Thing::Artist.uri(key(artist)?))
+}
+
+/// A track, with its album's picture and inside its album and the album's artist. The album is in the track where the
+/// service describes a track whole, and is `given` where it lists the tracks of an album.
 fn track(value: &Value, given: Option<&Parent>) -> Option<Item> {
     let own = (value.get("album")).and_then(|album| Parent::of(Thing::Album, album));
     let parent = own.as_ref().or(given);
@@ -356,7 +397,10 @@ fn track(value: &Value, given: Option<&Parent>) -> Option<Item> {
                 disc: number(value, "disc_number"),
                 track,
             }),
-        ancestors: parent.map(|album| album.uri.clone()).into_iter().collect(),
+        ancestors: (parent.into_iter())
+            .flat_map(|album| [Some(album.uri.clone()), album.artist.clone()])
+            .flatten()
+            .collect(),
         ..base
     })
 }
@@ -512,6 +556,14 @@ impl Library {
         Ok(value)
     }
 
+    /// Remembers the albums among `items` as the containers of their tracks, as an album asked for is.
+    fn keep_albums(&mut self, items: &[Item]) {
+        let now = self.now();
+        for parent in items.iter().filter_map(Parent::of_album) {
+            self.parents.insert(parent.uri.clone(), (now, parent));
+        }
+    }
+
     /// The container the items of a list are in, from what is remembered or asked for.
     fn parent(&mut self, thing: Thing, key: &str) -> Result<Parent, Error> {
         let now = self.now();
@@ -564,9 +616,13 @@ impl Library {
     ) -> Result<ItemPage, Error> {
         if let Some(shelf) = Shelf::of(id) {
             return match shelf {
-                Shelf::Albums => self.pages("/me/albums?", cursor, limit, MOST, false, &|saved| {
-                    album(saved.get("album")?)
-                }),
+                Shelf::Albums => {
+                    let page = self.pages("/me/albums?", cursor, limit, MOST, false, &|saved| {
+                        album(saved.get("album")?)
+                    })?;
+                    self.keep_albums(&page.items);
+                    Ok(page)
+                }
                 Shelf::Tracks => self.pages("/me/tracks?", cursor, limit, MOST, false, &|saved| {
                     track(saved.get("track")?, None)
                 }),
@@ -609,7 +665,10 @@ impl Library {
                 // The artist's own releases; those the artist only appears on are another artist's.
                 let path =
                     format!("/artists/{key}/albums?include_groups=album,single,compilation&");
-                self.pages(&path, cursor, limit, MOST_ALBUMS_OF_AN_ARTIST, true, &album)
+                let page =
+                    self.pages(&path, cursor, limit, MOST_ALBUMS_OF_AN_ARTIST, true, &album)?;
+                self.keep_albums(&page.items);
+                Ok(page)
             }
             Thing::Playlist => self.entries(key, cursor, limit),
             // What is played holds nothing, and is asked for so that one the service does not have is said so.
@@ -811,6 +870,137 @@ impl Library {
             after = Some(further);
         }
         Err(self.not_yet(page, after.unwrap_or_default()))
+    }
+}
+
+impl Library {
+    /// A page of what the service finds for `query` among `kinds`, every kind for none. The cursor names the kind of
+    /// the service the page is of, by its place among those asked for, and the offset within it: `<place>:<offset>`.
+    /// With `audiobooks`, an album may be an audiobook, which is described as one.
+    pub(crate) fn search(
+        &mut self,
+        query: &str,
+        kinds: &[ItemKind],
+        cursor: Option<&str>,
+        limit: u32,
+        audiobooks: bool,
+    ) -> Result<ItemPage, Error> {
+        let searched: Vec<Thing> = (SEARCHED.into_iter())
+            .filter(|thing| audiobooks || *thing != Thing::Audiobook)
+            .filter(|thing| {
+                kinds.is_empty() || found_as(*thing).is_some_and(|kind| kinds.contains(&kind))
+            })
+            .collect();
+        let query = query.trim();
+        let limit = limit.min(MOST_FOUND);
+        if query.is_empty() || searched.is_empty() || limit == 0 {
+            return Ok(nothing());
+        }
+        let (mut place, mut offset) = match cursor {
+            None => (0, 0),
+            Some(cursor) => found_at(cursor).ok_or(Error::NotFound)?,
+        };
+        if place >= searched.len() || offset >= FURTHEST_FOUND {
+            return Err(Error::NotFound);
+        }
+        let words: Vec<&str> = searched.iter().map(|thing| thing.word()).collect();
+        let page = format!(
+            "search#{}#{query}#{}",
+            words.join(","),
+            cursor.unwrap_or_default()
+        );
+        // A try that asked for every kind it could and found nothing to show goes on from where it came.
+        if let Some(reached) = (self.came_to(&page).as_deref())
+            .and_then(found_at)
+            .filter(|(reached, _)| *reached < searched.len())
+        {
+            (place, offset) = reached;
+        }
+        // A kind that finds nothing ends at its first request, so a try may ask each kind once.
+        for _ in 0..SEARCHED.len().max(ROUNDS) {
+            let thing = searched[place];
+            let path = format!(
+                "/search?q={}&type={}&limit={limit}&offset={offset}",
+                encoded(query),
+                thing.word()
+            );
+            let answer = self.ask(&path)?;
+            let list = answer
+                .get(format!("{}s", thing.word()))
+                .unwrap_or(&Value::Null);
+            let listed =
+                (list.get("items").and_then(Value::as_array)).map_or(&[][..], Vec::as_slice);
+            let more = !listed.is_empty() && list.get("next").is_some_and(Value::is_string);
+            offset = offset.saturating_add(listed.len() as u64);
+            let items: Vec<Item> = (listed.iter())
+                .filter_map(|value| match thing {
+                    Thing::Artist => artist(value),
+                    Thing::Album => album(value),
+                    Thing::Playlist => playlist(value),
+                    Thing::Track => track(value, None),
+                    Thing::Show => show(value),
+                    Thing::Audiobook => audiobook(value),
+                    Thing::Episode => None,
+                })
+                .collect();
+            self.keep_albums(&items);
+            // What follows is more of this kind, else the next kind; nothing after the last.
+            (place, offset) = match more && offset < FURTHEST_FOUND {
+                true => (place, offset),
+                false => (place + 1, 0),
+            };
+            let next = (place < searched.len()).then(|| format!("{place}:{offset}"));
+            // A page with nothing to show is not given while more follows: the host takes an empty page as the end.
+            if next.is_none() || !items.is_empty() {
+                self.tries.remove(&page);
+                return Ok(ItemPage { items, next });
+            }
+        }
+        Err(self.not_yet(page, format!("{place}:{offset}")))
+    }
+
+    /// Marks a thing of the service as a favourite of the account, or takes the mark away. A shelf is not marked.
+    pub(crate) fn set_favourite(&mut self, id: &str, favourite: bool) -> Result<(), Error> {
+        if Shelf::of(id).is_some() {
+            return Err(Error::NotSupported);
+        }
+        let (thing, key) = thing(id).ok_or(Error::NotFound)?;
+        let method = match favourite {
+            true => Method::Put,
+            false => Method::Delete,
+        };
+        let path = format!("/me/library?uris={}", encoded(&thing.uri(key)));
+        (self.client)
+            .change(Urgency::Playback, method, &path)
+            .map_err(unknown)
+    }
+}
+
+/// The kinds of the service a search asks for, in the order it pages through them.
+const SEARCHED: [Thing; 6] = [
+    Thing::Artist,
+    Thing::Album,
+    Thing::Playlist,
+    Thing::Track,
+    Thing::Show,
+    Thing::Audiobook,
+];
+
+/// The kind and the offset within it that a cursor of a search names, as `<place>:<offset>`.
+fn found_at(cursor: &str) -> Option<(usize, u64)> {
+    let (place, offset) = cursor.split_once(':')?;
+    Some((place.parse().ok()?, offset.parse().ok()?))
+}
+
+/// The kind of item a thing of the service is found as.
+fn found_as(thing: Thing) -> Option<ItemKind> {
+    match thing {
+        Thing::Artist => Some(ItemKind::Artist),
+        Thing::Album | Thing::Audiobook => Some(ItemKind::Album),
+        Thing::Playlist => Some(ItemKind::Playlist),
+        Thing::Track => Some(ItemKind::Track),
+        Thing::Show => Some(ItemKind::Podcast),
+        Thing::Episode => None,
     }
 }
 
