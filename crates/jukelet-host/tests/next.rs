@@ -254,3 +254,96 @@ fn a_library_screen_reads_only_its_own_values_and_asks_nothing_for_an_item_insid
     let log = node.take_log().join("\n");
     assert!(!log.contains("artist"), "{log}");
 }
+
+/// What the next item is when the item that plays ends by itself on the simulated output, if anything.
+fn after_the_end(node: &mut Node, plugins: &Simulators) -> Option<ItemId> {
+    let output = plugins.output.borrow().clone().unwrap();
+    for _ in 0..2 {
+        output.borrow_mut().tick();
+        node.pump();
+    }
+    output
+        .borrow_mut()
+        .report_position("tab", 59_000, Some(60_000));
+    node.pump();
+    output.borrow_mut().finish("tab").unwrap();
+    node.pump();
+    (node.take_events().into_iter()).find_map(|event| match event {
+        Event::PlayRequested { item, .. } => Some(item),
+        _ => None,
+    })
+}
+
+/// `core.next: artist` on the placement of an artist, or on its screen, as the migration writes the PoC's
+/// `continue: artist` of an artist entry or of its genre (row F1), plays nothing of the artist's by itself: a press on
+/// the artist opens its albums, a press on an album opens its tracks, and a track pressed there is followed by the
+/// rest of its album only. The value is read for the artist's own list, whose entries are albums, and not for the
+/// album's list one level further down.
+#[test]
+fn artist_on_an_artists_placement_leaves_a_track_of_its_album_to_the_album() {
+    let placement = concat!(
+        "      first: { order: 10, item: { source: music, path: band }, ",
+        "behaviours: { core.next: artist } }\n",
+    );
+    let screen = "      first: { order: 10, item: { source: music, path: band } }\n";
+    for (on, first, screen_value) in [
+        ("placement", placement, ""),
+        ("screen", screen, "    behaviours: { core.next: artist }\n"),
+    ] {
+        let document = (household("container"))
+            .replace("    behaviours: { core.next: container }\n", screen_value)
+            .replace(
+                "      first: { order: 10, item: { source: music, path: band/one/2 } }\n",
+                first,
+            );
+        let plugins = Simulators::default();
+        plugins.changed.set(Some(with_an_artist));
+        let mut node =
+            Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+        node.take_events();
+        let opened = |events: &[Event]| {
+            (events.iter()).find_map(|event| match event {
+                Event::ScreenShown { screen, .. } => Some(screen.clone()),
+                _ => None,
+            })
+        };
+        let played = |events: &[Event]| {
+            (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. }))
+        };
+        // The artist's tile opens its albums and plays nothing.
+        let events = press(&mut node, &plugins, 0);
+        assert!(!played(&events), "{on}: {events:?}");
+        assert_eq!(
+            opened(&events),
+            Some(jukelet_domain::screen::ScreenId::Children(item("band"))),
+            "{on}"
+        );
+        // An album opens its tracks and plays nothing.
+        let events = press(&mut node, &plugins, 1);
+        assert!(!played(&events), "{on}: {events:?}");
+        assert_eq!(
+            opened(&events),
+            Some(jukelet_domain::screen::ScreenId::Children(item("band/one"))),
+            "{on}"
+        );
+        // A track of the album is followed by the rest of the album, and not by the artist's other album.
+        let events = press(&mut node, &plugins, 1);
+        assert!(
+            (events.iter()).any(
+                |event| matches!(event, Event::PlayRequested { item: played, .. }
+                if *played == item("band/one/1"))
+            ),
+            "{on}: {events:?}"
+        );
+        assert_eq!(
+            after_the_end(&mut node, &plugins),
+            Some(item("band/one/2")),
+            "{on}"
+        );
+        assert_eq!(
+            after_the_end(&mut node, &plugins),
+            None,
+            "{on}: the album's end"
+        );
+    }
+}
