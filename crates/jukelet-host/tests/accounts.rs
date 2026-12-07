@@ -966,3 +966,56 @@ fn a_mark_is_asked_while_the_service_asked_to_wait_for_what_no_press_needed() {
         node.take_log()
     );
 }
+
+/// [`favourites_under_a_mode`] with a second station, `zolder`, where the profile is active too.
+fn two_stations(values: &str) -> (Node, Simulators) {
+    let document = favourites_under_a_mode(values)
+        .replace(
+            "  browser: { plugin: simulated-output }\n",
+            "  browser: { plugin: simulated-output }\n  attic: { plugin: simulated-output }\n",
+        )
+        .replace(
+            "profiles:\n",
+            "  zolder:\n    surfaces:\n      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72, \
+             id: second } }\n    output: attic/tab\n    default-profile: family\nprofiles:\n",
+        );
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let config = parse(&document, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.start_mode(&jukelet_api::station::StartMode {
+        station: "zolder".parse().unwrap(),
+        mode: "guests".parse().unwrap(),
+        until: None,
+        lasting: None,
+    })
+    .expect("the mode starts");
+    node.take_log();
+    (node, plugins)
+}
+
+/// A favourite set through the API is written to the account only if no station where the profile is active says
+/// no, and nowhere if those stations name different accounts.
+#[test]
+fn a_favourite_set_through_the_api_heeds_every_station_where_the_profile_is_active() {
+    let (mut node, plugins) = two_stations("core.favourite.to-account: false");
+    mark(&mut node, "songs/1", true);
+    assert_eq!(
+        plugins.favourites.asked(),
+        0,
+        "the mode on the second station wants no marks"
+    );
+
+    let (mut node, plugins) = two_stations("core.account.streaming: kids");
+    mark(&mut node, "songs/1", true);
+    assert_eq!(plugins.favourites.asked(), 0);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "the modes of the stations where 'family' is active name different accounts ('family', 'kids'): \
+             'songs/1' was not marked as a favourite at any of them, only on the node"
+        ),
+        "{log}"
+    );
+}
