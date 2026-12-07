@@ -323,10 +323,10 @@ pub fn spotify_app(
     };
     let _ = write!(
         screen,
-        "\nStep 3. In the app's settings, under the tab for managing users, add each Spotify account that will\n\
-         listen through the jukebox, by its name and the e-mail address of its Spotify account, the account\n\
-         that registered the app among them. An app in development mode takes up to five. An account that is\n\
-         not on the list signs in and is then refused.\n\n\
+        "\nStep 3. In the app's settings, under the tab for managing users, add each other Spotify account that\n\
+         will listen through the jukebox, by its name and the e-mail address of its Spotify account: the account\n\
+         that registered the app needs no entry. An app in development mode takes up to five. An account that is\n\
+         neither the app's owner nor on the list signs in and is then refused.\n\n\
          Step 4. Put the source into the household's configuration, with a key of the household's choice for\n\
          each account (here `family`), and let the node read it:\n\n\
          sources:\n  {source}:\n    plugin: spotify\n    settings:\n      client-id: {client_id}\n    \

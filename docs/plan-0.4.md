@@ -567,6 +567,15 @@ at the head and 0.303 ms on main; screen transition to pictures, cold, 32 keys, 
 within the budgets of `docs/architecture/performance-budgets.md` (press feedback 100 ms, screen transition 300 ms) on
 this machine; the Raspberry Pi 4 of those budgets was not measured.
 
+### B2: the first sign-in of an account through `jukelet accounts spotify-app` (2026-12-07)
+
+The owner signed in the account that owns the household's app, through the command line with the paste fallback.
+The app is in development mode and its list of users under user management was empty. The account was signed in and
+accepted: the account that registered the app needs no entry in that list, and only the other accounts that will
+listen must be added, up to five. Step 3 of `jukelet accounts spotify-app` said before that the owner's account must
+be among them, and now says this. The redirect address the program proposes by default was the one registered with
+the app, and it was the one used. Nothing else was checked in that run.
+
 ## 5. What the PoC does and Jukelet does not
 
 Row F2, written on 2026-12-04 from the PoC's code and configuration as they were that day (its `main` at `c7c5177`)
