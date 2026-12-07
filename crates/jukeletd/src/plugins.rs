@@ -25,6 +25,7 @@ use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
 use jukelet_plugin_spotify::accounts::{Account as SpotifyAccount, Accounts};
 use jukelet_plugin_spotify::client::Client;
+use jukelet_plugin_spotify::connect::Connect;
 use jukelet_plugin_spotify::limits::Limits;
 use jukelet_plugin_spotify::sign_in::{App, Hosts, REDIRECT};
 use jukelet_plugin_streamdeck::StreamDeck;
@@ -37,7 +38,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The linked plugins: `local-files`, `radio`, `podcasts`, `spotify`, `local-output`, `simulated-output`, `sonos`,
-/// `virtual-surface` and `streamdeck`.
+/// `spotify-connect`, `virtual-surface` and `streamdeck`.
 ///
 /// The node owns the instances. This list only knows them, so that an instance which a changed configuration
 /// drops is gone, and its device with it.
@@ -67,7 +68,28 @@ pub struct Linked {
     /// with the refresh token the other had just spent. The accounts of a source that the configuration no
     /// longer has leave the map at the node's next step ([`Linked::ticker`]).
     spotify_accounts: RefCell<HashMap<(String, String), (App, SpotifyAccount)>>,
+    /// The keys of the accounts of each Spotify source, by the key of the source, in the order of the
+    /// source: the order in which a Spotify Connect output takes them; and its default account.
+    spotify_order: RefCell<HashMap<String, AccountsOf>>,
+    /// The Spotify Connect outputs that exist, so that their sources' accounts reach them and what their devices
+    /// did reaches the node.
+    connects: RefCell<Vec<ConnectOf>>,
 }
+
+/// A Spotify Connect output with the key of the source whose accounts it plays with.
+struct ConnectOf {
+    connect: Weak<RefCell<Connect>>,
+    source: String,
+    /// What the log last said of why the output has no accounts, so that it says it once until that changes.
+    said: Option<String>,
+}
+
+/// The keys of a Spotify source's accounts in its order, and its default account.
+type AccountsOf = (Vec<String>, Option<String>);
+
+/// What a Spotify Connect output is handed: the accounts of its source with their clients, and the default
+/// account.
+type Handout = (Rc<RefCell<Connect>>, Vec<(String, Client)>, Option<String>);
 
 /// What the program keeps of sign-ins, for the node's notices and for removing one that nothing uses (D181).
 pub struct SignInsKept(pub Rc<Linked>);
@@ -242,6 +264,12 @@ impl Linked {
             use jukelet_host::clock::Clock as _;
             clock.read().synchronised
         });
+        // The default account is the one the configuration names, or the only account there is.
+        let keys: Vec<String> = (instance.accounts.keys())
+            .map(ToString::to_string)
+            .collect();
+        let default_account = Some(default.to_string());
+        (self.spotify_order.borrow_mut()).insert(key.to_string(), (keys, default_account));
         let mut known = self.spotify_accounts.borrow_mut();
         // An account the configuration no longer names for the source is not kept here: named again later, it
         // is a new one. What the store keeps of its sign-in is not touched.
@@ -289,6 +317,11 @@ impl Linked {
         &self,
         sources: impl Iterator<Item = (&'a ConfigKey, &'a SourceInstance)> + Clone,
     ) {
+        (self.spotify_order.borrow_mut()).retain(|source, _| {
+            (sources.clone()).any(|(key, instance)| {
+                key.to_string() == *source && instance.plugin.as_str() == "spotify"
+            })
+        });
         let mut known = self.spotify_accounts.borrow_mut();
         if known.is_empty() {
             return;
@@ -300,9 +333,82 @@ impl Linked {
         });
     }
 
+    /// Hands each Spotify Connect output the accounts of its source as they are now, and what its devices did to the
+    /// node. A source made again keeps the clients of the accounts that stay, so an output is handed them anew
+    /// only when an account came, went or signed in.
+    fn tend_connects(&self) {
+        for (connect, accounts, default) in self.handouts() {
+            let mut connect = connect.borrow_mut();
+            connect.accounts(accounts);
+            connect.default_account(default);
+            connect.poll();
+            for line in connect.take_log() {
+                crate::say(&line);
+            }
+        }
+    }
+
+    /// What each Spotify Connect output is handed. The first output over a source has its accounts; a further
+    /// one over the same source has none, since both would read the same players and show the same devices twice,
+    /// and the log says why once. Whether a source is one of the plugin `spotify` is known only here, when the
+    /// program has made it: the configuration's check does not make plugins, and the log says it.
+    fn handouts(&self) -> Vec<Handout> {
+        let mut connects = self.connects.borrow_mut();
+        connects.retain(|of| of.connect.strong_count() > 0);
+        let mut served: Vec<String> = Vec::new();
+        let mut handouts = Vec::new();
+        for ConnectOf {
+            connect,
+            source,
+            said,
+        } in connects.iter_mut()
+        {
+            let Some(connect) = connect.upgrade() else {
+                continue;
+            };
+            let mut accounts = self.accounts_of(source);
+            let why = match (served.contains(source), accounts.is_empty()) {
+                (true, _) => Some(format!(
+                    "a second Spotify Connect output over the source '{source}' has no devices: one output shows \
+                     the devices of a source's accounts"
+                )),
+                (false, true) => Some(format!(
+                    "the Spotify Connect output plays with the accounts of the source '{source}', which is no \
+                     Spotify source with accounts: it has no devices"
+                )),
+                (false, false) => None,
+            };
+            if why.is_some() {
+                accounts.clear();
+                if *said != why {
+                    crate::say(why.as_deref().unwrap_or_default());
+                }
+            }
+            *said = why;
+            served.push(source.clone());
+            let default = (self.spotify_order.borrow().get(source.as_str()))
+                .and_then(|(_, default)| default.clone());
+            handouts.push((connect, accounts, default));
+        }
+        handouts
+    }
+
+    /// The accounts of a Spotify source in the order the source has them, each with its client.
+    fn accounts_of(&self, source: &str) -> Vec<(String, Client)> {
+        let known = self.spotify_accounts.borrow();
+        let order = self.spotify_order.borrow();
+        (order.get(source).into_iter().flat_map(|(keys, _)| keys))
+            .filter_map(|account| {
+                let (_, of) = known.get(&(source.to_owned(), account.clone()))?;
+                Some((account.clone(), of.client()))
+            })
+            .collect()
+    }
+
     /// What the program does each time the node wakes up: every simulated output takes one step of its
-    /// transport, the keys of every Stream Deck are read, what Sonos speakers did is handed over, a configuration
-    /// that changed on disk is applied, and what the plugins and the node logged is printed.
+    /// transport, the keys of every Stream Deck are read, what Sonos speakers and Spotify Connect devices did is
+    /// handed over, a configuration that changed on disk is applied, and what the plugins and the node logged is
+    /// printed.
     ///
     /// The plugins go with it: a changed configuration may need new instances of them, and they are created
     /// on the node's thread, where this runs.
@@ -335,6 +441,7 @@ impl Linked {
                     crate::say(&line);
                 }
             }
+            self.tend_connects();
             for sound in alive(&self.sound) {
                 let mut sound = sound.borrow_mut();
                 sound.poll();
@@ -524,6 +631,9 @@ impl Plugins for Linked {
     /// the household's speakers have no Spotify service, so that none of them says it plays the service's items.
     /// `local-output`, with the optional setting `volume` (0 to 100 per cent, 30 without it): one device, `speaker`,
     /// the machine's default sound device, playing local files and plain HTTP streams (ADR 0030).
+    /// `spotify-connect`, with the setting `source`, the key of a source `spotify`: the Spotify Connect devices that
+    /// the source's signed-in accounts see, each named by its name as a word, which play the service's items with
+    /// the account of whoever listens (row D3 of `plan-0.4.md`).
     fn output(
         &self,
         plugin: &Slug,
@@ -552,6 +662,16 @@ impl Plugins for Linked {
                 let speakers = Rc::new(RefCell::new(speakers));
                 self.speakers.borrow_mut().push(Rc::downgrade(&speakers));
                 Ok(Box::new(Speakers(speakers)))
+            }
+            "spotify-connect" => {
+                let source = connect_settings(settings)?;
+                let connect = Rc::new(RefCell::new(Connect::new(host)));
+                (self.connects.borrow_mut()).push(ConnectOf {
+                    connect: Rc::downgrade(&connect),
+                    source,
+                    said: None,
+                });
+                Ok(Box::new(Connects(connect)))
             }
             "simulated-output" => {
                 let words = |list: &[&str]| list.iter().map(|word| String::from(*word)).collect();
@@ -734,6 +854,39 @@ impl Output for Speakers {
     }
 }
 
+/// The Spotify Connect devices of a source's accounts, which the node plays on and the program polls.
+struct Connects(Rc<RefCell<Connect>>);
+
+impl Output for Connects {
+    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
+        self.0.borrow_mut().devices()
+    }
+
+    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
+        self.0.borrow_mut().play(device, request)
+    }
+
+    fn stop(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().stop(device)
+    }
+
+    fn pause(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().pause(device)
+    }
+
+    fn resume(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().resume(device)
+    }
+
+    fn volume(&mut self, device: String) -> Result<u8, Error> {
+        self.0.borrow_mut().volume(device)
+    }
+
+    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        self.0.borrow_mut().set_volume(device, percent)
+    }
+}
+
 /// The node's own audio output, which the node plays on and the program polls.
 struct Sound(Rc<RefCell<LocalOutput>>);
 
@@ -797,6 +950,23 @@ impl Surface for Decks {
     fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.0.borrow_mut().set_brightness(device, percent)
     }
+}
+
+/// The key of the source whose accounts the Spotify Connect output plays with, from its settings.
+fn connect_settings(settings: &Settings) -> Result<String, String> {
+    if let Some(unknown) = settings.keys().find(|name| name.as_str() != "source") {
+        return Err(format!(
+            "there is no setting '{unknown}': the setting is 'source'"
+        ));
+    }
+    let source = (settings.get("source")).ok_or(
+        "the setting 'source' is missing: the key of the source `spotify` whose accounts play",
+    )?;
+    let source = source.as_str().ok_or("'source' is the key of a source")?;
+    source
+        .parse::<ConfigKey>()
+        .map_err(|_| format!("'source': '{source}' is no key"))?;
+    Ok(source.to_owned())
 }
 
 /// What the settings of the Sonos output say.
@@ -1381,6 +1551,113 @@ mod tests {
         wake(&mut output, &mut clock, zero, 2_000);
         assert_eq!(output.current(SIMULATED_DEVICE), None);
         assert_eq!(positions(&host), [], "a stopped request does not move");
+    }
+
+    /// The Spotify Connect output names its source in its settings, and is handed that source's accounts in the
+    /// order the source has them, with its clients; the accounts of a source the configuration no
+    /// longer has are not handed over.
+    #[test]
+    fn the_spotify_connect_output_plays_with_the_accounts_of_its_source() {
+        let read = |written: serde_json::Value| {
+            let serde_json::Value::Object(written) = written else {
+                panic!("settings are an object");
+            };
+            connect_settings(&written)
+        };
+        assert_eq!(
+            read(serde_json::json!({ "source": "music" })),
+            Ok("music".into())
+        );
+        assert!(read(serde_json::json!({})).is_err());
+        assert!(read(serde_json::json!({ "source": 1 })).is_err());
+        assert!(read(serde_json::json!({ "source": "music", "account": "kids" })).is_err());
+
+        let plugins = Linked::default();
+        let key: ConfigKey = "music".parse().unwrap();
+        let written = serde_json::json!({
+            "plugin": "spotify",
+            "settings": { "client-id": "0123456789abcdef0123456789abcdef" },
+            "accounts": { "kids": {}, "family": {} },
+            "default-account": "family",
+        });
+        let source = plugins
+            .source_of(&key, &instance(written.clone()), &Default::default())
+            .unwrap();
+        let settings = |source: &str| {
+            let serde_json::Value::Object(settings) = serde_json::json!({ "source": source })
+            else {
+                unreachable!("an object")
+            };
+            settings
+        };
+        let output = plugins.output(
+            &"spotify-connect".parse().unwrap(),
+            &settings("music"),
+            Box::new(jukelet_sdk::Recorder::new()),
+        );
+        let output = output.expect("the output is made");
+        let keys = |plugins: &Linked| -> Vec<String> {
+            (plugins.accounts_of("music").into_iter())
+                .map(|(key, _)| key)
+                .collect()
+        };
+        assert_eq!(
+            keys(&plugins),
+            ["family", "kids"],
+            "in the order of their keys"
+        );
+        assert!(plugins.accounts_of("radio").is_empty());
+
+        // The output is handed the default account; a second output over the same source has no accounts.
+        let second = plugins
+            .output(
+                &"spotify-connect".parse().unwrap(),
+                &settings("music"),
+                Box::new(jukelet_sdk::Recorder::new()),
+            )
+            .expect("the output is made");
+        let handed: Vec<(Vec<String>, Option<String>)> = (plugins.handouts().into_iter())
+            .map(|(_, accounts, default)| {
+                let keys = accounts.into_iter().map(|(key, _)| key).collect();
+                (keys, default)
+            })
+            .collect();
+        assert_eq!(
+            handed,
+            [
+                (vec!["family".into(), "kids".into()], Some("family".into())),
+                (Vec::new(), Some("family".into())),
+            ]
+        );
+        drop((output, second));
+        assert!(plugins.handouts().is_empty());
+        drop(source);
+
+        // A source of one account that names no default: that account is the default.
+        let only = serde_json::json!({
+            "plugin": "spotify",
+            "settings": { "client-id": "0123456789abcdef0123456789abcdef" },
+            "accounts": { "kids": {} },
+        });
+        let source = plugins
+            .source_of(&key, &instance(only), &Default::default())
+            .unwrap();
+        let output = plugins
+            .output(
+                &"spotify-connect".parse().unwrap(),
+                &settings("music"),
+                Box::new(jukelet_sdk::Recorder::new()),
+            )
+            .expect("the output is made");
+        let defaults: Vec<Option<String>> = (plugins.handouts().into_iter())
+            .map(|(_, _, default)| default)
+            .collect();
+        assert_eq!(defaults, [Some("kids".to_owned())]);
+        drop(output);
+        drop(source);
+        let radio = instance(serde_json::json!({ "plugin": "radio" }));
+        plugins.forget_accounts_but_of([(&key, &radio)].into_iter());
+        assert_eq!(keys(&plugins), Vec::<String>::new());
     }
 
     /// The settings of the Sonos output are read without making the plugin, which would look for speakers on the
