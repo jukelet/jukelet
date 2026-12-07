@@ -325,6 +325,23 @@ fn service() -> Host {
         Route::One(with(chapter(1), "audiobook", book())),
     );
 
+    // The catalogue a search finds in: what the library has, as the service describes it in a search.
+    api.at(
+        "/v1/search",
+        Route::Search(vec![
+            artist(1),
+            album(1),
+            album(2),
+            album(3),
+            playlist(1, "madeupuser", false),
+            whole(track(11), album(1)),
+            whole(track(21), album(2)),
+            show(),
+            book(),
+        ]),
+    );
+    api.at("/v1/me/library", Route::Changed);
+
     // Liked songs.
     api.at(
         "/v1/me/tracks",
@@ -557,7 +574,8 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             released: Some(1_558_051_200),
             policy: ASKED,
             cache_for: A_DAY,
-            ancestors: Vec::new(),
+            // An album is kept under its first artist.
+            ancestors: vec!["spotify:artist:madeUpArtist1".into()],
         }
     );
 
@@ -569,7 +587,7 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             title: "Made-up Track 11".into(),
             subtitle: Some("Made-up Artist 1".into()),
             duration_ms: Some(180_011),
-            // A track has its album's picture and is inside its album.
+            // A track has its album's picture and is inside its album and the album's artist.
             artwork: cover("album1"),
             playable: true,
             has_children: false,
@@ -581,7 +599,10 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             released: None,
             policy: ASKED,
             cache_for: A_DAY,
-            ancestors: vec!["spotify:album:madeUpAlbum1".into()],
+            ancestors: vec![
+                "spotify:album:madeUpAlbum1".into(),
+                "spotify:artist:madeUpArtist1".into(),
+            ],
         }
     );
     assert_eq!(
@@ -1459,6 +1480,23 @@ impl Source for Patient {
     ) -> Result<jukelet_plugin_api::types::Picture, Error> {
         self.ask(|source| source.artwork(id.clone(), None))
     }
+    fn search(
+        &mut self,
+        query: String,
+        kinds: Vec<ItemKind>,
+        page: Page,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<ItemPage, Error> {
+        self.ask(|source| source.search(query.clone(), kinds.clone(), page.clone(), None))
+    }
+    fn set_favourite(
+        &mut self,
+        id: String,
+        favourite: bool,
+        _account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<(), Error> {
+        self.ask(|source| source.set_favourite(id.clone(), favourite, None))
+    }
     fn tree(&mut self) -> Option<&mut dyn jukelet_plugin_api::tree_provider::TreeProvider> {
         Some(self)
     }
@@ -2223,4 +2261,235 @@ fn a_new_sign_in_under_the_same_key_starts_from_nothing_through_the_source() {
             seen.line
         );
     }
+}
+
+#[test]
+fn a_search_asks_one_kind_at_a_time_ten_results_a_request() {
+    let world = World::new();
+    let mut source = world.source();
+    jukelet_sdk::source::check_search(&mut source, "Made-up");
+
+    let asked = world.api.asked().len();
+    let found = source
+        .search("album".into(), Vec::new(), first(50), None)
+        .unwrap();
+    // No artist is named so: the first page is the albums', found after the artists' gave nothing.
+    assert_eq!(
+        titles(&found.items),
+        ["Made-up Album 1", "Made-up Album 2", "Made-up Album 3"]
+    );
+    assert_eq!(found.next.as_deref(), Some("2:0"));
+    assert_eq!(
+        world.api.asked()[asked..],
+        [
+            "/v1/search?q=album&type=artist&limit=10&offset=0",
+            "/v1/search?q=album&type=album&limit=10&offset=0",
+        ]
+    );
+    // An album found is kept under its artist, and its tracks are listed without asking for it again.
+    assert_eq!(found.items[0].ancestors, ["spotify:artist:madeUpArtist1"]);
+    let before = world.api.asked().len();
+    listed(&mut source, "spotify:album:madeUpAlbum3");
+    assert_eq!(
+        world.api.asked()[before..],
+        ["/v1/albums/madeUpAlbum3/tracks?limit=50&offset=0"]
+    );
+
+    // The same search is said as it was, whatever order its kinds are named in.
+    let shows = source
+        .search(
+            " made-up show ".into(),
+            vec![ItemKind::Podcast, ItemKind::Podcast],
+            first(10),
+            None,
+        )
+        .unwrap();
+    assert_eq!(titles(&shows.items), ["Made-up Show"]);
+    assert_eq!(shows.next, None);
+    let asked = world.api.asked().len();
+    let again = source
+        .search(
+            "made-up show".into(),
+            vec![ItemKind::Podcast],
+            first(10),
+            None,
+        )
+        .unwrap();
+    assert_eq!(again, shows);
+    assert_eq!(world.api.asked().len(), asked, "remembered");
+    assert!(
+        world
+            .api
+            .asked()
+            .last()
+            .unwrap()
+            .contains("q=made-up%20show&type=show&limit=10"),
+        "{:?}",
+        world.api.asked().last()
+    );
+
+    // An audiobook is found as an album; kinds the service has none of, and spaces, find nothing without asking.
+    let books = source
+        .search("book".into(), vec![ItemKind::Album], first(10), None)
+        .unwrap();
+    assert_eq!(
+        (books.items.iter().map(|item| item.external.as_str())).collect::<Vec<_>>(),
+        ["spotify:audiobook:madeUpBook1"]
+    );
+    let asked = world.api.asked().len();
+    for (query, kinds) in [
+        (
+            "album",
+            vec![ItemKind::Station, ItemKind::Folder, ItemKind::File],
+        ),
+        ("   ", Vec::new()),
+    ] {
+        let nothing = source.search(query.into(), kinds, first(10), None).unwrap();
+        assert_eq!(
+            nothing,
+            ItemPage {
+                items: Vec::new(),
+                next: None
+            }
+        );
+    }
+    assert_eq!(world.api.asked().len(), asked);
+    // A cursor the source did not give is not one of its.
+    for cursor in ["9:0", "nonsense", "0:1000"] {
+        let page = Page {
+            cursor: Some(cursor.into()),
+            limit: 10,
+        };
+        assert_eq!(
+            source.search("album".into(), Vec::new(), page, None),
+            Err(Error::NotFound),
+            "{cursor}"
+        );
+    }
+}
+
+#[test]
+fn a_search_pages_through_the_kinds_and_their_results() {
+    let world = World::new();
+    let mut source = world.source();
+    let mut found = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = Page { cursor, limit: 2 };
+        let listed = source
+            .search("made-up".into(), Vec::new(), page, None)
+            .unwrap();
+        found.extend(listed.items.into_iter().map(|item| item.external));
+        match listed.next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(
+        found,
+        [
+            "spotify:artist:madeUpArtist1",
+            "spotify:album:madeUpAlbum1",
+            "spotify:album:madeUpAlbum2",
+            "spotify:album:madeUpAlbum3",
+            "spotify:playlist:madeUpList1",
+            "spotify:track:madeUpTrack11",
+            "spotify:track:madeUpTrack21",
+            "spotify:show:madeUpShow1",
+            "spotify:audiobook:madeUpBook1",
+        ]
+    );
+    // Every request asked for one kind and ten results at most.
+    for asked in world.api.asked() {
+        assert!(asked.contains("&limit=2&"), "{asked}");
+    }
+    let asked = world.api.asked().len();
+    let many = Page {
+        cursor: None,
+        limit: 500,
+    };
+    source
+        .search("made-up".into(), vec![ItemKind::Album], many, None)
+        .unwrap();
+    assert!(world.api.asked()[asked..][0].contains("&limit=10&"));
+}
+
+#[test]
+fn a_favourite_is_marked_and_taken_away_at_the_account() {
+    let world = World::new();
+    let mut source = world.source();
+    jukelet_sdk::source::check_favourite(
+        &mut source,
+        "spotify:track:madeUpTrack11",
+        "nonsense",
+        None,
+    );
+    let changes: Vec<String> = (world.api.seen().into_iter())
+        .map(|seen| seen.line)
+        .filter(|line| line.contains("/me/library"))
+        .collect();
+    let marked = "/v1/me/library?uris=spotify%3Atrack%3AmadeUpTrack11 HTTP/1.1";
+    // Each mark is asked: the service keeps none twice, and the source does not remember one.
+    assert_eq!(
+        changes,
+        [
+            format!("PUT {marked}"),
+            format!("PUT {marked}"),
+            format!("DELETE {marked}"),
+            format!("DELETE {marked}"),
+        ]
+    );
+
+    // A shelf is the plugin's own: it cannot be marked, and one it does not have is not found.
+    assert_eq!(
+        source.set_favourite("library/albums".into(), true, None),
+        Err(Error::NotSupported)
+    );
+    assert_eq!(
+        source.set_favourite("library/else".into(), true, None),
+        Err(Error::NotFound)
+    );
+
+    // What the shelves listed is asked for again after a mark.
+    listed(&mut source, "library/albums");
+    let asked = world.api.asked().len();
+    listed(&mut source, "library/albums");
+    assert_eq!(world.api.asked().len(), asked, "remembered");
+    source
+        .set_favourite("spotify:album:madeUpAlbum3".into(), true, None)
+        .unwrap();
+    listed(&mut source, "library/albums");
+    assert_eq!(
+        world.api.asked()[asked..],
+        [
+            "/v1/me/library?uris=spotify%3Aalbum%3AmadeUpAlbum3",
+            "/v1/me/albums?limit=50&offset=0",
+        ]
+    );
+
+    // A refusal of the service is said as the contract says it, as one of a list is.
+    world.api.at("/v1/me/library", refusal(403));
+    assert_eq!(
+        source.set_favourite("spotify:album:madeUpAlbum3".into(), false, None),
+        Err(Error::Other(
+            "the service refuses the account: made up: refused".into()
+        ))
+    );
+}
+
+#[test]
+fn search_and_marks_pass_their_suites_on_the_sources_own_thread() {
+    let world = World::over(service(), Budget::default());
+    let mut patient = Patient {
+        source: Spotify::new(world.client()).with_audiobooks(true),
+        now: world.now.clone(),
+        waited: 0,
+    };
+    jukelet_sdk::source::check_search(&mut patient, "Made-up");
+    jukelet_sdk::source::check_favourite(
+        &mut patient,
+        "spotify:album:madeUpAlbum1",
+        "nonsense",
+        None,
+    );
 }
