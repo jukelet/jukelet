@@ -2558,3 +2558,35 @@ fn marks_one_after_another_leave_playback_its_requests() {
     world.later(WINDOW);
     assert_eq!(source.set_favourite(last, true, None), Ok(()));
 }
+
+/// A mark the client holds back itself, while the service asked it to wait, was not sent, and does not count among
+/// the marks of the window.
+#[test]
+fn a_mark_held_back_is_not_counted_among_those_sent() {
+    let world = World::new();
+    let mut source = world.source();
+    let id = |number: usize| format!("spotify:track:madeUpHeld{number}");
+    world.api.at("/v1/me/library", refusal(429));
+    assert_eq!(
+        source.set_favourite(id(0), true, None),
+        Err(Error::RateLimited(60))
+    );
+    world.api.at("/v1/me/library", Route::Changed);
+    world.later(40);
+    let sent = world.api.asked().len();
+    for number in 1..jukelet_plugin_spotify::library::MARKS {
+        assert_eq!(
+            source.set_favourite(id(number), true, None),
+            Err(Error::RateLimited(20))
+        );
+    }
+    assert_eq!(world.api.asked().len(), sent, "nothing is sent in the wait");
+    world.later(20);
+    for number in 1..=jukelet_plugin_spotify::library::MARKS {
+        assert_eq!(
+            source.set_favourite(id(number), true, None),
+            Ok(()),
+            "{number}"
+        );
+    }
+}
