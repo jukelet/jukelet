@@ -44,12 +44,12 @@
 
 use crate::client::{Client, Failure};
 use crate::http::{Method, encoded};
-use crate::limits::Urgency;
+use crate::limits::{Urgency, WINDOW};
 use jukelet_plugin_api::types::{
     Artwork, ContentPolicy, Error, Item, ItemKind, ItemNumber, ItemPage,
 };
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 /// The name of the service in a service URI (ADR 0015).
 pub const SERVICE: &str = "spotify";
@@ -488,7 +488,13 @@ pub(crate) struct Library {
     listed: HashMap<String, Listed>,
     /// How far a try at a page came that did not find it, by the list and the page's cursor, with the time.
     tries: HashMap<String, (u64, String)>,
+    /// When the last marks of favourites were sent, the oldest first, as many as [`MARKS`].
+    marks: VecDeque<u64>,
 }
+
+/// How many marks of favourites one account sends within the window of the ceilings ([`WINDOW`]) at most: marks are
+/// asked as playback is, and presses on a heart one after another must not take what playback needs (D176).
+pub const MARKS: usize = 5;
 
 impl Library {
     pub(crate) fn new(client: Client) -> Self {
@@ -498,6 +504,7 @@ impl Library {
             parents: HashMap::new(),
             listed: HashMap::new(),
             tries: HashMap::new(),
+            marks: VecDeque::new(),
         }
     }
 
@@ -970,6 +977,15 @@ impl Library {
             false => Method::Delete,
         };
         let path = format!("/me/library?uris={}", encoded(&thing.uri(key)));
+        let now = self.now();
+        while (self.marks.front()).is_some_and(|sent| now.saturating_sub(*sent) >= WINDOW) {
+            self.marks.pop_front();
+        }
+        if let Some(oldest) = self.marks.front().filter(|_| self.marks.len() >= MARKS) {
+            let left = WINDOW.saturating_sub(now.saturating_sub(*oldest)).max(1);
+            return Err(Error::RateLimited(u32::try_from(left).unwrap_or(u32::MAX)));
+        }
+        self.marks.push_back(now);
         (self.client)
             .change(Urgency::Playback, method, &path)
             .map_err(unknown)
