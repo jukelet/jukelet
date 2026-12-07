@@ -186,14 +186,15 @@ impl Node {
         }
     }
 
-    /// The account of a source was signed out: what was kept for it is not sent.
-    pub(super) fn forget_marks(&mut self, source: &ConfigKey, account: &str) {
+    /// The account of a source was signed out, or signed in after it was not: what was kept for it is not sent,
+    /// for `why`, as `: …`, which the log says.
+    pub(super) fn forget_marks(&mut self, source: &ConfigKey, account: &str, why: &str) {
         let of: Vec<At> = (self.marks.wishes.keys())
             .filter(|(at, kept, _)| at == source && kept.as_deref() == Some(account))
             .cloned()
             .collect();
         for at in of {
-            self.give_up_mark(&at, ": the account was signed out");
+            self.give_up_mark(&at, why);
         }
         (self.marks.waits)
             .retain(|(at, kept), _| !(at == source && kept.as_deref() == Some(account)));

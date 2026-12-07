@@ -967,6 +967,11 @@ impl Node {
                 // Who signed in may be another person at the service than before: what the account's tree listed
                 // is not theirs.
                 self.forget_listings_of(source, account);
+                self.forget_marks(
+                    source,
+                    account,
+                    ": the account was signed in anew, maybe by someone else",
+                );
                 (self.log).push(format!(
                     "the account '{account}' of the source '{source}' was signed in"
                 ));
@@ -1047,7 +1052,7 @@ impl Node {
             }
         }
         let ended = self.account_of(source, account)?.end_auth(account.clone());
-        self.forget_marks(source, account);
+        self.forget_marks(source, account, ": the account was signed out");
         if let Err(error @ (PluginError::NotSupported | PluginError::NotFound)) = &ended {
             return Err(unavailable_for(source, "sign an account out", error));
         }

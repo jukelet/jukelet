@@ -1032,3 +1032,61 @@ fn a_favourite_set_through_the_api_heeds_every_station_where_the_profile_is_acti
         "{log}"
     );
 }
+
+/// A mark kept for an account is not sent to whoever signs in for the account next: neither after a sign-in through
+/// the API, nor after a sign-in that had run out is found made again.
+#[test]
+fn a_mark_kept_for_an_account_is_not_sent_after_a_new_sign_in() {
+    let sign_in = |node: &mut Node| {
+        node.begin_sign_in(&jukelet_api::account::BeginSignIn {
+            source: "streaming".parse().unwrap(),
+            account: "home".into(),
+        })
+        .expect("begun");
+        node.finish_sign_in(&jukelet_api::account::FinishSignIn {
+            source: "streaming".parse().unwrap(),
+            account: "home".into(),
+            answer: jukelet_plugin_simulators::Accounts::answer("home"),
+        })
+        .expect("signed in");
+    };
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let config = parse(&favourites_at_the_account(true, true), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    plugins.throttle.wait(60);
+    mark(&mut node, "songs/1", true);
+    node.take_log();
+    sign_in(&mut node);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'songs/1' was not marked as a favourite at the account 'home' of 'family': the account was signed \
+             in anew, maybe by someone else; it stays a favourite on the node only"
+        ),
+        "{log}"
+    );
+    plugins.throttle.wait(0);
+    node.advance(Duration::from_secs(61));
+    assert!(plugins.favourites.of(Some("home")).is_empty());
+
+    // The sign-in runs out, and is found made again.
+    plugins.throttle.wait(60);
+    mark(&mut node, "tune", true);
+    plugins.accounts.run_out("home");
+    node.advance(ACCOUNTS_EVERY);
+    plugins.accounts.sign_in("home");
+    node.take_log();
+    node.advance(ACCOUNTS_EVERY);
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'tune' was not marked as a favourite at the account 'home' of 'family': the account was signed in \
+             again, maybe by someone else; it stays a favourite on the node only"
+        ),
+        "{log}"
+    );
+    plugins.throttle.wait(0);
+    node.advance(Duration::from_secs(61));
+    assert!(plugins.favourites.of(Some("home")).is_empty());
+}
