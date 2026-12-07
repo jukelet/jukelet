@@ -868,6 +868,9 @@ pub struct Node {
     queue: Queue,
     /// The configuration the node runs.
     config: Config,
+    /// The rules of the configuration that the last change replaced, which going back to it brings again: a rule that
+    /// the node ran then is not one being saved (D204).
+    replaced_rules: jukelet_core::rules::Rules,
     /// What changes the configuration through the API, if the program gave the node one.
     configuration: Option<Box<dyn Configuration>>,
     sources: BTreeMap<ConfigKey, SourceInstance>,
@@ -1257,7 +1260,13 @@ impl Node {
             changes: Vec::new(),
             events: Vec::new(),
             log,
+            replaced_rules: Default::default(),
         };
+        // A rule of the clock that would play a `no-alarm` item is refused when it fires; the start is not refused.
+        let said: Vec<String> = (alarms(&node.core, config).into_iter())
+            .map(|(rule, what)| alarm_said(&rule, &what))
+            .collect();
+        node.log.extend(said);
         node.pictures.use_only(named::in_config(config));
         if let Some(cache) = node.cache.clone() {
             node.pictures.use_cache(cache);
@@ -1840,24 +1849,32 @@ impl Node {
         self.configuration = Some(configuration);
     }
 
-    /// What a configuration is refused for when its rules of the clock would play an item whose source, as far as the
-    /// node knows it now, does not let it play by itself at a set time (`no-alarm`, ADR 0015): the rule and the item,
-    /// as the configuration names it. An item the node knows nothing of yet is refused when such a rule fires.
-    fn alarms(&self, config: &Config) -> Vec<String> {
-        (self.core.alarms(&config.rules).into_iter())
-            .map(|(rule, item)| {
-                let title = self.core.title(item).unwrap_or("an item");
-                let named = (config.items.iter()).find(|known| known.id == item);
-                let at = named.map_or_else(
-                    || format!("{item}"),
-                    |known| format!("{}/{}", known.source, known.external),
-                );
+    /// What a change of the configuration is refused for, and what is only said of it, when its rules of the clock
+    /// would play an item whose source, as far as the node knows it now, does not let it play by itself at a set time
+    /// (`no-alarm`, ADR 0015, D204). Such a rule is refused when it is saved: when it is new or changed against what
+    /// the node runs and what the last change replaced, so that going back to that can never be refused. A rule the
+    /// node ran so is refused each time it fires, and the log says so here. An item the node knows nothing of yet is
+    /// refused when such a rule fires.
+    fn alarms(&self, config: &Config) -> (Vec<String>, Vec<String>) {
+        let ran = |rule: &ConfigKey| {
+            let new = (config.rules.iter()).find(|known| known.key == *rule);
+            let same =
+                |rules: &jukelet_core::rules::Rules| (rules.iter()).any(|known| Some(known) == new);
+            same(&self.config.rules) || same(&self.replaced_rules)
+        };
+        let (kept, saved): (Vec<_>, Vec<_>) =
+            (alarms(&self.core, config).into_iter()).partition(|(rule, _)| ran(rule));
+        let refused = (saved.into_iter())
+            .map(|(rule, what)| {
                 format!(
-                    "rule '{rule}': it would play '{title}' ({at}) at a set time, which its source does not allow \
-                     (no-alarm)"
+                    "rule '{rule}': it would play {what} at a set time, which its source does not allow (no-alarm)"
                 )
             })
-            .collect()
+            .collect();
+        let said = (kept.iter())
+            .map(|(rule, what)| alarm_said(rule, what))
+            .collect();
+        (refused, said)
     }
 
     /// Applies a changed configuration without a restart, as a whole or not at all (ADR 0005, S-25). `Ok`
@@ -1968,7 +1985,8 @@ impl Node {
             }
         }
         problems.extend(unnamed_outputs(config));
-        problems.extend(self.alarms(config));
+        let (refused, alarms_said) = self.alarms(config);
+        problems.extend(refused);
         // Numbers are not used again, also not those of instances that are dropped here.
         self.next_instance = next;
         if !problems.is_empty() {
@@ -2134,7 +2152,9 @@ impl Node {
         // The shift changes what the devices are sent, and where a picture shown as given is drawn on its tile.
         let shifted = shifts(&self.config) != shifts(config);
         let sent_elsewhere = hidden || shifted || !placed.is_empty();
-        self.config = config.clone();
+        let before = std::mem::replace(&mut self.config, config.clone());
+        self.replaced_rules = before.rules;
+        self.log.extend(alarms_said);
         self.ahead_due = true;
         if let Some(zone) = zone {
             // The core is told the offset of the new zone at the next tick.
@@ -5884,6 +5904,31 @@ fn station_setups(config: &Config) -> Vec<StationSetup> {
             })
         })
         .collect()
+}
+
+/// The rules of `config` set off by the clock that would play an item whose source, as far as `core` knows it now, does
+/// not let it play by itself at a set time (`no-alarm`, ADR 0015), each with the item as the log names it: its title,
+/// and its source and path as the configuration writes them.
+fn alarms(core: &Core, config: &Config) -> Vec<(ConfigKey, String)> {
+    (core.alarms(&config.rules).into_iter())
+        .map(|(rule, item)| {
+            let title = core.title(item).unwrap_or("an item");
+            let named = (config.items.iter()).find(|known| known.id == item);
+            let at = named.map_or_else(
+                || format!("{item}"),
+                |known| format!("{}/{}", known.source, known.external),
+            );
+            (rule, format!("'{title}' ({at})"))
+        })
+        .collect()
+}
+
+/// The line of the node's log for a rule of the clock that the node runs and that would play a `no-alarm` item.
+fn alarm_said(rule: &ConfigKey, what: &str) -> String {
+    format!(
+        "the rule '{rule}' would play {what} at a set time, which its source does not allow (no-alarm): it is \
+         refused each time it fires"
+    )
 }
 
 /// The problems of the stations whose output cannot be named.
