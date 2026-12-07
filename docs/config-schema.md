@@ -1716,9 +1716,9 @@ rules:
     configuration that saves such a rule, new or changed, is refused when the node applies it, naming the rule and
     the item, if the node knows the item's policy then; a rule the node runs already is said in its log at the start
     and at each change, and the rule log says `no-alarm` each time it fires. A rule set off by a press or a webhook,
-    and a chain it begins, plays the item. What the actions set off runs after them: after the first rule, which a press, the time or
-    the output set off, four more may follow in a row, and the sixth is cut and said. A chain through what plays counts
-    across the steps in which the output reports it.
+    and a chain it begins, plays the item. What the actions set off runs after them: after the first rule, which a
+    press, the time or the output set off, four more may follow in a row, and the sixth is cut and said. A chain
+    through what plays counts across the steps in which the output reports it.
   - A timer belongs to a station; starting one that runs starts it again. It runs out in the time service's time and
     is kept in the state database, so after a restart it runs out when its time has passed, or at once if that time
     went by while the node was off. A timer started before the node has read any clock does not start.
