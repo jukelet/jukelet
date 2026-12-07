@@ -1366,6 +1366,56 @@ fn kept_marks_of_one_age_are_sent_in_the_order_of_their_presses() {
     assert_eq!(sent, pressed);
 }
 
+/// A kept mark is given up when the press's own modes name another account by the send, even if the profile
+/// hears the item with the same account under the modes of now: the mode it was pressed under stopped, and a
+/// reload made that mode name another account.
+#[test]
+fn a_kept_mark_is_given_up_when_the_modes_it_was_pressed_under_name_another_account() {
+    let document = favourites_under_a_mode("core.favourite.to-account: true");
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let mut node = Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+    node.start_mode(&jukelet_api::station::StartMode {
+        station: "demo".parse().unwrap(),
+        mode: "guests".parse().unwrap(),
+        until: None,
+        lasting: None,
+    })
+    .expect("the mode starts");
+    plugins.throttle.wait(30);
+    mark(&mut node, "songs/1", true);
+    let asked = plugins.favourites.asked();
+    node.stop_mode(&jukelet_api::station::StopMode {
+        station: "demo".parse().unwrap(),
+    })
+    .expect("the mode stops");
+    // The mode, not the profile, names the account 'kids' after the reload.
+    let (profiles, modes) = document.split_at(document.find("modes:\n").unwrap());
+    let changed = format!(
+        "{profiles}{}",
+        modes.replace(
+            "core.favourite.to-account: true",
+            "core.favourite.to-account: true, core.account.streaming: kids"
+        )
+    );
+    node.apply(&parse(&changed, "home.yaml").unwrap(), &plugins)
+        .expect("reloaded");
+    plugins.throttle.wait(0);
+    node.take_log();
+    node.advance(Duration::from_secs(31));
+    assert_eq!(plugins.favourites.asked(), asked);
+    assert!(plugins.favourites.of(Some("family")).is_empty());
+    let log = node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "'songs/1' was not marked as a favourite at the account 'family' of 'family': 'family' hears it with \
+             the account 'kids' under the modes it was changed under now; it stays a favourite on the node only"
+        ),
+        "{log}"
+    );
+}
+
 /// A later wish that takes the place of a kept one is as old as the press that made it: it is not given up for
 /// the age of the one it replaced.
 #[test]
