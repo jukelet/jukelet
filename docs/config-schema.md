@@ -1702,7 +1702,12 @@ rules:
   - A rule fires on each station it binds (every station for `household`, the station, the station of the output, the
     stations where the profile is active) where its `if` holds, and its actions run there in order, for the station's
     active profile, through the same gate as a press: a ceiling holds `volume.set`, a `play: deny` refuses `play`, and
-    the node's log says so. What the actions set off runs after them: after the first rule, which a press, the time or
+    the node's log says so. A rule set off by the clock (`time`, `timer`) does not play an item whose source does not
+    let it play by itself at a set time (`no-alarm`, ADR 0015; D204 of `plan-0.4.md`), its scenes' steps included: a
+    change of the configuration with such a rule is refused when it is applied, naming the rule and the item, if the
+    node knows the item's policy then, and the rule log says `no-alarm` when such a rule fires all the same, as one of
+    a configuration the node started with or naming an item it learnt of later. A rule set off by a press or a
+    webhook plays it. What the actions set off runs after them: after the first rule, which a press, the time or
     the output set off, four more may follow in a row, and the sixth is cut and said. A chain through what plays counts
     across the steps in which the output reports it.
   - A timer belongs to a station; starting one that runs starts it again. It runs out in the time service's time and

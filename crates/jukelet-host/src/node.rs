@@ -1840,6 +1840,26 @@ impl Node {
         self.configuration = Some(configuration);
     }
 
+    /// What a configuration is refused for when its rules of the clock would play an item whose source, as far as the
+    /// node knows it now, does not let it play by itself at a set time (`no-alarm`, ADR 0015): the rule and the item,
+    /// as the configuration names it. An item the node knows nothing of yet is refused when such a rule fires.
+    fn alarms(&self, config: &Config) -> Vec<String> {
+        (self.core.alarms(&config.rules).into_iter())
+            .map(|(rule, item)| {
+                let title = self.core.title(item).unwrap_or("an item");
+                let named = (config.items.iter()).find(|known| known.id == item);
+                let at = named.map_or_else(
+                    || format!("{item}"),
+                    |known| format!("{}/{}", known.source, known.external),
+                );
+                format!(
+                    "rule '{rule}': it would play '{title}' ({at}) at a set time, which its source does not allow \
+                     (no-alarm)"
+                )
+            })
+            .collect()
+    }
+
     /// Applies a changed configuration without a restart, as a whole or not at all (ADR 0005, S-25). `Ok`
     /// says whether anything changed.
     ///
@@ -1948,6 +1968,7 @@ impl Node {
             }
         }
         problems.extend(unnamed_outputs(config));
+        problems.extend(self.alarms(config));
         // Numbers are not used again, also not those of instances that are dropped here.
         self.next_instance = next;
         if !problems.is_empty() {
@@ -3385,6 +3406,19 @@ impl Node {
                                      sign-in"
                                 ),
                             })
+                        }
+                        // A rule of the clock that would play an item which may not play by itself at a set time names
+                        // the rule and the item (ADR 0015).
+                        Event::PlayRefused {
+                            item,
+                            reason: jukelet_core::Refusal::NoAlarm { rule },
+                            ..
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            self.log.push(format!(
+                                "the rule '{rule}' did not play '{title}': its source does not let it play by itself \
+                                 at a set time (no-alarm)"
+                            ))
                         }
                         // A rule's action that did not play says why (D101): the press's own refusals are on its key.
                         Event::PlayRefused {

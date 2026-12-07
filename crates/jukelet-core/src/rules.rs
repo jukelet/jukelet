@@ -268,6 +268,28 @@ pub(crate) fn date_of(unix_ms: u64, offset_s: i32) -> Date {
 }
 
 impl Rule {
+    /// Whether the clock sets the rule off: a time of day (`time`) or a timer that runs out (`timer`). Such a rule
+    /// plays nothing that its source does not let play by itself at a set time (`no-alarm`, ADR 0015).
+    pub fn clocked(&self) -> bool {
+        matches!(self.trigger, Some(Trigger::Time { .. } | Trigger::Timer(_)))
+    }
+
+    /// The items the rule's actions play, those of its scenes' steps included.
+    pub fn plays(&self) -> impl Iterator<Item = ItemId> + '_ {
+        fn walk(actions: &[Action], found: &mut Vec<ItemId>) {
+            for action in actions {
+                match action {
+                    Action::Play(item) => found.push(*item),
+                    Action::Scene { steps, .. } => walk(steps, found),
+                    _ => {}
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&self.actions, &mut found);
+        found.into_iter()
+    }
+
     /// The counter whose count "how many are left?" counts down for this rule, and the least count the rule's
     /// condition compares it with (`at-least`): what is left is that count less the counter's (D111). The counter is
     /// the rule's own if its condition compares it, else the first its condition compares, as a mode's rule compares

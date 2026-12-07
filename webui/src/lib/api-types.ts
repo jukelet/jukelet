@@ -1177,7 +1177,7 @@ export interface components {
             series: string;
         };
         /** @description Why an action was not done. */
-        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked";
+        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked" | "no-alarm";
         /** @description What came of an HTTP request a rule sent. */
         RequestOutcome: {
             /** @constant */

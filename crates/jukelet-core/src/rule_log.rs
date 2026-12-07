@@ -144,6 +144,8 @@ pub enum Reason {
     Unselectable,
     /// The profile asks for a PIN, and wrong PINs locked switching to it for a while.
     Locked,
+    /// The rule is set off by the clock, and the item's source does not let it play by itself at a set time.
+    NoAlarm,
 }
 
 /// What a press asked for that a rule restricted.

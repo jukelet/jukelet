@@ -1066,6 +1066,9 @@ pub enum Refusal {
         rule: ConfigKey,
         feedback: rules::Feedback,
     },
+    /// The rule's trigger is of the clock, and the item's source says that nothing plays it by itself at a set time
+    /// (the policy `no-alarm`, ADR 0015): the rule.
+    NoAlarm { rule: ConfigKey },
 }
 
 /// A side effect for the host to execute.
@@ -2408,6 +2411,22 @@ impl Core {
     pub fn title(&self, item: ItemId) -> Option<&str> {
         (self.playback.title(item))
             .or_else(|| (self.favourites.described(item)).map(|known| known.title.as_str()))
+    }
+
+    /// The rules of `rules` that would play an item at a set time which, as far as the node knows its policy now,
+    /// its source does not let play so (`no-alarm`, ADR 0015), each with the item: what a configuration that has them
+    /// is refused for when it is applied.
+    pub fn alarms(&self, rules: &rules::Rules) -> Vec<(ConfigKey, ItemId)> {
+        (rules.iter())
+            .filter(|rule| rule.clocked())
+            .flat_map(|rule| (rule.plays()).map(move |item| (rule.key.clone(), item)))
+            .filter(|(_, item)| self.no_alarm(*item))
+            .collect()
+    }
+
+    /// Whether the node knows the item and its source does not let it play by itself at a set time.
+    fn no_alarm(&self, item: ItemId) -> bool {
+        (self.playback.item(item)).is_some_and(|item| item.policy.no_alarm)
     }
 
     /// The favourites of a profile, the one it marked last first (F-ACT-14).
@@ -7118,6 +7137,18 @@ impl Core {
         match action {
             rules::Action::VolumeSet(percent) => self.volumes.set(None, &output, *percent),
             rules::Action::VolumeStep(by) => self.volumes.step(None, &output, *by),
+            // An item whose source does not let it play by itself at a set time is refused to a rule of the clock,
+            // as far as the node knows the item's policy now (ADR 0015).
+            rules::Action::Play(item)
+                if (self.rules.iter()).any(|known| known.key == *rule && known.clocked())
+                    && self.no_alarm(*item) =>
+            {
+                vec![Output::Event(Event::PlayRefused {
+                    surface: None,
+                    item: *item,
+                    reason: Refusal::NoAlarm { rule: rule.clone() },
+                })]
+            }
             rules::Action::Play(item) => {
                 let active = self.stations[s].active.clone();
                 // An item the output already plays goes on from where it is, as after a press.
@@ -7389,6 +7420,8 @@ fn outcome(outputs: &[Output]) -> rule_log::Outcome {
                     Refusal::NotPlayable(_) => (Reason::NotPlayable, None),
                     Refusal::Offline => (Reason::Offline, None),
                     Refusal::AuthorisationNeeded { .. } => (Reason::AuthorisationNeeded, None),
+                    // The item's policy refuses it, not a rule: the entry names the rule that fired.
+                    Refusal::NoAlarm { .. } => (Reason::NoAlarm, None),
                 };
                 return Outcome::Refused { reason, rule };
             }

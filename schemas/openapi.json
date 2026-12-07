@@ -1803,6 +1803,11 @@
             "const": "locked",
             "description": "The profile asks for a PIN, and wrong PINs locked switching to it for a while.",
             "type": "string"
+          },
+          {
+            "const": "no-alarm",
+            "description": "The rule is set off by the clock, and the item's source does not let it play by itself at a set time\n(`no-alarm`).",
+            "type": "string"
           }
         ]
       },

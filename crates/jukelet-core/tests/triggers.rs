@@ -1337,3 +1337,95 @@ fn a_restricted_press_comes_before_the_rules_it_sets_off_in_the_log() {
         .collect();
     assert_eq!(kinds, ["restricted", "fired", "acted"]);
 }
+
+/// A rule of the clock, at a time of day or when a timer runs out, does not play an item whose source does not let it
+/// play by itself at a set time (`no-alarm`, ADR 0015, S-29): the rule log says so and nothing plays. A rule that a
+/// press sets off plays it, and a configuration is told which rules would be refused (row D6, D204).
+#[test]
+fn a_rule_of_the_clock_does_not_play_an_item_flagged_no_alarm() {
+    use jukelet_core::rule_log::{Outcome, Reason, What};
+    let config = config(json!({
+        "nap": {
+            "scope": "household",
+            "when": { "press": "home/episode" },
+            "then": [ { "do": "timer.start", "with": { "timer": "nap", "after": "20m" } } ]
+        },
+        "song-after-nap": {
+            "scope": "household",
+            "when": { "timer": "nap" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        },
+        "song-on-up": {
+            "scope": "household",
+            "when": { "press": "home/up" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        },
+        "wake-up": {
+            "scope": "household",
+            "when": { "time": "12:30" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        }
+    }));
+    let mut flagged = setup(&config);
+    flagged.items[0].policy.no_alarm = true;
+    let mut core = Core::new(flagged);
+    core.step(Input::OutputAttached {
+        output: output(),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 4).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    clock(&mut core, NOON, true);
+    assert_eq!(
+        core.alarms(&config.rules),
+        [
+            (key("song-after-nap"), id(SONG)),
+            (key("wake-up"), id(SONG))
+        ]
+    );
+
+    let refused = |outputs: &[Output], rule: &str| {
+        assert_eq!(played(outputs), None, "{outputs:?}");
+        assert!(
+            outputs.contains(&Output::Event(Event::PlayRefused {
+                surface: None,
+                item: id(SONG),
+                reason: Refusal::NoAlarm { rule: key(rule) },
+            })),
+            "{outputs:?}"
+        );
+        assert!(
+            logged(outputs).iter().any(|entry| entry.what
+                == What::Acted {
+                    rule: key(rule),
+                    station: key("hall"),
+                    action: "play".into(),
+                    outcome: Outcome::Refused {
+                        reason: Reason::NoAlarm,
+                        rule: None
+                    },
+                    scene: None,
+                    steps: Vec::new(),
+                }),
+            "{outputs:?}"
+        );
+    };
+    refused(&clock(&mut core, at(12, 30) + 1_000, true), "wake-up");
+    let (episode, _) = play(&mut core, EPISODE_KEY);
+    transport(&mut core, episode, Transport::Stopped);
+    refused(
+        &clock(&mut core, at(12, 30) + 21 * MINUTE, true),
+        "song-after-nap",
+    );
+    assert_eq!(
+        played(&press(&mut core, UP_KEY)).map(|(_, item)| item),
+        Some(id(SONG))
+    );
+}
