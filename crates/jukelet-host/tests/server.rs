@@ -952,3 +952,73 @@ fn the_blocked_interactions_are_asked_for_over_http() {
         "no-such-station",
     );
 }
+
+/// What the node logs as it stops reaches the program's tick, which prints the node's log: a mark kept to send is
+/// given up at the stop, and the line comes out after the server stopped.
+#[test]
+fn what_the_stop_logs_reaches_the_tick() {
+    let document = r#"
+schema: 1
+sources:
+  streaming:
+    plugin: simulated-source
+    settings: { service: true }
+    accounts: { home: {} }
+    permissions: [favourites]
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family:
+    name: Rodzina
+    home: music
+    behaviours: { core.favourite.to-account: true }
+screens:
+  music:
+    name: Music
+    placements:
+      song: { order: 10, item: { source: streaming, path: songs/1 } }
+"#;
+    let printed = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let lines = printed.clone();
+    let server = Server::start("127.0.0.1:0".parse().unwrap(), move |_media| {
+        let config = jukelet_host::config::parse(document, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let plugins = Simulators::default();
+        plugins.accounts.sign_in("home");
+        let mut node = Node::start(&config, &plugins, None)?;
+        // A mark the source asks to wait for is kept to send.
+        plugins.throttle.wait(3600);
+        node.set_favourite(&jukelet_api::favourite::SetFavourite {
+            profile: "family".parse().unwrap(),
+            item: jukelet_domain::id::ItemId::derive(
+                &"simulated-source".parse().unwrap(),
+                "songs/1",
+            ),
+            favourite: true,
+        })
+        .expect("the favourite is set");
+        // The program's tick prints the node's log; this one keeps it.
+        Ok((
+            node,
+            Box::new(move |node: &mut Node| {
+                lines.lock().unwrap().extend(node.take_log());
+            }) as Tick,
+        ))
+    })
+    .expect("the server starts");
+    server.stop();
+    let printed = printed.lock().unwrap().join("\n");
+    assert!(
+        printed.contains(
+            "'songs/1' was not marked as a favourite at the account 'home' of 'family': the node stopped; it \
+             stays a favourite on the node only"
+        ),
+        "{printed}"
+    );
+}
