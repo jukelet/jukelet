@@ -90,6 +90,7 @@ Notes:
     An account is then signed in with `jukelet accounts sign-in spotify family`.
   - settings.playlist.autoplay is `behaviours.playlist.core.on-enter: play`, which acts on the playlists of the Spotify source's accounts.
   - The name of the collection of favourites, 'Ulubione utwory', is the Polish one the PoC's program has for its key, whatever --language says; the names of genres and entries are the configuration's own.
+  - household.yaml holds the PoC's Spotify Connect device as a commented output `spotify-connect` beside the Sonos output. A node does not use it until the household confirms the device's name ('Głośnik w kuchni'), gives `source` the key of a source `spotify` with its app and accounts, and takes the `# ` away; a station then plays there with `output: spotify-connect/glosnik-w-kuchni`.
   - main.layout (4 rows of 8 keys) is not carried over: a surface's grid is its device's, and the screens are laid out for it.
   - main.buttons (1 of them) is checked by the PoC's loader and used by nothing in its program; it is not carried over.
   - 2 pictures are named in the documents by the paths the PoC has them at, below its folder. --pictures-from copies them into the folder of these documents, under the same paths; `jukelet config check` names each that is missing.
