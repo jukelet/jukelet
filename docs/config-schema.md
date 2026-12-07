@@ -1140,22 +1140,26 @@ Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, de
   source's `default-account`, the household's, when the behaviour is `true` for it. The node asks the source's
   `set-favourite` (contract 0.13) when the favourite changes on the deck or through the API, as a press to play asks. A
   mark the source cannot take now is kept by the node, in memory only, as the latest wish for the source, the account
-  and the item: a later change of the same favourite takes its place, and one that comes back to what the node had
-  before takes it back, so that nothing is sent, unless the source was asked already and answered that its answer is on
-  its way. A source that answers that its answer is on its way is asked again as time goes by; one that asks the marks
-  to wait, because of its own count of marks or because its service said so, holds back the marks of that account for as
-  long as it said, and nothing else of the source. What is kept is sent once the wait is over, the oldest first, and the
-  permission and the behaviour, under the modes the change was made under, are read again before it is. At most 50 marks
-  are kept, for 5 minutes at most: a source that sends five marks of an account in 30 seconds, as the Spotify plugin
-  does, sends 50 in that time. A mark kept longer, one more than 50 (the oldest goes), one whose account is signed out,
-  one the source refuses, and one whose permission or behaviour no longer holds, is given up; so is everything kept when
-  the node stops. The log says at each step whether a mark is kept, written or given up, and where the favourite stays
-  then: on the node only for a mark, at the account only for one taken away. Nothing writes a given-up mark later.
-  Taking a mark away with the behaviour `true` takes it away at the account too, also when it was made there in the
-  service's own app: the node does not know who made it. A favourite marked at the account in the service's app is not
-  read back, and the favourites the node had before are not written to the account. The Spotify plugin sends at most
-  five marks of one account in 30 seconds, counting only those the service may have acted on; one more is answered
-  `rate-limited` by the plugin itself until the oldest is 30 seconds old.
+  and the item: a later change of the same favourite takes its place, and the latest is always sent, since a mark asked
+  twice is made once and the node cannot know what the account has meanwhile. A source that answers that its answer is
+  on its way is asked again at every step of the node, which costs nothing much of a plugin that answers from memory, as
+  the Spotify plugin does; one that asks the marks to wait, because of its own count of marks or because its service
+  said so, holds back the marks of that account for as long as it said, and nothing else of the source. What is kept is
+  sent once the wait is over, the oldest first, and the permission and the behaviour are read again before it is, the
+  behaviour under the modes the change was made under and under those of the stations where the profile is active then,
+  so that a mode started meanwhile that wants no marks stops it. At most 50 marks are kept, for 5 minutes at most: a
+  source that sends five marks of an account in 30 seconds, as the Spotify plugin does, sends 50 in that time. A mark
+  kept longer, one more than 50 (the oldest goes), one whose account is signed out, or found signed in anew or again
+  (perhaps by someone else), one the source refuses, and one whose permission or behaviour no longer holds, is given up;
+  so is everything kept when the node stops, without a word in the log. The log says at each step whether a mark is
+  kept, written or given up, and where the favourite stays then: on the node only for a mark, at the account only for
+  one taken away. Nothing writes a given-up mark later. Taking a mark away with the behaviour `true` takes it away at
+  the account too, also when it was made there in the service's own app: the node does not know who made it. A favourite
+  marked at the account in the service's app is not read back, and the favourites the node had before are not written to
+  the account. The Spotify plugin sends at most five marks of one account in 30 seconds, counting only those the service
+  may have acted on; one more is answered `rate-limited` by the plugin itself until the oldest is 30 seconds old. After
+  a real `429` of the service to a mark the node does not hold the source back, but the plugin's client holds every
+  request of the app itself until the wait the service said is over.
 - The API's query `profile.favourites` lists a profile's favourites, the one marked last first, with the title of each
   item the node knows; its command `favourite.set` with `{ profile, item, favourite }` marks one or takes the mark
   away. An item the node does not know is not marked (`unknown-item`), unless it is an entry of a series, as for
