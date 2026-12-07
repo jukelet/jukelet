@@ -41,9 +41,10 @@ fn ink(image: &Image) -> Option<(u16, u16, u16, u16)> {
 }
 
 const SIZES: [u16; 3] = [72, 96, 144];
-/// What a crowded tile of 72 pixels leaves of a square picture shown as given, and of one three times as wide.
-const SQUARE_AT_72: u16 = 10;
-const WIDE_AT_72: (u16, u16) = (10, 3);
+/// What a crowded tile of 72 pixels leaves of a square picture shown as given, and of one three times as wide, once
+/// its label has given way to one line.
+const SQUARE_AT_72: u16 = 26;
+const WIDE_AT_72: (u16, u16) = (26, 9);
 
 #[test]
 fn an_empty_tile_is_the_background() {
@@ -848,36 +849,161 @@ fn a_picture_as_given_keeps_clear_of_what_a_moved_device_cuts() {
     }
 }
 
-/// What a tile with much on it leaves of a picture shown as given, as it is today: nothing bounds how small the
-/// picture gets, and where less than a pixel is left it is not drawn. Whether there is a least size, and what gives
-/// way below it, is not decided (D169 of `plan-0.4.md`); this test says what is, so that a change of it is seen.
+/// The least size of a picture shown as given (D206 of `plan-0.4.md`): the square it is fitted in is never smaller
+/// than a third of the side the key shows, rounded, unless the label is required. Below that the label gives way,
+/// one line first and then all of it, and the marks stay. Checked on every side from 12 to 160 pixels and on the
+/// largest ones, with the hidden edges and shifts a station may set and the marks a tile of an item has.
 #[test]
-fn a_picture_as_given_gets_as_small_as_the_marks_and_the_label_leave() {
+fn a_picture_as_given_is_never_smaller_than_a_third_of_the_key() {
     let badge = |kind, corner| Badge { kind, corner };
-    let crowded = given_tile(
-        "Baśnie braci Grimm i inne opowieści",
-        Live::Idle,
-        vec![
-            badge(BadgeKind::InProgress, Corner::TopLeft),
-            badge(
-                BadgeKind::Count {
+    let count = || BadgeKind::Count {
+        done: 12,
+        total: 120,
+    };
+    let marks = [
+        (Live::Idle, vec![badge(count(), Corner::TopRight)]),
+        (
+            Live::Idle,
+            vec![
+                badge(BadgeKind::InProgress, Corner::TopLeft),
+                badge(count(), Corner::TopRight),
+            ],
+        ),
+        (Live::Starting, vec![badge(count(), Corner::TopRight)]),
+    ];
+    let picture = own(40, 40);
+    let mut smaller = Vec::new();
+    for size in (12..=160).chain([256, 512]) {
+        for percent in [0, 7, 20] {
+            for (right, down) in [(0, 0), (8, -8), (-8, 8)] {
+                for (live, badges) in &marks {
+                    let profile = Profile::hiding(size, percent).moved_by(right, down);
+                    let shown = size - 2 * profile.hidden;
+                    // What the device cuts of a small key leaves no room for a picture of a third of it.
+                    if shown < 72 && (right, down) != (0, 0) {
+                        continue;
+                    }
+                    let tile =
+                        given_tile("Baśnie braci Grimm i inne opowieści", *live, badges.clone());
+                    let image =
+                        render(&tile, Some(&picture), &profile, &Theme::default(), &fonts())
+                            .unwrap();
+                    let (left, top, right_edge, bottom, _) =
+                        own_pixels(&image).expect("the picture is drawn");
+                    let least = (f32::from(shown) / 3.0).round() as u16;
+                    let side = (right_edge - left + 1).max(bottom - top + 1);
+                    if side < least {
+                        smaller.push((size, percent, (right, down), side, least));
+                    }
+                }
+            }
+        }
+    }
+    assert!(smaller.is_empty(), "{smaller:?}");
+}
+
+/// What the marks and the label leave of a picture shown as given on a key of 72 pixels with a count and a long
+/// label: the label gives way to one line, cut with an ellipsis, and the picture is twice as large as under two
+/// lines (13 pixels before D206); a picture three times as wide as high keeps its proportions in that room.
+#[test]
+fn a_crowded_tile_gives_its_picture_as_given_the_room_of_a_line_of_its_label() {
+    let crowded = |required| Tile {
+        label_required: required,
+        ..given_tile(
+            "Baśnie braci Grimm i inne opowieści",
+            Live::Idle,
+            vec![
+                Badge {
+                    kind: BadgeKind::InProgress,
+                    corner: Corner::TopLeft,
+                },
+                Badge {
+                    kind: BadgeKind::Count {
+                        done: 12,
+                        total: 120,
+                    },
+                    corner: Corner::TopRight,
+                },
+            ],
+        )
+    };
+    for required in [false, true] {
+        let size_of = |picture: &Picture| {
+            own_pixels(&with_picture(&crowded(required), picture, 72))
+                .map(|(left, top, right, bottom, _)| (right - left + 1, bottom - top + 1))
+        };
+        assert_eq!(size_of(&own(40, 40)), Some((SQUARE_AT_72, SQUARE_AT_72)));
+        assert_eq!(size_of(&own(90, 30)), Some(WIDE_AT_72));
+        let image = with_picture(&crowded(required), &own(40, 40), 72);
+        assert_eq!(
+            label_lines_under_the_picture(&image, 72),
+            1,
+            "required: {required}"
+        );
+    }
+}
+
+/// Where one line of the label still leaves less than the least size, the label goes, unless it is required: an
+/// item whose source asks that it be named where it is shown (`metadata-required`) keeps its line, and its picture
+/// is as small as the marks and that line leave. A key of 72 pixels whose station hides 7 per cent of each edge
+/// is such a key.
+#[test]
+fn a_required_label_keeps_its_line_where_any_other_gives_way() {
+    let profile = Profile::hiding(72, 7);
+    let shown = 72 - 2 * profile.hidden;
+    let least = (f32::from(shown) / 3.0).round() as u16;
+    let tile = |required| Tile {
+        label_required: required,
+        ..given_tile(
+            "Baśnie braci Grimm i inne opowieści",
+            Live::Idle,
+            vec![Badge {
+                kind: BadgeKind::Count {
                     done: 12,
                     total: 120,
                 },
-                Corner::TopRight,
-            ),
-        ],
-    );
-    let size_of = |picture: &Picture, size: u16| {
-        own_pixels(&with_picture(&crowded, picture, size))
-            .map(|(left, top, right, bottom, _)| (right - left + 1, bottom - top + 1))
+                corner: Corner::TopRight,
+            }],
+        )
     };
-    assert_eq!(
-        size_of(&own(40, 40), 72),
-        Some((SQUARE_AT_72, SQUARE_AT_72))
-    );
-    assert_eq!(size_of(&own(90, 30), 72), Some(WIDE_AT_72));
-    // On a small key a single pixel is left of it, and on one smaller still the tile is drawn without its picture.
-    assert_eq!(size_of(&own(40, 40), 16), Some((1, 1)));
-    assert_eq!(size_of(&own(40, 40), 12), None);
+    let draw = |required| {
+        render(
+            &tile(required),
+            Some(&own(40, 40)),
+            &profile,
+            &Theme::default(),
+            &fonts(),
+        )
+        .unwrap()
+    };
+    let side = |image: &Image| {
+        let (left, _, right, _, _) = own_pixels(image).expect("the picture is drawn");
+        right - left + 1
+    };
+    let (other, required) = (draw(false), draw(true));
+    assert!(side(&other) >= least, "{} < {least}", side(&other));
+    assert_eq!(label_lines_under_the_picture(&other, 72), 0);
+    assert!(side(&required) < least, "{} >= {least}", side(&required));
+    assert_eq!(label_lines_under_the_picture(&required, 72), 1);
+}
+
+/// How many lines of text a tile of `size` pixels has under its picture shown as given: the height of what is
+/// drawn there nearer the foreground colour than the background, in lines of a label under an icon.
+fn label_lines_under_the_picture(image: &Image, size: u16) -> u16 {
+    let (_, _, _, bottom, _) = own_pixels(image).expect("the picture is drawn");
+    let (ground, ink) = (Theme::default().background.0, Theme::default().foreground.0);
+    let inked = |x, y| {
+        image
+            .pixel(x, y)
+            .is_some_and(|pixel| pixel.0.abs_diff(ink) < pixel.0.abs_diff(ground))
+    };
+    let rows: Vec<u16> = (bottom + 1..image.height())
+        .filter(|&y| (0..image.width()).any(|x| inked(x, y)))
+        .collect();
+    let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+        return 0;
+    };
+    // A line of a label under an icon is 17 per cent of the side; its ink is a little less than that.
+    let line = f32::from(size) * 0.17;
+    (f32::from(last - first + 1) / line).round() as u16
 }

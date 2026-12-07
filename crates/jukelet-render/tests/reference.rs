@@ -180,6 +180,25 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
             ),
             Some(painting()),
         ),
+        // The same for an item whose source asks that it be named where it is shown: its label keeps one line.
+        (
+            "picture-as-given-count-long-label-required",
+            Tile {
+                label_required: true,
+                ..given(
+                    "Baśnie braci Grimm i inne opowieści",
+                    Live::Idle,
+                    vec![badge(
+                        BadgeKind::Count {
+                            done: 12,
+                            total: 120,
+                        },
+                        Corner::TopRight,
+                    )],
+                )
+            },
+            Some(painting()),
+        ),
         (
             "picture-as-given-count-and-badge",
             given(
@@ -602,7 +621,42 @@ fn hiding_cases() -> Vec<(&'static str, Tile, Option<Picture>, u8)> {
             Some(painting()),
             8,
         ),
+        // A key whose hidden edge leaves one line of the label less room for a picture shown as given than a third
+        // of the key, on 72 pixels: there the label goes, unless it is required, and the count stays (D206).
+        (
+            "hidden-edge-picture-as-given-count",
+            given_count(false),
+            Some(painting()),
+            7,
+        ),
+        (
+            "hidden-edge-picture-as-given-count-required",
+            given_count(true),
+            Some(painting()),
+            7,
+        ),
     ]
+}
+
+/// A series with a long name and its count, whose cover is shown as given, and whose label is required or not.
+fn given_count(required: bool) -> Tile {
+    Tile {
+        icon: Some(Icon::Picture {
+            image: ImageRef::File("tiles/picture.png".into()),
+            instead: None,
+            as_given: true,
+        }),
+        label: "Baśnie braci Grimm i inne opowieści".into(),
+        badges: vec![Badge {
+            kind: BadgeKind::Count {
+                done: 12,
+                total: 120,
+            },
+            corner: Corner::TopRight,
+        }],
+        label_required: required,
+        ..Tile::default()
+    }
 }
 
 /// An opaque picture of 80 × 80 pixels: a sky that turns from blue to orange, with a yellow sun and green ground.

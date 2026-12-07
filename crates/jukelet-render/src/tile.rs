@@ -3,7 +3,9 @@
 use crate::font::FontSet;
 use crate::image::{Image, Rgb};
 use crate::picture::{self, Picture};
-use crate::text::{Face, wrap};
+use crate::text::{Face, Ink, Line, wrap};
+use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
 use harfrust::ShapeError;
 use jukelet_domain::tile::{BadgeKind, Corner, Icon, Live, OwnerMark, Tile};
@@ -111,6 +113,9 @@ const ICON_SIZE_ALONE: f32 = 0.6;
 const FRAME: f32 = 0.04;
 /// The side of a badge's disc.
 const BADGE: f32 = 0.3;
+/// The least side of the square a picture shown as given is fitted in, as a part of the tile's side: below it the
+/// label gives way, to one line first, then entirely unless the tile's label is required (D206 of `plan-0.4.md`).
+const LEAST_GIVEN: f32 = 1.0 / 3.0;
 
 /// The side of the largest tile a host draws, in pixels: the one bound on the size of a key, which the plugin
 /// contract does not bound. A Stream Deck has 72 or 96; the virtual surface of the demo takes any size up to this.
@@ -190,27 +195,43 @@ fn draw(
     let busy = tile.live == Live::Starting;
     // The mark of a start that did not play takes the corner the hourglass does: a label keeps clear of both.
     let low = tile.icon.is_some() || !tile.badges.is_empty() || busy || tile.live == Live::Failed;
-    let mut icon_bottom = side - margin;
-    if has_label {
-        let (size, max_lines) = match low {
-            true => (LABEL_SIZE_UNDER_ICON, LABEL_LINES_UNDER_ICON),
-            false => (LABEL_SIZE_ALONE, LABEL_LINES_ALONE),
+    // A picture that is shown as given is drawn last, where the marks of the tile leave room, and nothing over it.
+    let given = match (&tile.icon, picture) {
+        (Some(Icon::Picture { as_given: true, .. }), Some(picture)) => Some(picture),
+        _ => None,
+    };
+    let mut label = match has_label {
+        true => Some(Label::set(tile, low, side, inner, fonts, None)?),
+        false => None,
+    };
+    // What the marks in the corners take, which a picture shown as given keeps clear of.
+    let marked = marks(tile, margin, side, cut, fonts)?;
+    // A picture shown as given that the label leaves less than the least room has the label give way: one line
+    // first, then, unless the label is required, all of it. The count and the other marks stay.
+    if given.is_some() {
+        let least = round(side * LEAST_GIVEN);
+        let room = |label: &Option<Label>| {
+            let bottom = label.as_ref().map_or(side - margin, |label| label.top);
+            given_room(label.is_some(), bottom, margin, side, cut, &marked).0
         };
-        let face = Face::new(&fonts.text, round(side * size));
-        let (ascent, descent) = face.ascent_and_descent();
-        let line_height = round(ascent + descent);
-        let lines = wrap(&face, &tile.label, inner, max_lines)?;
-        let block = line_height * lines.len() as f32;
-        let top = match low {
-            true => side - margin - block,
-            false => round((side - block) / 2.0),
-        };
-        for (index, line) in lines.iter().enumerate() {
-            let x = round((side - line.width) / 2.0);
-            let baseline = top + line_height * index as f32 + round(ascent);
-            face.draw(line, x, baseline, theme.foreground, &mut image);
+        if room(&label) < least && label.as_ref().is_some_and(|label| label.lines.len() > 1) {
+            label = Some(Label::set(tile, low, side, inner, fonts, Some(1))?);
         }
-        icon_bottom = top;
+        if room(&label) < least && !tile.label_required {
+            label = None;
+        }
+    }
+    let has_label = label.is_some();
+    let mut icon_bottom = side - margin;
+    if let Some(label) = &label {
+        for (index, line) in label.lines.iter().enumerate() {
+            let x = round((side - line.width) / 2.0);
+            let baseline = label.top + label.line_height * index as f32 + round(label.ascent);
+            label
+                .face
+                .draw(line, x, baseline, theme.foreground, &mut image);
+        }
+        icon_bottom = label.top;
     }
 
     // The icon: centred in what the label leaves free, an emoji by its ink and not by its advance.
@@ -220,15 +241,10 @@ fn draw(
         ICON_SIZE_ALONE
     };
     let centre_y = (margin + icon_bottom) / 2.0;
-    // A picture that is shown as given is drawn last, where the marks of the tile leave room, and nothing over it.
-    let mut given = None;
     let glyph = match (&tile.icon, picture) {
         (None, _) => None,
         (Some(Icon::Emoji(emoji)), _) => Some((emoji.as_str(), theme.foreground)),
-        (Some(Icon::Picture { as_given: true, .. }), Some(picture)) => {
-            given = Some(picture);
-            None
-        }
+        (Some(Icon::Picture { as_given: true, .. }), Some(_)) => None,
         (Some(Icon::Picture { .. }), Some(picture)) => {
             let box_side = round(side * size);
             let left = round((side - box_side) / 2.0);
@@ -260,23 +276,13 @@ fn draw(
     // Badges, one a corner, the first of a corner if there are more, inside the margin: the frame of the live state
     // is drawn in the margin and must not cover them, and a key's window may hide its outermost pixels.
     let mut corners: [bool; 2] = [false; 2];
-    // What the marks cover: how far those of the left corner reach to the right, those of the right corner to the
-    // left, and all of them down.
-    let mut marked = Marked {
-        left: margin.max(cut.left),
-        right: side - margin.max(cut.right),
-        bottom: margin.max(cut.top),
-    };
     for badge in &tile.badges {
         let index = badge.corner as usize;
         if !corners[index] {
             corners[index] = true;
             let mut letter = [0; 4];
-            // A count is a line of text, wider than a disc: a pill of its own.
-            if let BadgeKind::Count { done, total } = &badge.kind {
-                let full = alloc::format!("{done}/{total}");
-                let alone = alloc::format!("{done}");
-                let width = draw_count(
+            if let Some([full, alone]) = pill(&badge.kind) {
+                draw_count(
                     &mut image,
                     [&full, &alone],
                     badge.corner,
@@ -285,21 +291,6 @@ fn draw(
                     theme,
                     fonts,
                 )?;
-                marked.add(badge.corner, width, side, margin);
-                continue;
-            }
-            // The ceiling of the volume is a word, as the PoC's volume key has it: a pill as a count is.
-            if let BadgeKind::Max = &badge.kind {
-                let width = draw_count(
-                    &mut image,
-                    ["max", "max"],
-                    badge.corner,
-                    margin,
-                    side,
-                    theme,
-                    fonts,
-                )?;
-                marked.add(badge.corner, width, side, margin);
                 continue;
             }
             let mark = match &badge.kind {
@@ -365,7 +356,6 @@ fn draw(
                 },
             };
             draw_mark(&mut image, mark, badge.corner, margin, side, theme, fonts)?;
-            marked.add(badge.corner, round(side * BADGE), side, margin);
         }
     }
 
@@ -398,7 +388,6 @@ fn draw(
             theme,
             fonts,
         )?;
-        marked.add(Corner::TopLeft, round(side * BADGE), side, margin);
     }
 
     // The live state is a frame around the tile, in the margin that text and icons leave free.
@@ -436,26 +425,7 @@ fn draw(
     // them or below them, whichever is larger. The frame of the live state is in the margin, which the picture
     // keeps clear of, and a pressed key dims what is around the picture.
     if let Some(picture) = given {
-        let wanted = round(side * size);
-        // The room, within the margins and what the device cuts.
-        let (left, right) = (margin.max(cut.left), side - margin.max(cut.right));
-        let top = margin.max(cut.top);
-        let bottom = icon_bottom.min(side - margin.max(cut.bottom));
-        let between = wanted.min(marked.right - marked.left).min(bottom - top);
-        let below = wanted.min(right - left).min(bottom - marked.bottom);
-        // Below the marks the picture is in the middle of the key; between them only if that leaves it larger.
-        let (box_side, left, top) = match below >= between {
-            true => (
-                below,
-                round((left + right - below) / 2.0),
-                round((marked.bottom + bottom - below) / 2.0),
-            ),
-            false => (
-                between,
-                round((marked.left + marked.right - between) / 2.0),
-                round((top + bottom - between) / 2.0),
-            ),
-        };
+        let (box_side, left, top) = given_room(has_label, icon_bottom, margin, side, cut, &marked);
         if box_side >= 1.0 {
             picture::draw(
                 &mut image,
@@ -468,6 +438,135 @@ fn draw(
     }
 
     Ok(image)
+}
+
+/// The label of a tile, set in its face and broken into lines: at most as many as the tile has room for, or
+/// `lines` if that is given. `top` is where the first line begins: on the bottom margin if the label is `low`, under
+/// an icon or the marks, and in the middle otherwise.
+struct Label<'a> {
+    face: Face<'a>,
+    ascent: f32,
+    line_height: f32,
+    lines: Vec<Line>,
+    top: f32,
+}
+
+impl<'a> Label<'a> {
+    fn set(
+        tile: &Tile,
+        low: bool,
+        side: f32,
+        inner: f32,
+        fonts: &'a FontSet,
+        lines: Option<usize>,
+    ) -> Result<Self, RenderError> {
+        let (size, max_lines) = match low {
+            true => (LABEL_SIZE_UNDER_ICON, LABEL_LINES_UNDER_ICON),
+            false => (LABEL_SIZE_ALONE, LABEL_LINES_ALONE),
+        };
+        let face = Face::new(&fonts.text, round(side * size));
+        let (ascent, descent) = face.ascent_and_descent();
+        let line_height = round(ascent + descent);
+        let lines = wrap(&face, &tile.label, inner, lines.unwrap_or(max_lines))?;
+        let block = line_height * lines.len() as f32;
+        let margin = round(side * MARGIN);
+        let top = match low {
+            true => side - margin - block,
+            false => round((side - block) / 2.0),
+        };
+        Ok(Self {
+            face,
+            ascent,
+            line_height,
+            lines,
+            top,
+        })
+    }
+}
+
+/// Where a picture shown as given goes on a tile whose label, if it has one, begins at `bottom`: the side of the
+/// square it is fitted in, as large as an icon is or as the room the marks leave allows, and the left and top of
+/// that square. Below the marks the picture is in the middle of the key; between them only if that leaves it larger.
+fn given_room(
+    has_label: bool,
+    bottom: f32,
+    margin: f32,
+    side: f32,
+    cut: Cut,
+    marked: &Marked,
+) -> (f32, f32, f32) {
+    let size = match has_label {
+        true => ICON_SIZE_WITH_LABEL,
+        false => ICON_SIZE_ALONE,
+    };
+    let wanted = round(side * size);
+    // The room, within the margins and what the device cuts.
+    let (left, right) = (margin.max(cut.left), side - margin.max(cut.right));
+    let top = margin.max(cut.top);
+    let bottom = bottom.min(side - margin.max(cut.bottom));
+    let between = wanted.min(marked.right - marked.left).min(bottom - top);
+    let below = wanted.min(right - left).min(bottom - marked.bottom);
+    match below >= between {
+        true => (
+            below,
+            round((left + right - below) / 2.0),
+            round((marked.bottom + bottom - below) / 2.0),
+        ),
+        false => (
+            between,
+            round((marked.left + marked.right - between) / 2.0),
+            round((top + bottom - between) / 2.0),
+        ),
+    }
+}
+
+/// What the marks in the top corners of a tile cover: the first badge of each corner, and the busy indicator or the
+/// mark of a start that did not play, which take the top left one. Measured before anything is drawn, so that the
+/// label can give way to a picture shown as given.
+fn marks(
+    tile: &Tile,
+    margin: f32,
+    side: f32,
+    cut: Cut,
+    fonts: &FontSet,
+) -> Result<Marked, RenderError> {
+    let mut marked = Marked {
+        left: margin.max(cut.left),
+        right: side - margin.max(cut.right),
+        bottom: margin.max(cut.top),
+    };
+    let mut corners: [bool; 2] = [false; 2];
+    for badge in &tile.badges {
+        let index = badge.corner as usize;
+        if corners[index] {
+            continue;
+        }
+        corners[index] = true;
+        let width = match pill(&badge.kind) {
+            Some([full, alone]) => match fit_count([&full, &alone], margin, side, fonts)? {
+                Some(fitted) => fitted.width,
+                None => 0.0,
+            },
+            None => round(side * BADGE),
+        };
+        marked.add(badge.corner, width, side, margin);
+    }
+    if matches!(tile.live, Live::Starting | Live::Failed) {
+        marked.add(Corner::TopLeft, round(side * BADGE), side, margin);
+    }
+    Ok(marked)
+}
+
+/// The texts of a badge drawn as a pill, the full one and the short one: a count is a line of text, wider than a
+/// disc, and the ceiling of the volume is a word, as the PoC's volume key has it. `None` for a badge drawn on a disc.
+fn pill(kind: &BadgeKind) -> Option<[String; 2]> {
+    match kind {
+        BadgeKind::Count { done, total } => {
+            Some([alloc::format!("{done}/{total}"), alloc::format!("{done}")])
+        }
+        BadgeKind::Max => Some(["max".into(), "max".into()]),
+        _ => None,
+    }
 }
 
 /// The room the marks in the corners of a tile take: the right edge of those in the left corner, the left edge of
@@ -540,20 +639,23 @@ fn draw_mark(
     Ok(())
 }
 
-/// Draws a count in a corner: its text in the font of labels, in the foreground colour, on a pill in the background
-/// colour as high as a badge's disc and as wide as the text needs, at most the tile's width within its margins. The
-/// text is the first of `texts` that fits, in a smaller size if need be; the last is drawn in the smallest size,
-/// and whatever of it does not fit in the pill is left out. The pill stands `inset` pixels from the edges of its
-/// corner. Returns the width of the pill, 0 if nothing was drawn.
-fn draw_count(
-    image: &mut Image,
+/// A count's text set to fit its pill: in the face it is drawn in, its ink, and the pill's width.
+struct Fitted<'a> {
+    face: Face<'a>,
+    line: Line,
+    ink: Ink,
+    width: f32,
+}
+
+/// Sets a count for its pill, as high as a badge's disc and as wide as the text needs, at most the tile's width
+/// within its margins: the first of `texts` that fits, in a smaller size if need be; the last in the smallest size,
+/// of which whatever does not fit in the pill is left out. `None` if there is nothing to draw.
+fn fit_count<'a>(
     texts: [&str; 2],
-    corner: Corner,
     inset: f32,
     side: f32,
-    theme: &Theme,
-    fonts: &FontSet,
-) -> Result<f32, RenderError> {
+    fonts: &'a FontSet,
+) -> Result<Option<Fitted<'a>>, RenderError> {
     let height = round(side * BADGE);
     let widest = side - 2.0 * inset;
     let (face, line, ink) = 'found: {
@@ -564,7 +666,7 @@ fn draw_count(
                 let face = Face::new(&fonts.text, size);
                 let line = face.shape(text)?;
                 let Some(ink) = face.ink(&line) else {
-                    return Ok(0.0);
+                    return Ok(None);
                 };
                 // Half a pill's height of room beside the text, so that its round ends do not touch it.
                 if ink.right - ink.left + height / 2.0 <= widest {
@@ -581,7 +683,7 @@ fn draw_count(
         }
         match last {
             Some(found) => found,
-            None => return Ok(0.0),
+            None => return Ok(None),
         }
     };
     let width = round(
@@ -589,6 +691,35 @@ fn draw_count(
             .max(height)
             .min(widest),
     );
+    Ok(Some(Fitted {
+        face,
+        line,
+        ink,
+        width,
+    }))
+}
+
+/// Draws a count in a corner: its text in the font of labels, in the foreground colour, on a pill in the background
+/// colour, set as [`fit_count`] sets it. The pill stands `inset` pixels from the edges of its corner.
+fn draw_count(
+    image: &mut Image,
+    texts: [&str; 2],
+    corner: Corner,
+    inset: f32,
+    side: f32,
+    theme: &Theme,
+    fonts: &FontSet,
+) -> Result<(), RenderError> {
+    let Some(Fitted {
+        face,
+        line,
+        ink,
+        width,
+    }) = fit_count(texts, inset, side, fonts)?
+    else {
+        return Ok(());
+    };
+    let height = round(side * BADGE);
     let left = match corner {
         Corner::TopLeft => inset,
         Corner::TopRight => side - inset - width,
@@ -627,7 +758,7 @@ fn draw_count(
             }
         }
     }
-    Ok(width)
+    Ok(())
 }
 
 /// Fills a disc of `diameter` pixels whose bounding square has its top left at (`left`, `top`), with edges smoothed
