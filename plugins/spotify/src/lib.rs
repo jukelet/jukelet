@@ -103,6 +103,12 @@ struct Answers {
     pages: HashMap<Question, (u64, ItemPage)>,
     /// The marks the service made, with the time: each is said once to who asks next, as a failure is.
     done: HashMap<Question, u64>,
+    /// The number of the last mark asked for each item, and of the mark each question in flight asked: an answer
+    /// to a mark is said only while no later mark of the same item was asked, so that an answer that came after the
+    /// caller moved on is never said for a mark asked again.
+    marked: u64,
+    latest: HashMap<ExternalId, u64>,
+    numbers: HashMap<Question, u64>,
 }
 
 impl Answers {
@@ -118,6 +124,18 @@ impl Answers {
 
     /// What is remembered for a question, if it is fresh, or the failure it met a moment ago.
     fn known(&mut self, now: u64, question: &Question) -> Option<Result<Answer, Error>> {
+        if let Question::Favourite(id, _) = question
+            && self.numbers.get(question)
+                != self
+                    .latest
+                    .get(id)
+                    .filter(|_| !self.asked.contains(question))
+        {
+            // Not answered, or answered for a mark that a later one of the item followed.
+            self.done.remove(question);
+            self.failed.remove(question);
+            return None;
+        }
         let fresh = |asked: u64| now.saturating_sub(asked) < REMEMBERED;
         let known = match question {
             Question::Item(id) => (self.items.get(id))
@@ -361,11 +379,12 @@ impl Spotify {
                 // Not come yet, or no room to wait: the host asks again in a moment.
                 return Err(Error::Timeout);
             }
-            // A mark asked for now says nothing of the opposite one asked before.
-            if let Question::Favourite(id, favourite) = &question {
-                let opposite = Question::Favourite(id.clone(), !favourite);
-                answers.done.remove(&opposite);
-                answers.failed.remove(&opposite);
+            // A mark asked for now is the item's latest: what came of any before it is not said any more.
+            if let Question::Favourite(id, _) = &question {
+                answers.marked += 1;
+                let number = answers.marked;
+                answers.latest.insert(id.clone(), number);
+                answers.numbers.insert(question.clone(), number);
             }
             answers.asked.insert(question.clone());
         }
