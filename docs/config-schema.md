@@ -867,18 +867,22 @@ read at these places:
     follow the one pressed in its list, then those before it, as many as 10 after it, each once, as the PoC's
     `continue: group` did; `artist` plays the entry pressed and then the tracks of the albums of its artist, the first
     10 albums the source lists for the artist, in its order, the entry pressed passed over. The artist is the first of
-    the entry's ancestors that its source describes as an artist; the source is asked for them once the entry plays, for
-    the account the profile hears the entry with, for as long as 30 seconds when it answers that its answer is on its
-    way, and an entry of no artist, or one whose artist could not be listed, plays alone and the log says why. Both are
-    also read for an item pressed on a library screen, from the screen's and the placement's values, where any other
-    value leaves the item to play alone; `group` there goes through the items of the screen's placements in their
-    order. An entry that is itself a container, that the station's output
-    cannot play, or, in a series, that the active profile does not see (`core.hidden`), is passed over. The queue is the
-    core's (D24): it hands the output one item at a time, and the next when the output says the last one ended by itself
-    within 10 s of its end; an item Jukelet stopped, that failed, or that the speaker stopped midway, for someone else's
-    playback or at its own stop button, is not followed. An item whose length the output does not say is not followed
-    either: its end cannot be told from someone else's playback. The next item starts where the session's owner left it
-    (row D2).
+    the entry's ancestors that its source describes as an artist; the source is asked for them once the entry was asked
+    to play (not for a press that was refused), for the account the profile hears the entry with under the station's
+    mode, for as long as 30 seconds when it answers that its answer is on its way, and an entry of no artist, or one
+    whose artist could not be listed, plays alone and the log says why. An item inside nothing, as a radio station or an
+    item of the configuration, plays alone without its source being asked. Both are also read for an item pressed on a
+    library screen, from the screen's and the placement's own values only: a value for the household, an item type, a
+    profile or a mode is meant for lists and is not read there, and any other value leaves the item to play alone;
+    `group` there goes through the items of the screen's placements in their order. Descriptions kept before milestone
+    0.4's row C2 name no artist among an album's or a track's ancestors until the source describes the item again, so
+    meanwhile such an entry plays alone with `artist`, and a rule that names the artist does not reach it. An entry that
+    is itself a container, that the station's output cannot play, or, in a series, that the active profile does not see
+    (`core.hidden`), is passed over. The queue is the core's (D24): it hands the output one item at a time, and the next
+    when the output says the last one ended by itself within 10 s of its end; an item Jukelet stopped, that failed, or
+    that the speaker stopped midway, for someone else's playback or at its own stop button, is not followed. An item
+    whose length the output does not say is not followed either: its end cannot be told from someone else's playback.
+    The next item starts where the session's owner left it (row D2).
 
   The keys `playback.next` and `playback.previous`, in a slot or on a placement, move through the same queue whatever
   `core.next` says, for the session's owner: next plays the following entry from where its owner left it, previous plays
@@ -1128,12 +1132,19 @@ Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, de
   and its mark taken away there, where two things hold: the source has the permission `favourites`
   (`sources.<key>.permissions: [favourites]`), and the behaviour `core.favourite.to-account` is `true` for the profile
   and the item. The behaviour is `false` unless set, and is set for the household, an item type or an item, for
-  everyone or for one profile, as `core.account.<source>` is. The account is the one the profile hears the item with
-  (`core.account.<source>`). The node asks the source's `set-favourite` (contract 0.13) when the favourite changes on
-  the deck or through the API; a source that answers that its answer is on its way is asked again for 10 seconds, and
-  what the service answered, or that the source has not the permission, is said in the log. The favourite stays the
-  node's whatever the service answers. A favourite marked at the account in the service's own app is not read back,
-  and the favourites the node had before are not written to the account.
+  everyone or for one profile, or by a mode, as `core.account.<source>` is. Both are read under the mode of the station
+  where the favourite changed; through the API, under that of the first station where the profile is active. The
+  account is the one the profile hears the item with (`core.account.<source>`): a profile that names no account of its
+  own writes its marks to the source's `default-account`, the household's, when the behaviour is `true` for it. The node
+  asks the source's `set-favourite` (contract 0.13) when the favourite changes on the deck or through the API, as a
+  press to play asks; a source that answers that its answer is on its way is asked again for 10 seconds, and one whose
+  service asks to wait is asked again once the wait is over, if that is within those 10 seconds. What the service
+  answered, or that the source has not the permission, is said in the log. The favourite stays the node's whatever the
+  service answers: a mark that could not be written stays on the node only, and nothing writes it later. Taking a mark
+  away with the behaviour `true` takes it away at the account too, also when it was made there in the service's own
+  app: the node does not know who made it. A favourite marked at the account in the service's app is not read back,
+  and the favourites the node had before are not written to the account. The Spotify plugin sends at most five marks
+  of one account in 30 seconds; one more is answered that the service asks to wait until the oldest is 30 seconds old.
 - The API's query `profile.favourites` lists a profile's favourites, the one marked last first, with the title of each
   item the node knows; its command `favourite.set` with `{ profile, item, favourite }` marks one or takes the mark
   away. An item the node does not know is not marked (`unknown-item`), unless it is an entry of a series, as for
