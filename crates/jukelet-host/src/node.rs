@@ -3931,10 +3931,10 @@ impl Node {
                 }) => self.list_artist(output, profile, mode, item, Duration::ZERO),
                 CoreOutput::Effect(Effect::MarkFavourite {
                     profile,
-                    mode,
+                    modes,
                     item,
                     favourite,
-                }) => self.mark_favourite(profile, vec![mode], item, favourite),
+                }) => self.mark_favourite(profile, modes, item, favourite),
                 CoreOutput::Effect(Effect::SendRequest {
                     rule,
                     station,

@@ -1173,10 +1173,13 @@ pub enum Effect {
     /// the profile changed the favourite, and `core.favourite.to-account` says that it changes at the account too.
     /// The host does so only where the item's source has the permission `favourites`; what comes of it is said in
     /// its log, and the favourite stays the node's whatever the service answers.
-    /// `mode` is the mode of the station where it changed, under which the account is chosen.
+    /// `modes` are those under which the account is chosen, each once: the mode of the station where it changed, or
+    /// through the API those of every station where the profile is active (none for one without a mode), and
+    /// nothing but `None` where the profile is active on no station. The behaviour says `true` under each of them;
+    /// the host writes nothing where they name different accounts.
     MarkFavourite {
         profile: ConfigKey,
-        mode: Option<ConfigKey>,
+        modes: Vec<Option<ConfigKey>>,
         item: ItemId,
         favourite: bool,
     },
@@ -3489,7 +3492,7 @@ impl Core {
                 let profile = self.stations[s].active.clone();
                 let favourite = !self.favourites.is(&profile, item);
                 let mode = self.modes.active(&self.stations[s].key).cloned();
-                self.set_favourite(profile, item, favourite, mode)
+                self.set_favourite(profile, item, favourite, vec![mode])
             }
         }
     }
@@ -3501,7 +3504,7 @@ impl Core {
         profile: ConfigKey,
         item: ItemId,
         favourite: bool,
-        mode: Option<ConfigKey>,
+        modes: Vec<Option<ConfigKey>>,
     ) -> Vec<Output> {
         let described = self.playback.item(item);
         let source = self.playback.source_of(item);
@@ -3512,7 +3515,8 @@ impl Core {
             Some(write) => {
                 self.keep(write);
                 self.keep_sources();
-                let to_account = self.favourite_to_account(&profile, mode.as_ref(), item);
+                let to_account = (modes.iter())
+                    .all(|mode| self.favourite_to_account(&profile, mode.as_ref(), item));
                 let mut outputs = vec![Output::Event(Event::FavouriteChanged {
                     profile: profile.clone(),
                     item,
@@ -3521,7 +3525,7 @@ impl Core {
                 if to_account {
                     outputs.push(Output::Effect(Effect::MarkFavourite {
                         profile,
-                        mode,
+                        modes,
                         item,
                         favourite,
                     }));
@@ -6486,12 +6490,19 @@ impl Core {
                 item,
                 favourite,
             } => {
-                // Through the API, under the mode of the first station where the profile is active, if one is.
-                let mode = (self.stations.iter())
-                    .find(|station| station.active == profile)
-                    .and_then(|station| self.modes.active(&station.key))
-                    .cloned();
-                self.set_favourite(profile, item, favourite, mode)
+                // Through the API, under the modes of every station where the profile is active: the most
+                // restrictive of them holds. A profile active nowhere has the household's and its own values.
+                let mut modes: Vec<Option<ConfigKey>> = Vec::new();
+                for station in (self.stations.iter()).filter(|station| station.active == profile) {
+                    let mode = self.modes.active(&station.key).cloned();
+                    if !modes.contains(&mode) {
+                        modes.push(mode);
+                    }
+                }
+                if modes.is_empty() {
+                    modes.push(None);
+                }
+                self.set_favourite(profile, item, favourite, modes)
             }
             Input::RefreshSeries { series } => match self.series.refresh(&series) {
                 Some(true) => vec![Output::Effect(Effect::ListSeries { series })],
