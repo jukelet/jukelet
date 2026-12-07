@@ -1327,6 +1327,45 @@ fn no_more_than_fifty_marks_are_kept() {
     assert!(!marked.contains(&"many/1".to_owned()), "{marked:?}");
 }
 
+/// Kept marks of one age are sent in the order of their presses, whatever their items are.
+#[test]
+fn kept_marks_of_one_age_are_sent_in_the_order_of_their_presses() {
+    let document = favourites_at_the_account(true, true)
+        .replace(
+            "settings: { service: true }",
+            "settings: { service: true, many: 3 }",
+        )
+        .replace("path: songs }", "path: many }");
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    let mut node = Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
+    node.advance(MOMENT);
+    press(&mut node, &plugins, 2);
+    node.advance(MOMENT);
+    plugins.throttle.wait(30);
+    let pressed = ["many/3", "many/1", "many/2"];
+    for external in pressed {
+        mark(&mut node, external, true);
+    }
+    plugins.throttle.wait(0);
+    node.take_log();
+    node.advance(Duration::from_secs(31));
+    let sent: Vec<_> = (node.take_log().into_iter())
+        .filter_map(|line| {
+            let line = line
+                .strip_prefix("source 'streaming': ")
+                .unwrap_or(&line)
+                .to_owned();
+            pressed.into_iter().find(|external| {
+                line.contains(&format!(
+                    "'{external}' marked as a favourite at the account 'home'"
+                ))
+            })
+        })
+        .collect();
+    assert_eq!(sent, pressed);
+}
+
 /// A later wish that takes the place of a kept one is as old as the press that made it: it is not given up for
 /// the age of the one it replaced.
 #[test]
