@@ -36,6 +36,7 @@ screens:
         label: Żółw i zając
         icon: { emoji: "🐢" }
         item: { source: files, path: bajki/zolw.mp3 }
+        behaviours: { core.next: group }
       przygody-misia:
         order: 40
         label: Przygody Misia
@@ -44,11 +45,13 @@ screens:
       radio-bajka: { order: 60, label: Radio Bajka, item: { source: radio, path: station/radio-bajka } }
   fairy-tales-przygody-misia:
     name: Przygody Misia
+    behaviours: { core.next: group }
     placements:
       sezon-1: { order: 10, label: Sezon 1, screen: fairy-tales-przygody-misia-sezon-1 }
       sezon-2: { order: 20, label: Sezon 2, screen: fairy-tales-przygody-misia-sezon-2 }
   fairy-tales-przygody-misia-sezon-1:
     name: Sezon 1
+    behaviours: { core.next: group }
     placements:
       mis-idzie-spac: { order: 10, label: Miś idzie spać, item: { source: files, path: bajki/mis/s1/01.mp3 } }
   fairy-tales-przygody-misia-sezon-2: { name: Sezon 2, behaviours: { core.next: none } }

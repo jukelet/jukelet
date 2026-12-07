@@ -126,7 +126,8 @@ fn every_item_of_spotify_is_pending_with_what_it_waits_for() {
     assert_eq!(count("spotify-search"), 2);
     assert_eq!(count("item-overrides"), 3);
     assert_eq!(count("artist-settings"), 2);
-    assert_eq!(count("continue"), 5);
+    // Only `continue: album`: `group` and `artist` are written as `core.next`.
+    assert_eq!(count("continue"), 1);
     assert_eq!(count("remote-picture"), 1);
     assert_eq!(count("picture"), 2);
     assert_eq!(count("limit-items"), 1);
@@ -803,6 +804,48 @@ fn what_follows_a_track_without_continue_in_the_poc_is_said() {
     assert!(report.contains("1 artists have no `continue`"), "{report}");
 }
 
+/// `continue: group` and `continue: artist` are written as the values of `core.next` of the same words, on the
+/// screen and on the placement, and `jukelet config check` accepts them; the report says what `artist` goes on
+/// with.
+#[test]
+fn continue_group_and_artist_are_written_as_core_next() {
+    let poc = format!(
+        "{MAIN}genres:
+  songs:
+    continue: group
+    artists:
+      - {{ name: File, file: a.mp3 }}
+      - {{ name: Track, track_id: 0000000000000000000T01, continue: artist }}
+"
+    );
+    let migration = migrate(
+        &poc,
+        &Options {
+            spotify: Spotify::Write,
+            ..plain()
+        },
+    )
+    .unwrap();
+    assert!(kinds(&migration, "continue").is_empty());
+    let folder = folder("next");
+    write(&migration, &folder, false).unwrap();
+    checked(&folder);
+    let screens = file(&migration, SCREENS);
+    assert!(
+        screens.contains("  songs:\n    name: songs\n    behaviours: { core.next: group }\n"),
+        "{screens}"
+    );
+    assert!(
+        screens.contains("        behaviours: { core.next: artist }\n"),
+        "{screens}"
+    );
+    let report = file(&migration, REPORT);
+    assert!(
+        report.contains("`continue: artist` is written as `core.next: artist`"),
+        "{report}"
+    );
+}
+
 #[test]
 fn a_picture_that_the_poc_never_shows_is_said() {
     let poc = format!(
@@ -925,7 +968,7 @@ fn the_summary_counts_each_kind_by_what_its_elements_wait_for() {
         counted += 1;
     }
     assert!(summary.contains(&format!("{counted} in all")));
-    // `continue: album` waits for another row than `group` and `artist`, and so do the account's favourites.
+    // The account's favourites wait for another row than its lists.
     let waits = |kind: &str| {
         let mut waits: Vec<&str> = (migration.pending.iter())
             .filter(|element| element.kind == kind)
@@ -935,9 +978,7 @@ fn the_summary_counts_each_kind_by_what_its_elements_wait_for() {
         waits.dedup();
         waits.len()
     };
-    assert_eq!(waits("continue"), 2);
     assert_eq!(waits("spotify-library"), 2);
-    assert_eq!(summary.matches("  continue: waits for").count(), 2);
     assert_eq!(summary.matches("  spotify-library: waits for").count(), 2);
 }
 

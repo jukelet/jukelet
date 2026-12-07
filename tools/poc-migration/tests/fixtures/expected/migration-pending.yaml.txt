@@ -35,34 +35,6 @@ pending:
       show_top_tracks: true
       top_tracks_limit: 12
   - kind: continue
-    from: "genres.fairy_tales.artists[1]"
-    at: screens.fairy-tales.placements.zolw-i-zajac.behaviours
-    reason: "the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen"
-    waits-for: "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)"
-    write: { core.next: group }
-    poc: { continue: group }
-  - kind: continue
-    from: "genres.fairy_tales.artists[3]"
-    at: screens.fairy-tales-przygody-misia.behaviours
-    reason: "the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen"
-    waits-for: "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)"
-    write: { core.next: group }
-    poc: { continue: group }
-  - kind: continue
-    from: "genres.fairy_tales.artists[3].items[0]"
-    at: screens.fairy-tales-przygody-misia-sezon-1.behaviours
-    reason: "the PoC plays the following playable entries of the screen, up to ten, and starts again at the first; `core.next` has no value yet for the keys of a library screen"
-    waits-for: "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)"
-    write: { core.next: group }
-    poc: { continue: group }
-  - kind: continue
-    from: "genres.children.artists[0]"
-    at: screens.children.placements.zespol-wesole-nutki.behaviours
-    reason: "the PoC plays the artist's top tracks after a track of Spotify, and nothing after anything else"
-    waits-for: "`core.next` with `artist` and `group`: row C2 of docs/plan-0.4.md (D32)"
-    write: { core.next: artist }
-    poc: { continue: artist }
-  - kind: continue
     from: "genres.children.artists[2]"
     at: screens.children.placements.piosenka-o-deszczu.behaviours
     reason: "the PoC plays the rest of the album after a track of Spotify, and nothing after anything else"
@@ -174,6 +146,7 @@ pending:
       order: 10
       label: Zespół Wesołe Nutki
       item: { source: spotify, uri: "spotify:artist:0000000000000000000A01" }
+      behaviours: { core.next: artist }
     poc:
       settings:
         autoplay: true
