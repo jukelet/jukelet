@@ -1147,19 +1147,24 @@ Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, de
   said so, holds back the marks of that account for as long as it said, and nothing else of the source. What is kept is
   sent once the wait is over, the oldest first, and the permission and the behaviour are read again before it is, the
   behaviour under the modes the change was made under and under those of the stations where the profile is active then,
-  so that a mode started meanwhile that wants no marks stops it. At most 50 marks are kept, for 5 minutes at most: a
-  source that sends five marks of an account in 30 seconds, as the Spotify plugin does, sends 50 in that time. A mark
-  kept longer, one more than 50 (the oldest goes), one whose account is signed out, or found signed in anew or again
-  (perhaps by someone else), one the source refuses, and one whose permission or behaviour no longer holds, is given up;
-  so is everything kept when the node stops, without a word in the log. The log says at each step whether a mark is
-  kept, written or given up, and where the favourite stays then: on the node only for a mark, at the account only for
-  one taken away. Nothing writes a given-up mark later. Taking a mark away with the behaviour `true` takes it away at
-  the account too, also when it was made there in the service's own app: the node does not know who made it. A favourite
-  marked at the account in the service's app is not read back, and the favourites the node had before are not written to
-  the account. The Spotify plugin sends at most five marks of one account in 30 seconds, counting only those the service
-  may have acted on; one more is answered `rate-limited` by the plugin itself until the oldest is 30 seconds old. After
-  a real `429` of the service to a mark the node does not hold the source back, but the plugin's client holds every
-  request of the app itself until the wait the service said is over.
+  so that a mode started meanwhile that wants no marks stops it; the account is read again under the same modes, and a
+  mark kept for an account the profile no longer hears the item with, or that the configuration no longer has, is given
+  up without the source being asked. At most 50 marks are kept, for 5 minutes at most: a source that sends five marks of
+  an account in 30 seconds, as the Spotify plugin does, sends 50 in that time. A mark kept longer, one more than 50 (the
+  oldest goes), one whose source or account is no longer in the configuration, one whose account is signed out, or found
+  signed in anew or again (perhaps by someone else), one the source refuses, and one whose permission or behaviour no
+  longer holds, is given up; so is everything kept when the node stops, which the log says; only a crash loses kept
+  marks without a word. A mark the source was asked for, and answered that its answer is on its way, may still be made
+  after it is given up, since the contract has no way to take a question back: the log says so then, and says once that
+  such a mark is kept. The log says at each step whether a mark is kept, written or given up, and where the favourite
+  stays then: on the node only for a mark, at the account only for one taken away. Nothing writes a given-up mark later.
+  Taking a mark away with the behaviour `true` takes it away at the account too, also when it was made there in the
+  service's own app: the node does not know who made it. A favourite marked at the account in the service's app is not
+  read back, and the favourites the node had before are not written to the account. The Spotify plugin sends at most
+  five marks of one account in 30 seconds, counting only those the service may have acted on; one more is answered
+  `rate-limited` by the plugin itself until the oldest is 30 seconds old. After a real `429` of the service to a mark
+  the node does not hold the source back, but the plugin's client holds every request of the app itself until the wait
+  the service said is over.
 - The API's query `profile.favourites` lists a profile's favourites, the one marked last first, with the title of each
   item the node knows; its command `favourite.set` with `{ profile, item, favourite }` marks one or takes the mark
   away. An item the node does not know is not marked (`unknown-item`), unless it is an entry of a series, as for
