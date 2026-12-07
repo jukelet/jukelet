@@ -4,15 +4,15 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.12 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
+/// Version 0.13 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
 /// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
 /// which of its accounts are signed in (F-SRC-9), signs one in, and is asked for the account of whoever listens or
-/// looks (F-SRC-10); an output
+/// looks (F-SRC-10), searches its catalogue and marks a favourite at an account (F-SRC-1); an output
 /// that plays one item, pauses and goes on, reports its position, what it plays and its volume, declares how it
 /// makes an announcement heard (ADR 0021), and reports what someone else plays on it (F-SES-8); a control surface
 /// with a key grid; and the events a plugin reports to the host. It is a subset of the draft in
 /// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.12.0;
+package jukelet:plugin@0.13.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -189,8 +189,12 @@ interface types {
 /// browser and says what they bring back from there, `continue-auth` takes what they brought, and `end-auth` signs
 /// the account out. The source keeps
 /// what the service gives; the host keeps none of it.
+///
+/// A source may search its catalogue (0.13), as its service searches, and may mark an item as a favourite at an
+/// account, as a listener's "like" or "save" is there. The host asks a source to mark one only when the household's
+/// configuration gives the source the permission `favourites`: a source without it changes nothing on an account.
 interface source {
-    use types.{item, item-page, page, external-id, playable-form, picture, account-id, error};
+    use types.{item, item-page, page, external-id, playable-form, picture, account-id, item-kind, error};
 
     /// An account as the source knows it (0.9).
     record account-state {
@@ -257,6 +261,22 @@ interface source {
     forms: func(id: external-id, account: option<account-id>) -> result<list<playable-form>, error>;
     /// The picture of an item whose artwork is `from-source`; `not-found` for any other.
     artwork: func(id: external-id, account: option<account-id>) -> result<picture, error>;
+    /// What the source's catalogue has for `query`, words as a person types them, in the source's order (0.13): an
+    /// item found is described as `get` describes it. `kinds` are the kinds of items to find, every kind when it is
+    /// empty: an item of another kind is not found, nor one whose kind the source does not say unless `kinds` is
+    /// empty. A page holds at most `limit` items and may hold fewer though more follow, as a service that gives a few
+    /// results a request does; an empty page is the last, and a cursor is the source's own, as for `children`. A
+    /// query that is empty or only spaces finds nothing. A source that does not search answers `not-supported`.
+    search: func(query: string, kinds: list<item-kind>, page: page, account: option<account-id>)
+        -> result<item-page, error>;
+    /// Marks the item as a favourite of the account at the source's service, or takes the mark away (0.13): what the
+    /// service's own apps show as liked or saved. Asking for what is so already changes nothing and succeeds. The
+    /// host calls it only for a source that the household gives the permission `favourites`. A source that marks
+    /// nothing answers `not-supported`, as does one for an item that cannot be marked there; an item the account
+    /// cannot read is `not-found`. A source that asks its service answers `timeout` until the service has answered,
+    /// and the host calls again with the same.
+    set-favourite: func(id: external-id, favourite: bool, account: option<account-id>)
+        -> result<_, error>;
     /// The accounts the source knows, each once, and whether each is signed in (0.9): answered from what the plugin
     /// knows, without asking its service, as the host asks often. A source without accounts answers an empty list.
     /// An account of the configuration that the source does not name is taken for one that is not signed in.

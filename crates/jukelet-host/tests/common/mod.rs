@@ -393,6 +393,29 @@ impl Source for Remote {
         self.called();
         self.reach()?.artwork(id, account)
     }
+    fn search(
+        &mut self,
+        query: String,
+        kinds: Vec<jukelet_plugin_api::types::ItemKind>,
+        page: jukelet_plugin_api::types::Page,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
+        self.called();
+        if self.waiting.get() > 0 {
+            self.waiting.set(self.waiting.get() - 1);
+            return Err(Error::Timeout);
+        }
+        self.reach()?.search(query, kinds, page, account)
+    }
+    fn set_favourite(
+        &mut self,
+        id: jukelet_plugin_api::types::ExternalId,
+        favourite: bool,
+        account: Option<jukelet_plugin_api::types::AccountId>,
+    ) -> Result<(), Error> {
+        self.called();
+        self.reach()?.set_favourite(id, favourite, account)
+    }
     /// A source knows its accounts without asking its service.
     fn accounts(&mut self) -> Result<Vec<jukelet_plugin_api::source::AccountState>, Error> {
         self.called();

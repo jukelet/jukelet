@@ -534,6 +534,32 @@ impl Source for Watched {
         self.note(&account, &format!("artwork {id}"), answer)
     }
 
+    fn search(
+        &mut self,
+        query: String,
+        kinds: Vec<jukelet_plugin_api::types::ItemKind>,
+        page: jukelet_plugin_api::types::Page,
+        account: Option<String>,
+    ) -> Result<jukelet_plugin_api::types::ItemPage, PluginError> {
+        self.waiting()?;
+        let answer = self.inner.search(query, kinds, page, account.clone());
+        if let Ok(page) = &answer {
+            self.heed_lifetimes(&page.items);
+        }
+        self.note(&account, "search", answer)
+    }
+
+    fn set_favourite(
+        &mut self,
+        id: String,
+        favourite: bool,
+        account: Option<String>,
+    ) -> Result<(), PluginError> {
+        self.waiting()?;
+        let answer = (self.inner).set_favourite(id.clone(), favourite, account.clone());
+        self.note(&account, &format!("favourite {id}"), answer)
+    }
+
     /// Answered from what the plugin knows, without its service: it says nothing of whether the service answers.
     fn accounts(&mut self) -> Result<Vec<jukelet_plugin_api::source::AccountState>, PluginError> {
         let answer = self.inner.accounts();

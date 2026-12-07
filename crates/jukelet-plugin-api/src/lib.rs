@@ -30,7 +30,7 @@ pub mod tree_provider;
 pub mod types;
 
 /// The version of the contract, as in the `package` line of the WIT.
-pub const VERSION: &str = "0.12.0";
+pub const VERSION: &str = "0.13.0";
 
 /// The contract itself, for hosts and tools that need the text.
 pub const WIT: &str = include_str!("../wit/plugin.wit");

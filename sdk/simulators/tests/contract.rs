@@ -8,7 +8,7 @@ use jukelet_plugin_api::types::{
     Encoding, Error, HttpStream, ItemKind, LocalFile, Picture, PlayableForm, ServiceUri,
 };
 use jukelet_plugin_simulators::{
-    Accounts, Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
+    Accounts, Favourites, Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
 };
 use jukelet_sdk::{Recorder, Reported, output, source, surface, tree};
 use std::collections::BTreeSet;
@@ -238,6 +238,92 @@ fn a_simulated_source_with_accounts_needs_one_of_them_signed_in() {
 
 /// An entry that only one account can read is refused for itself while that account is not signed in: the rest of the
 /// catalogue answers, as another account is signed in.
+#[test]
+fn the_simulated_source_searches_its_catalogue_by_the_start_of_words() {
+    use jukelet_plugin_api::source::Source;
+    use jukelet_plugin_api::types::Page;
+
+    let mut source = SimulatedSource::new(catalogue());
+    let mut found = |query: &str, kinds: Vec<ItemKind>| -> Vec<String> {
+        let page = Page {
+            cursor: None,
+            limit: 50,
+        };
+        let found = source.search(query.into(), kinds, page, None).unwrap();
+        found.items.into_iter().map(|item| item.external).collect()
+    };
+    assert_eq!(found("monk", vec![]), ["monk"]);
+    assert_eq!(found("THEL mon", vec![]), ["monk"]);
+    assert_eq!(found("sam", vec![]), ["sam"]);
+    assert_eq!(found("episode 1", vec![]), ["sam/1"]);
+    assert_eq!(found("episode", vec![]).len(), 7);
+    assert_eq!(
+        found("pannonica", vec![ItemKind::Album]),
+        Vec::<String>::new()
+    );
+    assert_eq!(found("brilliant", vec![ItemKind::Album]), ["monk/corners"]);
+    assert_eq!(found("onk", vec![]), Vec::<String>::new());
+    assert_eq!(found("", vec![]), Vec::<String>::new());
+    // What a search finds is described as `get` describes it, inside what it is in.
+    let page = Page {
+        cursor: None,
+        limit: 1,
+    };
+    let first = source
+        .search("pannonica".into(), vec![], page, None)
+        .unwrap();
+    assert_eq!(
+        first.items[0].ancestors,
+        ["monk/corners", "monk", "stories"]
+    );
+    source::check_search(&mut source, "episode");
+}
+
+#[test]
+fn the_simulated_service_keeps_the_favourites_of_each_account() {
+    use jukelet_plugin_api::source::Source;
+    use jukelet_plugin_api::types::Error;
+
+    let favourites = Favourites::default();
+    let accounts = Accounts::signed_in(&["family", "kids"]);
+    let mut source = SimulatedSource::new(catalogue())
+        .with_accounts(accounts.clone())
+        .with_favourites(favourites.clone());
+    source::check_favourite(&mut source, "bookworm", "no-such-item", Some("kids"));
+    assert_eq!(favourites.of(Some("kids")), Vec::<String>::new());
+    source
+        .set_favourite("bookworm".into(), true, Some("kids".into()))
+        .unwrap();
+    source
+        .set_favourite("trojka".into(), true, Some("family".into()))
+        .unwrap();
+    assert_eq!(favourites.of(Some("kids")), ["bookworm"]);
+    assert_eq!(favourites.of(Some("family")), ["trojka"]);
+    accounts.run_out("kids");
+    assert_eq!(
+        source.set_favourite("bookworm".into(), false, Some("kids".into())),
+        Err(Error::AuthorisationNeeded)
+    );
+    assert_eq!(favourites.of(Some("kids")), ["bookworm"]);
+    // A service that takes a while is asked the same again, as the host does.
+    favourites.answer_after(2);
+    for _ in 0..2 {
+        assert_eq!(
+            source.set_favourite("album".into(), true, Some("family".into())),
+            Err(Error::Timeout)
+        );
+    }
+    source
+        .set_favourite("album".into(), true, Some("family".into()))
+        .unwrap();
+    assert_eq!(favourites.of(Some("family")), ["album", "trojka"]);
+    assert_eq!(
+        favourites.asked(),
+        9,
+        "what the source refuses itself does not reach the service"
+    );
+}
+
 #[test]
 fn an_entry_of_one_account_is_refused_for_itself() {
     use jukelet_plugin_api::source::Source;
