@@ -54,6 +54,7 @@ To be merged into the next revision of `requirements.md`.
 | NF-SEC-8 | API, WebUI and MCP serve the local network only; no tunnel recipe, no relay | [1.0] | open-questions Q-09 (owner's decision), threat model 4.10, ADR 0023 |
 | NF-DEV-2 | The demo runs in a web page: the node of a release in the visitor's browser, served as static files, with nothing to install | [1.0] | owner's request 2026-12-06, ADR 0037 |
 | NF-OBS-2 | The log follows each press a line a step, with times, and a detailed level adds keys, positions, media requests and speaker commands; no secret in any line | [1.0] | owner's request 2026-12-08, `plan-0.4.md` D227 to D229 |
+| NF-PERF-2 | What using the jukebox costs (requests to services, a start, a press, a screen change, memory) does not grow with the size of the household's catalogue, up to at least several hundred thousand items | [arch] | owner's request 2026-12-08, `plan-0.4.md` D233 |
 
 ## Open work before the set is final
 

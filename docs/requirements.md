@@ -494,6 +494,12 @@ plus own edge cases) and improved or replaced in an ADR.
 
 - **NF-PERF-1** Feedback after a press < 100 ms; screen transition < 300 ms with a warm cache on a Raspberry Pi 4.
   Propose budgets for each platform variant and how to measure them in CI **[1.0]**.
+- **NF-PERF-2** A household may build a very large catalogue of its own: hundreds of thousands of items placed on
+  screens, in collections and in series. What using the jukebox costs (requests to services, a start, a press, a
+  screen change, memory) does not grow with the size of that catalogue, up to at least several hundred thousand
+  items. The owner on 2026-12-08: "Docelowo chcemy pozwolić użytkownikowi stworzyć sobie bardzo duży katalog
+  utworów, nawet liczący setki tysięcy pozycji" (eventually we want to let the user build a very large catalogue of
+  tracks, even of hundreds of thousands of items). The budgets are the owner's to set **[arch]**.
 - **NF-OFF-1** Without internet everything that does not need it keeps working: local files, navigation and library
   screens, rules, limits, the clock, voice messages (cached, pre-recorded or from local TTS), controlling outputs on
   the local network, WebUI, MCP on the LAN **[1.0]**.
