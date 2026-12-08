@@ -75,6 +75,8 @@ struct Speaker {
     asked_services: u32,
     /// The address its household names it by, when the test knows it by a name.
     address: Option<String>,
+    /// How long it takes to answer anything.
+    answers_after: Duration,
 }
 
 impl Speaker {
@@ -145,6 +147,7 @@ impl Speakers {
             play_mode: "NORMAL".into(),
             asked_services: 0,
             address: None,
+            answers_after: Duration::ZERO,
         };
         self.0.lock().unwrap().insert(host.into(), speaker);
     }
@@ -189,6 +192,9 @@ impl Speakers {
 
     fn answering(&self, host: &str) -> Result<Speaker, Failed> {
         let key = self.key(host).unwrap_or_default();
+        let slow = (self.0.lock().unwrap().get(&key))
+            .map_or(Duration::ZERO, |speaker| speaker.answers_after);
+        std::thread::sleep(slow);
         let speakers = self.0.lock().unwrap();
         match speakers.get(&key) {
             Some(speaker) if speaker.answers => Ok(speaker.clone()),
@@ -3323,4 +3329,125 @@ fn another_track_in_the_queue_or_another_uri_ends_the_request_of_an_item_of_the_
     });
     room.tick();
     assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
+}
+
+/// The lines in the order the needles are given, each the first after the one before that holds its needle.
+fn in_order(lines: &[String], needles: &[&str]) {
+    let mut from = 0;
+    for needle in needles {
+        let Some(at) = (lines[from..].iter()).position(|line| line.contains(needle)) else {
+            panic!("no line with {needle:?} after line {from} of {lines:#?}");
+        };
+        from += at + 1;
+    }
+}
+
+/// A time of day as the log writes it, `14:03:07.412`, in milliseconds since midnight.
+fn of_day(time: &str) -> u64 {
+    let (seconds, ms) = time.split_once('.').expect("milliseconds");
+    let parts: Vec<u64> = (seconds.split(':'))
+        .map(|part| part.parse().unwrap())
+        .collect();
+    ((parts[0] * 60 + parts[1]) * 60 + parts[2]) * 1000 + ms.parse::<u64>().unwrap()
+}
+
+/// The detailed level of the log (NF-OBS-2) says each command sent to a speaker with its answer, and each change in
+/// what asking the speaker returns, with the stream's address shown without what grants access to it. Each line names
+/// the speaker's device and says when what it tells of happened, since the worker hands its lines over only after a
+/// round in which a slow speaker may have held it.
+#[test]
+fn the_detailed_log_says_each_command_and_each_change_a_speaker_shows() {
+    let speakers = Arc::new(Speakers::default());
+    speakers.add("192.0.2.21", "Pracownia");
+    let host = Recorder::new();
+    let mut room = Room {
+        plugin: Sonos::on(
+            speakers.clone(),
+            Vec::new(),
+            Some(41234),
+            Box::new(host.clone()),
+        ),
+        speakers,
+        host,
+        now: Instant::now(),
+    };
+    room.tick();
+    let _ = room.plugin.volume("pracownia".into());
+    room.plugin.take_log();
+    room.plugin.log_in_detail(true);
+    room.speakers.with("192.0.2.21", |speaker| {
+        speaker.starting = true;
+        speaker.answers_after = Duration::from_millis(300);
+    });
+    let address = "http://192.0.2.1:7879/media/3f2a9c1e5b7d40a1c2e3f4a5b6c7d8e9.mp3?token=s3cr3t";
+    let mut story = request(7, stream(address, false));
+    story.start_ms = 754_000;
+    let time = jiff::ZonedDateTime::now().time();
+    let before = of_day(&format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.millisecond()
+    ));
+    room.plugin.play("pracownia".into(), story).unwrap();
+    for _ in 0..4 {
+        room.tick();
+    }
+    room.speakers.with("192.0.2.21", |speaker| {
+        speaker.answers_after = Duration::ZERO;
+        // It starts the stream again from its beginning, as one that fetched it anew.
+        speaker.elapsed_ms = 0;
+    });
+    room.tick();
+    let lines = room.plugin.take_log();
+    let shown = "http://192.0.2.1:7879/media/3f2a9c1e….mp3?…";
+    in_order(
+        &lines,
+        &[
+            &format!(
+                "Sonos 'pracownia' at 192.0.2.21: SetAVTransportURI {shown}, then Play: sent "
+            ),
+            "Sonos 'pracownia' at 192.0.2.21: GetTransportInfo says TRANSITIONING (answered ",
+            "Sonos 'pracownia' at 192.0.2.21: GetTransportInfo says PLAYING (answered ",
+            "Sonos 'pracownia' at 192.0.2.21: Seek to 0:12:34: sent ",
+            "Sonos 'pracownia' at 192.0.2.21: GetPositionInfo says RelTime 0:00:01, back from 0:12:3",
+        ],
+    );
+    assert!(
+        (lines.iter()).any(|line| line.starts_with(&format!(
+            "Sonos 'pracownia' at 192.0.2.21: GetMediaInfo says CurrentURI {shown} (answered "
+        ))),
+        "{lines:#?}"
+    );
+    // The command was sent after the test asked for it, and its answer came when the slow speaker gave it.
+    let played = (lines.iter())
+        .find(|line| line.contains("SetAVTransportURI"))
+        .unwrap();
+    let (_, times) = played.split_once(": sent ").unwrap();
+    let (sent, rest) = times.split_once(", done ").unwrap();
+    let (done, _) = rest.split_once(' ').unwrap();
+    assert!(of_day(sent) >= before, "{played}");
+    assert!(of_day(done) >= of_day(sent) + 300, "{played}");
+    for line in &lines {
+        assert!(
+            !line.contains("s3cr3t") && !line.contains("5b7d40a1"),
+            "{line}"
+        );
+    }
+    // Each answer is said once while it stays the same.
+    let playing = (lines.iter()).filter(|line| line.contains("GetTransportInfo says PLAYING"));
+    assert_eq!(playing.count(), 1, "{lines:#?}");
+
+    // Without the detailed level, none of it.
+    room.plugin.log_in_detail(false);
+    room.plugin.stop("pracownia".into()).unwrap();
+    for _ in 0..2 {
+        room.tick();
+    }
+    let lines = room.plugin.take_log();
+    assert!(
+        lines.iter().all(|line| !line.starts_with("Sonos ")),
+        "{lines:#?}"
+    );
 }
