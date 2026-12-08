@@ -1,6 +1,6 @@
 [package]
 name = "jukelet-plugin-spotify"
-description = "Jukelet source plugin: Spotify, through the app a household registers for itself"
+description = "Jukelet source and output plugin: Spotify and its Connect devices, through a household's own app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,13 +11,22 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The output this plugin is besides its source, by the name a configuration calls it, which core code may not say.
+[package.metadata.jukelet]
+outputs = ["spotify-connect"]
+
 [dependencies]
 jukelet-plugin-api = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 
+[features]
+# A made-up Web API player for the tests of the output `spotify-connect`, here and in the programs that link it.
+test-support = []
+
 [dev-dependencies]
+jukelet-plugin-spotify = { workspace = true, features = ["test-support"] }
 jukelet-sdk = { workspace = true }
 # The tests speak to a stand-in for the service on this machine through the node's own client (ADR 0031).
 jukelet-core = { workspace = true }

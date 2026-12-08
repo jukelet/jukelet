@@ -1,6 +1,6 @@
-//! The Spotify source: the sign-in of an account, the client of the service's Web API, and the account's library
-//! (rows B2, C1 and C2 of the plan of milestone 0.4; F-SRC-1, F-SRC-9, R-01): its library, a search of the service's
-//! catalogue, and favourites marked at the account.
+//! The Spotify source and output: the sign-in of an account, the client of the service's Web API, the account's
+//! library (rows B2, C1 and C2 of the plan of milestone 0.4; F-SRC-1, F-SRC-9, R-01): its library, a search of the
+//! service's catalogue, and favourites marked at the account; and the Connect devices the accounts see (row D3).
 //!
 //! Every household registers an app of its own with the service, in development mode, and signs its accounts in to
 //! that app (`docs/risks.md`, R-01). This crate makes no connection of its own (A-6): the host gives it a function
@@ -13,6 +13,7 @@
 //! - [`limits`]: the wait the service asked for and the count of requests, which the accounts of one app share.
 //! - [`client`]: the client of one account, which renews its tokens and reads the service's refusals.
 //! - [`library`]: the account's library and the service's items, as the contract describes items.
+//! - [`connect`]: the output `spotify-connect`, the Spotify Connect devices the accounts see (row D3).
 //!
 //! The source asks the service on a thread of its own (ADR 0031), so that the node never waits for it: a question
 //! whose answer has not come yet is answered `timeout`, and asked again by the host a moment later, when the answer
@@ -31,9 +32,12 @@
 
 pub mod accounts;
 pub mod client;
+pub mod connect;
 pub mod http;
 pub mod library;
 pub mod limits;
+#[cfg(feature = "test-support")]
+pub mod made_up;
 pub mod pkce;
 pub mod sign_in;
 pub mod tokens;
