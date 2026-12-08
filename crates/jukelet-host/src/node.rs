@@ -5776,8 +5776,8 @@ impl Node {
             _ => None,
         };
         let result = match (found, form) {
-            (None, _) => Err(format!("the output '{output}' is gone")),
-            (Some(_), Err(reason)) => Err(reason),
+            (None, _) => Err((format!("the output '{output}' is gone"), true)),
+            (Some(_), Err(reason)) => Err((reason, true)),
             (Some((device, plugin)), Ok(form)) => match overlay {
                 None => plugin.play(
                     device,
@@ -5807,7 +5807,22 @@ impl Node {
                     }
                 }
             }
-            .map_err(|error| format!("the output '{output}' refused to play: {error:?}")),
+            .map_err(|error| match error {
+                // An output answers `timeout` for a request it cannot take now, as one that paces its own requests
+                // does (contract 0.14, `output.play`): the device and the network are as they were. How long until
+                // it can is the output's to say; the host does not know it.
+                PluginError::Timeout => (
+                    format!(
+                        "the output '{output}' could not take the request now (Timeout), which is no sign of the \
+                         network: nothing plays"
+                    ),
+                    false,
+                ),
+                error => (
+                    format!("the output '{output}' refused to play: {error:?}"),
+                    true,
+                ),
+            }),
         };
         // An overlay plays beside the output's request, whose stream clients go on fetching. A request the output took
         // takes it from what someone else played there.
@@ -5815,10 +5830,11 @@ impl Node {
             self.handed(output, stream);
             self.elsewhere.remove(output);
         }
-        if let Err(reason) = result {
+        if let Err((reason, far)) = result {
             // A start that failed may be the first to see the network go (ADR 0018); an overlay refused is the
-            // device's answer, not the network's.
+            // device's answer, not the network's, and so is a request the output cannot take now.
             if overlay.is_none()
+                && far
                 && let Some(probe) = &self.probe
             {
                 probe.ask();

@@ -166,6 +166,9 @@ pub struct Fickle {
 #[derive(Default)]
 pub struct FickleState {
     pub refuses: bool,
+    /// Whether it answers a play `timeout`, as an output that paces its own requests does when it cannot take one
+    /// now.
+    pub busy: bool,
     pub unplugged: bool,
     /// Set by the test to make the plugin tell the host that its devices changed.
     pub announce: bool,
@@ -236,6 +239,8 @@ impl Output for Fickle {
         }
         if state.refuses {
             Err(Error::Unreachable("no route to the speaker".into()))
+        } else if state.busy {
+            Err(Error::Timeout)
         } else {
             state.played.push(request.play);
             Ok(())

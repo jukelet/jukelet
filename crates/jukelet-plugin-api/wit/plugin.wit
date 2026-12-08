@@ -168,6 +168,9 @@ interface types {
         not-playable(string),
         invalid-configuration(string),
         device-gone,
+        /// Not now: the call may be made again later, and is no sign that the network or the device is gone. A
+        /// source answers it for a question it is still asking its service, or that its own count of requests
+        /// holds back; an output for a request it cannot take at this moment (`output.play`).
         timeout,
         other(string),
     }
@@ -462,7 +465,9 @@ interface output {
 
     devices: func() -> result<list<device>, error>;
     /// Starts the request, replacing what the device plays. Returns when the device has taken the request, not
-    /// when sound comes out; progress is reported with `transport-changed`.
+    /// when sound comes out; progress is reported with `transport-changed`. `timeout` is "not now": the output
+    /// cannot take the request at this moment, as one that paces its own requests to a service answers, and it is
+    /// no sign of the network. The host then plays nothing and does not look at the network (0.14).
     play: func(device: string, request: play-request) -> result<_, error>;
     /// Ends the device's request and the clip played over it; the device reports each `stopped`. What someone else
     /// plays on the device is left alone, and nothing is said of it: a stop is the host's of its own requests (0.12).
