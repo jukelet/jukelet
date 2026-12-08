@@ -204,6 +204,9 @@ is not listed and for a link between pages that leads nowhere.
   `tools/boundary-check` fails for a plugin that does not. No core crate (the portable crates, the host, the
   command line, the SDK, its simulators and the firmware) names an output; `jukeletd`, which links the plugins,
   may (the exit criterion of milestone 0.1). The same check fails for a core crate that does.
+- `jukeletd` links the Spotify source and the Spotify Connect output through its feature `spotify`, on by default;
+  `cargo build -p jukeletd --no-default-features` leaves them out, and such a node refuses a configuration that names
+  them (D168 of `docs/plan-0.4.md`). CI lints both builds.
 - A claim about performance comes with a measurement
   ([performance budgets](docs/architecture/performance-budgets.md)).
   `cargo bench -p jukelet-host --bench press_feedback` measures press feedback, command accept, the screen

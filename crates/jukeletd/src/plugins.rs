@@ -23,22 +23,28 @@ use jukelet_plugin_podcasts::{Feed, Podcasts};
 use jukelet_plugin_radio::{RADIO_BROWSER, Radio, Station};
 use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
-use jukelet_plugin_spotify::accounts::{Account as SpotifyAccount, Accounts};
-use jukelet_plugin_spotify::client::Client;
-use jukelet_plugin_spotify::connect::Connect;
-use jukelet_plugin_spotify::limits::Limits;
-use jukelet_plugin_spotify::sign_in::{App, Hosts, REDIRECT};
+#[cfg(feature = "spotify")]
+use jukelet_plugin_spotify::{
+    accounts::{Account as SpotifyAccount, Accounts},
+    client::Client,
+    connect::Connect,
+    limits::Limits,
+    sign_in::{App, Hosts, REDIRECT},
+};
 use jukelet_plugin_streamdeck::StreamDeck;
 use jukelet_plugin_streamdeck::hid::System;
 use std::cell::RefCell;
+#[cfg(feature = "spotify")]
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::{Rc, Weak};
+#[cfg(feature = "spotify")]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The linked plugins: `local-files`, `radio`, `podcasts`, `spotify`, `local-output`, `simulated-output`, `sonos`,
-/// `spotify-connect`, `virtual-surface` and `streamdeck`.
+/// `spotify-connect`, `virtual-surface` and `streamdeck`. `spotify` and `spotify-connect` are linked only with the
+/// feature `spotify`, on by default (D168): a build without it refuses them by name.
 ///
 /// The node owns the instances. This list only knows them, so that an instance which a changed configuration
 /// drops is gone, and its device with it. It calls those it polls through their fuses, as the node calls them, so
@@ -59,8 +65,10 @@ pub struct Linked {
     sign_ins: SignIns,
     /// The count of requests of each app of the household at Spotify, by its client ID: every source and every
     /// account of one app counts into one, as the service does.
+    #[cfg(feature = "spotify")]
     spotify_apps: RefCell<HashMap<String, Limits>>,
     /// Whether the system's clock is never to be trusted (ADR 0018), as the node is told.
+    #[cfg_attr(not(feature = "spotify"), allow(dead_code))]
     untrusted_clock: bool,
     /// The accounts of the Spotify sources, by the key of the source and of the account, each with the app it
     /// was made for. A source is made again whenever its part of the configuration changes, while the one before
@@ -68,15 +76,24 @@ pub struct Linked {
     /// the tokens its store did not take and a sign-in under way. Two clients of one account would each renew
     /// with the refresh token the other had just spent. The accounts of a source that the configuration no
     /// longer has leave the map at the node's next step ([`Linked::ticker`]).
+    #[cfg(feature = "spotify")]
     spotify_accounts: RefCell<HashMap<(String, String), (App, SpotifyAccount)>>,
     /// The keys of the accounts of each Spotify source, by the key of the source, in the order of the
     /// source: the order in which a Spotify Connect output takes them; and its default account.
+    #[cfg(feature = "spotify")]
     spotify_order: RefCell<HashMap<String, AccountsOf>>,
     /// The Spotify Connect outputs that exist, so that their sources' accounts reach them and what their devices
     /// did reaches the node.
+    #[cfg(feature = "spotify")]
     connects: RefCell<Vec<ConnectOf>>,
 }
 
+/// What a build without the feature `spotify` says of the plugins `spotify` and `spotify-connect`.
+#[cfg(not(feature = "spotify"))]
+const NO_SPOTIFY: &str =
+    "this program was built without the Spotify plugins (the feature `spotify` of jukeletd)";
+
+#[cfg(feature = "spotify")]
 /// A Spotify Connect output with the key of the source whose accounts it plays with.
 struct ConnectOf {
     connect: Weak<RefCell<Connect>>,
@@ -87,10 +104,12 @@ struct ConnectOf {
 }
 
 /// The keys of a Spotify source's accounts in its order, and its default account.
+#[cfg(feature = "spotify")]
 type AccountsOf = (Vec<String>, Option<String>);
 
 /// What a Spotify Connect output is handed: the accounts of its source with their clients, and the default
 /// account; with the output's fuse.
+#[cfg(feature = "spotify")]
 type Handout = (
     Rc<RefCell<Connect>>,
     Fuse,
@@ -103,13 +122,10 @@ pub struct SignInsKept(pub Rc<Linked>);
 
 impl jukelet_host::node::KeptSignIns for SignInsKept {
     fn kept(&self) -> Result<Vec<jukelet_host::node::KeptSignIn>, String> {
-        let accounts = self.0.spotify_accounts.borrow();
         Ok((self.0.sign_ins.kept()?.into_iter())
             .map(|(source, account)| {
                 let named = (source, account);
-                // Whose tokens they are is the plugin's to say, for an account one of its sources has.
-                let of_another_app = (accounts.get(&named))
-                    .is_some_and(|(_, account)| account.client().keeps_another_apps());
+                let of_another_app = self.0.of_another_app(&named);
                 jukelet_host::node::KeptSignIn {
                     source: named.0,
                     account: named.1,
@@ -124,6 +140,7 @@ impl jukelet_host::node::KeptSignIns for SignInsKept {
     }
 }
 
+#[cfg(feature = "spotify")]
 /// The sign-ins of the accounts of one source, as the Spotify plugin keeps the tokens of an account.
 struct SignInsOf {
     sign_ins: SignIns,
@@ -131,6 +148,7 @@ struct SignInsOf {
     source: String,
 }
 
+#[cfg(feature = "spotify")]
 impl jukelet_plugin_spotify::tokens::TokenStore for SignInsOf {
     fn load(&self, account: &str) -> Result<Option<String>, String> {
         self.sign_ins.load(&self.source, account)
@@ -152,6 +170,7 @@ impl jukelet_plugin_spotify::tokens::TokenStore for SignInsOf {
 
 /// The node's HTTPS client as the Spotify plugin asks with it (ADR 0031): the plugin makes no connection of its
 /// own. Every request it sends is counted in `requests`, the count of its source.
+#[cfg(feature = "spotify")]
 fn spotify_exchange(
     requests: &jukelet_host::http::Requests,
 ) -> jukelet_plugin_spotify::http::Exchange {
@@ -180,6 +199,7 @@ fn spotify_exchange(
     })
 }
 
+#[cfg(feature = "spotify")]
 /// The time in seconds since 1970, as the system has it.
 fn seconds_now() -> u64 {
     (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH))
@@ -219,6 +239,23 @@ impl Linked {
         self
     }
 
+    /// Whether the kept sign-in of an account is of another app than its source runs with. Whose tokens they are
+    /// is the plugin's to say, for an account one of its sources has.
+    #[cfg(feature = "spotify")]
+    fn of_another_app(&self, named: &(String, String)) -> bool {
+        (self.spotify_accounts.borrow().get(named))
+            .is_some_and(|(_, account)| account.client().keeps_another_apps())
+    }
+
+    /// Without the Spotify plugin no source has accounts whose tokens could be of another app.
+    #[cfg(not(feature = "spotify"))]
+    fn of_another_app(&self, _named: &(String, String)) -> bool {
+        false
+    }
+}
+
+#[cfg(feature = "spotify")]
+impl Linked {
     /// The source `spotify`, with the settings `client-id`, the client ID of the app the household registered with
     /// the service, and, both optional, `redirect`, the redirect address registered for the app if it is not the
     /// project's, and `audiobooks`, whether the account's market has audiobooks (D177). It has the accounts the
@@ -419,7 +456,9 @@ impl Linked {
             })
             .collect()
     }
+}
 
+impl Linked {
     /// What the program does each time the node wakes up: every simulated output takes one step of its
     /// transport, the keys of every Stream Deck are read, what Sonos speakers and Spotify Connect devices did is
     /// handed over, a configuration that changed on disk is applied, and what the node and then the plugins logged is
@@ -472,6 +511,7 @@ impl Linked {
                     }
                 });
             }
+            #[cfg(feature = "spotify")]
             self.tend_connects();
             for (sound, fuse) in alive(&self.sound) {
                 fuse.call("poll", || {
@@ -487,6 +527,7 @@ impl Linked {
                     crate::say(&line);
                 }
             }
+            #[cfg(feature = "spotify")]
             self.forget_accounts_but_of(node.config().sources.iter());
             // An instance that failed is made anew once its wait is over, by the plugins that made it.
             node.make_anew(&*self);
@@ -569,7 +610,10 @@ impl Linked {
         requests: &jukelet_host::http::Requests,
     ) -> Result<Box<dyn Source>, String> {
         match plugin.as_str() {
+            #[cfg(feature = "spotify")]
             "spotify" => Err("the source 'spotify' is made with its accounts".into()),
+            #[cfg(not(feature = "spotify"))]
+            "spotify" => Err(NO_SPOTIFY.into()),
             "radio" => {
                 let stations = radio_stations(settings)?;
                 let directory = match settings.get("directory") {
@@ -639,11 +683,12 @@ impl Plugins for Linked {
     /// under its key ([`Linked::spotify`]), or one of the sources that are made of their settings alone.
     fn source_of(
         &self,
-        key: &ConfigKey,
+        #[cfg_attr(not(feature = "spotify"), expect(unused_variables))] key: &ConfigKey,
         instance: &SourceInstance,
         requests: &jukelet_host::http::Requests,
     ) -> Result<Box<dyn Source>, String> {
         match instance.plugin.as_str() {
+            #[cfg(feature = "spotify")]
             "spotify" => self.spotify(key, instance, requests),
             _ => self.counted_source(&instance.plugin, &instance.settings, requests),
         }
@@ -708,6 +753,9 @@ impl Plugins for Linked {
                 (self.speakers.borrow_mut()).push((Rc::downgrade(&speakers), fuse.clone()));
                 Ok(Box::new(Speakers(speakers)))
             }
+            #[cfg(not(feature = "spotify"))]
+            "spotify-connect" => Err(NO_SPOTIFY.into()),
+            #[cfg(feature = "spotify")]
             "spotify-connect" => {
                 let source = connect_settings(settings)?;
                 let mut connect = Connect::new(host);
@@ -933,8 +981,10 @@ impl Output for Speakers {
 }
 
 /// The Spotify Connect devices of a source's accounts, which the node plays on and the program polls.
+#[cfg(feature = "spotify")]
 struct Connects(Rc<RefCell<Connect>>);
 
+#[cfg(feature = "spotify")]
 impl Output for Connects {
     fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
         self.0.borrow_mut().devices()
@@ -1030,6 +1080,7 @@ impl Surface for Decks {
     }
 }
 
+#[cfg(feature = "spotify")]
 /// The key of the source whose accounts the Spotify Connect output plays with, from its settings.
 fn connect_settings(settings: &Settings) -> Result<String, String> {
     if let Some(unknown) = settings.keys().find(|name| name.as_str() != "source") {
@@ -1321,6 +1372,7 @@ screens:
 
     /// D181: the program tells the node every sign-in it keeps, and which is of another app than its source runs
     /// with; it forgets one when asked, and the source forgets the other app's when the account is signed out.
+    #[cfg(feature = "spotify")]
     #[test]
     fn kept_sign_ins_that_nothing_uses_are_told_and_forgotten() {
         use jukelet_host::node::{KeptSignIn, KeptSignIns as _};
@@ -1414,6 +1466,7 @@ screens:
         assert_eq!(requests.made(), 1, "the feed was asked for once");
     }
 
+    #[cfg(feature = "spotify")]
     #[test]
     fn the_spotify_source_has_the_accounts_of_the_configuration_and_their_kept_sign_ins() {
         use jukelet_plugin_api::source::{AccountState, AuthError};
@@ -1698,6 +1751,7 @@ screens:
     /// The Spotify Connect output names its source in its settings, and is handed that source's accounts in the
     /// order the source has them, with its clients; the accounts of a source the configuration no
     /// longer has are not handed over.
+    #[cfg(feature = "spotify")]
     #[test]
     fn the_spotify_connect_output_plays_with_the_accounts_of_its_source() {
         let read = |written: serde_json::Value| {
@@ -1841,6 +1895,34 @@ screens:
                 "{not}"
             );
         }
+    }
+
+    /// A build without the feature `spotify` (D168) refuses the source `spotify` and the output `spotify-connect`
+    /// by name, so that a configuration that has them says why it cannot run.
+    #[cfg(not(feature = "spotify"))]
+    #[test]
+    fn a_build_without_spotify_says_so_of_its_plugins() {
+        let plugins = Linked::default();
+        let key: ConfigKey = "music".parse().unwrap();
+        let written = serde_json::json!({
+            "plugin": "spotify", "accounts": { "family": {} },
+            "settings": { "client-id": "0123456789abcdef" },
+        });
+        let requests = jukelet_host::http::Requests::default();
+        let said = (plugins.source_of(&key, &instance(written), &requests))
+            .err()
+            .expect("no Spotify source");
+        assert_eq!(said, NO_SPOTIFY);
+        let settings: Settings =
+            serde_json::from_value(serde_json::json!({ "source": "music" })).unwrap();
+        let said = (plugins.output(
+            &"spotify-connect".parse().unwrap(),
+            &settings,
+            Box::new(Recorder::new()),
+        ))
+        .err()
+        .expect("no Spotify Connect output");
+        assert_eq!(said, NO_SPOTIFY);
     }
 
     #[test]
