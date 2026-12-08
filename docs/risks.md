@@ -196,6 +196,11 @@ What this means for the project, as technical constraints (section 11 leaves the
 **Impact** – High. V-4, F-OUT-7, F-ACT-8, F-RULE-2 (alarm), F-EXP-4 (voice), NF-OFF-3 (persistent cache) and
 screenless surfaces all meet a clause.
 
+**Decided 2026-12-08** (D168 of `plan-0.4.md`): the owner read III.5, III.8 and the "Approved Devices" and kept
+Q-01. The Spotify plugin stays in the project's repository, linked into `jukeletd` through a feature that a build may
+leave out; whether the project's own builds carry it is decided at the first release. Whether Spotify's items may
+stand beside other sources' in a queue or a collection (III.5) is D438, open.
+
 **Mitigation** – Decision Q-01: content-policy flags that the core honours as a general mechanism (ADR 0015):
 pause-and-resume instead of overlay for flagged content, no flagged content in alarms, a cache lifetime for
 flagged metadata, a panel warning for surfaces without now-playing display. Project texts describe a home jukebox
