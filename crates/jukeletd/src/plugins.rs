@@ -668,7 +668,9 @@ impl Plugins for Linked {
             }
             "spotify-connect" => {
                 let source = connect_settings(settings)?;
-                let connect = Rc::new(RefCell::new(Connect::new(host)));
+                let mut connect = Connect::new(host);
+                connect.log_in_detail(crate::log::detailed());
+                let connect = Rc::new(RefCell::new(connect));
                 (self.connects.borrow_mut()).push(ConnectOf {
                     connect: Rc::downgrade(&connect),
                     source,

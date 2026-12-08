@@ -46,6 +46,8 @@ pub(crate) enum Command {
         percent: u8,
         promise: Promise,
     },
+    /// Whether the log has a line for each command sent to a device and each change a read of a player shows.
+    Detailed(bool),
 }
 
 /// What the worker tells the host.
@@ -288,6 +290,10 @@ pub(crate) struct Worker {
     /// The count of the app's requests, kept when the accounts go, so that what a command was promised is given
     /// up whatever accounts are left.
     limits: Option<Limits>,
+    /// Whether the log has the lines of its detailed level ([`Command::Detailed`]).
+    detailed: bool,
+    /// What the detailed log last said of each account's player, so that it says a change once.
+    shown: BTreeMap<String, String>,
 }
 
 impl Worker {
@@ -432,6 +438,10 @@ impl Worker {
             } => {
                 self.charged(Some(promise), |worker| worker.set_volume(&device, percent));
                 self.settle_promise(promise);
+            }
+            Command::Detailed(on) => {
+                self.detailed = on;
+                self.shown.clear();
             }
         }
     }
@@ -764,7 +774,83 @@ impl Worker {
                 said: "the account is gone".into(),
             });
         };
-        (of.client.player(urgency, Method::Put, path, body)).map(|_| ())
+        let sent = self.detailed.then(|| {
+            let at = Instant::now();
+            (time_of_day(), at)
+        });
+        let asked = (of.client.player(urgency, Method::Put, path, body)).map(|_| ());
+        if let Some((sent, at)) = sent {
+            let times = (sent, at.elapsed().as_millis(), time_of_day());
+            self.say_command(account, path, body, times, &asked);
+        }
+        asked
+    }
+
+    /// The detailed log's line of a command sent to a device: the device by its word, the request without the
+    /// service's identifier of the device, and when it was sent and answered. The account is not named.
+    fn say_command(
+        &mut self,
+        account: &str,
+        path: &str,
+        body: Option<&str>,
+        (sent, took, done): (String, u128, String),
+        asked: &Result<(), Failure>,
+    ) {
+        let (path, id) = without_device(path);
+        let word = (self.accounts.get(account))
+            .and_then(|of| of.listed.as_ref())
+            .and_then(|listed| {
+                (listed.iter()).find(|listed| id.as_deref() == Some(query(&listed.id).as_str()))
+            })
+            .map(|listed| listed.word.clone());
+        let device = word.map_or_else(
+            || "a device the account does not list".to_owned(),
+            |word| format!("device '{word}'"),
+        );
+        let body = body.map(|body| format!(" {body}")).unwrap_or_default();
+        self.log(match asked {
+            Ok(()) => format!("Spotify Connect {device}: PUT {path}{body}: sent {sent}, done {done} ({took} ms)"),
+            Err(failure) => {
+                let error: jukelet_plugin_api::types::Error = failure.clone().into();
+                format!(
+                    "Spotify Connect {device}: PUT {path}{body}: sent {sent}, failed {done} ({took} ms): {error:?}"
+                )
+            }
+        });
+    }
+
+    /// The detailed log's line of what a read of an account's player shows, when the device, the state or the
+    /// item differs from what the last line said. The account is named by its place among the source's accounts.
+    fn say_player(&mut self, account: &str, on: Option<&str>, player: &Player, answered: String) {
+        let place = (self.order.iter().position(|key| key == account)).map_or(0, |place| place + 1);
+        let device = match (on, &player.device) {
+            (Some(word), _) => format!("the device '{word}'"),
+            (None, Some(_)) => "a device the account does not list".to_owned(),
+            (None, None) => "no device".to_owned(),
+        };
+        let what = match &player.uri {
+            Some(uri) => format!(
+                "{} {uri}",
+                if player.playing { "PLAYING" } else { "PAUSED" }
+            ),
+            None => "nothing".to_owned(),
+        };
+        let said = format!("{device}: {what}");
+        if self.shown.get(account) == Some(&said) {
+            return;
+        }
+        let at = (player.progress_ms).map_or_else(String::new, |elapsed| {
+            format!(
+                " at {}:{:02}.{:03}",
+                elapsed / 60_000,
+                elapsed / 1000 % 60,
+                elapsed % 1000
+            )
+        });
+        self.log(format!(
+            "Spotify Connect: the player of the source's account {place} shows {said}{at} (answered {answered})"
+        ));
+        self.shown.insert(account.to_owned(), said);
     }
 
     fn play(
@@ -1140,6 +1226,7 @@ impl Worker {
             return;
         };
         let read = of.client.player(urgency, Method::Get, "/me/player", None);
+        let answered = self.detailed.then(time_of_day);
         // A read that the plugin's own count or the service's wait holds back is asked once the wait is over; the
         // position is counted on meanwhile, and a request that starts waits for it as it was.
         if let Err(Failure::Held { seconds } | Failure::RateLimited { seconds }) = read {
@@ -1177,6 +1264,9 @@ impl Worker {
                 listed.iter().find(|listed| listed.id == *id)
             })
             .map(|listed| listed.word.clone());
+        if let Some(answered) = answered {
+            self.say_player(account, on.as_deref(), &player, answered);
+        }
         if let (Some(device), Some(percent)) = (&on, player.volume) {
             self.volume_is(device, percent);
         }
@@ -1415,6 +1505,38 @@ fn refusal(failure: &Failure) -> String {
             format!("{error:?}")
         }
     }
+}
+
+/// A path of the Web API without its `device_id`, the service's identifier of a device for an account, which the
+/// log does not show; and that identifier as the query has it.
+fn without_device(path: &str) -> (String, Option<String>) {
+    let Some((path, query)) = path.split_once('?') else {
+        return (path.to_owned(), None);
+    };
+    let mut id = None;
+    let mut kept = Vec::new();
+    for pair in query.split('&') {
+        match pair.strip_prefix("device_id=") {
+            Some(value) => id = Some(value.to_owned()),
+            None => kept.push(pair),
+        }
+    }
+    match kept.is_empty() {
+        true => (path.to_owned(), id),
+        false => (format!("{path}?{}", kept.join("&")), id),
+    }
+}
+
+/// The local time of day to the millisecond, as the program's log writes it.
+fn time_of_day() -> String {
+    let time = jiff::ZonedDateTime::now().time();
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.millisecond()
+    )
 }
 
 /// A value for a query of the Web API: the service's identifiers are letters and digits, and anything else is
