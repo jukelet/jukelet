@@ -68,7 +68,6 @@ pub struct Linked {
     #[cfg(feature = "spotify")]
     spotify_apps: RefCell<HashMap<String, Limits>>,
     /// Whether the system's clock is never to be trusted (ADR 0018), as the node is told.
-    #[cfg_attr(not(feature = "spotify"), allow(dead_code))]
     untrusted_clock: bool,
     /// The accounts of the Spotify sources, by the key of the source and of the account, each with the app it
     /// was made for. A source is made again whenever its part of the configuration changes, while the one before
