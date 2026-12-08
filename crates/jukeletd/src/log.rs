@@ -9,6 +9,10 @@
 //! A service manager that keeps the time of every line itself, as systemd's journal does, gets the lines without
 //! it: the program writes no time where the variable `JOURNAL_STREAM` names its standard error, unless it is told
 //! otherwise ([`Times`]).
+//!
+//! The log has a detailed level besides ([`set_detailed`]): each key going down and up, each position an output
+//! reports, each request of the node's media server and what it was sent, and each command sent to a Sonos speaker
+//! and each change in what asking one returns (NF-OBS-2).
 
 use jiff::ZonedDateTime as Zoned;
 use std::io::Write;
@@ -75,6 +79,19 @@ impl Stamper {
 /// Whether the lines start with their time, once it is decided: by `--log-time`, or else by where standard error goes.
 static STAMPED: OnceLock<bool> = OnceLock::new();
 
+/// Whether the log has the lines of its detailed level.
+static DETAILED: OnceLock<bool> = OnceLock::new();
+
+/// Puts the lines of the detailed level into the log. Called before the node starts; a later call changes nothing.
+pub fn set_detailed(detailed: bool) {
+    let _ = DETAILED.set(detailed);
+}
+
+/// Whether the log has the lines of its detailed level; it has not unless told.
+pub fn detailed() -> bool {
+    DETAILED.get().copied().unwrap_or(false)
+}
+
 /// The stamper of the program's lines, held while one is written.
 static STAMPER: Mutex<Stamper> = Mutex::new(Stamper { last: None });
 
@@ -89,8 +106,10 @@ pub fn set_times(times: Times) {
 }
 
 /// Writes a line to the program's log. Whoever started the program may have stopped reading it; the node is what
-/// matters, and it must not end over a line that nobody takes.
+/// matters, and it must not end over a line that nobody takes. Every address in the line is shown without what
+/// grants access to it, also in what a plugin logged itself (NF-OBS-2, F-CFG-6).
 pub fn say(line: &str) {
+    let line = jukelet_plugin_api::log::text(line);
     let stamped = *STAMPED.get_or_init(|| !to_the_journal());
     let mut stamper = STAMPER.lock().unwrap_or_else(PoisonError::into_inner);
     let mut out = std::io::stderr().lock();

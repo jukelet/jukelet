@@ -166,9 +166,10 @@ pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<Server, Vec<Strin
     Server::start_with_pages(address, pages, move |media| {
         let plugins = Linked::default();
         let mut node = Node::start(&config, &plugins, Some(media))?;
+        node.log_in_detail(crate::log::detailed());
         node.use_clock(Box::new(jukelet_host::clock::SystemClock::new()));
         // What went wrong at the start is worth a line; a demo that plays nothing should say why.
-        for line in node.take_log() {
+        for line in node.take_lines() {
             crate::say(&line);
         }
         // The demo's configuration is inside the program: there is no file to watch.
