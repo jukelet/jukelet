@@ -32,9 +32,14 @@ const KILLS: u32 = 4;
 
 /// What the test cannot see from outside and allows besides one interval of writing. The node learns the position from
 /// the output's reports, which come every second of position (the clock of `simulated-output`), so a write may come up
-/// to a second later than the interval asks. And between the press the test sends and the output's report that the
-/// item plays, the node takes a few turns of its loop (20 ms each): half a second of real time is allowed for it.
+/// to a second later than the interval asks. And between the node saying that the item plays and the clock of the
+/// output moving, and between a report and its write, the node takes a few turns of its loop (20 ms each): half a
+/// second of real time is allowed for them. How long the item takes to start after the press is not part of it: the
+/// test asks the node when the item plays.
 const SLACK: u64 = 1_000 + 500 * SPEED;
+
+/// How long the test waits for the node to say that the item plays.
+const START: Duration = Duration::from_secs(20);
 
 const CONFIGURATION: &str = r#"
 schema: 1
@@ -184,6 +189,23 @@ fn press(address: &str) {
     assert!(answer.starts_with("HTTP/1.1 2"), "{answer}");
 }
 
+/// Whether the node says that the item plays on the output, through the API.
+fn plays(address: &str) -> bool {
+    let mut stream = TcpStream::connect(address).expect("the node accepts connections");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let request = format!(
+        "GET /api/v1/queries/playback.now-playing?output=demo/browser HTTP/1.1\r\nHost: {address}\r\n\
+         Connection: close\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    answer.contains(r#""state":"playing""#)
+}
+
 /// A small generator of the moments to kill at (xorshift), so that a seed gives the same run again. The seed is odd, as
 /// xorshift stays at zero.
 struct Moments(u64);
@@ -229,40 +251,77 @@ fn progress_survives_a_kill_at_any_moment_less_at_most_one_interval() {
     eprintln!("JUKELET_POWER_CUT_SEED={seed}");
     let mut moments = Moments(seed);
 
+    // A run that plays longer than this must write: one interval and the slack, in real time.
+    let long = Duration::from_millis((WRITE_EVERY + SLACK).div_ceil(SPEED));
+    let mut wrote = false;
     let mut kept = disk.kept();
     for kill in 1..=kills {
         let (mut program, address) = start(&file, &disk.state);
+        let sent = Instant::now();
         press(&address);
         let pressed = Instant::now();
-        let moment = moments.next();
-        std::thread::sleep(moment);
+        let mut moment = moments.next();
+        // The random moments may all fall before the first write; then the last run plays long enough to write, so
+        // that writing is always tested.
+        let must_write = kill == kills && !wrote;
+        // When the node says the item plays, the item has started; until then it may still be starting.
+        let playing = loop {
+            if plays(&address) {
+                break Some(Instant::now());
+            }
+            if !must_write && pressed.elapsed() >= moment {
+                break None;
+            }
+            assert!(
+                pressed.elapsed() < START,
+                "the item plays within {START:?} of the press"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        if let (true, Some(playing)) = (must_write, playing) {
+            moment = moment.max(playing - pressed + long + Duration::from_millis(500));
+        }
+        std::thread::sleep(moment.saturating_sub(pressed.elapsed()));
+        let killed = Instant::now();
         program.0.kill().expect("the program is killed");
         program.0.wait().unwrap();
-        // Where the item can have got to at most: from where it was kept, for as long as the press is ago.
-        let reached = kept + SPEED * pressed.elapsed().as_millis() as u64;
+        // Where the item can have got to at most: from where it was kept, from the moment the press was sent until the
+        // program was gone.
+        let reached = kept + SPEED * sent.elapsed().as_millis() as u64;
+        // How long it played at least: from the moment the node said it plays until the kill was sent.
+        let played = playing.map_or(0, |playing| {
+            SPEED * killed.duration_since(playing).as_millis() as u64
+        });
         disk.cut();
         let now = disk.kept();
-        eprintln!("kill {kill} after {moment:?}: reached at most {reached} ms, kept {now} ms");
+        let began = playing.map(|playing| playing - pressed);
+        eprintln!(
+            "kill {kill} after {moment:?}, playing {began:?} after the press: reached at least {} ms and at most \
+             {reached} ms, kept {now} ms",
+            kept + played
+        );
         assert!(
             now <= reached,
             "kept {now} ms, further than the item got ({reached} ms)"
         );
         assert!(
-            now + WRITE_EVERY + SLACK >= reached,
-            "kept {now} ms of {reached} ms: more than one interval of writing ({WRITE_EVERY} ms) was lost"
+            now + WRITE_EVERY + SLACK >= kept + played,
+            "kept {now} ms of at least {} ms: more than one interval of writing ({WRITE_EVERY} ms) was lost",
+            kept + played
         );
         assert!(
             now >= kept,
             "kept {now} ms, behind the {kept} ms kept before this run"
         );
         // A run that played longer than an interval and the slack wrote, and wrote past what it started from.
-        if SPEED * moment.as_millis() as u64 > WRITE_EVERY + SLACK {
+        if played > WRITE_EVERY + SLACK {
             assert!(
                 now > kept,
-                "a run of {moment:?} wrote nothing past the {kept} ms it started from"
+                "a run that played {played} ms wrote nothing past the {kept} ms it started from"
             );
+            wrote = true;
         }
         kept = now;
     }
-    assert!(kept > 0, "the runs wrote progress at all");
+    assert!(wrote && kept > 0, "the runs wrote progress at all");
 }
