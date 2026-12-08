@@ -1100,11 +1100,6 @@ fn from_the_proxy(headers: &HeaderMap) -> bool {
         .is_some_and(|agent| agent.starts_with("Jukelet/"))
 }
 
-/// A stream's address as the log shows it: without its query, where a service may put a token (threat model 4.9).
-fn shown(url: &str) -> &str {
-    url.split(['?', '#']).next().unwrap_or_default()
-}
-
 /// A stream the node handed out, served through the stream proxy: what the server answered, passed on.
 async fn proxied(api: &Api, url: String, headers: &HeaderMap) -> Response {
     let asked = (headers.iter())
@@ -1122,20 +1117,20 @@ async fn proxied(api: &Api, url: String, headers: &HeaderMap) -> Response {
         Err(crate::proxy::Refusal::Unreachable(reason)) => {
             let _ = (api.node).send(Ask::Note(format!(
                 "the stream {} could not be opened: {reason}",
-                shown(&url)
+                jukelet_plugin_api::log::address(&url)
             )));
         }
         Err(crate::proxy::Refusal::Busy) => {
             let _ = (api.node).send(Ask::Note(format!(
                 "the stream {} was not opened: the proxy serves {} streams already",
-                shown(&url),
+                jukelet_plugin_api::log::address(&url),
                 crate::proxy::STREAMS
             )));
         }
         Ok(answer) if answer.status >= 400 => {
             let _ = (api.node).send(Ask::Note(format!(
                 "the stream {} was refused by its server: HTTP {}",
-                shown(&url),
+                jukelet_plugin_api::log::address(&url),
                 answer.status
             )));
         }
