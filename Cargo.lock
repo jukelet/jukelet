@@ -1199,6 +1199,7 @@ dependencies = [
  "jukelet-core",
  "jukelet-host",
  "jukelet-plugin-api",
+ "jukelet-plugin-spotify",
  "jukelet-sdk",
  "serde",
  "serde_json",

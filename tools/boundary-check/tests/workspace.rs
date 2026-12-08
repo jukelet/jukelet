@@ -77,7 +77,7 @@ fn no_core_code_names_an_output() {
     outputs.sort();
     assert_eq!(
         outputs,
-        ["local-output", "sonos"],
+        ["local-output", "sonos", "spotify-connect"],
         "the outputs of the workspace"
     );
 

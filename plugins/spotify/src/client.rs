@@ -21,7 +21,7 @@
 //! with them, and tries the store again each time it is asked something ([`Client::not_kept`]).
 
 use crate::http::{Exchange, Method, Request, Response, form, sentence, word};
-use crate::limits::{Limits, Urgency, WAIT_UNSAID, Wait};
+use crate::limits::{Limits, Promise, Urgency, WAIT_UNSAID, Wait};
 use crate::sign_in::{App, Hosts, NotACode, Pending};
 use crate::tokens::{Kept, Standing, TokenStore};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -255,6 +255,8 @@ pub struct Client {
     renewing: Arc<Mutex<()>>,
     /// Counts the times the account behind the client may have changed: a sign-in, and tokens forgotten.
     generation: Arc<AtomicU64>,
+    /// The accepted command whose requests this handle sends, whose promise they are counted in.
+    promise: Option<Promise>,
 }
 
 impl core::fmt::Debug for Client {
@@ -294,6 +296,7 @@ impl Client {
             })),
             renewing: Arc::default(),
             generation: Arc::default(),
+            promise: None,
         }
     }
 
@@ -673,6 +676,72 @@ impl Client {
         self.answered(urgency, method, path, None).map(|_| ())
     }
 
+    /// Asks the Web API about the account's player or has it do something, with the urgency of what it is asked
+    /// for: `GET` gives the JSON of the answer, or none when the answer has no body, as the player answers 204
+    /// while it plays nothing; a command, `PUT` or `POST` with an optional JSON body, gives none, whatever its
+    /// answer holds.
+    pub fn player(
+        &mut self,
+        urgency: Urgency,
+        method: Method,
+        path: &str,
+        body: Option<&str>,
+    ) -> Result<Option<serde_json::Value>, Failure> {
+        let response = self.answered(urgency, method, path, body)?;
+        if method != Method::Get || response.body.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
+        serde_json::from_slice(&response.body)
+            .map(Some)
+            .map_err(|_| Failure::Unexpected {
+                status: response.status,
+                said: "with a body that is not JSON".into(),
+            })
+    }
+
+    /// The ceilings the app's requests are counted under.
+    pub fn budget(&self) -> crate::limits::Budget {
+        self.limits.budget()
+    }
+
+    /// Accepts a listener's command that sends at most `requests`, or refuses it with the failure it would meet
+    /// first: a wait the service asked for, a token the Web API refused, or the plugin's own count ([`Limits`]),
+    /// which is [`Failure::Held`] as everywhere. The requests are promised to the command in the count, and are then
+    /// sent whatever the count ([`Urgency::Command`]). A host that must answer at once whether a command will be
+    /// tried asks this.
+    pub fn accept(&self, requests: u32, output: &std::sync::Arc<()>) -> Result<Promise, Failure> {
+        if let Some(wait) = self.limits.waiting(self.now()) {
+            return Err(wait.into());
+        }
+        if let Some(refused) = self.refused() {
+            return Err(refused);
+        }
+        (self.limits.accept(self.now(), requests, output))
+            .map_err(|seconds| Failure::Held { seconds })
+    }
+
+    /// Counts the commands' requests this handle sends from now on in what `promise` was promised, until it is
+    /// given another or none.
+    pub fn charge(&mut self, promise: Option<Promise>) {
+        self.promise = promise;
+    }
+
+    /// The count of the app's requests, which every client of the app shares.
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
+
+    /// Gives up what an accepted command was promised and did not send: it is over.
+    pub fn settle(&self, promise: Promise) {
+        self.limits.settle(promise);
+    }
+
+    /// Counts the app's requests as an output `spotify-connect` needs while `output` is there
+    /// ([`Limits::serve_commands`]).
+    pub fn serve_commands(&self, output: &std::sync::Arc<()>) {
+        self.limits.serve_commands(output);
+    }
+
     /// Asks the Web API and gives its answer if it is one of success; any other is the failure it means.
     fn answered(
         &mut self,
@@ -688,16 +757,23 @@ impl Client {
         if let Some(refused) = self.refused() {
             return Err(refused);
         }
-        (self.limits.room(self.now(), urgency)).map_err(|seconds| Failure::Held { seconds })?;
+        // The requests of a command accepted are sent whatever the count (`Limits::admit`).
+        if urgency != Urgency::Command {
+            (self.limits.room(self.now(), urgency)).map_err(|seconds| Failure::Held { seconds })?;
+        }
         let Some(mut kept) = self.kept()? else {
             return Err(Failure::SignInNeeded(Why::NeverSignedIn));
         };
         if self.now().saturating_add(RENEW_BEFORE) >= kept.access_until {
             kept = self.renew(&kept)?;
         }
-        let admit = |client: &Self| {
-            (client.limits.admit(client.now(), urgency))
-                .map_err(|seconds| Failure::Held { seconds })
+        let admit = |client: &Self| match (urgency, client.promise) {
+            (Urgency::Command, Some(promise)) => {
+                client.limits.spend(client.now(), promise);
+                Ok(())
+            }
+            _ => (client.limits.admit(client.now(), urgency))
+                .map_err(|seconds| Failure::Held { seconds }),
         };
         admit(self)?;
         let mut response = self.ask(method, path, body, &kept)?;
