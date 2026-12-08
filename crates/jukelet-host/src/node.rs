@@ -968,6 +968,9 @@ pub struct Node {
     not_in_cache: BTreeSet<ItemId>,
     /// How many times the node looked at the items in sight and to be played ([`Node::looks`]).
     looks: usize,
+    /// When the wait each source's service asked for ends, as the node's state keeps it ([`SERVICE_WAITS`]), in
+    /// seconds since 1970 in UTC.
+    kept_waits: BTreeMap<ConfigKey, i64>,
     /// The containers whose sources have not answered yet whether they have entries, by the surface whose press entered
     /// them, with how long the node has waited; they are asked again as time goes by.
     listing: BTreeMap<SurfaceId, (ItemId, Duration)>,
@@ -1332,6 +1335,7 @@ impl Node {
             look_at_the_latest: Duration::ZERO,
             not_in_cache: BTreeSet::new(),
             looks: 0,
+            kept_waits: BTreeMap::new(),
             unreached: BTreeSet::new(),
             away: BTreeSet::new(),
             cache,
@@ -1406,6 +1410,8 @@ impl Node {
         }
         // What the core kept before, before anything shows or plays.
         node.restore(jukelet_core::RESTORED);
+        // And the waits services asked for, before any source is asked.
+        node.restore_waits();
         // The items whose sources could not reach them are offline from the first image on (found by the review of A2).
         node.connect();
         // And those of an account that is not signed in say so from the first image on.
@@ -3510,6 +3516,7 @@ impl Node {
     /// more than one call was refused and none answered asks for a sign-in as a whole from now on, until it answers
     /// a call; a single call that is refused says nothing of the source's other items.
     fn heed_sources(&mut self) {
+        self.keep_waits();
         for (key, source) in &mut self.sources {
             // Said once for a wait, when it begins: what the source would be asked meanwhile is not asked.
             if let Some(seconds) = source.plugin.wait_begun.take() {
@@ -5443,6 +5450,102 @@ impl Node {
         self.restoring = false;
     }
 
+    /// Takes up again the waits that the services of sources asked for before a restart and that are not over (D232):
+    /// such a source is not asked anything, not even for a press, until the moment its service named, as the plugin
+    /// that heard it is not there any more to say it again. The log says once which source is held and until when, by
+    /// the household's clocks. A wait longer than the longest the node accepts from one answer, as a clock that went
+    /// back gives, is cut to that; one that is over, or of a source that is gone or another plugin now, is forgotten.
+    fn restore_waits(&mut self) {
+        let records = match read_whole(&*self.store, SERVICE_WAITS) {
+            Ok(records) => records,
+            Err(error) => {
+                self.log.push(format!(
+                    "the waits services asked for could not be read: {error}; their sources are asked as if none had"
+                ));
+                return;
+            }
+        };
+        let now = unix_seconds(wall());
+        let mut forget = Vec::new();
+        for record in records {
+            let value = String::from_utf8_lossy(&record.value).into_owned();
+            let parsed = (value.split_once(' '))
+                .and_then(|(plugin, until)| Some((plugin.to_owned(), until.parse::<i64>().ok()?)));
+            let source = (record.key.parse::<ConfigKey>().ok())
+                .and_then(|key| Some((self.sources.get_mut(&key)?, key)));
+            let (Some((plugin, until)), Some((source, key))) = (parsed, source) else {
+                forget.push(record.key);
+                continue;
+            };
+            if source.instance.plugin.as_str() != plugin || until <= now {
+                forget.push(record.key);
+                continue;
+            }
+            let left =
+                Duration::from_secs(u64::try_from(until - now).unwrap_or(0)).min(LONGEST_WAIT);
+            source.plugin.wait = source.plugin.wait.max(left);
+            source.plugin.held = source.plugin.held.max(left);
+            let until = now + i64::try_from(left.as_secs()).unwrap_or(0);
+            self.log.push(format!(
+                "source '{key}': its service asked before the restart to wait until {}; the source is not asked \
+                 until then",
+                self.zone.local_text(until)
+            ));
+            self.kept_waits.insert(key, until);
+        }
+        if !forget.is_empty() {
+            let batch = (forget.into_iter())
+                .map(|key| jukelet_core::storage::Write::Delete {
+                    collection: SERVICE_WAITS.into(),
+                    key,
+                })
+                .collect();
+            if let Err(error) = self.store.apply(batch) {
+                self.log.push(format!(
+                    "the waits services asked for that are over could not be forgotten: {error}"
+                ));
+            }
+        }
+    }
+
+    /// Keeps in the node's state when the wait each source's service asked for ends, as it begins or grows, and forgets
+    /// it once it is over (D232), so that a restart within it does not ask the source again.
+    fn keep_waits(&mut self) {
+        let now = unix_seconds(wall());
+        let mut batch = Vec::new();
+        for (key, source) in &self.sources {
+            let left = source.plugin.wait;
+            if left.is_zero() {
+                if self.kept_waits.remove(key).is_some() {
+                    batch.push(jukelet_core::storage::Write::Delete {
+                        collection: SERVICE_WAITS.into(),
+                        key: key.to_string(),
+                    });
+                }
+                continue;
+            }
+            let until = now
+                + i64::try_from(left.as_secs() + u64::from(left.subsec_nanos() > 0)).unwrap_or(0);
+            // Kept already, but for the time the node's clock and the machine's drift apart.
+            if (self.kept_waits.get(key)).is_some_and(|kept| kept + 2 >= until) {
+                continue;
+            }
+            self.kept_waits.insert(key.clone(), until);
+            batch.push(jukelet_core::storage::Write::Put {
+                collection: SERVICE_WAITS.into(),
+                key: key.to_string(),
+                value: format!("{} {until}", source.instance.plugin).into_bytes(),
+            });
+        }
+        if !batch.is_empty()
+            && let Err(error) = self.store.apply(batch)
+        {
+            self.log.push(format!(
+                "the wait a service asked for could not be kept: {error}; a restart would ask its source again"
+            ));
+        }
+    }
+
     /// Journals an interaction the station blocked, with the time service's time and its confidence and the station
     /// (D104), and keeps the journal as D83 of the plan of 0.2 says: every entry of the last [`KEPT_DAYS`] days, and
     /// older ones only while the journal has no more than [`KEPT_ENTRIES`] entries in all. An entry the store does not
@@ -6627,6 +6730,11 @@ pub(crate) fn station_output(config: &Config, key: &ConfigKey) -> Option<ConfigK
 
 /// The journal of the interactions the station blocked (S-09), each entry a [`Journaled`] written as JSON.
 pub(crate) const BLOCKED: &str = "blocked";
+/// The collection of the waits the services of sources asked for (D232): a record for each source whose service asked
+/// to be left alone, its key the source's key and its value the source's plugin and the moment the wait ends, in
+/// seconds since 1970 in UTC, as `spotify 1796753454`. A node that restarts within a wait does not ask the source
+/// until it ends.
+pub const SERVICE_WAITS: &str = "service-waits";
 /// How many entries of [`BLOCKED`] and of the rule log are kept in all, unless more are of the last [`KEPT_DAYS`] days
 /// (D83 of the plan of 0.2, D104).
 const KEPT_ENTRIES: u64 = 1000;
@@ -8122,6 +8230,14 @@ fn refusal_of(error: &PluginError, source: &ConfigKey) -> Option<Refusal> {
             account: None,
         }),
         _ => None,
+    }
+}
+
+/// A moment in seconds since 1970 in UTC; one before 1970 is negative.
+fn unix_seconds(at: SystemTime) -> i64 {
+    match at.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(since) => i64::try_from(since.as_secs()).unwrap_or(i64::MAX),
+        Err(before) => -i64::try_from(before.duration().as_secs()).unwrap_or(i64::MAX),
     }
 }
 
