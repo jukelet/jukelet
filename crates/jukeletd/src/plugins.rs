@@ -407,13 +407,18 @@ impl Linked {
 
     /// What the program does each time the node wakes up: every simulated output takes one step of its
     /// transport, the keys of every Stream Deck are read, what Sonos speakers and Spotify Connect devices did is
-    /// handed over, a configuration that changed on disk is applied, and what the plugins and the node logged is
+    /// handed over, a configuration that changed on disk is applied, and what the node and then the plugins logged is
     /// printed.
     ///
     /// The plugins go with it: a changed configuration may need new instances of them, and they are created
     /// on the node's thread, where this runs.
     pub fn ticker(self: Rc<Self>, watcher: Option<Rc<Watcher>>) -> Tick {
         Box::new(move |node: &mut Node| {
+            // What the node logged came before what its plugins did since: a press it handled at the end of the last
+            // round is followed by what an output did with it, and what an output reported is handled after this.
+            for line in node.take_log() {
+                crate::say(&line);
+            }
             let mut simulated = self.simulated.borrow_mut();
             simulated.retain(|(output, _)| output.strong_count() > 0);
             for (output, clock) in simulated.iter_mut() {
@@ -455,9 +460,6 @@ impl Linked {
                 }
             }
             self.forget_accounts_but_of(node.config().sources.iter());
-            for line in node.take_log() {
-                crate::say(&line);
-            }
         })
     }
 }
