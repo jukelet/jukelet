@@ -16,6 +16,7 @@
 
 pub mod events;
 pub mod http;
+mod logged;
 pub mod speaker;
 pub mod ssdp;
 pub mod topology;
@@ -131,7 +132,7 @@ const RECEIVING_AT_ONCE: usize = 8;
 const ENDING: Duration = Duration::from_secs(3);
 
 impl Threads {
-    fn start(network: Arc<dyn Network>, hosts: Vec<String>) -> Self {
+    fn start(network: Arc<dyn Network>, hosts: Vec<String>, detailed: Arc<AtomicBool>) -> Self {
         let (messages, inbox) = mpsc::channel();
         let (outbox, reports) = mpsc::channel();
         let (wake, woken) = mpsc::channel::<()>();
@@ -207,7 +208,7 @@ impl Threads {
         let waker = wake.clone();
         let working_ended = ended.clone();
         let working = std::thread::spawn(move || {
-            let mut worker = Worker::new(network, port);
+            let mut worker = Worker::logging(network, port, detailed);
             'work: while !working_ended.load(Ordering::Relaxed) {
                 let now = Instant::now();
                 let wait = (worker.next())
@@ -336,6 +337,9 @@ pub struct Sonos {
     /// The speakers the host called for: its outputs, of which alone what someone else plays is watched.
     named: BTreeSet<String>,
     log: Vec<String>,
+    /// Whether the log has the lines of its detailed level: each command sent to a speaker and each change seen
+    /// when asking one (NF-OBS-2).
+    detailed: Arc<AtomicBool>,
     /// Whether the household's speakers play items of the Spotify service.
     spotify: bool,
 }
@@ -344,7 +348,9 @@ impl Sonos {
     /// The plugin on the local network. `hosts` are addresses of speakers to try besides those that answer a
     /// search, for networks that filter multicast.
     pub fn new(hosts: Vec<String>, host: Box<dyn HostEvents>) -> Self {
-        Self::with(Box::new(Threads::start(Arc::new(worker::Lan), hosts)), host)
+        let detailed = Arc::new(AtomicBool::new(false));
+        let threads = Threads::start(Arc::new(worker::Lan), hosts, detailed.clone());
+        Self::with_detail(Box::new(threads), host, detailed)
     }
 
     /// The plugin on a network of the caller's, worked on only when it is polled: for tests. Events reach it through
@@ -355,7 +361,8 @@ impl Sonos {
         listener: Option<u16>,
         host: Box<dyn HostEvents>,
     ) -> Self {
-        let worker = Worker::new(network.clone(), listener);
+        let detailed = Arc::new(AtomicBool::new(false));
+        let worker = Worker::logging(network.clone(), listener, detailed.clone());
         let runner = Inline {
             network,
             searcher: Searcher::new(hosts),
@@ -363,7 +370,7 @@ impl Sonos {
             next_search: None,
             polled: None,
         };
-        Self::with(Box::new(runner), host)
+        Self::with_detail(Box::new(runner), host, detailed)
     }
 
     /// Hands the plugin an event, as its listener does.
@@ -371,7 +378,17 @@ impl Sonos {
         self.runner.send(Message::Notified(event), Instant::now());
     }
 
+    #[cfg(test)]
     fn with(runner: Box<dyn Runner>, host: Box<dyn HostEvents>) -> Self {
+        Self::with_detail(runner, host, Arc::default())
+    }
+
+    /// As [`with`](Self::with), with the switch of the detailed level that the runner's worker reads.
+    fn with_detail(
+        runner: Box<dyn Runner>,
+        host: Box<dyn HostEvents>,
+        detailed: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             runner,
             volumes: BTreeMap::new(),
@@ -381,6 +398,7 @@ impl Sonos {
             host,
             speakers: Vec::new(),
             log: Vec::new(),
+            detailed,
             spotify: true,
         }
     }
@@ -479,8 +497,19 @@ impl Sonos {
                     }
                 }
                 Report::Log(line) => self.log.push(line),
+                Report::Detail(line) if self.detailed.load(Ordering::Relaxed) => {
+                    self.log.push(line)
+                }
+                Report::Detail(_) => {}
             }
         }
+    }
+
+    /// Puts the lines of the log's detailed level into [`take_log`](Self::take_log) from now on, or leaves them out,
+    /// as the plugin does unless told: each command sent to a speaker with its answer, and each change in what asking
+    /// a speaker returns (NF-OBS-2).
+    pub fn log_in_detail(&mut self, detailed: bool) {
+        self.detailed.store(detailed, Ordering::Relaxed);
     }
 
     /// What happened that is worth a line in the program's log.

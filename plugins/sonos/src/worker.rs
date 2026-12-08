@@ -378,6 +378,8 @@ pub enum Report {
         device: String,
     },
     Log(String),
+    /// A line of the log's detailed level, which the plugin passes on only when asked.
+    Detail(String),
 }
 
 /// A request a speaker was given.
@@ -509,6 +511,8 @@ struct Subscription {
 /// The speakers and Jukelet's requests on them.
 pub struct Worker {
     network: Arc<dyn Network>,
+    /// The same network, which writes down what it is told and what it answers.
+    logged: Arc<crate::logged::Logged>,
     speakers: BTreeMap<String, Found>,
     active: BTreeMap<String, Active>,
     /// What someone else plays, by the host of the coordinator of each group; never a speaker in `active`.
@@ -542,8 +546,20 @@ pub struct Worker {
 impl Worker {
     /// A worker whose speakers send their events to the listener at `listener`, if there is one.
     pub fn new(network: Arc<dyn Network>, listener: Option<u16>) -> Self {
+        Self::logging(network, listener, Arc::default())
+    }
+
+    /// As [`new`](Self::new), with what it tells the speakers and sees of them written down while `detailed` is
+    /// set (NF-OBS-2).
+    pub fn logging(
+        network: Arc<dyn Network>,
+        listener: Option<u16>,
+        detailed: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        let logged = Arc::new(crate::logged::Logged::new(network, detailed));
         Self {
-            network,
+            network: logged.clone(),
+            logged,
             speakers: BTreeMap::new(),
             active: BTreeMap::new(),
             watched: BTreeMap::new(),
@@ -615,6 +631,7 @@ impl Worker {
         self.spotify_unsaid
             .retain(|host| coordinators.contains(host));
         self.speakers = speakers;
+        self.logged.name(&self.speakers);
         self.reports.push(Report::Speakers(found));
     }
 
@@ -1594,8 +1611,14 @@ impl Worker {
             .min()
     }
 
+    /// What the worker learnt since the last call: what it told the speakers and saw of them first, as it came
+    /// before what the worker made of it.
     pub fn take_reports(&mut self) -> Vec<Report> {
-        std::mem::take(&mut self.reports)
+        let mut reports: Vec<Report> = (self.logged.take().into_iter())
+            .map(Report::Detail)
+            .collect();
+        reports.append(&mut self.reports);
+        reports
     }
 
     /// Where the transport of a speaker is: the coordinator of its group.
