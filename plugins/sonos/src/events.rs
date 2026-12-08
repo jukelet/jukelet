@@ -315,10 +315,10 @@ mod tests {
 
     #[test]
     fn a_notify_is_read_with_its_subscription() {
-        let request = b"NOTIFY /sonos HTTP/1.1\r\nHOST: 192.168.1.10:41234\r\nCONTENT-TYPE: text/xml\r\n\
+        let request = b"NOTIFY /sonos HTTP/1.1\r\nHOST: 192.0.2.10:41234\r\nCONTENT-TYPE: text/xml\r\n\
             CONTENT-LENGTH: 9\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: uuid:RINCON_1_sub0000001\r\n\
             SEQ: 0\r\n\r\n<e:x/>abc";
-        let from = "192.168.1.20".parse().unwrap();
+        let from = "192.0.2.20".parse().unwrap();
         let notified = parse_notify(request, from).unwrap();
         assert_eq!(notified.sid, "uuid:RINCON_1_sub0000001");
         assert_eq!(notified.body, "<e:x/>abc");

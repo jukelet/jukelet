@@ -1388,7 +1388,7 @@ mod local {
     fn only_this_machine_and_local_networks_are_local() {
         let local = [
             "127.0.0.1",
-            "192.168.87.38",
+            "192.168.0.38",
             "10.1.2.3",
             "172.16.0.9",
             "169.254.1.1",

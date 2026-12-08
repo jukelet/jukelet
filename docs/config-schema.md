@@ -88,7 +88,7 @@ outputs:
     plugin: sonos
     devices:
       mia-room: { match: { name: "Pokój Mii" }, volume-ceiling: 60 }
-      living-room: { match: { name: "Salon" } }
+      living-room: { match: { name: "Living Room" } }
 
 stations:
   mia:

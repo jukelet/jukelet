@@ -154,14 +154,14 @@ fn an_item_may_be_named_by_its_identifier_or_by_a_service_uri() {
 
     let by_uri = household_with(
         "item: { source: files, path: \"Strażak Sam/01.mp3\" }",
-        "item: { source: files, uri: \"spotify:album:4aawyAB9vmqN3uQ7FjRGTy\" }",
+        "item: { source: files, uri: \"spotify:album:0000000000000000000L01\" }",
     );
     let config = parse(&by_uri, "home.yaml").unwrap();
     assert!(
         config
             .items
             .iter()
-            .any(|item| item.external == "spotify:album:4aawyAB9vmqN3uQ7FjRGTy")
+            .any(|item| item.external == "spotify:album:0000000000000000000L01")
     );
 }
 

@@ -60,7 +60,7 @@ mod tests {
 
     #[test]
     fn a_name_becomes_a_word_without_diacritics() {
-        assert_eq!(device_word("Salon Mały"), "salon-maly");
+        assert_eq!(device_word("Głośnik Mały"), "glosnik-maly");
         assert_eq!(device_word("  Kitchen -- speaker! "), "kitchen-speaker");
         assert_eq!(device_word("Œuvre Łódź"), "oeuvre-lodz");
         assert_eq!(device_word("Cafe\u{301}"), "cafe");

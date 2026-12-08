@@ -91,22 +91,19 @@ mod tests {
     #[test]
     fn an_answer_of_a_speaker_names_where_it_came_from() {
         let answer = b"HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age = 1800\r\nEXT:\r\n\
-            LOCATION: http://192.168.1.38:1400/xml/device_description.xml\r\nSERVER: Linux UPnP/1.0 Sonos/98.0\r\n\
+            LOCATION: http://192.0.2.38:1400/xml/device_description.xml\r\nSERVER: Linux UPnP/1.0 Sonos/98.0\r\n\
             ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\nUSN: uuid:RINCON_000E58A0B1C201400::urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n";
-        let from = "192.168.1.38:1900".parse().unwrap();
-        assert_eq!(speaker_in(answer, from).as_deref(), Some("192.168.1.38"));
+        let from = "192.0.2.38:1900".parse().unwrap();
+        assert_eq!(speaker_in(answer, from).as_deref(), Some("192.0.2.38"));
         // The address is the sender's, whatever the answer says.
-        let elsewhere = "192.168.1.99:1900".parse().unwrap();
-        assert_eq!(
-            speaker_in(answer, elsewhere).as_deref(),
-            Some("192.168.1.99")
-        );
+        let elsewhere = "192.0.2.99:1900".parse().unwrap();
+        assert_eq!(speaker_in(answer, elsewhere).as_deref(), Some("192.0.2.99"));
     }
 
     #[test]
     fn other_answers_are_passed_over() {
-        let from = "192.168.1.1:1900".parse().unwrap();
-        let router = b"HTTP/1.1 200 OK\r\nLOCATION: http://192.168.1.1:5000/rootDesc.xml\r\n\
+        let from = "192.0.2.1:1900".parse().unwrap();
+        let router = b"HTTP/1.1 200 OK\r\nLOCATION: http://192.0.2.1:5000/rootDesc.xml\r\n\
             ST: urn:schemas-upnp-org:device:InternetGatewayDevice:1\r\n\r\n";
         assert_eq!(speaker_in(router, from), None);
         assert_eq!(speaker_in(b"NOTIFY * HTTP/1.1\r\n\r\n", from), None);

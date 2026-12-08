@@ -61,12 +61,12 @@ fn radio() -> Item {
 }
 
 fn album() -> Item {
-    let uri = "spotify:album:4aawyAB9vmqN3uQ7FjRGTy";
+    let uri = "spotify:album:0000000000000000000L01";
     let form = Form::ServiceUri {
         service: "spotify".parse().unwrap(),
         uri: uri.into(),
     };
-    item("spotify", uri, "Global Warming", vec![form])
+    item("spotify", uri, "An Album", vec![form])
 }
 
 /// An item that a placement shows but the node does not know.

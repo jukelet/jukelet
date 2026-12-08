@@ -232,12 +232,12 @@ mod tests {
             "a",
             Path::new("home.d"),
             None,
-            (Some("192.168.1.10:7879"), Some("192.168.1.10:7880")),
+            (Some("192.0.2.10:7879"), Some("192.0.2.10:7880")),
         );
         assert!(
             said.ends_with(
-                "from http://192.168.1.10:7879/media\n  It takes webhooks at \
-                 http://192.168.1.10:7880/hooks/<token>\n  Stop it with Ctrl-C.\n"
+                "from http://192.0.2.10:7879/media\n  It takes webhooks at \
+                 http://192.0.2.10:7880/hooks/<token>\n  Stop it with Ctrl-C.\n"
             ),
             "{said}"
         );

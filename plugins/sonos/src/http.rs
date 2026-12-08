@@ -17,7 +17,7 @@ pub const LARGEST_REPLY: usize = 1 << 20;
 /// A request to a speaker.
 pub struct Request<'a> {
     pub method: &'a str,
-    /// Host and port, as `192.168.1.20:1400`.
+    /// Host and port, as `192.0.2.20:1400`.
     pub host: &'a str,
     /// The path and query, starting with `/`.
     pub path: &'a str,
@@ -305,14 +305,14 @@ mod tests {
     fn the_head_names_the_host_and_the_length() {
         let request = Request {
             method: "POST",
-            host: "192.168.1.20:1400",
+            host: "192.0.2.20:1400",
             path: "/MediaRenderer/AVTransport/Control",
             headers: &[("SOAPACTION", "\"urn:x#Play\"")],
             body: b"<x/>",
         };
         assert_eq!(
             String::from_utf8(head(&request)).unwrap(),
-            "POST /MediaRenderer/AVTransport/Control HTTP/1.1\r\nHost: 192.168.1.20:1400\r\nConnection: close\r\n\
+            "POST /MediaRenderer/AVTransport/Control HTTP/1.1\r\nHost: 192.0.2.20:1400\r\nConnection: close\r\n\
              Content-Length: 4\r\nSOAPACTION: \"urn:x#Play\"\r\n\r\n"
         );
     }

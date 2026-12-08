@@ -416,7 +416,7 @@ fn status_says_what_a_running_node_has_and_does() {
         (
             "/api/v1/queries/node.overview",
             "200 OK",
-            r#"{"surfaces":["deck"],"outputs":["speaker/kitchen","speaker/salon"],"default-output":"speaker/kitchen","station-details":[{"station":"kitchen","output":"speaker/kitchen","surfaces":["deck"]},{"station":"salon","output":"local/speaker","surfaces":[]}],"requests":[{"source":"files","requests":0},{"source":"radio","requests":1},{"source":"stream","requests":1204,"wait-s":30}]}"#,
+            r#"{"surfaces":["deck"],"outputs":["speaker/kitchen","speaker/speaker-a"],"default-output":"speaker/kitchen","station-details":[{"station":"kitchen","output":"speaker/kitchen","surfaces":["deck"]},{"station":"speaker-a","output":"local/speaker","surfaces":[]}],"requests":[{"source":"files","requests":0},{"source":"radio","requests":1},{"source":"stream","requests":1204,"wait-s":30}]}"#,
         ),
         (
             "/api/v1/queries/surface.screen?surface=deck",
@@ -429,9 +429,9 @@ fn status_says_what_a_running_node_has_and_does() {
             r#"{"output":"speaker/kitchen","now":{"item":"itm_01hq3v8k2m9x7c4t6b5n0d1f2g","title":"Kind of Blue","state":"paused"}}"#,
         ),
         (
-            "/api/v1/queries/playback.now-playing?output=speaker/salon",
+            "/api/v1/queries/playback.now-playing?output=speaker/speaker-a",
             "503 Service Unavailable",
-            r#"{"kind":"unavailable","message":"there is no output 'speaker/salon'"}"#,
+            r#"{"kind":"unavailable","message":"there is no output 'speaker/speaker-a'"}"#,
         ),
     ]);
     let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -443,12 +443,12 @@ fn status_says_what_a_running_node_has_and_does() {
             "A Jukelet node answers at {node}.\n\n\
              Surfaces:\n  deck: the screen \"Bajki\" (stories), page 2 of 3, on 32 keys in 4 rows\n\n\
              Outputs:\n  speaker/kitchen: paused, \"Kind of Blue\"\n  \
-             speaker/salon: the node refused playback.now-playing: there is no output 'speaker/salon'\n\n\
+             speaker/speaker-a: the node refused playback.now-playing: there is no output 'speaker/speaker-a'\n\n\
              Sources:\n  files: 0 requests of its service\n  radio: 1 request of its service\n  \
              stream: 1204 requests of its service, which asks to wait 30 s more; the source is not asked until \
              then\n\n\
              A press on a surface of the station kitchen plays on speaker/kitchen.\n\
-             A press on a surface of the station salon plays on local/speaker, which is not attached.\n\
+             A press on a surface of the station speaker-a plays on local/speaker, which is not attached.\n\
              The node keeps no changes of its configuration: it was started without a place for them.\n"
         )
     );

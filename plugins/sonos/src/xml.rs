@@ -194,12 +194,12 @@ mod tests {
 
     #[test]
     fn every_element_of_a_name_is_listed() {
-        let groups = r#"<ZoneGroups><ZoneGroup Coordinator="A"><ZoneGroupMember UUID="A" ZoneName="Salon"/>
+        let groups = r#"<ZoneGroups><ZoneGroup Coordinator="A"><ZoneGroupMember UUID="A" ZoneName="Speaker A"/>
             <ZoneGroupMember UUID="B" ZoneName="Kuchnia"/></ZoneGroup><ZoneGroup Coordinator="C">
             <ZoneGroupMember UUID="C" ZoneName='Pokój'/></ZoneGroup></ZoneGroups>"#;
         let names: Vec<String> = elements(groups, "ZoneGroupMember")
             .filter_map(|member| member.attribute("ZoneName"))
             .collect();
-        assert_eq!(names, ["Salon", "Kuchnia", "Pokój"]);
+        assert_eq!(names, ["Speaker A", "Kuchnia", "Pokój"]);
     }
 }

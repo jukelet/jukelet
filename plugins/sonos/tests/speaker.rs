@@ -1,7 +1,7 @@
 //! The output suite on a real Sonos speaker. It makes sound for about twenty seconds, so it runs only by hand:
 //!
 //! ```text
-//! JUKELET_SONOS_ROOM=salon JUKELET_SONOS_STREAM=http://radio.example/stream.mp3 \
+//! JUKELET_SONOS_ROOM=speaker-a JUKELET_SONOS_STREAM=http://radio.example/stream.mp3 \
 //!     cargo test -p jukelet-plugin-sonos --test speaker -- --ignored --nocapture
 //! ```
 //!
@@ -271,7 +271,7 @@ fn a_real_speaker_sends_its_events_to_the_listener() {
 /// about fifteen seconds, so it runs only by hand:
 ///
 /// ```text
-/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=salon JUKELET_SONOS_FILE=http://192.0.2.10:8765/story.mp3 \
+/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=speaker-a JUKELET_SONOS_FILE=http://192.0.2.10:8765/story.mp3 \
 ///     cargo test -p jukelet-plugin-sonos --test speaker a_real_speaker_starts -- --ignored --nocapture
 /// ```
 ///
@@ -349,7 +349,7 @@ fn a_real_speaker_starts_a_request_later_on() {
 /// a minute, so it runs only by hand:
 ///
 /// ```text
-/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=salon JUKELET_SONOS_FILE=http://192.0.2.10:8765/one.mp3 \
+/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=speaker-a JUKELET_SONOS_FILE=http://192.0.2.10:8765/one.mp3 \
 ///     JUKELET_SONOS_NEXT_FILE=http://192.0.2.10:8765/two.mp3 \
 ///     cargo test -p jukelet-plugin-sonos --test speaker a_real_speaker_plays -- --ignored --nocapture
 /// ```
@@ -450,7 +450,7 @@ fn a_real_speaker_plays_one_recording_after_another() {
 /// It makes sound for about ten seconds and replaces the speaker's queue, so it runs only by hand.
 ///
 /// ```text
-/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=salon JUKELET_SONOS_SPOTIFY_ITEM=spotify:track:… \
+/// JUKELET_SONOS_HOST=192.0.2.38 JUKELET_SONOS_ROOM=speaker-a JUKELET_SONOS_SPOTIFY_ITEM=spotify:track:… \
 ///     cargo test -p jukelet-plugin-sonos --test speaker a_real_speaker_plays_an_item -- --ignored --nocapture
 /// ```
 ///

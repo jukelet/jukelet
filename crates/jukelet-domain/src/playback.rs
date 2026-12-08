@@ -468,7 +468,7 @@ mod tests {
     fn spotify_track() -> Form {
         Form::ServiceUri {
             service: service("spotify"),
-            uri: "spotify:track:4uLU6hMCjMI75M1A2tKUQC".into(),
+            uri: "spotify:track:0000000000000000000T01".into(),
         }
     }
 

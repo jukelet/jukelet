@@ -645,11 +645,11 @@ mod tests {
 
     #[test]
     fn a_speaker_is_named_by_its_room() {
-        assert_eq!(device_id(&named("Salon")), "salon");
+        assert_eq!(device_id(&named("Speaker A")), "speaker-a");
         assert_eq!(device_id(&named("Pokój Mii")), "pokoj-mii");
         assert_eq!(device_id(&named("  Łazienka (góra) ")), "lazienka-gora");
-        assert!(check_host("192.168.1.20").is_ok() && check_host("salon.lan").is_ok());
-        for wrong in ["192.168.1.20:1400", "fe80::1", "", "http://salon"] {
+        assert!(check_host("192.0.2.20").is_ok() && check_host("speaker-a.lan").is_ok());
+        for wrong in ["192.0.2.20:1400", "fe80::1", "", "http://speaker-a"] {
             assert!(check_host(wrong).is_err(), "{wrong}");
         }
         assert_eq!(
@@ -688,7 +688,7 @@ mod tests {
 
     fn playing_elsewhere(state: Transport) -> Report {
         Report::Foreign {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             playing: Some(Foreign {
                 state,
                 metadata: NowPlaying::default(),
@@ -708,7 +708,7 @@ mod tests {
         let mut plugin = Sonos::with(Box::new(runner), Box::new(host.clone()));
         let speaker = Found {
             host: "192.0.2.38".into(),
-            description: named("Salon"),
+            description: named("Speaker A"),
             coordinator: "192.0.2.38".into(),
             coordinator_udn: "RINCON_000E58A0B1C201400".into(),
         };
@@ -719,11 +719,11 @@ mod tests {
         host.take();
 
         // Paused: a report of the speaker playing, learnt before the worker took the pause, comes first.
-        plugin.pause("salon".into()).unwrap();
+        plugin.pause("speaker-a".into()).unwrap();
         said.borrow_mut().extend([
             playing_elsewhere(Transport::Playing),
             Report::Took {
-                device: "salon".into(),
+                device: "speaker-a".into(),
             },
             playing_elsewhere(Transport::Playing),
         ]);
@@ -745,7 +745,7 @@ mod tests {
         // A request: what was learnt before it is passed over, and what comes after its end is said.
         plugin
             .play(
-                "salon".into(),
+                "speaker-a".into(),
                 PlayRequest {
                     play: 1,
                     form: PlayableForm::HttpStream(jukelet_plugin_api::types::HttpStream {
@@ -765,10 +765,10 @@ mod tests {
         said.borrow_mut().extend([
             playing_elsewhere(Transport::Playing),
             Report::Took {
-                device: "salon".into(),
+                device: "speaker-a".into(),
             },
             Report::Transport {
-                device: "salon".into(),
+                device: "speaker-a".into(),
                 play: 1,
                 state: Transport::Stopped,
             },
@@ -786,7 +786,7 @@ mod tests {
             ),
             "{reported:?}"
         );
-        assert_eq!(*sent.borrow(), ["salon", "salon"]);
+        assert_eq!(*sent.borrow(), ["speaker-a", "speaker-a"]);
     }
 
     /// The end of what someone else plays, learnt before the worker took a pause, is said: kept back, the host would
@@ -799,7 +799,7 @@ mod tests {
         let mut plugin = Sonos::with(Box::new(runner), Box::new(host.clone()));
         let speaker = Found {
             host: "192.0.2.38".into(),
-            description: named("Salon"),
+            description: named("Speaker A"),
             coordinator: "192.0.2.38".into(),
             coordinator_udn: "RINCON_000E58A0B1C201400".into(),
         };
@@ -808,21 +808,21 @@ mod tests {
             .push(playing_elsewhere(Transport::Playing));
         plugin.poll_at(Instant::now());
         host.take();
-        plugin.pause("salon".into()).unwrap();
+        plugin.pause("speaker-a".into()).unwrap();
         said.borrow_mut().extend([
             Report::Foreign {
-                device: "salon".into(),
+                device: "speaker-a".into(),
                 playing: None,
             },
             Report::Took {
-                device: "salon".into(),
+                device: "speaker-a".into(),
             },
         ]);
         plugin.poll_at(Instant::now());
         assert_eq!(
             host.take(),
             [jukelet_sdk::Reported::ForeignChanged {
-                device: "salon".into(),
+                device: "speaker-a".into(),
                 playing: None
             }]
         );
@@ -839,7 +839,7 @@ mod tests {
         let mut plugin = Sonos::with(Box::new(runner), Box::new(host.clone()));
         let speaker = Found {
             host: "192.0.2.38".into(),
-            description: named("Salon"),
+            description: named("Speaker A"),
             coordinator: "192.0.2.38".into(),
             coordinator_udn: "RINCON_000E58A0B1C201400".into(),
         };
@@ -860,10 +860,10 @@ mod tests {
             start_ms: 0,
             account: None,
         };
-        plugin.play("salon".into(), request(1)).unwrap();
-        plugin.play("salon".into(), request(2)).unwrap();
+        plugin.play("speaker-a".into(), request(1)).unwrap();
+        plugin.play("speaker-a".into(), request(2)).unwrap();
         let took = || Report::Took {
-            device: "salon".into(),
+            device: "speaker-a".into(),
         };
         said.borrow_mut()
             .extend([took(), playing_elsewhere(Transport::Playing)]);

@@ -462,7 +462,7 @@ impl Network for Speakers {
     fn unsubscribe(&self, _: &str, _: Service, _: &str) {}
 
     fn own_address(&self, _: &str) -> Option<IpAddr> {
-        Some("192.168.1.10".parse().unwrap())
+        Some("192.0.2.10".parse().unwrap())
     }
 
     fn position_info(&self, host: &str) -> Result<PositionInfo, Failed> {
@@ -486,7 +486,7 @@ struct Room {
 /// The two speakers, both outputs of the host's, which asks their volumes as it attaches them.
 fn room(hosts: &[&str]) -> Room {
     let mut room = unnamed_room(hosts);
-    for device in ["salon", "pokoj-mii"] {
+    for device in ["speaker-a", "pokoj-mii"] {
         let _ = room.plugin.volume(device.into());
     }
     room
@@ -495,8 +495,8 @@ fn room(hosts: &[&str]) -> Room {
 /// The two speakers, before the host called for either.
 fn unnamed_room(hosts: &[&str]) -> Room {
     let speakers = Arc::new(Speakers::default());
-    speakers.add("192.168.1.38", "Salon");
-    speakers.add("192.168.1.40", "Pokój Mii");
+    speakers.add("192.0.2.38", "Speaker A");
+    speakers.add("192.0.2.40", "Pokój Mii");
     let host = Recorder::new();
     let hosts = hosts.iter().map(|host| String::from(*host)).collect();
     let mut room = Room {
@@ -598,7 +598,7 @@ fn speakers_are_found_and_named_by_their_rooms() {
         [
             Reported::DevicesChanged,
             volume("pokoj-mii"),
-            volume("salon")
+            volume("speaker-a")
         ],
         "each speaker says its volume when it is found"
     );
@@ -607,7 +607,10 @@ fn speakers_are_found_and_named_by_their_rooms() {
         .iter()
         .map(|device| (device.id.as_str(), device.name.as_str()))
         .collect();
-    assert_eq!(names, [("salon", "Salon"), ("pokoj-mii", "Pokój Mii")]);
+    assert_eq!(
+        names,
+        [("speaker-a", "Speaker A"), ("pokoj-mii", "Pokój Mii")]
+    );
     assert!(
         devices
             .iter()
@@ -619,7 +622,7 @@ fn speakers_are_found_and_named_by_their_rooms() {
         log,
         [
             "found the Sonos speaker 'pokoj-mii'",
-            "found the Sonos speaker 'salon'"
+            "found the Sonos speaker 'speaker-a'"
         ]
     );
 }
@@ -627,12 +630,12 @@ fn speakers_are_found_and_named_by_their_rooms() {
 #[test]
 fn a_speaker_named_in_the_settings_is_found_without_a_search() {
     let speakers = Arc::new(Speakers::default());
-    speakers.add("192.168.1.38", "Salon");
-    speakers.with("192.168.1.38", |speaker| speaker.searchable = false);
+    speakers.add("192.0.2.38", "Speaker A");
+    speakers.with("192.0.2.38", |speaker| speaker.searchable = false);
     let host = Recorder::new();
     let mut plugin = Sonos::on(
         speakers,
-        vec!["192.168.1.38".into(), "192.168.1.99".into()],
+        vec!["192.0.2.38".into(), "192.0.2.99".into()],
         None,
         Box::new(host),
     );
@@ -642,7 +645,7 @@ fn a_speaker_named_in_the_settings_is_found_without_a_search() {
         plugin
             .take_log()
             .iter()
-            .any(|line| line.starts_with("no Sonos speaker answers at 192.168.1.99")),
+            .any(|line| line.starts_with("no Sonos speaker answers at 192.0.2.99")),
         "an address in the settings that does not answer is said"
     );
 }
@@ -652,11 +655,11 @@ fn a_live_stream_plays_as_radio_with_the_title() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.uri, "x-rincon-mp3radio://stream.example/trojka.mp3");
         assert!(
             speaker
@@ -667,11 +670,11 @@ fn a_live_stream_plays_as_radio_with_the_title() {
     });
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(2, stream("http://node.lan/media/ab.mp3", false)),
         )
         .unwrap();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.uri, "http://node.lan/media/ab.mp3");
         assert!(speaker.metadata.contains("musicTrack"));
     });
@@ -682,10 +685,10 @@ fn the_transport_and_the_position_are_reported_for_the_request() {
     let mut room = room(&[]);
     room.host.take();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.starting = true);
+        .with("192.0.2.38", |speaker| speaker.starting = true);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -694,12 +697,12 @@ fn the_transport_and_the_position_are_reported_for_the_request() {
         room.tick();
     }
     let changed = |state| Reported::TransportChanged {
-        device: "salon".into(),
+        device: "speaker-a".into(),
         play: 7,
         state,
     };
     let at = |elapsed_ms| Reported::PositionChanged {
-        device: "salon".into(),
+        device: "speaker-a".into(),
         play: 7,
         position: Position {
             elapsed_ms,
@@ -724,18 +727,18 @@ fn a_request_starts_where_it_was_left() {
     let mut room = room(&[]);
     room.host.take();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.starting = true);
+        .with("192.0.2.38", |speaker| speaker.starting = true);
     let mut later = request(7, stream("http://node.lan/media/story.mp3", false));
     later.start_ms = 754_000;
-    room.plugin.play("salon".into(), later).unwrap();
+    room.plugin.play("speaker-a".into(), later).unwrap();
     for _ in 0..4 {
         room.tick();
     }
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.seeks, [754_000]);
     });
     let at = |elapsed_ms| Reported::PositionChanged {
-        device: "salon".into(),
+        device: "speaker-a".into(),
         play: 7,
         position: Position {
             elapsed_ms,
@@ -749,11 +752,11 @@ fn a_request_starts_where_it_was_left() {
 
     let mut live = request(8, stream("http://stream.example/trojka.mp3", true));
     live.start_ms = 754_000;
-    room.plugin.play("salon".into(), live).unwrap();
+    room.plugin.play("speaker-a".into(), live).unwrap();
     for _ in 0..4 {
         room.tick();
     }
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.seeks, [754_000]);
     });
 }
@@ -765,14 +768,14 @@ fn a_seek_that_is_refused_is_asked_again_a_few_times() {
     let mut room = room(&[]);
     room.host.take();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.refuses_seeks = 2);
+        .with("192.0.2.38", |speaker| speaker.refuses_seeks = 2);
     let mut later = request(7, stream("http://node.lan/media/story.mp3", false));
     later.start_ms = 52_000;
-    room.plugin.play("salon".into(), later).unwrap();
+    room.plugin.play("speaker-a".into(), later).unwrap();
     for _ in 0..5 {
         room.tick();
     }
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.seeks, [52_000]);
     });
     let positions: Vec<u64> = (room.host.take().into_iter())
@@ -787,10 +790,10 @@ fn a_seek_that_is_refused_is_asked_again_a_few_times() {
     stubborn.host.take();
     stubborn
         .speakers
-        .with("192.168.1.38", |speaker| speaker.refuses_seeks = 9);
+        .with("192.0.2.38", |speaker| speaker.refuses_seeks = 9);
     let mut later = request(8, stream("http://node.lan/media/story.mp3", false));
     later.start_ms = 52_000;
-    stubborn.plugin.play("salon".into(), later).unwrap();
+    stubborn.plugin.play("speaker-a".into(), later).unwrap();
     for _ in 0..6 {
         stubborn.tick();
     }
@@ -808,12 +811,12 @@ fn a_seek_that_is_refused_is_asked_again_a_few_times() {
 fn a_request_is_paused_and_goes_on() {
     let mut room = room(&[]);
     assert!(matches!(
-        room.plugin.pause("salon".into()),
+        room.plugin.pause("speaker-a".into()),
         Err(jukelet_plugin_api::types::Error::NotPlayable(_))
     ));
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, stream("http://stream.example/story.mp3", false)),
         )
         .unwrap();
@@ -824,35 +827,35 @@ fn a_request_is_paused_and_goes_on() {
     }
     room.host.take();
     let changed = |state| Reported::TransportChanged {
-        device: "salon".into(),
+        device: "speaker-a".into(),
         play: 7,
         state,
     };
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     room.tick();
     assert!(room.host.take().contains(&changed(Transport::Paused)));
     assert!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
+            .with("192.0.2.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
     );
     assert!(matches!(
-        room.plugin.pause("salon".into()),
+        room.plugin.pause("speaker-a".into()),
         Err(jukelet_plugin_api::types::Error::NotPlayable(_))
     ));
-    room.plugin.resume("salon".into()).unwrap();
+    room.plugin.resume("speaker-a".into()).unwrap();
     room.tick();
     assert!(room.host.take().contains(&changed(Transport::Playing)));
     assert!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state == "PLAYING")
+            .with("192.0.2.38", |speaker| speaker.state == "PLAYING")
     );
 }
 
-/// What the host is told of what someone else plays on the salon's speaker.
+/// What the host is told of what someone else plays on speaker A.
 fn elsewhere(reported: Vec<Reported>) -> Vec<Option<(Transport, Option<String>)>> {
     (reported.into_iter())
         .map(|reported| match reported {
-            Reported::ForeignChanged { device, playing } if device == "salon" => {
+            Reported::ForeignChanged { device, playing } if device == "speaker-a" => {
                 playing.map(|foreign| (foreign.state, foreign.metadata.title))
             }
             other => panic!("only what someone else plays is reported, not {other:?}"),
@@ -860,9 +863,9 @@ fn elsewhere(reported: Vec<Reported>) -> Vec<Option<(Transport, Option<String>)>
         .collect()
 }
 
-/// Someone plays on the salon's speaker from the Sonos app, as from a track of a service.
+/// Someone plays on speaker A from the Sonos app, as from a track of a service.
 fn someone_plays(room: &Room, state: &str) {
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.uri = "x-sonos-spotify:track".into();
         speaker.state = state.into();
         speaker.track = NowPlaying {
@@ -880,7 +883,7 @@ fn a_speaker_that_someone_else_gives_another_stream_ends_jukelet_s_request() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -893,7 +896,7 @@ fn a_speaker_that_someone_else_gives_another_stream_ends_jukelet_s_request() {
     assert_eq!(
         reported.remove(0),
         Reported::TransportChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             play: 1,
             state: Transport::Stopped
         }
@@ -905,7 +908,7 @@ fn a_speaker_that_someone_else_gives_another_stream_ends_jukelet_s_request() {
     assert_eq!(elsewhere(room.host.take()), [playing]);
     // It is over when the speaker stops.
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.state = "STOPPED".into());
+        .with("192.0.2.38", |speaker| speaker.state = "STOPPED".into());
     room.tick();
     assert_eq!(elsewhere(room.host.take()), [None]);
     room.tick();
@@ -919,7 +922,7 @@ fn a_request_someone_else_takes_before_its_first_answer_ends_at_the_second() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -931,16 +934,13 @@ fn a_request_someone_else_takes_before_its_first_answer_ends_at_the_second() {
     assert_eq!(
         reported.first(),
         Some(&Reported::TransportChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             play: 1,
             state: Transport::Stopped
         }),
         "{reported:?}"
     );
-    assert_eq!(
-        room.speakers.with("192.168.1.38", |speaker| speaker.stops),
-        0
-    );
+    assert_eq!(room.speakers.with("192.0.2.38", |speaker| speaker.stops), 0);
 }
 
 /// A stop of a request whose speaker last said it plays someone else's ends the request and leaves the speaker
@@ -950,32 +950,29 @@ fn a_stop_after_an_answer_of_someone_else_s_leaves_the_speaker_alone() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
     someone_plays(&room, "PLAYING");
     room.tick();
     room.host.take();
-    room.plugin.stop("salon".into()).unwrap();
+    room.plugin.stop("speaker-a".into()).unwrap();
     room.tick();
     let reported = room.host.take();
     assert_eq!(
         reported.first(),
         Some(&Reported::TransportChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             play: 1,
             state: Transport::Stopped
         }),
         "{reported:?}"
     );
-    assert_eq!(
-        room.speakers.with("192.168.1.38", |speaker| speaker.stops),
-        0
-    );
+    assert_eq!(room.speakers.with("192.0.2.38", |speaker| speaker.stops), 0);
     assert_eq!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state.clone()),
+            .with("192.0.2.38", |speaker| speaker.state.clone()),
         "PLAYING"
     );
 }
@@ -987,7 +984,7 @@ fn what_someone_else_plays_is_paused_and_goes_on_and_is_not_stopped() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -996,11 +993,11 @@ fn what_someone_else_plays_is_paused_and_goes_on_and_is_not_stopped() {
     someone_plays(&room, "PLAYING");
     room.tick();
     room.host.take();
-    let stops = room.speakers.with("192.168.1.38", |speaker| speaker.stops);
-    room.plugin.stop("salon".into()).unwrap();
+    let stops = room.speakers.with("192.0.2.38", |speaker| speaker.stops);
+    room.plugin.stop("speaker-a".into()).unwrap();
     room.tick();
     assert_eq!(
-        room.speakers.with("192.168.1.38", |speaker| (
+        room.speakers.with("192.0.2.38", |speaker| (
             speaker.stops,
             speaker.state.clone()
         )),
@@ -1008,7 +1005,7 @@ fn what_someone_else_plays_is_paused_and_goes_on_and_is_not_stopped() {
     );
     room.host.take();
 
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     room.plugin.poll_at(room.now);
     let paused = Some((Transport::Paused, Some("Blue in Green".into())));
     assert_eq!(
@@ -1018,10 +1015,10 @@ fn what_someone_else_plays_is_paused_and_goes_on_and_is_not_stopped() {
     );
     assert!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
+            .with("192.0.2.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
     );
     assert!(matches!(
-        room.plugin.pause("salon".into()),
+        room.plugin.pause("speaker-a".into()),
         Err(jukelet_plugin_api::types::Error::NotPlayable(_))
     ));
     room.tick();
@@ -1030,7 +1027,7 @@ fn what_someone_else_plays_is_paused_and_goes_on_and_is_not_stopped() {
         [],
         "and not again while it stays paused"
     );
-    room.plugin.resume("salon".into()).unwrap();
+    room.plugin.resume("speaker-a".into()).unwrap();
     room.plugin.poll_at(room.now);
     let reported = elsewhere(room.host.take());
     assert_eq!(
@@ -1039,7 +1036,7 @@ fn what_someone_else_plays_is_paused_and_goes_on_and_is_not_stopped() {
     );
     assert!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state == "PLAYING")
+            .with("192.0.2.38", |speaker| speaker.state == "PLAYING")
     );
 }
 
@@ -1050,19 +1047,19 @@ fn a_station_someone_else_plays_stays_paused_while_the_speaker_says_it_stopped()
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
     room.tick();
     room.tick();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.uri = "x-rincon-mp3radio://radio.example/other.mp3".into();
         speaker.track = NowPlaying::default();
     });
     room.tick();
     room.host.take();
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     for _ in 0..5 {
         room.tick();
     }
@@ -1072,9 +1069,9 @@ fn a_station_someone_else_plays_stays_paused_while_the_speaker_says_it_stopped()
     assert_eq!(states, [Some(Transport::Paused)]);
     assert!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state == "STOPPED")
+            .with("192.0.2.38", |speaker| speaker.state == "STOPPED")
     );
-    room.plugin.resume("salon".into()).unwrap();
+    room.plugin.resume("speaker-a".into()).unwrap();
     for _ in 0..3 {
         room.tick();
     }
@@ -1097,7 +1094,7 @@ fn a_pause_of_what_someone_else_plays_that_the_speaker_refuses_says_it_plays_on(
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -1108,18 +1105,16 @@ fn a_pause_of_what_someone_else_plays_that_the_speaker_refuses_says_it_plays_on(
     room.host.take();
     room.plugin.take_log();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.answers = false);
-    room.plugin.pause("salon".into()).unwrap();
+        .with("192.0.2.38", |speaker| speaker.answers = false);
+    room.plugin.pause("speaker-a".into()).unwrap();
     room.plugin.poll_at(room.now);
     assert_eq!(
         elsewhere(room.host.take()),
         [Some((Transport::Playing, Some("Blue in Green".into())))]
     );
-    assert!(
-        (room.plugin.take_log().iter())
-            .any(|line| line
-                .starts_with("the speaker 'salon' did not pause what someone else plays")),
-    );
+    assert!((room.plugin.take_log().iter()).any(|line| {
+        line.starts_with("the speaker 'speaker-a' did not pause what someone else plays")
+    }),);
 }
 
 /// A speaker that plays no request of Jukelet's and begins to play, as its event says, is watched: what it plays is
@@ -1132,11 +1127,11 @@ fn what_someone_else_begins_on_an_idle_speaker_is_reported_from_its_event() {
     // Without an event the plugin does not ask a speaker that plays nothing of Jukelet's.
     room.tick();
     assert_eq!(room.host.take(), []);
-    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let sid = room.speakers.sid("192.0.2.38", Service::Transport);
     let playing =
         r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/></InstanceID></Event>"#;
     room.plugin
-        .deliver(event("192.168.1.38", sid.clone(), playing));
+        .deliver(event("192.0.2.38", sid.clone(), playing));
     room.tick();
     assert_eq!(
         elsewhere(room.host.take()),
@@ -1144,7 +1139,7 @@ fn what_someone_else_begins_on_an_idle_speaker_is_reported_from_its_event() {
     );
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(2, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -1156,18 +1151,18 @@ fn what_someone_else_begins_on_an_idle_speaker_is_reported_from_its_event() {
         "{reported:?}"
     );
     // An event that came late, of the request's own playing, is no one else's.
-    room.plugin.stop("salon".into()).unwrap();
+    room.plugin.stop("speaker-a".into()).unwrap();
     room.tick();
     room.host.take();
-    room.plugin.deliver(event("192.168.1.38", sid, playing));
+    room.plugin.deliver(event("192.0.2.38", sid, playing));
     room.tick();
     room.tick();
     assert_eq!(room.host.take(), []);
 }
 
-/// Someone plays on the salon's speaker, and its coordinator's event says so.
+/// Someone plays on speaker A, and its coordinator's event says so.
 fn someone_plays_and_says_so(room: &mut Room, state: &str) {
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.uri = "x-sonos-spotify:track".into();
         speaker.state = state.into();
         speaker.track = NowPlaying {
@@ -1176,11 +1171,11 @@ fn someone_plays_and_says_so(room: &mut Room, state: &str) {
             album: None,
         };
     });
-    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let sid = room.speakers.sid("192.0.2.38", Service::Transport);
     let change = format!(
         r#"<Event><InstanceID val="0"><TransportState val="{state}"/></InstanceID></Event>"#
     );
-    room.plugin.deliver(event("192.168.1.38", sid, &change));
+    room.plugin.deliver(event("192.0.2.38", sid, &change));
 }
 
 /// How often the speaker is asked over ten seconds, and what the host was told meanwhile.
@@ -1205,7 +1200,7 @@ fn what_someone_else_plays_is_asked_about_only_while_it_plays() {
         elsewhere(room.host.take()),
         [Some((Transport::Playing, Some("Blue in Green".into())))]
     );
-    let (asked, _) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    let (asked, _) = asked_over_ten_seconds(&mut room, "192.0.2.38");
     assert!(asked >= 10, "asked {asked} times while it plays");
 
     someone_plays_and_says_so(&mut room, "PAUSED_PLAYBACK");
@@ -1214,7 +1209,7 @@ fn what_someone_else_plays_is_asked_about_only_while_it_plays() {
         elsewhere(room.host.take()),
         [Some((Transport::Paused, Some("Blue in Green".into())))]
     );
-    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.0.2.38");
     assert!(asked <= 1, "asked {asked} times while it is paused");
     assert_eq!(reported, []);
 
@@ -1222,10 +1217,10 @@ fn what_someone_else_plays_is_asked_about_only_while_it_plays() {
     someone_plays_and_says_so(&mut room, "PLAYING");
     room.tick();
     room.host.take();
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     room.tick();
     room.host.take();
-    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.0.2.38");
     assert!(asked <= 4, "asked {asked} times after Jukelet paused it");
     assert_eq!(reported, []);
     // Someone goes on with it, which its event says, and later stops it: it is over.
@@ -1259,8 +1254,8 @@ fn a_paused_group_whose_events_lapsed_is_asked_once_a_minute() {
     );
     // The subscription runs out after half its lease of half an hour and is refused from then on.
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.subscribes = false);
-    let (asked, _) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+        .with("192.0.2.38", |speaker| speaker.subscribes = false);
+    let (asked, _) = asked_over_ten_seconds(&mut room, "192.0.2.38");
     assert!(
         asked <= 1,
         "asked {asked} times while its events still come"
@@ -1269,18 +1264,18 @@ fn a_paused_group_whose_events_lapsed_is_asked_once_a_minute() {
         room.tick();
     }
     room.host.take();
-    let before = room.speakers.asked("192.168.1.38");
+    let before = room.speakers.asked("192.0.2.38");
     for _ in 0..180 {
         room.tick();
     }
-    let asked = room.speakers.asked("192.168.1.38") - before;
+    let asked = room.speakers.asked("192.0.2.38") - before;
     assert!(
         (3..=4).contains(&asked),
         "asked {asked} times in three minutes"
     );
     // Someone stops it, which no event says: it is learnt within a minute.
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.state = "STOPPED".into());
+        .with("192.0.2.38", |speaker| speaker.state = "STOPPED".into());
     for _ in 0..61 {
         room.tick();
     }
@@ -1295,22 +1290,22 @@ fn a_station_paused_for_someone_else_stays_paused_when_the_coordinator_changes()
     room.host.take();
     let station = "x-rincon-mp3radio://radio.example/other.mp3";
     someone_plays_from(&mut room, station, None);
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     for _ in 0..5 {
         room.tick();
     }
     assert!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state == "STOPPED")
+            .with("192.0.2.38", |speaker| speaker.state == "STOPPED")
     );
     room.host.take();
     // The other speaker joins and takes over the group, with the stream as it was.
-    room.speakers.with("192.168.1.40", |speaker| {
+    room.speakers.with("192.0.2.40", |speaker| {
         speaker.uri = station.into();
         speaker.state = "STOPPED".into();
     });
-    room.speakers.with("192.168.1.38", |speaker| {
-        speaker.coordinator = Some("192.168.1.40".into())
+    room.speakers.with("192.0.2.38", |speaker| {
+        speaker.coordinator = Some("192.0.2.40".into())
     });
     for _ in 0..60 {
         room.tick();
@@ -1330,7 +1325,7 @@ fn what_someone_else_plays_on_a_speaker_that_is_no_output_is_not_watched() {
     let mut room = unnamed_room(&[]);
     room.host.take();
     someone_plays_and_says_so(&mut room, "PLAYING");
-    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    let (asked, reported) = asked_over_ten_seconds(&mut room, "192.0.2.38");
     assert!(asked <= 1, "asked {asked} times");
     assert!(
         !(reported.iter()).any(|reported| matches!(reported, Reported::ForeignChanged { .. })),
@@ -1343,8 +1338,8 @@ fn what_someone_else_plays_on_a_speaker_that_is_no_output_is_not_watched() {
 #[test]
 fn the_speakers_of_a_group_are_watched_once_at_its_coordinator() {
     let mut room = room(&[]);
-    room.speakers.with("192.168.1.40", |speaker| {
-        speaker.coordinator = Some("192.168.1.38".into())
+    room.speakers.with("192.0.2.40", |speaker| {
+        speaker.coordinator = Some("192.0.2.38".into())
     });
     // The groups are read at the next search.
     for _ in 0..60 {
@@ -1367,12 +1362,12 @@ fn the_speakers_of_a_group_are_watched_once_at_its_coordinator() {
         told(room.host.take()),
         [
             ("pokoj-mii".into(), Some(Transport::Playing)),
-            ("salon".into(), Some(Transport::Playing))
+            ("speaker-a".into(), Some(Transport::Playing))
         ]
     );
-    let (asked, _) = asked_over_ten_seconds(&mut room, "192.168.1.38");
+    let (asked, _) = asked_over_ten_seconds(&mut room, "192.0.2.38");
     assert!((10..=12).contains(&asked), "asked {asked} times");
-    assert!(room.speakers.asked("192.168.1.40") <= 2);
+    assert!(room.speakers.asked("192.0.2.40") <= 2);
 
     room.plugin.pause("pokoj-mii".into()).unwrap();
     room.plugin.poll_at(room.now);
@@ -1380,12 +1375,12 @@ fn the_speakers_of_a_group_are_watched_once_at_its_coordinator() {
         told(room.host.take()),
         [
             ("pokoj-mii".into(), Some(Transport::Paused)),
-            ("salon".into(), Some(Transport::Paused))
+            ("speaker-a".into(), Some(Transport::Paused))
         ]
     );
     assert!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
+            .with("192.0.2.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
     );
 }
 
@@ -1400,10 +1395,10 @@ fn what_someone_else_plays_is_said_again_after_a_request_the_speaker_refused() {
     room.tick();
     room.host.take();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.refuses = true);
+        .with("192.0.2.38", |speaker| speaker.refuses = true);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -1412,7 +1407,7 @@ fn what_someone_else_plays_is_said_again_after_a_request_the_speaker_refused() {
     assert_eq!(
         reported.first(),
         Some(&Reported::TransportChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             play: 1,
             state: Transport::Stopped
         }),
@@ -1422,19 +1417,19 @@ fn what_someone_else_plays_is_said_again_after_a_request_the_speaker_refused() {
         elsewhere(reported[1..].to_vec()),
         [Some((Transport::Playing, Some("Blue in Green".into())))]
     );
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     room.tick();
     assert!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
+            .with("192.0.2.38", |speaker| speaker.state == "PAUSED_PLAYBACK")
     );
 
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.refuses = false);
+        .with("192.0.2.38", |speaker| speaker.refuses = false);
     room.host.take();
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(2, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -1454,10 +1449,10 @@ fn a_request_the_speaker_refuses_stops_and_the_log_says_why() {
     room.host.take();
     room.plugin.take_log();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.refuses = true);
+        .with("192.0.2.38", |speaker| speaker.refuses = true);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(3, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -1465,7 +1460,7 @@ fn a_request_the_speaker_refuses_stops_and_the_log_says_why() {
     assert_eq!(
         room.host.take(),
         [Reported::TransportChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             play: 3,
             state: Transport::Stopped
         }]
@@ -1473,7 +1468,7 @@ fn a_request_the_speaker_refuses_stops_and_the_log_says_why() {
     assert_eq!(
         room.plugin.take_log(),
         [
-            "the speaker 'salon' did not take the request: 192.168.1.38: SetAVTransportURI failed with UPnP error 714"
+            "the speaker 'speaker-a' did not take the request: 192.0.2.38: SetAVTransportURI failed with UPnP error 714"
         ]
     );
 }
@@ -1483,7 +1478,7 @@ fn a_speaker_that_goes_away_ends_its_request_and_leaves() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -1491,7 +1486,7 @@ fn a_speaker_that_goes_away_ends_its_request_and_leaves() {
     room.host.take();
     room.plugin.take_log();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.answers = false);
+        .with("192.0.2.38", |speaker| speaker.answers = false);
     room.tick();
     assert_eq!(
         room.host.take(),
@@ -1500,7 +1495,7 @@ fn a_speaker_that_goes_away_ends_its_request_and_leaves() {
     );
     assert_eq!(
         room.plugin.take_log(),
-        ["the speaker 'salon' does not say how it plays: 192.168.1.38:1400: connection refused"]
+        ["the speaker 'speaker-a' does not say how it plays: 192.0.2.38:1400: connection refused"]
     );
     // It is gone when three searches in a row miss it, a minute apart.
     for _ in 0..120 {
@@ -1518,7 +1513,7 @@ fn a_speaker_that_goes_away_ends_its_request_and_leaves() {
         room.host.take(),
         [
             Reported::TransportChanged {
-                device: "salon".into(),
+                device: "speaker-a".into(),
                 play: 1,
                 state: Transport::Stopped
             },
@@ -1527,11 +1522,11 @@ fn a_speaker_that_goes_away_ends_its_request_and_leaves() {
     );
     assert_eq!(
         room.plugin.take_log(),
-        ["the Sonos speaker 'salon' is gone"]
+        ["the Sonos speaker 'speaker-a' is gone"]
     );
     assert_eq!(
         room.plugin.play(
-            "salon".into(),
+            "speaker-a".into(),
             request(2, stream("http://stream.example/x.mp3", true))
         ),
         Err(Error::DeviceGone)
@@ -1555,11 +1550,11 @@ fn only_plain_http_streams_in_an_encoding_a_speaker_plays_are_taken() {
     });
     for form in [file, opus, stream("https://stream.example/a.mp3", true)] {
         assert_eq!(
-            room.plugin.play("salon".into(), request(1, form)),
+            room.plugin.play("speaker-a".into(), request(1, form)),
             Err(Error::NotSupported)
         );
     }
-    assert_eq!(room.plugin.volume("salon".into()), Ok(30));
+    assert_eq!(room.plugin.volume("speaker-a".into()), Ok(30));
 }
 
 /// A speaker that says it stopped before it began may only be slow to begin; one that has not begun after
@@ -1569,10 +1564,10 @@ fn a_stream_the_speaker_cannot_open_ends_after_a_while() {
     let mut room = room(&[]);
     room.host.take();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.opens = false);
+        .with("192.0.2.38", |speaker| speaker.opens = false);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(4, stream("http://stream.example/gone.mp3", true)),
         )
         .unwrap();
@@ -1583,12 +1578,12 @@ fn a_stream_the_speaker_cannot_open_ends_after_a_while() {
         room.host.take(),
         [
             Reported::TransportChanged {
-                device: "salon".into(),
+                device: "speaker-a".into(),
                 play: 4,
                 state: Transport::Transitioning
             },
             Reported::TransportChanged {
-                device: "salon".into(),
+                device: "speaker-a".into(),
                 play: 4,
                 state: Transport::Stopped
             }
@@ -1603,10 +1598,10 @@ fn a_stream_the_speaker_cannot_open_ends_after_a_while() {
 fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
     let mut room = room(&[]);
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.opens = false);
+        .with("192.0.2.38", |speaker| speaker.opens = false);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(4, stream("http://stream.example/slow.mp3", true)),
         )
         .unwrap();
@@ -1615,11 +1610,11 @@ fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
     }
     let begins_late = |room: &mut Room| {
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state = "PLAYING".into());
-        let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+            .with("192.0.2.38", |speaker| speaker.state = "PLAYING".into());
+        let sid = room.speakers.sid("192.0.2.38", Service::Transport);
         let playing =
             r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/></InstanceID></Event>"#;
-        room.plugin.deliver(event("192.168.1.38", sid, playing));
+        room.plugin.deliver(event("192.0.2.38", sid, playing));
         room.tick();
         room.tick();
     };
@@ -1632,7 +1627,7 @@ fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
         "{reported:?}"
     );
     assert_eq!(
-        room.speakers.with("192.168.1.38", |speaker| (
+        room.speakers.with("192.0.2.38", |speaker| (
             speaker.stops,
             speaker.state.clone()
         )),
@@ -1646,12 +1641,12 @@ fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
     // Stopped by the host while it starts, as after the core's time for a start ran out.
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(5, stream("http://stream.example/slow.mp3", true)),
         )
         .unwrap();
     room.tick();
-    room.plugin.stop("salon".into()).unwrap();
+    room.plugin.stop("speaker-a".into()).unwrap();
     room.tick();
     room.host.take();
     begins_late(&mut room);
@@ -1661,7 +1656,7 @@ fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
         "{reported:?}"
     );
     assert_eq!(
-        room.speakers.with("192.168.1.38", |speaker| (
+        room.speakers.with("192.0.2.38", |speaker| (
             speaker.stops,
             speaker.state.clone()
         )),
@@ -1669,7 +1664,7 @@ fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
     );
 
     // Someone else's stream afterwards is someone else's.
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.uri = "x-rincon-mp3radio://radio.example/other.mp3".into()
     });
     begins_late(&mut room);
@@ -1682,9 +1677,9 @@ fn a_request_given_up_on_that_begins_late_is_stopped_and_not_reported() {
     )));
 }
 
-/// Someone plays on the salon's speaker, with the URI and the track given, and its coordinator's event says so.
+/// Someone plays on speaker A, with the URI and the track given, and its coordinator's event says so.
 fn someone_plays_from(room: &mut Room, uri: &str, track_uri: Option<&str>) {
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.uri = uri.into();
         speaker.track_uri = track_uri.map(String::from);
         speaker.state = "PLAYING".into();
@@ -1693,15 +1688,15 @@ fn someone_plays_from(room: &mut Room, uri: &str, track_uri: Option<&str>) {
             ..NowPlaying::default()
         };
     });
-    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let sid = room.speakers.sid("192.0.2.38", Service::Transport);
     let playing =
         r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/></InstanceID></Event>"#;
-    room.plugin.deliver(event("192.168.1.38", sid, playing));
+    room.plugin.deliver(event("192.0.2.38", sid, playing));
     room.tick();
     room.tick();
 }
 
-/// Whether someone else's playback on the salon was reported, and how often the speaker was told to stop.
+/// Whether someone else's playback on speaker A was reported, and how often the speaker was told to stop.
 fn reported_and_stopped(room: &mut Room) -> (bool, usize) {
     let reported = (room.host.take().iter()).any(|reported| {
         matches!(
@@ -1714,7 +1709,7 @@ fn reported_and_stopped(room: &mut Room) -> (bool, usize) {
     });
     (
         reported,
-        room.speakers.with("192.168.1.38", |speaker| speaker.stops),
+        room.speakers.with("192.0.2.38", |speaker| speaker.stops),
     )
 }
 
@@ -1726,15 +1721,15 @@ fn another_track_of_the_queue_after_a_request_given_up_on_is_someone_else_s() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(6, spotify("spotify:track:madeUpTrack")),
         )
         .unwrap();
-    room.plugin.stop("salon".into()).unwrap();
+    room.plugin.stop("speaker-a".into()).unwrap();
     room.tick();
     let queue = room
         .speakers
-        .with("192.168.1.38", |speaker| speaker.uri.clone());
+        .with("192.0.2.38", |speaker| speaker.uri.clone());
     assert!(queue.starts_with("x-rincon-queue:"), "{queue}");
     room.host.take();
     let stops = reported_and_stopped(&mut room).1;
@@ -1748,11 +1743,11 @@ fn another_track_of_the_queue_after_a_request_given_up_on_is_someone_else_s() {
     // The same track, long after, is someone else's too.
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, spotify("spotify:track:madeUpTrack")),
         )
         .unwrap();
-    room.plugin.stop("salon".into()).unwrap();
+    room.plugin.stop("speaker-a".into()).unwrap();
     for _ in 0..600 {
         room.tick();
     }
@@ -1772,17 +1767,17 @@ fn another_track_of_the_queue_after_a_request_given_up_on_is_someone_else_s() {
 fn a_request_of_the_service_taken_before_it_began_is_not_stopped() {
     let mut room = room(&[]);
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.stays_stopped = 1);
+        .with("192.0.2.38", |speaker| speaker.stays_stopped = 1);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(8, spotify("spotify:track:madeUpTrack")),
         )
         .unwrap();
     room.tick();
     let queue = room
         .speakers
-        .with("192.168.1.38", |speaker| speaker.uri.clone());
+        .with("192.0.2.38", |speaker| speaker.uri.clone());
     room.host.take();
     someone_plays_from(
         &mut room,
@@ -1801,10 +1796,10 @@ fn a_request_of_the_service_taken_before_it_began_is_not_stopped() {
 fn the_same_station_started_by_someone_a_while_after_a_request_ended_is_theirs() {
     let mut room = room(&[]);
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.opens = false);
+        .with("192.0.2.38", |speaker| speaker.opens = false);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(9, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -1813,7 +1808,7 @@ fn the_same_station_started_by_someone_a_while_after_a_request_ended_is_theirs()
     }
     let station = room
         .speakers
-        .with("192.168.1.38", |speaker| speaker.uri.clone());
+        .with("192.0.2.38", |speaker| speaker.uri.clone());
     for _ in 0..10 {
         room.tick();
     }
@@ -1829,22 +1824,22 @@ fn the_same_station_started_by_someone_a_while_after_a_request_ended_is_theirs()
 fn a_pause_after_someone_else_s_playback_ended_is_answered_with_its_end() {
     use jukelet_plugin_sonos::worker::{Command, Found, Handed, Report, Worker};
     let speakers = Arc::new(Speakers::default());
-    speakers.add("192.168.1.38", "Salon");
+    speakers.add("192.0.2.38", "Speaker A");
     let mut worker = Worker::new(speakers.clone(), None);
-    let description = speakers.with("192.168.1.38", |speaker| speaker.description.clone());
+    let description = speakers.with("192.0.2.38", |speaker| speaker.description.clone());
     worker.found(vec![Found {
-        host: "192.168.1.38".into(),
-        coordinator: "192.168.1.38".into(),
+        host: "192.0.2.38".into(),
+        coordinator: "192.0.2.38".into(),
         coordinator_udn: description.udn.clone(),
         description,
     }]);
     let mut now = Instant::now();
     let named = Command::Name {
-        device: "salon".into(),
+        device: "speaker-a".into(),
     };
     worker.handle(named, now);
     let command = Command::Play {
-        device: "salon".into(),
+        device: "speaker-a".into(),
         play: 1,
         handed: Handed::Stream {
             uri: "x-rincon-mp3radio://stream.example/trojka.mp3".into(),
@@ -1859,26 +1854,26 @@ fn a_pause_after_someone_else_s_playback_ended_is_answered_with_its_end() {
         worker.ask(now);
     }
     // Someone takes the speaker, and later stops it.
-    speakers.with("192.168.1.38", |speaker| {
+    speakers.with("192.0.2.38", |speaker| {
         speaker.uri = "x-sonos-spotify:track".into();
         speaker.state = "PLAYING".into();
     });
     now += ASK;
     worker.ask(now);
-    speakers.with("192.168.1.38", |speaker| speaker.state = "STOPPED".into());
+    speakers.with("192.0.2.38", |speaker| speaker.state = "STOPPED".into());
     now += ASK;
     worker.ask(now);
     worker.take_reports();
     worker.handle(
         Command::Pause {
-            device: "salon".into(),
+            device: "speaker-a".into(),
         },
         now,
     );
     let reports = worker.take_reports();
     assert!(
         reports.contains(&Report::Foreign {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             playing: None
         }),
         "{reports:?}"
@@ -1888,35 +1883,35 @@ fn a_pause_after_someone_else_s_playback_ended_is_answered_with_its_end() {
 #[test]
 fn a_room_with_a_stereo_pair_is_one_speaker() {
     let speakers = Arc::new(Speakers::default());
-    speakers.add("192.168.1.38", "Salon");
-    speakers.add("192.168.1.37", "Salon");
-    speakers.with("192.168.1.37", |speaker| {
+    speakers.add("192.0.2.38", "Speaker A");
+    speakers.add("192.0.2.37", "Speaker A");
+    speakers.with("192.0.2.37", |speaker| {
         speaker.invisible = true;
-        speaker.coordinator = Some("192.168.1.38".into());
+        speaker.coordinator = Some("192.0.2.38".into());
     });
     let mut plugin = Sonos::on(speakers.clone(), vec![], None, Box::new(Recorder::new()));
     plugin.poll_at(Instant::now());
     let devices = plugin.devices().unwrap();
     assert_eq!(devices.len(), 1);
-    assert_eq!(devices[0].id, "salon");
+    assert_eq!(devices[0].id, "speaker-a");
     // The part of the pair sorts first by its UDN, and is still not the one played on.
     plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/a.mp3", true)),
         )
         .unwrap();
-    speakers.with("192.168.1.38", |speaker| {
+    speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.uri, "x-rincon-mp3radio://stream.example/a.mp3");
     });
-    speakers.with("192.168.1.37", |speaker| assert_eq!(speaker.uri, ""));
+    speakers.with("192.0.2.37", |speaker| assert_eq!(speaker.uri, ""));
 }
 
 #[test]
 fn a_speaker_in_a_group_plays_through_its_coordinator() {
     let mut room = room(&[]);
-    room.speakers.with("192.168.1.40", |speaker| {
-        speaker.coordinator = Some("192.168.1.38".into())
+    room.speakers.with("192.0.2.40", |speaker| {
+        speaker.coordinator = Some("192.0.2.38".into())
     });
     // The groups are read at the next search.
     for _ in 0..60 {
@@ -1928,23 +1923,20 @@ fn a_speaker_in_a_group_plays_through_its_coordinator() {
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.uri, "x-rincon-mp3radio://stream.example/trojka.mp3");
     });
     room.speakers
-        .with("192.168.1.40", |speaker| assert_eq!(speaker.uri, ""));
+        .with("192.0.2.40", |speaker| assert_eq!(speaker.uri, ""));
 }
 
 #[test]
 fn a_speaker_is_told_to_stop_also_without_a_request_of_jukelet_s() {
     let mut room = room(&[]);
     room.host.take();
-    room.plugin.stop("salon".into()).unwrap();
+    room.plugin.stop("speaker-a".into()).unwrap();
     room.tick();
-    assert_eq!(
-        room.speakers.with("192.168.1.38", |speaker| speaker.stops),
-        1
-    );
+    assert_eq!(room.speakers.with("192.0.2.38", |speaker| speaker.stops), 1);
     assert_eq!(room.host.take(), [], "and nothing is said of a request");
 }
 
@@ -1953,23 +1945,23 @@ fn a_speaker_that_does_not_answer_is_asked_more_rarely() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
     room.tick();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.answers = false);
+        .with("192.0.2.38", |speaker| speaker.answers = false);
     room.plugin.take_log();
-    let before = room.speakers.asked("192.168.1.38");
+    let before = room.speakers.asked("192.0.2.38");
     // Thirty seconds: once a second would be thirty questions; doubling the wait from two seconds is four.
     for _ in 0..30 {
         room.tick();
     }
-    assert_eq!(room.speakers.asked("192.168.1.38") - before, 4);
+    assert_eq!(room.speakers.asked("192.0.2.38") - before, 4);
     assert_eq!(
         room.plugin.take_log(),
-        ["the speaker 'salon' does not say how it plays: 192.168.1.38:1400: connection refused"],
+        ["the speaker 'speaker-a' does not say how it plays: 192.0.2.38:1400: connection refused"],
         "said once"
     );
 }
@@ -1977,8 +1969,8 @@ fn a_speaker_that_does_not_answer_is_asked_more_rarely() {
 #[test]
 fn two_rooms_of_one_name_are_said_and_one_is_used() {
     let speakers = Arc::new(Speakers::default());
-    speakers.add("192.168.1.38", "Pokój");
-    speakers.add("192.168.1.39", "Pokoj");
+    speakers.add("192.0.2.38", "Pokój");
+    speakers.add("192.0.2.39", "Pokoj");
     let mut plugin = Sonos::on(speakers, vec![], None, Box::new(Recorder::new()));
     plugin.poll_at(Instant::now());
     assert_eq!(plugin.devices().unwrap().len(), 1);
@@ -1991,10 +1983,10 @@ fn two_rooms_of_one_name_are_said_and_one_is_used() {
 
 #[test]
 fn an_address_that_does_not_answer_is_said_once() {
-    let mut room = room(&["192.168.1.99"]);
+    let mut room = room(&["192.0.2.99"]);
     let said = |room: &mut Room| {
         (room.plugin.take_log().iter())
-            .filter(|line| line.starts_with("no Sonos speaker answers at 192.168.1.99"))
+            .filter(|line| line.starts_with("no Sonos speaker answers at 192.0.2.99"))
             .count()
     };
     assert_eq!(said(&mut room), 1);
@@ -2028,16 +2020,16 @@ fn each_speaker_is_subscribed_to_at_the_listener() {
         .map(|subscribed| (subscribed.host, subscribed.service, subscribed.callback))
         .collect();
     subscribed.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
-    let callback = || String::from("http://192.168.1.10:41234/sonos");
+    let callback = || String::from("http://192.0.2.10:41234/sonos");
     assert_eq!(
         subscribed,
         [
-            ("192.168.1.38".into(), Service::Transport, callback()),
-            ("192.168.1.38".into(), Service::Rendering, callback()),
-            ("192.168.1.38".into(), Service::Topology, callback()),
-            ("192.168.1.40".into(), Service::Transport, callback()),
-            ("192.168.1.40".into(), Service::Rendering, callback()),
-            ("192.168.1.40".into(), Service::Topology, callback()),
+            ("192.0.2.38".into(), Service::Transport, callback()),
+            ("192.0.2.38".into(), Service::Rendering, callback()),
+            ("192.0.2.38".into(), Service::Topology, callback()),
+            ("192.0.2.40".into(), Service::Transport, callback()),
+            ("192.0.2.40".into(), Service::Rendering, callback()),
+            ("192.0.2.40".into(), Service::Topology, callback()),
         ]
     );
 }
@@ -2046,28 +2038,28 @@ fn each_speaker_is_subscribed_to_at_the_listener() {
 fn a_volume_changed_on_the_speaker_is_reported_from_its_event() {
     let mut room = room(&[]);
     room.host.take();
-    let sid = room.speakers.sid("192.168.1.38", Service::Rendering);
+    let sid = room.speakers.sid("192.0.2.38", Service::Rendering);
     let volume =
         r#"<Event><InstanceID val="0"><Volume channel="Master" val="44"/></InstanceID></Event>"#;
     // From another address, or for a subscription the plugin does not hold, it is passed over.
     room.plugin
-        .deliver(event("192.168.1.66", sid.clone(), volume));
+        .deliver(event("192.0.2.66", sid.clone(), volume));
     room.plugin
-        .deliver(event("192.168.1.38", "uuid:other".into(), volume));
+        .deliver(event("192.0.2.38", "uuid:other".into(), volume));
     room.tick();
     assert_eq!(room.host.take(), []);
     room.plugin
-        .deliver(event("192.168.1.38", sid.clone(), volume));
+        .deliver(event("192.0.2.38", sid.clone(), volume));
     room.tick();
     assert_eq!(
         room.host.take(),
         [Reported::VolumeChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             percent: 44
         }]
     );
-    assert_eq!(room.plugin.volume("salon".into()), Ok(44));
-    room.plugin.deliver(event("192.168.1.38", sid, volume));
+    assert_eq!(room.plugin.volume("speaker-a".into()), Ok(44));
+    room.plugin.deliver(event("192.0.2.38", sid, volume));
     room.tick();
     assert_eq!(room.host.take(), [], "the same volume again is no change");
 }
@@ -2076,18 +2068,18 @@ fn a_volume_changed_on_the_speaker_is_reported_from_its_event() {
 fn a_volume_is_set_and_said_as_the_speaker_took_it() {
     let mut room = room(&[]);
     room.host.take();
-    room.plugin.set_volume("salon".into(), 25).unwrap();
+    room.plugin.set_volume("speaker-a".into(), 25).unwrap();
     room.tick();
     assert_eq!(
         room.host.take(),
         [Reported::VolumeChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             percent: 24
         }],
         "a speaker of steps of two takes 24"
     );
     // Set to what it has, it says so all the same.
-    room.plugin.set_volume("salon".into(), 24).unwrap();
+    room.plugin.set_volume("speaker-a".into(), 24).unwrap();
     room.tick();
     assert_eq!(room.host.take().len(), 1);
 }
@@ -2097,7 +2089,7 @@ fn a_volume_changed_without_an_event_is_found_by_asking() {
     let mut room = room(&[]);
     room.host.take();
     room.speakers
-        .with("192.168.1.40", |speaker| speaker.volume = 12);
+        .with("192.0.2.40", |speaker| speaker.volume = 12);
     for _ in 0..29 {
         room.tick();
     }
@@ -2117,14 +2109,14 @@ fn what_a_radio_station_says_it_plays_is_reported_for_the_request() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(5, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
     room.tick();
     room.tick();
     room.host.take();
-    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let sid = room.speakers.sid("192.0.2.38", Service::Transport);
     let uri = "x-rincon-mp3radio://stream.example/trojka.mp3";
     let said = |content: &str| {
         format!(
@@ -2142,22 +2134,22 @@ fn what_a_radio_station_says_it_plays_is_reported_for_the_request() {
         "&lt;DIDL-Lite&gt;&lt;item&gt;&lt;dc:title&gt;Trójka &amp;amp; co&lt;/dc:title&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;"
     );
     room.plugin
-        .deliver(event("192.168.1.38", sid.clone(), &own_title));
+        .deliver(event("192.0.2.38", sid.clone(), &own_title));
     // The speaker's own words of state, and the track's title it makes of the station's address, are not news.
     room.plugin
-        .deliver(event("192.168.1.38", sid.clone(), &said("ZPSTR_BUFFERING")));
+        .deliver(event("192.0.2.38", sid.clone(), &said("ZPSTR_BUFFERING")));
     let address_title = format!(
         r#"<Event><InstanceID val="0"><CurrentTrackMetaData val="{}"/></InstanceID></Event>"#,
         "&lt;DIDL-Lite&gt;&lt;item&gt;&lt;dc:title&gt;trojka.mp3&lt;/dc:title&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;"
     );
     room.plugin
-        .deliver(event("192.168.1.38", sid.clone(), &address_title));
+        .deliver(event("192.0.2.38", sid.clone(), &address_title));
     room.plugin
-        .deliver(event("192.168.1.38", sid.clone(), &said("Kult - Arahja")));
+        .deliver(event("192.0.2.38", sid.clone(), &said("Kult - Arahja")));
     room.plugin
-        .deliver(event("192.168.1.38", sid.clone(), &said("Kult - Arahja")));
+        .deliver(event("192.0.2.38", sid.clone(), &said("Kult - Arahja")));
     room.plugin
-        .deliver(event("192.168.1.38", sid, &said("Wiadomości")));
+        .deliver(event("192.0.2.38", sid, &said("Wiadomości")));
     room.plugin.poll_at(room.now);
     let metadata: Vec<NowPlaying> = (room.host.take().into_iter())
         .filter_map(|report| match report {
@@ -2189,12 +2181,12 @@ fn what_a_radio_station_says_it_plays_is_reported_for_the_request() {
 fn a_change_of_the_groups_is_seen_without_waiting_for_the_search() {
     let mut room = room(&[]);
     room.tick();
-    room.speakers.with("192.168.1.40", |speaker| {
-        speaker.coordinator = Some("192.168.1.38".into())
+    room.speakers.with("192.0.2.40", |speaker| {
+        speaker.coordinator = Some("192.0.2.38".into())
     });
-    let sid = room.speakers.sid("192.168.1.40", Service::Topology);
+    let sid = room.speakers.sid("192.0.2.40", Service::Topology);
     room.plugin
-        .deliver(event("192.168.1.40", sid, "<ZoneGroupState/>"));
+        .deliver(event("192.0.2.40", sid, "<ZoneGroupState/>"));
     room.tick();
     room.plugin
         .play(
@@ -2202,7 +2194,7 @@ fn a_change_of_the_groups_is_seen_without_waiting_for_the_search() {
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.uri, "x-rincon-mp3radio://stream.example/trojka.mp3");
     });
 }
@@ -2223,8 +2215,8 @@ fn subscriptions_are_renewed_and_a_refused_one_is_asked_for_again() {
     assert_eq!(renewals(&room), 6, "at half of their lease");
 
     let speakers = Arc::new(Speakers::default());
-    speakers.add("192.168.1.38", "Salon");
-    speakers.with("192.168.1.38", |speaker| speaker.subscribes = false);
+    speakers.add("192.0.2.38", "Speaker A");
+    speakers.with("192.0.2.38", |speaker| speaker.subscribes = false);
     let mut plugin = Sonos::on(
         speakers.clone(),
         vec![],
@@ -2237,7 +2229,7 @@ fn subscriptions_are_renewed_and_a_refused_one_is_asked_for_again() {
         .filter(|line| line.contains("sends no events"))
         .collect();
     assert_eq!(refused.len(), 1, "once for the speaker: {refused:?}");
-    speakers.with("192.168.1.38", |speaker| speaker.subscribes = true);
+    speakers.with("192.0.2.38", |speaker| speaker.subscribes = true);
     plugin.poll_at(start + Duration::from_secs(30));
     assert_eq!(speakers.subscribed().len(), 0, "not at once");
     plugin.poll_at(start + Duration::from_secs(61));
@@ -2253,13 +2245,13 @@ fn what_a_track_says_it_is_is_reported_unless_it_is_the_item_s_title() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(6, stream("http://node.lan/media/ab.mp3", false)),
         )
         .unwrap();
     room.tick();
     room.host.take();
-    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let sid = room.speakers.sid("192.0.2.38", Service::Transport);
     let track = |title: &str, creator: &str| {
         let didl =
             format!("<DIDL-Lite><item><dc:title>{title}</dc:title>{creator}</item></DIDL-Lite>");
@@ -2271,12 +2263,12 @@ fn what_a_track_says_it_is_is_reported_unless_it_is_the_item_s_title() {
         )
     };
     room.plugin.deliver(event(
-        "192.168.1.38",
+        "192.0.2.38",
         sid.clone(),
         &track("Trójka &amp; co", ""),
     ));
     room.plugin.deliver(event(
-        "192.168.1.38",
+        "192.0.2.38",
         sid,
         &track("Wielki pożar", "<dc:creator>Strażak Sam</dc:creator>"),
     ));
@@ -2301,8 +2293,8 @@ fn what_a_track_says_it_is_is_reported_unless_it_is_the_item_s_title() {
 #[test]
 fn what_the_coordinator_says_is_news_of_the_speaker_in_its_group() {
     let mut room = room(&[]);
-    room.speakers.with("192.168.1.40", |speaker| {
-        speaker.coordinator = Some("192.168.1.38".into())
+    room.speakers.with("192.0.2.40", |speaker| {
+        speaker.coordinator = Some("192.0.2.38".into())
     });
     for _ in 0..60 {
         room.tick();
@@ -2320,8 +2312,8 @@ fn what_the_coordinator_says_is_news_of_the_speaker_in_its_group() {
     let said = format!(
         r#"<Event><InstanceID val="0"><CurrentTrackMetaData val="{content}"/></InstanceID></Event>"#
     );
-    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
-    room.plugin.deliver(event("192.168.1.38", sid, &said));
+    let sid = room.speakers.sid("192.0.2.38", Service::Transport);
+    room.plugin.deliver(event("192.0.2.38", sid, &said));
     room.plugin.poll_at(room.now);
     assert_eq!(
         room.host.take(),
@@ -2342,28 +2334,27 @@ fn a_transport_event_of_another_uri_ends_the_request_and_one_of_a_state_is_asked
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(3, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
     room.tick();
     room.tick();
     room.host.take();
-    let sid = room.speakers.sid("192.168.1.38", Service::Transport);
+    let sid = room.speakers.sid("192.0.2.38", Service::Transport);
     // A state: the speaker is asked before the next second.
-    let before = room.speakers.asked("192.168.1.38");
+    let before = room.speakers.asked("192.0.2.38");
     room.plugin.deliver(event(
-        "192.168.1.38",
+        "192.0.2.38",
         sid.clone(),
         r#"<Event><InstanceID val="0"><TransportState val="PAUSED_PLAYBACK"/></InstanceID></Event>"#,
     ));
     room.plugin.poll_at(room.now);
-    assert_eq!(room.speakers.asked("192.168.1.38"), before + 1);
+    assert_eq!(room.speakers.asked("192.0.2.38"), before + 1);
     // An event of another URI that came late, while the speaker plays Jukelet's: the speaker is asked, and the request
     // goes on.
     let stale = r#"<Event><InstanceID val="0"><AVTransportURI val="x-sonos-spotify:track"/></InstanceID></Event>"#;
-    room.plugin
-        .deliver(event("192.168.1.38", sid.clone(), stale));
+    room.plugin.deliver(event("192.0.2.38", sid.clone(), stale));
     room.plugin.poll_at(room.now);
     let ended = |reported: Vec<Reported>| {
         (reported.into_iter())
@@ -2372,11 +2363,11 @@ fn a_transport_event_of_another_uri_ends_the_request_and_one_of_a_state_is_asked
     };
     assert_eq!(ended(room.host.take()), [], "a late event ends nothing");
     // Another URI: someone else gave the speaker something to play, as it says when it is asked.
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.uri = "x-sonos-spotify:track".into()
     });
     room.plugin.deliver(event(
-        "192.168.1.38",
+        "192.0.2.38",
         sid,
         r#"<Event><InstanceID val="0"><AVTransportURI val="x-sonos-spotify:track"/></InstanceID></Event>"#,
     ));
@@ -2387,7 +2378,7 @@ fn a_transport_event_of_another_uri_ends_the_request_and_one_of_a_state_is_asked
     assert_eq!(
         transport,
         [Reported::TransportChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             play: 3,
             state: Transport::Stopped
         }]
@@ -2398,15 +2389,15 @@ fn a_transport_event_of_another_uri_ends_the_request_and_one_of_a_state_is_asked
 fn a_speaker_whose_volume_is_not_told_is_asked_more_rarely() {
     let mut room = room(&[]);
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.answers = false);
-    let before = room.speakers.asked("volume of 192.168.1.38");
+        .with("192.0.2.38", |speaker| speaker.answers = false);
+    let before = room.speakers.asked("volume of 192.0.2.38");
     // Two seconds, then four, eight, sixteen and thirty-two: five questions in a minute, not sixty.
     for _ in 0..62 {
         room.tick();
     }
-    assert_eq!(room.speakers.asked("volume of 192.168.1.38") - before, 5);
+    assert_eq!(room.speakers.asked("volume of 192.0.2.38") - before, 5);
     assert_eq!(
-        room.plugin.volume("salon".into()),
+        room.plugin.volume("speaker-a".into()),
         Ok(30),
         "the last volume it said is kept"
     );
@@ -2417,7 +2408,7 @@ fn a_radio_station_a_speaker_stops_when_paused_is_paused_and_goes_on() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -2433,13 +2424,13 @@ fn a_radio_station_a_speaker_stops_when_paused_is_paused_and_goes_on() {
             })
             .collect()
     };
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     for _ in 0..3 {
         room.tick();
     }
     assert_eq!(
         room.speakers
-            .with("192.168.1.38", |speaker| speaker.state.clone()),
+            .with("192.0.2.38", |speaker| speaker.state.clone()),
         "STOPPED",
         "the speaker stops a station it is told to pause"
     );
@@ -2448,7 +2439,7 @@ fn a_radio_station_a_speaker_stops_when_paused_is_paused_and_goes_on() {
         [Transport::Paused],
         "and it is paused for Jukelet"
     );
-    room.plugin.resume("salon".into()).unwrap();
+    room.plugin.resume("speaker-a".into()).unwrap();
     for _ in 0..3 {
         room.tick();
     }
@@ -2476,7 +2467,7 @@ fn a_station_stays_paused_and_goes_on_also_when_the_speaker_answers_late() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(2, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
@@ -2485,8 +2476,8 @@ fn a_station_stays_paused_and_goes_on_also_when_the_speaker_answers_late() {
     }
     room.host.take();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.lags = true);
-    room.plugin.pause("salon".into()).unwrap();
+        .with("192.0.2.38", |speaker| speaker.lags = true);
+    room.plugin.pause("speaker-a".into()).unwrap();
     for _ in 0..5 {
         room.tick();
     }
@@ -2495,7 +2486,7 @@ fn a_station_stays_paused_and_goes_on_also_when_the_speaker_answers_late() {
         [Transport::Paused],
         "a `PLAYING` said before the pause took is no news"
     );
-    room.plugin.resume("salon".into()).unwrap();
+    room.plugin.resume("speaker-a".into()).unwrap();
     for _ in 0..5 {
         room.tick();
     }
@@ -2509,19 +2500,19 @@ fn a_paused_track_that_someone_else_stops_has_ended() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(3, stream("http://stream.example/story.mp3", false)),
         )
         .unwrap();
     for _ in 0..3 {
         room.tick();
     }
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     room.tick();
     room.host.take();
     // Someone presses stop in the Sonos app; the speaker keeps the track's URI.
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.state = "STOPPED".into());
+        .with("192.0.2.38", |speaker| speaker.state = "STOPPED".into());
     room.tick();
     assert_eq!(states_of(&mut room, 3), [Transport::Stopped]);
 }
@@ -2531,19 +2522,19 @@ fn a_station_that_does_not_open_again_after_going_on_has_ended() {
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(5, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
     for _ in 0..3 {
         room.tick();
     }
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     room.tick();
-    room.plugin.resume("salon".into()).unwrap();
+    room.plugin.resume("speaker-a".into()).unwrap();
     room.host.take();
     // The station's server is gone: the speaker stays stopped.
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.opens = false;
         speaker.state = "STOPPED".into()
     });
@@ -2581,15 +2572,15 @@ fn an_item_of_the_spotify_service_is_put_into_the_speakers_queue_and_played() {
     room.host.take();
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
     for _ in 0..3 {
         room.tick();
     }
-    room.speakers.with("192.168.1.38", |speaker| {
-        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_192168138#0");
+    room.speakers.with("192.0.2.38", |speaker| {
+        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_1920238#0");
         let [(uri, metadata)] = &speaker.queue[..] else {
             panic!("one entry: {:?}", speaker.queue);
         };
@@ -2611,7 +2602,7 @@ fn an_item_of_the_spotify_service_is_put_into_the_speakers_queue_and_played() {
     );
     assert!(
         reported.contains(&Reported::PositionChanged {
-            device: "salon".into(),
+            device: "speaker-a".into(),
             play: 7,
             position: Position {
                 elapsed_ms: 1000,
@@ -2624,7 +2615,7 @@ fn an_item_of_the_spotify_service_is_put_into_the_speakers_queue_and_played() {
     // An episode is an item as a track is; an album, a playlist and a show are containers the speaker fills its
     // queue from. The speaker's type of the service is the one it lists.
     room.speakers
-        .with("192.168.1.40", |speaker| speaker.spotify = Some(12));
+        .with("192.0.2.40", |speaker| speaker.spotify = Some(12));
     let forms = [
         (
             "spotify:episode:madeUpEpisode1",
@@ -2651,7 +2642,7 @@ fn an_item_of_the_spotify_service_is_put_into_the_speakers_queue_and_played() {
         for _ in 0..3 {
             room.tick();
         }
-        room.speakers.with("192.168.1.40", |speaker| {
+        room.speakers.with("192.0.2.40", |speaker| {
             assert_eq!(speaker.queue.len(), 1, "{item}");
             assert_eq!(speaker.queue[0].0, queued);
             assert!(
@@ -2682,7 +2673,8 @@ fn an_item_of_the_spotify_service_is_put_into_the_speakers_queue_and_played() {
         }),
     ] {
         assert_eq!(
-            room.plugin.play("salon".into(), request(1, form.clone())),
+            room.plugin
+                .play("speaker-a".into(), request(1, form.clone())),
             Err(Error::NotSupported),
             "{form:?}"
         );
@@ -2697,14 +2689,14 @@ fn an_item_of_the_service_starts_where_it_was_left_and_is_paused_and_gone_on_wit
     room.host.take();
     let mut later = request(7, spotify("spotify:episode:madeUpEpisode1"));
     later.start_ms = 600_000;
-    room.plugin.play("salon".into(), later).unwrap();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.plugin.play("speaker-a".into(), later).unwrap();
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.seeks, [] as [u64; 0], "not before it plays");
     });
     for _ in 0..4 {
         room.tick();
     }
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.seeks, [600_000]);
     });
     let positions: Vec<u64> = (room.host.take().into_iter())
@@ -2718,20 +2710,20 @@ fn an_item_of_the_service_starts_where_it_was_left_and_is_paused_and_gone_on_wit
         "{positions:?}"
     );
 
-    room.plugin.pause("salon".into()).unwrap();
+    room.plugin.pause("speaker-a".into()).unwrap();
     room.tick();
     room.tick();
     assert_eq!(transports(&room.host.take()), [Transport::Paused]);
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.state, "PAUSED_PLAYBACK");
         assert_eq!(speaker.emptied, 1, "the queue is left as it is");
     });
-    room.plugin.resume("salon".into()).unwrap();
+    room.plugin.resume("speaker-a".into()).unwrap();
     room.tick();
     room.tick();
     let reported = room.host.take();
     assert_eq!(transports(&reported)[0], Transport::Playing, "{reported:?}");
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(
             speaker.seeks,
             [600_000],
@@ -2749,10 +2741,10 @@ fn a_start_of_an_item_of_the_service_that_does_not_begin_is_tried_once_more() {
     room.host.take();
     room.plugin.take_log();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.stays_stopped = 1);
+        .with("192.0.2.38", |speaker| speaker.stays_stopped = 1);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -2761,18 +2753,18 @@ fn a_start_of_an_item_of_the_service_that_does_not_begin_is_tried_once_more() {
     }
     assert_eq!(transports(&room.host.take()), [Transport::Transitioning]);
     room.speakers
-        .with("192.168.1.38", |speaker| assert_eq!(speaker.emptied, 1));
+        .with("192.0.2.38", |speaker| assert_eq!(speaker.emptied, 1));
     for _ in 0..4 {
         room.tick();
     }
     room.speakers
-        .with("192.168.1.38", |speaker| assert_eq!(speaker.emptied, 2));
+        .with("192.0.2.38", |speaker| assert_eq!(speaker.emptied, 2));
     let reported = room.host.take();
     assert_eq!(transports(&reported), [Transport::Playing], "{reported:?}");
     let log = room.plugin.take_log();
     assert_eq!(
         log,
-        ["the speaker 'salon' did not begin within 5 s and was handed the request once more"]
+        ["the speaker 'speaker-a' did not begin within 5 s and was handed the request once more"]
     );
 
     // One that stays stopped after the second start too has ended, and is not handed over a third time.
@@ -2780,11 +2772,11 @@ fn a_start_of_an_item_of_the_service_that_does_not_begin_is_tried_once_more() {
     stubborn.host.take();
     stubborn
         .speakers
-        .with("192.168.1.38", |speaker| speaker.stays_stopped = 9);
+        .with("192.0.2.38", |speaker| speaker.stays_stopped = 9);
     stubborn
         .plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(8, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -2799,7 +2791,7 @@ fn a_start_of_an_item_of_the_service_that_does_not_begin_is_tried_once_more() {
     );
     stubborn
         .speakers
-        .with("192.168.1.38", |speaker| assert_eq!(speaker.emptied, 2));
+        .with("192.0.2.38", |speaker| assert_eq!(speaker.emptied, 2));
 }
 
 /// A request handed over once more because the speaker did not begin it, whose second hand-over the speaker
@@ -2809,10 +2801,10 @@ fn a_second_start_that_fails_ends_the_request_and_stops_the_speaker() {
     let mut room = room(&[]);
     room.host.take();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.stays_stopped = 1);
+        .with("192.0.2.38", |speaker| speaker.stays_stopped = 1);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -2820,7 +2812,7 @@ fn a_second_start_that_fails_ends_the_request_and_stops_the_speaker() {
     room.plugin.take_log();
     // The speaker refuses the item at its second hand-over.
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.refuses_items = 1);
+        .with("192.0.2.38", |speaker| speaker.refuses_items = 1);
     for _ in 0..7 {
         room.tick();
     }
@@ -2833,11 +2825,11 @@ fn a_second_start_that_fails_ends_the_request_and_stops_the_speaker() {
     assert_eq!(
         room.plugin.take_log(),
         [
-            "the speaker 'salon' did not begin within 5 s and was handed the request once more",
-            "the speaker 'salon' did not take the request: 192.168.1.38: AddURIToQueue failed with UPnP error 800",
+            "the speaker 'speaker-a' did not begin within 5 s and was handed the request once more",
+            "the speaker 'speaker-a' did not take the request: 192.0.2.38: AddURIToQueue failed with UPnP error 800",
         ]
     );
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.emptied, 2);
         assert_eq!(speaker.stops, 1);
     });
@@ -2849,13 +2841,13 @@ fn a_second_start_that_fails_ends_the_request_and_stops_the_speaker() {
 fn an_item_refused_then_taken_that_does_not_begin_is_not_handed_over_a_third_time() {
     let mut room = room(&[]);
     room.host.take();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.refuses_items = 1;
         speaker.stays_stopped = 9;
     });
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -2868,7 +2860,7 @@ fn an_item_refused_then_taken_that_does_not_begin_is_not_handed_over_a_third_tim
         [Transport::Transitioning, Transport::Stopped],
         "{reported:?}"
     );
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.emptied, 2, "handed over twice, the first refused");
         assert_eq!(speaker.queue.len(), 1);
     });
@@ -2889,10 +2881,10 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     room.host.take();
     room.plugin.take_log();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.refuses_items = 1);
+        .with("192.0.2.38", |speaker| speaker.refuses_items = 1);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -2905,10 +2897,10 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     );
 
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.refuses_items = 2);
+        .with("192.0.2.38", |speaker| speaker.refuses_items = 2);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(8, spotify("spotify:track:madeUpTrack2")),
         )
         .unwrap();
@@ -2923,12 +2915,12 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     assert_eq!(
         room.plugin.take_log(),
         [
-            "the speaker 'salon' did not take the request: 192.168.1.38: AddURIToQueue failed with UPnP error 800"
+            "the speaker 'speaker-a' did not take the request: 192.0.2.38: AddURIToQueue failed with UPnP error 800"
         ]
     );
 
     room.speakers
-        .with("192.168.1.40", |speaker| speaker.lists_services = false);
+        .with("192.0.2.40", |speaker| speaker.lists_services = false);
     for play in [9, 10] {
         room.plugin
             .play(
@@ -2938,7 +2930,7 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
             .unwrap();
         room.tick();
     }
-    room.speakers.with("192.168.1.40", |speaker| {
+    room.speakers.with("192.0.2.40", |speaker| {
         assert!(
             speaker.queue[0]
                 .1
@@ -2953,19 +2945,19 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
         said,
         [
             "the speaker 'pokoj-mii' refuses to say which services it offers, and is handed the item with the \
-             service's type 2311: 192.168.1.40: ListAvailableServices failed with status 500"
+             service's type 2311: 192.0.2.40: ListAvailableServices failed with status 500"
         ]
     );
     // One whose answer does not come is said to have given none.
     let mut silent = crate::room(&[]);
     silent
         .speakers
-        .with("192.168.1.38", |speaker| speaker.answers_services = false);
+        .with("192.0.2.38", |speaker| speaker.answers_services = false);
     silent.plugin.take_log();
     silent
         .plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -2976,19 +2968,19 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     assert_eq!(
         said,
         [
-            "the speaker 'salon' gave no answer that says which services it offers, and is handed the item with \
-             the service's type 2311: 192.168.1.38:1400: timed out"
+            "the speaker 'speaker-a' gave no answer that says which services it offers, and is handed the item with \
+             the service's type 2311: 192.0.2.38:1400: timed out"
         ]
     );
 
-    room.speakers.with("192.168.1.40", |speaker| {
+    room.speakers.with("192.0.2.40", |speaker| {
         speaker.lists_services = true;
         speaker.spotify = None;
     });
     room.host.take();
     let (emptied, stops) = room
         .speakers
-        .with("192.168.1.40", |speaker| (speaker.emptied, speaker.stops));
+        .with("192.0.2.40", |speaker| (speaker.emptied, speaker.stops));
     for play in [11, 12] {
         room.plugin
             .play(
@@ -3000,12 +2992,12 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
         assert_eq!(
             room.plugin.take_log(),
             [
-                "the speaker 'pokoj-mii' did not take the request: 192.168.1.40: the speaker offers no Spotify \
+                "the speaker 'pokoj-mii' did not take the request: 192.0.2.40: the speaker offers no Spotify \
                  service"
             ]
         );
     }
-    room.speakers.with("192.168.1.40", |speaker| {
+    room.speakers.with("192.0.2.40", |speaker| {
         assert_eq!(speaker.emptied, emptied, "its queue is left alone");
         assert_eq!(speaker.asked_services, 3, "what it said is kept");
         // The request of play 10 that play 11 replaced is stopped; play 12 replaced nothing and touched nothing.
@@ -3014,7 +3006,7 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
 
     // The household adds the service: a minute after the speaker said it had none, it is asked again and plays.
     room.speakers
-        .with("192.168.1.40", |speaker| speaker.spotify = Some(9));
+        .with("192.0.2.40", |speaker| speaker.spotify = Some(9));
     for _ in 0..57 {
         room.tick();
     }
@@ -3028,7 +3020,7 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
     assert_eq!(
         room.plugin.take_log(),
         [
-            "the speaker 'pokoj-mii' did not take the request: 192.168.1.40: the speaker offers no Spotify \
+            "the speaker 'pokoj-mii' did not take the request: 192.0.2.40: the speaker offers no Spotify \
              service"
         ],
         "not within the minute"
@@ -3049,7 +3041,7 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
         "{:?}",
         room.plugin.take_log()
     );
-    room.speakers.with("192.168.1.40", |speaker| {
+    room.speakers.with("192.0.2.40", |speaker| {
         assert_eq!(speaker.asked_services, 4)
     });
 }
@@ -3059,7 +3051,7 @@ fn an_item_the_speaker_refuses_is_handed_over_once_more_and_then_ends() {
 #[test]
 fn a_start_that_fails_before_it_touches_the_speaker_leaves_what_it_plays() {
     let mut room = room(&[]);
-    room.speakers.with("192.168.1.40", |speaker| {
+    room.speakers.with("192.0.2.40", |speaker| {
         speaker.spotify = None;
         speaker.uri = "x-rincon-mp3radio://radio.example/someone-elses".into();
         speaker.state = "PLAYING".into();
@@ -3073,7 +3065,7 @@ fn a_start_that_fails_before_it_touches_the_speaker_leaves_what_it_plays() {
         .unwrap();
     room.tick();
     assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
-    room.speakers.with("192.168.1.40", |speaker| {
+    room.speakers.with("192.0.2.40", |speaker| {
         assert_eq!(speaker.stops, 0);
         assert_eq!(speaker.emptied, 0);
         assert_eq!(speaker.state, "PLAYING");
@@ -3089,7 +3081,7 @@ fn a_start_that_fails_before_it_touches_the_speaker_leaves_what_it_plays() {
 #[test]
 fn the_speakers_of_a_household_without_the_service_do_not_say_they_play_it() {
     let speakers = Arc::new(Speakers::default());
-    speakers.add("192.168.1.38", "Salon");
+    speakers.add("192.0.2.38", "Speaker A");
     let mut with = Sonos::on(
         speakers.clone(),
         vec![],
@@ -3116,12 +3108,12 @@ fn the_speakers_of_a_household_without_the_service_do_not_say_they_play_it() {
     );
     assert_eq!(
         without.play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, spotify("spotify:track:madeUpTrack1"))
         ),
         Err(Error::NotSupported)
     );
-    speakers.with("192.168.1.38", |speaker| {
+    speakers.with("192.0.2.38", |speaker| {
         assert_eq!((speaker.emptied, speaker.asked_services), (0, 0));
     });
 }
@@ -3131,15 +3123,15 @@ fn the_speakers_of_a_household_without_the_service_do_not_say_they_play_it() {
 #[test]
 fn an_item_of_the_service_plays_on_a_speaker_named_by_a_host_name_and_on_one_in_a_group() {
     let speakers = Arc::new(Speakers::default());
-    speakers.add("salon.example", "Salon");
-    speakers.with("salon.example", |speaker| {
+    speakers.add("speaker-a.example", "Speaker A");
+    speakers.with("speaker-a.example", |speaker| {
         speaker.searchable = false;
-        speaker.address = Some("192.168.1.38".into());
+        speaker.address = Some("192.0.2.38".into());
     });
     let host = Recorder::new();
     let mut plugin = Sonos::on(
         speakers.clone(),
-        vec!["salon.example".into()],
+        vec!["speaker-a.example".into()],
         None,
         Box::new(host.clone()),
     );
@@ -3147,7 +3139,7 @@ fn an_item_of_the_service_plays_on_a_speaker_named_by_a_host_name_and_on_one_in_
     plugin.poll_at(now);
     plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -3161,14 +3153,14 @@ fn an_item_of_the_service_plays_on_a_speaker_named_by_a_host_name_and_on_one_in_
         "{:?}",
         plugin.take_log()
     );
-    speakers.with("salon.example", |speaker| {
+    speakers.with("speaker-a.example", |speaker| {
         assert_eq!(speaker.queue.len(), 1);
-        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_salonexample#0");
+        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_speaker-aexample#0");
     });
 
     let mut room = room(&[]);
-    room.speakers.with("192.168.1.40", |speaker| {
-        speaker.coordinator = Some("192.168.1.38".into())
+    room.speakers.with("192.0.2.40", |speaker| {
+        speaker.coordinator = Some("192.0.2.38".into())
     });
     // The groups are read at the next search.
     for _ in 0..60 {
@@ -3190,12 +3182,12 @@ fn an_item_of_the_service_plays_on_a_speaker_named_by_a_host_name_and_on_one_in_
         "{reported:?} {:?}",
         room.plugin.take_log()
     );
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.queue.len(), 1);
-        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_192168138#0");
+        assert_eq!(speaker.uri, "x-rincon-queue:RINCON_1920238#0");
     });
     room.speakers
-        .with("192.168.1.40", |speaker| assert!(speaker.queue.is_empty()));
+        .with("192.0.2.40", |speaker| assert!(speaker.queue.is_empty()));
 }
 
 /// A queue is played once and in its order, whatever mode the household left the speaker in: in a mode that
@@ -3203,17 +3195,17 @@ fn an_item_of_the_service_plays_on_a_speaker_named_by_a_host_name_and_on_one_in_
 #[test]
 fn the_queue_of_an_item_of_the_service_is_played_once_in_its_order() {
     let mut room = room(&[]);
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.play_mode = "SHUFFLE_REPEAT_ONE".into()
     });
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
     room.tick();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.play_mode, "NORMAL");
         assert_ne!(speaker.state, "STOPPED", "and then it was started");
     });
@@ -3226,22 +3218,21 @@ fn a_speaker_that_does_not_take_an_item_of_the_service_does_not_go_on_with_what_
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, stream("http://stream.example/trojka.mp3", true)),
         )
         .unwrap();
     for _ in 0..3 {
         room.tick();
     }
-    room.speakers.with("192.168.1.38", |speaker| {
-        assert_eq!(speaker.state, "PLAYING")
-    });
+    room.speakers
+        .with("192.0.2.38", |speaker| assert_eq!(speaker.state, "PLAYING"));
     room.host.take();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.refuses_items = 2);
+        .with("192.0.2.38", |speaker| speaker.refuses_items = 2);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(2, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -3251,9 +3242,8 @@ fn a_speaker_that_does_not_take_an_item_of_the_service_does_not_go_on_with_what_
         [Transport::Stopped, Transport::Stopped],
         "the request before is over, and so is this one"
     );
-    room.speakers.with("192.168.1.38", |speaker| {
-        assert_eq!(speaker.state, "STOPPED")
-    });
+    room.speakers
+        .with("192.0.2.38", |speaker| assert_eq!(speaker.state, "STOPPED"));
     for _ in 0..3 {
         room.tick();
     }
@@ -3268,10 +3258,10 @@ fn an_item_the_speaker_does_not_answer_about_is_not_handed_over_again() {
     room.host.take();
     room.plugin.take_log();
     room.speakers
-        .with("192.168.1.38", |speaker| speaker.answers_late = 1);
+        .with("192.0.2.38", |speaker| speaker.answers_late = 1);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(1, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -3279,9 +3269,9 @@ fn an_item_the_speaker_does_not_answer_about_is_not_handed_over_again() {
     assert_eq!(transports(&room.host.take()), [Transport::Stopped]);
     assert_eq!(
         room.plugin.take_log(),
-        ["the speaker 'salon' did not take the request: 192.168.1.38: timed out"]
+        ["the speaker 'speaker-a' did not take the request: 192.0.2.38: timed out"]
     );
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         assert_eq!(speaker.emptied, 1, "handed over once");
         assert_eq!(speaker.queue.len(), 1);
         assert_eq!(speaker.stops, 1);
@@ -3295,7 +3285,7 @@ fn another_track_in_the_queue_or_another_uri_ends_the_request_of_an_item_of_the_
     let mut room = room(&[]);
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(7, spotify("spotify:track:madeUpTrack1")),
         )
         .unwrap();
@@ -3303,7 +3293,7 @@ fn another_track_in_the_queue_or_another_uri_ends_the_request_of_an_item_of_the_
         room.tick();
     }
     room.host.take();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.track_uri =
             Some("x-sonos-spotify:spotify%3atrack%3amadeUpElse?sid=9&flags=8232&sn=1".into());
     });
@@ -3313,7 +3303,7 @@ fn another_track_in_the_queue_or_another_uri_ends_the_request_of_an_item_of_the_
     // The tracks of a container are the speaker's to name: whichever plays, the request goes on.
     room.plugin
         .play(
-            "salon".into(),
+            "speaker-a".into(),
             request(8, spotify("spotify:album:madeUpAlbum1")),
         )
         .unwrap();
@@ -3321,15 +3311,15 @@ fn another_track_in_the_queue_or_another_uri_ends_the_request_of_an_item_of_the_
         room.tick();
     }
     room.host.take();
-    room.speakers.with("192.168.1.38", |speaker| {
+    room.speakers.with("192.0.2.38", |speaker| {
         speaker.track_uri = Some(
             "x-sonos-spotify:spotify%3atrack%3amadeUpSecondOfMany?sid=9&flags=8232&sn=1".into(),
         );
     });
     room.tick();
     assert_eq!(transports(&room.host.take()), [] as [Transport; 0]);
-    room.speakers.with("192.168.1.38", |speaker| {
-        speaker.uri = "x-sonos-vli:RINCON_192168138:2,spotify:madeupsession".into();
+    room.speakers.with("192.0.2.38", |speaker| {
+        speaker.uri = "x-sonos-vli:RINCON_1920238:2,spotify:madeupsession".into();
     });
     room.tick();
     assert_eq!(transports(&room.host.take()), [Transport::Stopped]);

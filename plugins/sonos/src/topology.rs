@@ -57,7 +57,7 @@ pub fn read(host: &str) -> Result<Vec<Member>, Failed> {
     Ok(members(&state))
 }
 
-/// The host of an address as `http://192.168.1.20:1400/xml/device_description.xml`.
+/// The host of an address as `http://192.0.2.20:1400/xml/device_description.xml`.
 fn host_of(location: &str) -> Option<&str> {
     let rest = location.strip_prefix("http://")?;
     let authority = rest.split('/').next()?;
@@ -76,17 +76,17 @@ mod tests {
     fn groups_name_their_coordinator_and_members() {
         let state = r#"<ZoneGroupState><ZoneGroups>
             <ZoneGroup Coordinator="RINCON_A01400" ID="RINCON_A01400:1">
-              <ZoneGroupMember UUID="RINCON_A01400" Location="http://192.168.1.20:1400/xml/device_description.xml" ZoneName="Salon"/>
-              <ZoneGroupMember UUID="RINCON_B01400" Location="http://192.168.1.21:1400/xml/device_description.xml" ZoneName="Kuchnia"/>
+              <ZoneGroupMember UUID="RINCON_A01400" Location="http://192.0.2.20:1400/xml/device_description.xml" ZoneName="Speaker A"/>
+              <ZoneGroupMember UUID="RINCON_B01400" Location="http://192.0.2.21:1400/xml/device_description.xml" ZoneName="Kuchnia"/>
             </ZoneGroup>
             <ZoneGroup Coordinator="RINCON_C01400" ID="RINCON_C01400:7">
-              <ZoneGroupMember UUID="RINCON_C01400" Location="http://192.168.1.22:1400/xml/device_description.xml" ZoneName="Pokój Mii">
-                <Satellite UUID="RINCON_D01400" Location="http://192.168.1.23:1400/xml/device_description.xml" ZoneName="Pokój Mii" Invisible="1"/>
+              <ZoneGroupMember UUID="RINCON_C01400" Location="http://192.0.2.22:1400/xml/device_description.xml" ZoneName="Pokój Mii">
+                <Satellite UUID="RINCON_D01400" Location="http://192.0.2.23:1400/xml/device_description.xml" ZoneName="Pokój Mii" Invisible="1"/>
               </ZoneGroupMember>
-              <ZoneGroupMember UUID="RINCON_E01400" Location="http://192.168.1.24:1400/xml/device_description.xml" ZoneName="Pokój Mii" Invisible="1"/>
+              <ZoneGroupMember UUID="RINCON_E01400" Location="http://192.0.2.24:1400/xml/device_description.xml" ZoneName="Pokój Mii" Invisible="1"/>
             </ZoneGroup>
             <ZoneGroup Coordinator="RINCON_F01400" ID="RINCON_F01400:2">
-              <ZoneGroupMember UUID="RINCON_F01400" Location="http://192.168.1.25:1400/xml/device_description.xml" ZoneName="Boost" IsZoneBridge="1"/>
+              <ZoneGroupMember UUID="RINCON_F01400" Location="http://192.0.2.25:1400/xml/device_description.xml" ZoneName="Boost" IsZoneBridge="1"/>
             </ZoneGroup>
           </ZoneGroups></ZoneGroupState>"#;
         let members = members(state);
@@ -104,27 +104,12 @@ mod tests {
         assert_eq!(
             described,
             [
-                (
-                    "RINCON_A01400",
-                    "RINCON_A01400",
-                    Some("192.168.1.20"),
-                    false
-                ),
-                (
-                    "RINCON_B01400",
-                    "RINCON_A01400",
-                    Some("192.168.1.21"),
-                    false
-                ),
-                (
-                    "RINCON_C01400",
-                    "RINCON_C01400",
-                    Some("192.168.1.22"),
-                    false
-                ),
-                ("RINCON_D01400", "RINCON_C01400", Some("192.168.1.23"), true),
-                ("RINCON_E01400", "RINCON_C01400", Some("192.168.1.24"), true),
-                ("RINCON_F01400", "RINCON_F01400", Some("192.168.1.25"), true),
+                ("RINCON_A01400", "RINCON_A01400", Some("192.0.2.20"), false),
+                ("RINCON_B01400", "RINCON_A01400", Some("192.0.2.21"), false),
+                ("RINCON_C01400", "RINCON_C01400", Some("192.0.2.22"), false),
+                ("RINCON_D01400", "RINCON_C01400", Some("192.0.2.23"), true),
+                ("RINCON_E01400", "RINCON_C01400", Some("192.0.2.24"), true),
+                ("RINCON_F01400", "RINCON_F01400", Some("192.0.2.25"), true),
             ]
         );
         assert_eq!(members[2].room, "Pokój Mii");
