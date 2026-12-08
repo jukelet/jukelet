@@ -5,11 +5,13 @@
 //! are attached to this machine.
 
 mod demo;
+mod log;
 mod plugins;
 mod query;
 mod run;
 mod sound;
 
+pub(crate) use log::say;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -23,6 +25,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd hook <name> --state <folder> [--clear]
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
+       Every command also takes --log-time <on|off>.
 
   demo           Start a node with simulated devices and generated sound.
   run            Start a node with a configuration and the devices of this machine. The configuration is
@@ -73,6 +76,11 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  The queries are those of schemas/openapi.json.
   --node <address>:<port>
                  The node to ask (default 127.0.0.1:7878).
+  --log-time <on|off>
+                 Whether each line the program writes to standard error starts with its time: the time
+                 of day to the millisecond, and the whole time with the date and the offset on the first
+                 line, on the first of each day and when the offset changes. Without it, on unless
+                 standard error goes to systemd's journal, which keeps the time itself.
 ";
 
 /// What the command line asks for.
@@ -280,11 +288,19 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
     }
 }
 
-/// Writes a line to the program's log, which is standard error. Whoever started the program may have stopped
-/// reading it; the node is what matters, and it must not end over a line that nobody takes.
-fn say(line: &str) {
-    use std::io::Write;
-    let _ = writeln!(std::io::stderr(), "jukeletd: {line}");
+/// Takes what the command line says of the program's log out of `arguments`, wherever it stands: it is the same for
+/// every command.
+fn logging(arguments: &mut Vec<String>) -> Result<log::Times, String> {
+    let mut times = log::Times::Auto;
+    while let Some(at) = arguments
+        .iter()
+        .position(|argument| argument == "--log-time")
+    {
+        let value = arguments.get(at + 1).ok_or("--log-time needs a value")?;
+        times = log::Times::parse(value).map_err(|reason| format!("--log-time: {reason}"))?;
+        arguments.drain(at..=at + 1);
+    }
+    Ok(times)
 }
 
 /// Listens from now on for the program being asked to end: Ctrl-C, or the signal a service manager sends. It is
@@ -340,12 +356,20 @@ impl Ending {
 
 fn main() -> ExitCode {
     // An argument that is not Unicode, as a file name on Unix may be, is refused in words.
-    let arguments: Result<Vec<String>, _> = (std::env::args_os().skip(1))
+    let mut arguments: Result<Vec<String>, _> = (std::env::args_os().skip(1))
         .map(std::ffi::OsString::into_string)
         .collect();
-    let parsed = match &arguments {
-        Ok(arguments) => parse(arguments),
-        Err(odd) => Err(format!(
+    let times = match &mut arguments {
+        Ok(arguments) => logging(arguments),
+        Err(_) => Ok(log::Times::Auto),
+    };
+    let parsed = match (&arguments, times) {
+        (Ok(arguments), Ok(times)) => {
+            log::set_times(times);
+            parse(arguments)
+        }
+        (_, Err(problem)) => Err(problem),
+        (Err(odd), _) => Err(format!(
             "the argument {odd:?} is not Unicode text; a path that is not cannot be named here"
         )),
     };
@@ -355,7 +379,7 @@ fn main() -> ExitCode {
         Ok(Command::Demo { port, folder }) => {
             if let Err(problems) = demo::run(port, folder) {
                 for problem in problems {
-                    eprintln!("jukeletd: {problem}");
+                    say(&problem);
                 }
                 return ExitCode::FAILURE;
             }
@@ -378,7 +402,7 @@ fn main() -> ExitCode {
                 untrusted_clock,
             ) {
                 for problem in problems {
-                    eprintln!("jukeletd: {problem}");
+                    say(&problem);
                 }
                 return ExitCode::FAILURE;
             }
@@ -738,5 +762,24 @@ mod tests {
         assert_eq!(hooks, Some("0.0.0.0:7880".parse().unwrap()));
         assert!(command("run home.yaml --hooks 7880 --state s").is_err());
         assert!(command("run home.yaml --hooks 0.0.0.0:7880").is_err());
+    }
+
+    #[test]
+    fn the_time_of_the_log_is_set_anywhere_on_the_line() {
+        let words = |line: &str| {
+            line.split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let mut arguments = words("run home.yaml --log-time off --port 7");
+        assert_eq!(logging(&mut arguments), Ok(log::Times::Off));
+        assert_eq!(arguments, words("run home.yaml --port 7"));
+        let mut arguments = words("--log-time on demo");
+        assert_eq!(logging(&mut arguments), Ok(log::Times::On));
+        assert_eq!(arguments, words("demo"));
+        let mut arguments = words("demo");
+        assert_eq!(logging(&mut arguments), Ok(log::Times::Auto));
+        assert!(logging(&mut words("demo --log-time")).is_err());
+        assert!(logging(&mut words("demo --log-time sometimes")).is_err());
     }
 }

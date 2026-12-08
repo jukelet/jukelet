@@ -15,6 +15,7 @@ workspace = true
 ctrlc = { workspace = true }
 jukelet-api = { workspace = true }
 jukelet-domain = { workspace = true }
+jiff = { workspace = true }
 jukelet-host = { workspace = true, features = ["native"] }
 jukelet-plugin-api = { workspace = true }
 jukelet-plugin-local-files = { workspace = true }
