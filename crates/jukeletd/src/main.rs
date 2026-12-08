@@ -25,7 +25,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd hook <name> --state <folder> [--clear]
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
-       Every command also takes --log-time <on|off>.
+       Every command also takes --log-time <on|off> and --detailed-log.
 
   demo           Start a node with simulated devices and generated sound.
   run            Start a node with a configuration and the devices of this machine. The configuration is
@@ -81,7 +81,17 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  of day to the millisecond, and the whole time with the date and the offset on the first
                  line, on the first of each day and when the offset changes. Without it, on unless
                  standard error goes to systemd's journal, which keeps the time itself.
+  --detailed-log Also log each key going down and up, each position an output reports, each request
+                 of the media server with the bytes it was sent, and each command sent to a Sonos
+                 speaker with each change seen when asking it. Without it, the log follows each press:
+                 its key, what the node decided, what the output was handed and what it said after.
 ";
+
+/// A problem of a command that is run by hand, as the terminal is told it: at once and without a time, outside the
+/// node's log, but with each address in it shown without its secrets, as the log shows it (NF-OBS-2).
+fn shown(problem: &dyn std::fmt::Display) -> String {
+    jukelet_plugin_api::log::text(&problem.to_string())
+}
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -290,7 +300,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
 
 /// Takes what the command line says of the program's log out of `arguments`, wherever it stands: it is the same for
 /// every command.
-fn logging(arguments: &mut Vec<String>) -> Result<log::Times, String> {
+fn logging(arguments: &mut Vec<String>) -> Result<(log::Times, bool), String> {
     let mut times = log::Times::Auto;
     while let Some(at) = arguments
         .iter()
@@ -300,7 +310,9 @@ fn logging(arguments: &mut Vec<String>) -> Result<log::Times, String> {
         times = log::Times::parse(value).map_err(|reason| format!("--log-time: {reason}"))?;
         arguments.drain(at..=at + 1);
     }
-    Ok(times)
+    let before = arguments.len();
+    arguments.retain(|argument| argument != "--detailed-log");
+    Ok((times, arguments.len() < before))
 }
 
 /// Listens from now on for the program being asked to end: Ctrl-C, or the signal a service manager sends. It is
@@ -361,11 +373,12 @@ fn main() -> ExitCode {
         .collect();
     let times = match &mut arguments {
         Ok(arguments) => logging(arguments),
-        Err(_) => Ok(log::Times::Auto),
+        Err(_) => Ok((log::Times::Auto, false)),
     };
     let parsed = match (&arguments, times) {
-        (Ok(arguments), Ok(times)) => {
+        (Ok(arguments), Ok((times, detailed))) => {
             log::set_times(times);
+            log::set_detailed(detailed);
             parse(arguments)
         }
         (_, Err(problem)) => Err(problem),
@@ -413,19 +426,19 @@ fn main() -> ExitCode {
             clear,
         }) => {
             if let Err(problem) = pin(&profile, &state, clear) {
-                eprintln!("jukeletd: {problem}");
+                eprintln!("jukeletd: {}", shown(&problem));
                 return ExitCode::FAILURE;
             }
         }
         Ok(Command::Hook { name, state, clear }) => {
             if let Err(problem) = hook(&name, &state, clear) {
-                eprintln!("jukeletd: {problem}");
+                eprintln!("jukeletd: {}", shown(&problem));
                 return ExitCode::FAILURE;
             }
         }
         Ok(Command::Secret { name, state, clear }) => {
             if let Err(problem) = secret(&name, &state, clear) {
-                eprintln!("jukeletd: {problem}");
+                eprintln!("jukeletd: {}", shown(&problem));
                 return ExitCode::FAILURE;
             }
         }
@@ -436,12 +449,12 @@ fn main() -> ExitCode {
         }) => match query::ask(&node, &name, &parameters) {
             Ok(answer) => println!("{answer}"),
             Err(problem) => {
-                eprintln!("jukeletd: {problem}");
+                eprintln!("jukeletd: {}", shown(&problem));
                 return ExitCode::FAILURE;
             }
         },
         Err(problem) => {
-            eprintln!("jukeletd: {problem}\n\n{USAGE}");
+            eprintln!("jukeletd: {}\n\n{USAGE}", shown(&problem));
             return ExitCode::from(2);
         }
     }
@@ -765,21 +778,34 @@ mod tests {
     }
 
     #[test]
-    fn the_time_of_the_log_is_set_anywhere_on_the_line() {
+    fn the_time_and_the_level_of_the_log_are_set_anywhere_on_the_line() {
         let words = |line: &str| {
             line.split_whitespace()
                 .map(String::from)
                 .collect::<Vec<_>>()
         };
         let mut arguments = words("run home.yaml --log-time off --port 7");
-        assert_eq!(logging(&mut arguments), Ok(log::Times::Off));
+        assert_eq!(logging(&mut arguments), Ok((log::Times::Off, false)));
         assert_eq!(arguments, words("run home.yaml --port 7"));
-        let mut arguments = words("--log-time on demo");
-        assert_eq!(logging(&mut arguments), Ok(log::Times::On));
+        let mut arguments = words("--log-time on --detailed-log demo");
+        assert_eq!(logging(&mut arguments), Ok((log::Times::On, true)));
+        assert_eq!(arguments, words("demo"));
+        let mut arguments = words("demo --detailed-log");
+        assert_eq!(logging(&mut arguments), Ok((log::Times::Auto, true)));
         assert_eq!(arguments, words("demo"));
         let mut arguments = words("demo");
-        assert_eq!(logging(&mut arguments), Ok(log::Times::Auto));
+        assert_eq!(logging(&mut arguments), Ok((log::Times::Auto, false)));
         assert!(logging(&mut words("demo --log-time")).is_err());
         assert!(logging(&mut words("demo --log-time sometimes")).is_err());
+    }
+
+    /// A problem of a command run by hand shows an address in it as the log does, without its secrets.
+    #[test]
+    fn a_problem_told_to_the_terminal_shows_no_secret_of_an_address() {
+        let problem = "could not reach http://name:password@node.example:7878/api?key=k3y: refused";
+        assert_eq!(
+            shown(&problem),
+            "could not reach http://…@node.example:7878/api?…: refused"
+        );
     }
 }

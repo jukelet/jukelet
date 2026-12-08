@@ -145,6 +145,7 @@ pub fn start(
             }
             None => Node::start_keeping(&folder, store, &config, &*plugins, Some(media))?,
         };
+        node.log_in_detail(crate::log::detailed());
         if let Some(identity) = identity {
             node.use_identity(identity);
         }
@@ -160,7 +161,7 @@ pub fn start(
         // The connectivity service looks at the system's network on a thread of its own (ADR 0018).
         node.use_probe(Box::new(jukelet_host::connectivity::SystemProbe::new()));
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
-        for line in node.take_log() {
+        for line in node.take_lines() {
             crate::say(&line);
         }
         let watcher = Rc::new(watcher);

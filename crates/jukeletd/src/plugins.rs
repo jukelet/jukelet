@@ -416,7 +416,7 @@ impl Linked {
         Box::new(move |node: &mut Node| {
             // What the node logged came before what its plugins did since: a press it handled at the end of the last
             // round is followed by what an output did with it, and what an output reported is handled after this.
-            for line in node.take_log() {
+            for line in node.take_lines() {
                 crate::say(&line);
             }
             let mut simulated = self.simulated.borrow_mut();
@@ -661,6 +661,7 @@ impl Plugins for Linked {
                 if !spotify {
                     speakers = speakers.without_spotify();
                 }
+                speakers.log_in_detail(crate::log::detailed());
                 let speakers = Rc::new(RefCell::new(speakers));
                 self.speakers.borrow_mut().push(Rc::downgrade(&speakers));
                 Ok(Box::new(Speakers(speakers)))
