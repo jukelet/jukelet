@@ -84,7 +84,7 @@ device; such runs need the owner's permission (`AGENTS.md`).
 | C6 | The node's own audio output (F-OUT-4, D5) | yes | yes: `plugins/local-output` with ADR 0030 (accepted on 2026-12-01): rodio, cpal and Symphonia in the node's process, one device `speaker`, local files and plain HTTP streams with their ICY titles, volume, position and the end of an item; heard by the owner on 2026-12-01 through `jukeletd run` on the MacBook's own output (section 8) |
 | C7 | Sonos: discovery and transport (D4) | yes | yes: `plugins/sonos` with ADR 0029 (accepted on 2026-12-01): speakers found by SSDP and by `hosts`, named by their rooms, one device for a room with several speakers (stereo pairs, home theatre satellites; bridges are no devices), commands to the coordinator of a group, a live stream played as radio with the item's title, transport and position asked once a second; the output suite passed on the owner's SYMFONISK Bookshelf on 2026-12-01 (section 7); volume, events and changes of the groups as they happen are C8. Order of the stage changed on 2026-12-01: C7 and C8 come before C2 to C6, while the owner's speaker was at hand |
 | C8 | Sonos: events, volume, groups read-only | yes | yes: UPnP eventing of transport, volume and groups with a listener of the plugin, volume told, set and reported (asked every 30 s besides), what a radio station says it plays and a track's fields as metadata, a change of the groups searched at once; the output suite with volume passed on the owner's speaker on 2026-12-01 (section 7); the host takes up volume and metadata with C2 and C4 |
-| C9 | Play and pause (F-ACT-3): `pause` and `resume` in the output contract, in the Sonos plugin and the node's own output, and an action for placements and template slots whose tile shows which of the two a press does; added by the owner on 2026-12-01, because the PoC has the key and 0.4 replaces the PoC; a press on the now-playing widget still does nothing (D13) | yes | yes: contract 0.3 with `output.pause` and `output.resume` (`plugin-api.md`, section 14), in the simulated output, the Sonos plugin (`Pause`, and `Play` to go on) and the node's own output (the sound device holds what it was handed); `action: playback.play-pause` on placements and in template slots, whose key shows ⏸ while a press would pause and ▶️ otherwise, and is marked as refused when an item still starts; with nothing to pause or go on with it plays again the item last asked for, as its `with: { replay }` says (D19). Tried on 2026-12-01 on the speaker "Salon" and on the MacBook's own output (sections 7 and 8). Not built: a press on the now-playing widget (D13); whether a device can pause at all is not declared, as every output so far can |
+| C9 | Play and pause (F-ACT-3): `pause` and `resume` in the output contract, in the Sonos plugin and the node's own output, and an action for placements and template slots whose tile shows which of the two a press does; added by the owner on 2026-12-01, because the PoC has the key and 0.4 replaces the PoC; a press on the now-playing widget still does nothing (D13) | yes | yes: contract 0.3 with `output.pause` and `output.resume` (`plugin-api.md`, section 14), in the simulated output, the Sonos plugin (`Pause`, and `Play` to go on) and the node's own output (the sound device holds what it was handed); `action: playback.play-pause` on placements and in template slots, whose key shows ⏸ while a press would pause and ▶️ otherwise, and is marked as refused when an item still starts; with nothing to pause or go on with it plays again the item last asked for, as its `with: { replay }` says (D19). Tried on 2026-12-01 on the reference speaker and on the MacBook's own output (sections 7 and 8). Not built: a press on the now-playing widget (D13); whether a device can pause at all is not declared, as every output so far can |
 
 ### D. Stream Deck (S-26)
 
@@ -101,7 +101,7 @@ device; such runs need the owner's permission (`AGENTS.md`).
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | E1 | The boundary test: no core code names Sonos or the local output (exit criterion) | no | yes: `no_core_code_names_an_output` in `tools/boundary-check`: the outputs are the first-party plugins whose description begins `Jukelet output plugin:` (today `local-output` and `sonos`, which the test requires); no text file of a crate of the core, the host, the command line, the SDK, its simulators or the firmware names one as a word of its own, as written, with underscores or spaces, or joined as in `LocalOutput`, tests and comments included; a link or a file that is neither UTF-8 nor a picture, font or certificate fails the check; `jukeletd`, which links the plugins, may name them. A name that spans two lines and the WebUI are not checked |
-| E2 | The contract suites run against every new plugin | no | yes: `every_plugin_runs_the_suite_of_its_kind` in `tools/boundary-check`: a plugin names its kind in its crate's description (`Jukelet output plugin:`; the simulators are one of each), and a test of its own marked `#[test]`, and neither `#[ignore]` (also through `cfg_attr`) nor `#[should_panic]`, calls `<kind>::check` outside a comment; a plugin that names no kind fails. Today the radio and local-files sources, the Sonos and local outputs, the Stream Deck and the three simulators pass. The output suite checks the requirement found by the review of B5 (section 6): a report names a play number only for the request the device was handed, so a device that someone else plays on reports its request `stopped`, once, and nothing of what the other plays; stated in contract 0.3 (`plugin-api.md`, section 14) without a change of the interface. The harness of the node's own output cannot be taken over and says so; the Sonos plugin's test network takes a speaker over as the Sonos app does, and the real-speaker suite does with `JUKELET_SONOS_HOST` and `JUKELET_SONOS_OTHER_STREAM`, which passed on the speaker "Salon" (section 7). In contract 0.3 a takeover is reported as `stopped` and so looks like the end of the item or a stop; F-RULE-1, S-14 and the `Suspended` state of the proposed ADR 0014 need to tell them apart, so the contract that builds them adds a report of a takeover (`plugin-api.md`, section 14) |
+| E2 | The contract suites run against every new plugin | no | yes: `every_plugin_runs_the_suite_of_its_kind` in `tools/boundary-check`: a plugin names its kind in its crate's description (`Jukelet output plugin:`; the simulators are one of each), and a test of its own marked `#[test]`, and neither `#[ignore]` (also through `cfg_attr`) nor `#[should_panic]`, calls `<kind>::check` outside a comment; a plugin that names no kind fails. Today the radio and local-files sources, the Sonos and local outputs, the Stream Deck and the three simulators pass. The output suite checks the requirement found by the review of B5 (section 6): a report names a play number only for the request the device was handed, so a device that someone else plays on reports its request `stopped`, once, and nothing of what the other plays; stated in contract 0.3 (`plugin-api.md`, section 14) without a change of the interface. The harness of the node's own output cannot be taken over and says so; the Sonos plugin's test network takes a speaker over as the Sonos app does, and the real-speaker suite does with `JUKELET_SONOS_HOST` and `JUKELET_SONOS_OTHER_STREAM`, which passed on the reference speaker (section 7). In contract 0.3 a takeover is reported as `stopped` and so looks like the end of the item or a stop; F-RULE-1, S-14 and the `Suspended` state of the proposed ADR 0014 need to tell them apart, so the contract that builds them adds a report of a takeover (`plugin-api.md`, section 14) |
 
 ### F. The exit criterion on the devices
 
@@ -112,7 +112,7 @@ F2, and decision D6). What stays in 0.1 is the exit criterion shown once by hand
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
-| F1 | A file and a radio station played on the reference speaker from a key press on the deck, and the node surviving the deck unplugged, in one run of `jukeletd run` by hand, recorded in section 7; with the owner's permission | yes | yes: on 2026-12-03 on the owner's XL (2022) on macOS and the speaker "Salon", with `main` at `2b3a92e`; a local file and Radio 357 heard by the owner, the deck unplugged and plugged in again while the radio played, its tiles back within about 1.5 s, and a press after that played the file again (section 7) |
+| F1 | A file and a radio station played on the reference speaker from a key press on the deck, and the node surviving the deck unplugged, in one run of `jukeletd run` by hand, recorded in section 7; with the owner's permission | yes | yes: on 2026-12-03 on the owner's XL (2022) on macOS and the reference speaker, with `main` at `2b3a92e`; a local file and Radio 357 heard by the owner, the deck unplugged and plugged in again while the radio played, its tiles back within about 1.5 s, and a press after that played the file again (section 7) |
 
 Stages A and B depend on no open decision. C6 to C8 and D depend on the decisions named in their rows.
 
@@ -1167,7 +1167,7 @@ this part in more detail.
 
 ## 7. What is known about Sonos speakers
 
-Observed on 2026-12-01 on the owner's IKEA SYMFONISK Bookshelf (model S33, software 98.0-82170) in the room "Salon",
+Observed on 2026-12-01 on the owner's IKEA SYMFONISK Bookshelf (model S33, software 98.0-82170),
 from a MacBook on the same network, while building row C7:
 
 - `GetPositionInfo` names a radio station's track as `x-rincon-mp3radio://http://…`, not as the URI it was handed
@@ -1178,12 +1178,12 @@ from a MacBook on the same network, while building row C7:
   Radio 357 (`http://stream.rcs.revma.com/an1ugyygzk8uv`) was transitioning for about two seconds and then played.
 - A plain HTTP URL of a live stream given as a track is refused with UPnP error 714; as `x-rincon-mp3radio:` it plays.
 - On 2026-12-01, `jukeletd run --media 0.0.0.0:7880` with the radio source played Radio 357 from radio-browser's
-  directory, an HTTPS stream of AAC, on the speaker "Salon" through the stream proxy (C3b): the speaker was handed the
+  directory, an HTTPS stream of AAC, on the reference speaker through the stream proxy (C3b): the speaker was handed the
   node's address under `/media/` and reported playing 2 s after the press; Radio Paradise, a station of the
   configuration over plain HTTP, was handed to it directly and played 2 s after its press. The speaker was stopped
   and left at the volume it had, 26. Whether it was heard was not asked.
 - On 2026-12-01, with a key of `playback.play-pause` (C9), a story from the PoC's folder served by the media listener
-  on the speaker "Salon" was paused with `Pause` and went on with `Play`, each reported within half a second of the
+  on the reference speaker was paused with `Pause` and went on with `Play`, each reported within half a second of the
   press; a press with nothing playing was refused. The speaker was stopped and left at its volume, 26.
 - The SSDP search sent by the test program failed with "No route to host" on that Mac, which also has a VPN interface
   with a route for 239.255.255.250, while the same search from Python found the speaker. With `hosts` the speaker was
@@ -1201,11 +1201,11 @@ from a MacBook on the same network, while building row C7:
 - Row C2, the same day: `jukeletd run` with the owner's XL, the output `sonos` and a screen of two volume keys (-5 and
   +5) under a ceiling of 35. Four presses on "louder" sent through the API at once took the speaker from 26 to 35, a
   fifth changed nothing, and two presses on "quieter" gave 30 and 25. The volume was put back to 26 afterwards.
-- Row C3, the same day: `jukeletd run --media 0.0.0.0:7879`, named to the speaker as `192.168.87.10:7879`, with
+- Row C3, the same day: `jukeletd run --media 0.0.0.0:7879`, named to the speaker as `<the Mac>:7879`, with
   `local-files` over the PoC's stories and a virtual surface (the deck was held by another session): a press through
-  the API handed the speaker `http://192.168.87.10:7879/media/<name>.mp3`; it played at once and was reported stopped
+  the API handed the speaker `http://<the Mac>:7879/media/<name>.mp3`; it played at once and was reported stopped
   18.2 s later, at the end of the 17 s file.
-- After E2, on 2026-12-01, the output suite on the speaker "Salon" with Radio 357 failed at its pause: the speaker
+- After E2, on 2026-12-01, the output suite on the reference speaker with Radio 357 failed at its pause: the speaker
   answers `Pause` on a radio station (`x-rincon-mp3radio:`) by going `STOPPED` at once, keeping the URI, and `Play`
   opens the stream again (seen from Python: `STOPPED` within half a second and for six seconds after, then
   `TRANSITIONING` for two seconds and `PLAYING`). The plugin took that for the end of the request, so the key of
@@ -1219,10 +1219,10 @@ from a MacBook on the same network, while building row C7:
   at its volume, 26. A station stopped by someone else while Jukelet has it paused is still taken for paused.
 - Row F1, the exit criterion shown by hand, on 2026-12-03, with the owner's leave and the owner at the deck. A
   release build of `main` at `2b3a92e` on the owner's MacBook, `jukeletd run --media 0.0.0.0:7879` with a
-  configuration of one station: the owner's Stream Deck XL (2022), the output `sonos/salon` (found through `hosts`),
+  configuration of one station: the owner's Stream Deck XL (2022), the output `sonos/<speaker>` (found through `hosts`),
   a key for a story of the PoC's folder (`local-files`) and one for Radio 357 (`radio`, a station of the
   configuration). The speaker's state was read from Python every half second beside the node. A press on the story
-  at 11:11:27 had the speaker play `http://192.168.87.10:7879/media/<name>.mp3` within the half second of the
+  at 11:11:27 had the speaker play `http://<the Mac>:7879/media/<name>.mp3` within the half second of the
   reading; a press on the radio at 11:11:53 had it `TRANSITIONING` on `x-rincon-mp3radio://…` and `PLAYING`
   2.7 s later; the owner heard both. While the radio played, the owner unplugged the deck's cable for about ten
   seconds and plugged it in again: the node said the deck was gone and then in use, kept running and kept the radio
