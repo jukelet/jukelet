@@ -1033,3 +1033,46 @@ fn the_rule_log_of_a_rule_has_what_it_held_for_other_rules() {
     assert_eq!(of("quiet"), [2]);
     assert_eq!(of("no-songs"), [3]);
 }
+
+/// What a plugin or a library said of a failure may hold the address it was asked for: the log shows every address in
+/// a line without what grants access to it (NF-OBS-2, F-CFG-6).
+#[test]
+fn every_address_in_a_line_of_the_log_is_shown_without_its_secrets() {
+    let mut log = Log::default();
+    log.push("the stream could not be opened: Bad URI http://listener:pa55@radio.example/live?token=s3cr3t".into());
+    log.trace(
+        "the output took https://cdn.example/a/9b2e7c4e-1f0a-4c8e-9d3b-2a6f5e4d3c2b/play".into(),
+    );
+    log.extend(["a plugin said: ftp://u:p/w@files.example/x.mp3 failed".to_owned()]);
+    let lines: Vec<String> = log.lines.into_iter().map(|(_, line)| line).collect();
+    assert_eq!(
+        lines,
+        [
+            "the stream could not be opened: Bad URI http://…@radio.example/live?…",
+            "the output took https://cdn.example/a/9b2e7c4e…/play",
+            "a plugin said: ftp://…@files.example/x.mp3 failed",
+        ]
+    );
+}
+
+/// A program that takes only what went wrong keeps the last lines that follow presses, not all of them.
+#[test]
+fn the_lines_that_follow_presses_are_kept_to_a_number_until_taken() {
+    let mut log = Log::default();
+    log.push("something went wrong".into());
+    for line in 0..Log::TRACED + 3 {
+        log.trace(format!("press {line}"));
+    }
+    let lines = log.take();
+    assert_eq!(lines.len(), 1 + 1 + Log::TRACED);
+    assert_eq!(
+        lines[0],
+        (
+            true,
+            "3 lines that follow presses were not taken in time and are left out".to_owned()
+        )
+    );
+    assert_eq!(lines[1], (false, "something went wrong".to_owned()));
+    assert_eq!(lines[2], (true, "press 3".to_owned()));
+    assert_eq!(log.take(), []);
+}

@@ -11,6 +11,7 @@
 
 mod api;
 mod marks;
+mod trace;
 pub use api::Media;
 
 /// What a sound is for (F-ACT-11): the announcement it becomes once it is made, with the text it says, or none, as it
@@ -797,6 +798,78 @@ struct SurfaceInstance {
     devices: BTreeMap<String, (SurfaceId, KeyGrid)>,
 }
 
+/// What the node says in its log, in its order: what went wrong or was done, and the lines that follow a press
+/// (NF-OBS-2), marked, which a program prints with the others and [`Node::take_log`] leaves out. Every address in a
+/// line is shown without what grants access to it ([`jukelet_plugin_api::log::text`]), also one that the reason a
+/// plugin or a library gave for a failure holds.
+///
+/// A program that never takes the lines that follow presses, as one that calls only [`Node::take_log`], keeps the
+/// last [`Log::TRACED`] of them.
+#[derive(Default)]
+struct Log {
+    lines: Vec<(bool, String)>,
+    /// How many of `lines` follow a press, and how many such lines were left out since the lines were last taken.
+    traced: usize,
+    left_out: usize,
+}
+
+impl Log {
+    fn of(lines: Vec<String>) -> Self {
+        let mut log = Self::default();
+        log.extend(lines);
+        log
+    }
+
+    fn push(&mut self, line: String) {
+        self.lines
+            .push((false, jukelet_plugin_api::log::text(&line)));
+    }
+
+    /// How many lines that follow presses are kept until they are taken.
+    const TRACED: usize = 2_000;
+
+    /// A line that follows a press.
+    fn trace(&mut self, line: String) {
+        if self.traced >= Self::TRACED
+            && let Some(first) = self.lines.iter().position(|(traced, _)| *traced)
+        {
+            self.lines.remove(first);
+            self.traced -= 1;
+            self.left_out += 1;
+        }
+        self.lines
+            .push((true, jukelet_plugin_api::log::text(&line)));
+        self.traced += 1;
+    }
+
+    /// The lines since the last call, each with whether it follows a press; first, if lines were left out, a line
+    /// that says how many.
+    fn take(&mut self) -> Vec<(bool, String)> {
+        let mut lines = Vec::new();
+        if self.left_out > 0 {
+            let line = format!(
+                "{} lines that follow presses were not taken in time and are left out",
+                self.left_out
+            );
+            lines.push((true, line));
+        }
+        lines.append(&mut self.lines);
+        self.traced = 0;
+        self.left_out = 0;
+        lines
+    }
+}
+
+impl Extend<String> for Log {
+    fn extend<T: IntoIterator<Item = String>>(&mut self, lines: T) {
+        (self.lines).extend(
+            lines
+                .into_iter()
+                .map(|line| (false, jukelet_plugin_api::log::text(&line))),
+        );
+    }
+}
+
 /// A running node.
 pub struct Node {
     core: Core,
@@ -1003,7 +1076,13 @@ pub struct Node {
     /// What changed for clients of the API since they last asked.
     changes: Vec<stream::Event>,
     events: Vec<Event>,
-    log: Vec<String>,
+    log: Log,
+    /// Whether the log has the lines of its detailed level (NF-OBS-2): every key that goes down and up, every
+    /// position an output says, and what the media server was asked.
+    detailed: bool,
+    /// What each output last said of how far its request played, for the log: the request, the position, and the
+    /// node's running time then.
+    heard: BTreeMap<ConfigKey, (PlayId, u64, Duration)>,
 }
 
 impl Node {
@@ -1303,7 +1382,9 @@ impl Node {
             streams: BTreeMap::new(),
             changes: Vec::new(),
             events: Vec::new(),
-            log,
+            log: Log::of(log),
+            detailed: false,
+            heard: BTreeMap::new(),
             replaced_rules: Default::default(),
         };
         // A rule of the clock that would play a `no-alarm` item is refused when it fires; the start is not refused.
@@ -2823,6 +2904,11 @@ impl Node {
                             usize::from(row) * usize::from(keys.columns) + usize::from(column);
                         // The time that went by before the key moved counts before it, not towards its gesture.
                         self.pass_unspent();
+                        if self.detailed {
+                            let moved = if down { "down" } else { "up" };
+                            let line = format!("{} went {moved}", self.key_logged(id, key));
+                            self.log.trace(line);
+                        }
                         self.step(match down {
                             true => Input::KeyDown { surface: id, key },
                             false => Input::KeyUp { surface: id, key },
@@ -2853,6 +2939,18 @@ impl Node {
                     else {
                         continue;
                     };
+                    let mut line = format!(
+                        "the output '{key}' says request {play} is {}",
+                        trace::transport(state)
+                    );
+                    match self.core.play_on(&key) {
+                        Some(now) if now.0 == play => {}
+                        Some(now) => {
+                            line.push_str(&format!(", which is not its request now ({})", now.0))
+                        }
+                        None => line.push_str(", and no request of Jukelet's is on it now"),
+                    }
+                    self.log.trace(line);
                     let state = match state {
                         Reported::Transitioning => Transport::Transitioning,
                         Reported::Playing => Transport::Playing,
@@ -2876,6 +2974,7 @@ impl Node {
                     else {
                         continue;
                     };
+                    self.heard_position(&key, PlayId(play), &position);
                     self.step(Input::PositionChanged {
                         output: key,
                         play: PlayId(play),
@@ -2894,6 +2993,13 @@ impl Node {
                     else {
                         continue;
                     };
+                    let title = (metadata.title.as_deref())
+                        .map_or(String::new(), |title| format!(" '{title}'"));
+                    let artist = (metadata.artist.as_deref())
+                        .map_or(String::new(), |artist| format!(" by '{artist}'"));
+                    self.log.trace(format!(
+                        "the output '{key}' says request {play} plays{title}{artist}"
+                    ));
                     self.step(Input::MetadataChanged {
                         output: key,
                         play: PlayId(play),
@@ -2922,13 +3028,66 @@ impl Node {
                         title: foreign.metadata.title,
                         artist: foreign.metadata.artist,
                     });
+                    let said = (playing.as_ref()).map(|foreign| foreign.state);
                     self.step(Input::ForeignChanged {
-                        output: key,
+                        output: key.clone(),
                         playing,
                     });
+                    let line = match (said, self.core.foreign(&key), self.core.play_on(&key)) {
+                        (None, ..) => format!(
+                            "the output '{key}' says nothing of someone else's plays there now"
+                        ),
+                        (Some(state), Some(_), _) => format!(
+                            "the output '{key}' says someone else's playback is {} there",
+                            trace::state(state)
+                        ),
+                        (Some(state), None, Some(play)) => format!(
+                            "the output '{key}' says someone else's playback is {} there; passed over while \
+                             request {} of Jukelet's is on it",
+                            trace::state(state),
+                            play.0
+                        ),
+                        (Some(state), None, None) => format!(
+                            "the output '{key}' says someone else's playback is {} there; passed over",
+                            trace::state(state)
+                        ),
+                    };
+                    self.log.trace(line);
                 }
             }
         }
+    }
+
+    /// Says in the log how far an output says its request played: the first position of a request, and one that
+    /// went back or jumped ahead of the time that passed, as a seek or a start from the beginning does; with the
+    /// detailed level, every one.
+    fn heard_position(&mut self, output: &ConfigKey, play: PlayId, position: &Position) {
+        let elapsed = position.elapsed_ms;
+        let before = (self.heard).insert(output.clone(), (play, elapsed, self.running));
+        let moved = match before {
+            Some((was, at, then)) if was == play => {
+                let passed = u64::try_from((self.running - then).as_millis()).unwrap_or(u64::MAX);
+                if elapsed < at {
+                    Some(format!(", back from {}", trace::position(at)))
+                } else if elapsed > at.saturating_add(passed).saturating_add(trace::JUMP_MS) {
+                    Some(format!(", ahead from {}", trace::position(at)))
+                } else {
+                    None
+                }
+            }
+            _ => Some(String::new()),
+        };
+        if moved.is_none() && !self.detailed {
+            return;
+        }
+        let of = (position.duration_ms)
+            .map_or(String::new(), |ms| format!(" of {}", trace::position(ms)));
+        self.log.trace(format!(
+            "the output '{output}' says request {} is at {}{of}{}",
+            play.0,
+            trace::position(elapsed),
+            moved.unwrap_or_default()
+        ));
     }
 
     /// The node is about to stop: where every session is in its item is kept, as a pause keeps it (ADR 0012), and the
@@ -2961,7 +3120,53 @@ impl Node {
     /// What went wrong since the last call, in words: an item a source does not have, a device that refused
     /// an image. Diagnostics get a proper home with the event log of the panel.
     pub fn take_log(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.log)
+        let lines = self.log.take();
+        (lines.into_iter())
+            .filter_map(|(traced, line)| (!traced).then_some(line))
+            .collect()
+    }
+
+    /// Every line of the log since the last call, in its order: what [`take_log`](Self::take_log) gives, and the
+    /// lines that follow a press from its key to what the output says of it (NF-OBS-2), with those of the detailed
+    /// level where [`log_in_detail`](Self::log_in_detail) put them in. What a program prints.
+    pub fn take_lines(&mut self) -> Vec<String> {
+        let lines = self.log.take();
+        lines.into_iter().map(|(_, line)| line).collect()
+    }
+
+    /// Puts the lines of the log's detailed level into it from now on, or leaves them out, as a node does unless
+    /// told (NF-OBS-2).
+    pub fn log_in_detail(&mut self, detailed: bool) {
+        self.detailed = detailed;
+    }
+
+    /// A key as the log names it: its number, row and column, and its surface.
+    fn key_named(&self, surface: SurfaceId, key: usize) -> String {
+        match self.surface_of(surface) {
+            Some((name, grid)) => trace::key(name, key, Some(grid.columns)),
+            None => trace::key("?", key, None),
+        }
+    }
+
+    /// A key of a PIN's screen as the log names it, by its surface only.
+    fn pin_key_named(&self, surface: SurfaceId) -> String {
+        trace::pin_key(self.surface_of(surface).map_or("?", |(name, _)| name))
+    }
+
+    /// A key as the log names it where it moved: by its surface only where the core keeps which key it is secret.
+    fn key_logged(&self, surface: SurfaceId, key: usize) -> String {
+        match self.core.keeps_secret(surface, key) {
+            true => self.pin_key_named(surface),
+            false => self.key_named(surface, key),
+        }
+    }
+
+    /// The name of a surface's device and its grid.
+    fn surface_of(&self, surface: SurfaceId) -> Option<(&str, KeyGrid)> {
+        (self.surfaces.values())
+            .flat_map(|instance| instance.devices.iter())
+            .find(|(_, (id, _))| *id == surface)
+            .map(|(name, (_, grid))| (name.as_str(), *grid))
     }
 
     /// Waits until the pictures asked for so far have been read, at most `timeout`, and draws them; says
@@ -3109,6 +3314,19 @@ impl Node {
             _ => None,
         };
         let outputs = self.core.step(input);
+        // What a press was comes first, then what came of it.
+        let acts: Vec<String> = (self.core.acts().iter())
+            .map(|act| {
+                let key = match act.pin {
+                    true => self.pin_key_named(act.surface),
+                    false => self.key_named(act.surface, act.key),
+                };
+                trace::act(act, &key, &self.titles)
+            })
+            .collect();
+        for line in acts {
+            self.log.trace(line);
+        }
         if let Some(output) = foreign {
             match self.core.foreign(&output) {
                 Some(kept) => self.elsewhere.insert(output, kept.clone()),
@@ -3859,6 +4077,36 @@ impl Node {
                                 surface: surface.and_then(|surface| self.surface_name(surface)),
                             }));
                         }
+                        // What a press did that the lines above do not say, for the chain of a press (NF-OBS-2).
+                        Event::SurfaceWoke { surface } => self.log.trace(format!(
+                            "the surface '{}' woke; the press did nothing else",
+                            self.surface_name(*surface).unwrap_or_default()
+                        )),
+                        Event::ScreenShown {
+                            surface,
+                            screen,
+                            page,
+                        } => self.log.trace(format!(
+                            "the surface '{}' shows the screen '{screen}', page {}",
+                            self.surface_name(*surface).unwrap_or_default(),
+                            page + 1
+                        )),
+                        Event::PlayRefused {
+                            surface: Some(_),
+                            item,
+                            reason,
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            self.log.trace(format!("the core: the press does not play '{title}': {reason:?}"));
+                        }
+                        Event::SeriesRefused { .. }
+                        | Event::SkipRefused { .. }
+                        | Event::PlayPauseRefused { .. }
+                        | Event::ProfileSwitchRefused { .. }
+                        | Event::FavouriteRefused { .. }
+                        | Event::SayRefused { .. }
+                        | Event::ItemNotPinned { .. }
+                        | Event::StartCancelled { .. } => self.log.trace(format!("the core: {event:?}")),
                         _ => {}
                     }
                     self.follow(&event);
@@ -3890,6 +4138,11 @@ impl Node {
                     account,
                 }) => {
                     let title = self.titles.get(&item).cloned().unwrap_or_default();
+                    self.log.trace(format!(
+                        "the core: play '{title}' ({item}) on the output '{output}' as request {}, {}",
+                        play.0,
+                        trace::from(start_ms)
+                    ));
                     let account = account.map(|account| account.to_string());
                     self.play(&output, play, &plan, title, (start_ms, account), None);
                 }
@@ -3898,17 +4151,42 @@ impl Node {
                     play,
                     plan,
                     title,
-                }) => self.play(&output, play, &plan, title, (0, None), None),
+                }) => {
+                    self.log.trace(format!(
+                        "the core: play the clip '{title}' on the output '{output}' as request {}",
+                        play.0
+                    ));
+                    self.play(&output, play, &plan, title, (0, None), None);
+                }
                 CoreOutput::Effect(Effect::Overlay {
                     output,
                     play,
                     plan,
                     title,
                     strategy,
-                }) => self.play(&output, play, &plan, title, (0, None), Some(strategy)),
-                CoreOutput::Effect(Effect::Stop { output }) => self.stop_output(&output),
-                CoreOutput::Effect(Effect::Pause { output }) => self.pause_output(&output, true),
-                CoreOutput::Effect(Effect::Resume { output }) => self.pause_output(&output, false),
+                }) => {
+                    self.log.trace(format!(
+                        "the core: play the clip '{title}' over what the output '{output}' plays ({strategy:?}) as \
+                         request {}",
+                        play.0
+                    ));
+                    self.play(&output, play, &plan, title, (0, None), Some(strategy));
+                }
+                CoreOutput::Effect(Effect::Stop { output }) => {
+                    self.log
+                        .trace(format!("the core: stop the output '{output}'"));
+                    self.stop_output(&output);
+                }
+                CoreOutput::Effect(Effect::Pause { output }) => {
+                    self.log
+                        .trace(format!("the core: pause the output '{output}'"));
+                    self.pause_output(&output, true);
+                }
+                CoreOutput::Effect(Effect::Resume { output }) => {
+                    self.log
+                        .trace(format!("the core: the output '{output}' goes on"));
+                    self.pause_output(&output, false);
+                }
                 CoreOutput::Effect(Effect::SetVolume { output, percent }) => {
                     self.set_volume(&output, percent);
                 }
@@ -5775,6 +6053,7 @@ impl Node {
             Ok(PlayableForm::HttpStream(stream)) => Some(stream.url.clone()),
             _ => None,
         };
+        let handed = form.as_ref().ok().map(trace::form);
         let result = match (found, form) {
             (None, _) => Err((format!("the output '{output}' is gone"), true)),
             (Some(_), Err(reason)) => Err((reason, true)),
@@ -5824,6 +6103,18 @@ impl Node {
                 ),
             }),
         };
+        let what = handed.as_deref().unwrap_or("what it cannot be handed");
+        self.log.trace(match &result {
+            Ok(()) => format!(
+                "the output '{output}' took request {}: {what}, {}",
+                play.0,
+                trace::from(start_ms)
+            ),
+            Err(_) => format!(
+                "the output '{output}' was handed request {}: {what}; it refused it",
+                play.0
+            ),
+        });
         // An overlay plays beside the output's request, whose stream clients go on fetching. A request the output took
         // takes it from what someone else played there.
         if result.is_ok() && overlay.is_none() {
