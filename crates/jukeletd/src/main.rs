@@ -83,8 +83,9 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  standard error goes to systemd's journal, which keeps the time itself.
   --detailed-log Also log each key going down and up, each position an output reports, each request
                  of the media server with the bytes it was sent, and each command sent to a Sonos
-                 speaker with each change seen when asking it. Without it, the log follows each press:
-                 its key, what the node decided, what the output was handed and what it said after.
+                 speaker or a Spotify Connect device with each change seen when asking it. Without
+                 it, the log follows each press: its key, what the node decided, what the output was
+                 handed and what it said after.
 ";
 
 /// A problem of a command that is run by hand, as the terminal is told it: at once and without a time, outside the

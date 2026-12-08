@@ -11,8 +11,9 @@
 //! otherwise ([`Times`]).
 //!
 //! The log has a detailed level besides ([`set_detailed`]): each key going down and up, each position an output
-//! reports, each request of the node's media server and what it was sent, and each command sent to a Sonos speaker
-//! and each change in what asking one returns (NF-OBS-2).
+//! reports, each request of the node's media server and what it was sent, each command sent to a Sonos speaker and
+//! each change in what asking one returns, and the same for a Spotify Connect device and its account's player
+//! (NF-OBS-2).
 
 use jiff::ZonedDateTime as Zoned;
 use std::io::Write;

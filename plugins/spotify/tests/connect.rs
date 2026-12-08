@@ -1563,3 +1563,52 @@ fn an_output_dropped_with_a_play_starting_leaves_the_count_as_without_it() {
     }
     assert_eq!(played, 10);
 }
+
+/// The detailed level of the log has a line for each command sent to a device, with the device's word and the times
+/// it was sent and answered, and a line for each change a read of a player shows; neither names the account or the
+/// service's identifier of the device. The normal level has neither.
+#[test]
+fn the_detailed_log_says_each_command_and_each_change_a_player_shows() {
+    let mut home = home();
+    home.play("living-room", 1, "madeUpLullaby", Some("kids"))
+        .unwrap();
+    home.pass(Duration::from_millis(10));
+    let log = home.log();
+    assert!(!log.contains("Spotify Connect"), "{log}");
+
+    home.plugin.log_in_detail(true);
+    home.play("living-room", 2, "madeUpNews", Some("kids"))
+        .unwrap();
+    home.pass(Duration::from_millis(10));
+    home.seconds(2);
+    let log = home.log();
+    let lines: Vec<&str> = log.lines().collect();
+    let command = (lines.iter())
+        .find(|line| line.starts_with("Spotify Connect device 'living-room': PUT /me/player/play "))
+        .unwrap_or_else(|| panic!("{log}"));
+    assert!(command.contains("\"spotify:track:madeUpNews\""), "{log}");
+    let times = |line: &str, after: &str| -> String {
+        let at = line.find(after).unwrap_or_else(|| panic!("{line}")) + after.len();
+        line[at..at + 12].to_owned()
+    };
+    let (sent, done) = (times(command, ": sent "), times(command, ", done "));
+    for time in [&sent, &done] {
+        let parts: Vec<&str> = time.split([':', '.']).collect();
+        assert_eq!(parts.len(), 4, "{time}");
+        assert!(
+            parts.iter().all(|part| part.parse::<u32>().is_ok()),
+            "{time}"
+        );
+    }
+    assert!(sent <= done, "{log}");
+    let read = "Spotify Connect: the player of the source's account 2 shows the device 'living-room': PLAYING \
+                spotify:track:madeUpNews at ";
+    let reads: Vec<&&str> = (lines.iter())
+        .filter(|line| line.starts_with(read))
+        .collect();
+    assert_eq!(reads.len(), 1, "a change is said once: {log}");
+    assert!(reads[0].contains(" (answered "), "{log}");
+    for secret in ["kids", "family", "madeUpLiving", "device_id"] {
+        assert!(!log.contains(secret), "{secret}: {log}");
+    }
+}

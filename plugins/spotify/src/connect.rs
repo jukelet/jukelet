@@ -214,6 +214,13 @@ impl Connect {
         self.default = account;
     }
 
+    /// Whether the log has a line for each command sent to a device and each change a read of an account's player
+    /// shows, with the times they were sent and answered: the detailed level of the program's log. It has not
+    /// unless told.
+    pub fn log_in_detail(&mut self, on: bool) {
+        self.runner.send(Command::Detailed(on));
+    }
+
     /// Hands the host what the devices did since the last call.
     pub fn poll(&mut self) {
         self.poll_at(Instant::now());

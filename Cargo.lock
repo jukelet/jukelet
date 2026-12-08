@@ -1197,6 +1197,7 @@ dependencies = [
 name = "jukelet-plugin-spotify"
 version = "0.0.0"
 dependencies = [
+ "jiff",
  "jukelet-api",
  "jukelet-core",
  "jukelet-domain",
