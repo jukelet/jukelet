@@ -2699,12 +2699,12 @@ fn a_lookup_for_a_press_is_not_held_back_with_descriptions() {
     assert_eq!(page.map(|page| page.items.len()), Ok(0));
 }
 
-/// The node asks every minute for every item it places; what the plugin remembers of the items it described at the
-/// same time is kept for an hour, and ends spread over the next hour, a few a minute, not all at once (D222).
+/// What the plugin remembers of an item asked for by itself answers for an hour, and the service is asked again after
+/// it (D230: the host asks for an item it shows once a day, and a press meanwhile is answered from memory).
 #[test]
-fn descriptions_given_together_are_asked_again_a_few_a_minute() {
+fn a_description_is_remembered_for_an_hour() {
     let world = World::over(
-        with_artists(service(), 120),
+        with_artists(service(), 12),
         Budget {
             all: 100_000,
             exploration: 100_000,
@@ -2712,26 +2712,18 @@ fn descriptions_given_together_are_asked_again_a_few_a_minute() {
     );
     let mut source = world.source();
     let ask_all = |source: &mut Spotify| {
-        for number in 1..=120 {
+        for number in 1..=12 {
             assert!(source.get(artist_id(number), None).is_ok());
         }
     };
     ask_all(&mut source);
-    assert_eq!(world.api.asked().len(), 120);
-    let mut minutes = Vec::new();
-    for _ in 0..(2 * DESCRIBED / 60) {
-        world.later(60);
-        let asked = world.api.asked().len();
-        ask_all(&mut source);
-        minutes.push(world.api.asked().len() - asked);
-    }
-    let first_hour = (DESCRIBED / 60 - 1) as usize;
-    assert!(
-        minutes[..first_hour].iter().all(|count| *count == 0),
-        "{minutes:?}"
-    );
-    assert_eq!(minutes.iter().sum::<usize>(), 120, "{minutes:?}");
-    assert!(minutes.iter().all(|count| *count <= 8), "{minutes:?}");
+    assert_eq!(world.api.asked().len(), 12);
+    world.later(DESCRIBED - 1);
+    ask_all(&mut source);
+    assert_eq!(world.api.asked().len(), 12, "within the hour");
+    world.later(1);
+    ask_all(&mut source);
+    assert_eq!(world.api.asked().len(), 24, "after it");
 }
 
 /// A mark the plugin's own count holds back stays asked, and the worker sends it when the count has room again,

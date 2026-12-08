@@ -57,9 +57,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// dropped, and then all of it.
 const ITEMS_REMEMBERED: usize = 4000;
 
-/// The shortest time the description of an item asked for by itself is remembered, in seconds ([`described_for`]):
-/// what the service says of an item seldom changes, and each item described again costs a request of the few a
-/// minute that a household of hundreds of items has to share with its presses (D222).
+/// How long the description of an item asked for by itself is remembered, in seconds: what the service says of an
+/// item seldom changes, and the host asks for an item it shows again only once the day of its `cache-for` is over
+/// (D230), so that this memory serves what asks for an item meanwhile, as a press that looks up how to play it.
 pub const DESCRIBED: u64 = 60 * 60;
 const PAGES_REMEMBERED: usize = 400;
 
@@ -328,8 +328,8 @@ impl Answers {
                 });
             }
             Answer::Item(item) => {
-                let life = described_for(&item.external);
-                self.items.insert(item.external.clone(), (now, life, item));
+                self.items
+                    .insert(item.external.clone(), (now, DESCRIBED, item));
             }
             Answer::Page(mut page) => {
                 // An item that is remembered stays as it was described first, so that it is the same wherever
@@ -350,18 +350,6 @@ impl Answers {
             }
         }
     }
-}
-
-/// How long the description of an item asked for by itself is remembered, in seconds: [`DESCRIBED`] and up to as
-/// long again, by the item, so that the items the host described together at its start are not all asked for again
-/// in the same minute an hour later, but spread over the next hour, a few at a time (D222). An item a page listed is
-/// remembered as the page is, [`REMEMBERED`].
-fn described_for(id: &str) -> u64 {
-    // FNV-1a of the identifier: the same number for an item in every run, on every machine and with every build.
-    let spread = (id.bytes()).fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    });
-    DESCRIBED + spread % DESCRIBED
 }
 
 /// What the source and its worker share.
