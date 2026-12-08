@@ -70,6 +70,7 @@
   - [0035. Steps of a sequence do not wait for what fails later](adr/0035-steps-do-not-wait-for-a-failure.md)
   - [0036. The user role Parent is named Member](adr/0036-member-role.md)
   - [0037. The demo's node runs in the visitor's browser](adr/0037-demo-node-in-the-browser.md)
+  - [0038. A key whose list is awaited shows the busy mark](adr/0038-busy-mark-for-an-awaited-list.md)
 
 # About
 
