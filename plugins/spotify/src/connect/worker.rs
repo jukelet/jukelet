@@ -1531,7 +1531,7 @@ fn without_device(path: &str) -> (String, Option<String>) {
     }
 }
 
-/// The local time of day to the millisecond, as the program's log writes it.
+/// The local time of day to the millisecond when what a line tells of happened; the line's own stamp has the date.
 fn time_of_day() -> String {
     let time = jiff::ZonedDateTime::now().time();
     format!(

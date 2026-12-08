@@ -114,27 +114,15 @@ fn until(log: &Receiver<String>, lines: &mut Vec<String>, needle: &str) {
     }
 }
 
-/// The time each line starts with, as an instant: the whole time where a line has it, otherwise the time of day on
-/// the date and at the offset of the last line that had the whole time.
+/// The time each line starts with, as an instant: every line has the whole time, with its date and its offset.
 fn times(lines: &[String]) -> Vec<jiff::Timestamp> {
-    let mut whole: Option<(String, String)> = None;
     (lines.iter())
         .map(|line| {
             let (stamp, rest) = line.split_once(' ').expect("a time and a line");
             assert!(rest.starts_with("jukeletd: "), "{line}");
-            let full = match stamp.split_once('T') {
-                Some((date, time)) => {
-                    let at = time.find(['+', '-']).expect("an offset");
-                    whole = Some((date.to_owned(), time[at..].to_owned()));
-                    stamp.to_owned()
-                }
-                None => {
-                    let (date, offset) = whole.as_ref().expect("the first line has the whole time");
-                    assert_eq!(stamp.len(), "14:03:07.412".len(), "{line}");
-                    format!("{date}T{stamp}{offset}")
-                }
-            };
-            full.parse()
+            assert_eq!(stamp.len(), "2026-12-08T14:03:07.412+01:00".len(), "{line}");
+            stamp
+                .parse()
                 .unwrap_or_else(|error| panic!("{line}: {error}"))
         })
         .collect()

@@ -134,9 +134,9 @@ hands out the new one.
 In the same way `--hooks 0.0.0.0:7880` takes incoming webhooks from the local network, `POST /hooks/<token>` and
 nothing else; `jukeletd hook <name> --state <folder>` makes a token, and a rule with `when: { webhook: <name> }`
 fires when it is called (`docs/config-schema.md`, "Incoming webhooks as built").
-The program's log is standard error (NF-OBS-2). Each line starts with the local time to the millisecond, the first
-line of a run, of a day and after the offset changed with the date and the offset as well
-(`2026-12-08T14:03:07.412+01:00`); under systemd, which keeps the time itself, no time is written. `--log-time on` or
+The program's log is standard error (NF-OBS-2). Each line starts with the local date and time to the millisecond and
+the offset (`2026-12-08T14:03:07.412+01:00`); under systemd, which keeps the time itself, no time is written
+(`journalctl -o short-iso-precise` shows the journal's with the date). `--log-time on` or
 `--log-time off` decides it either way. Each press is followed a line a step: its key and what the key showed, what
 the node decided, what the output was handed and whether it took it, and what the output said of the request after,
 also when what it says is of a request that is no longer its own. `--detailed-log` adds each key going down and up,

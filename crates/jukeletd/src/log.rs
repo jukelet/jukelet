@@ -1,10 +1,9 @@
 //! The program's log: standard error, one line for each thing the program says, with the time at its head.
 //!
-//! A line starts with the local time of day to the millisecond, `14:03:07.412`. The first line, the first line of a
-//! new day, the first line after the local offset changed (as when summer time ends) and a line whose time is earlier
-//! than that of the line before it (the clock was set back) start with the whole time instead,
-//! `2026-12-08T14:03:07.412+01:00`, so that the date and the offset of every time below it are known. The time is
-//! read while the log is held, so that lines written by several threads stand in the order of their times.
+//! A line starts with the whole local time to the millisecond, with its date and its offset (RFC 3339),
+//! `2026-12-08T14:03:07.412+01:00`, so that every line read alone says when it was written, also across a new day, a
+//! change of the offset (as when summer time ends) and a clock set back (D227). The time is read while standard
+//! error is held, so that lines written by several threads stand in the order of their times.
 //!
 //! A service manager that keeps the time of every line itself, as systemd's journal does, gets the lines without
 //! it: the program writes no time where the variable `JOURNAL_STREAM` names its standard error, unless it is told
@@ -17,7 +16,7 @@
 
 use jiff::ZonedDateTime as Zoned;
 use std::io::Write;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::OnceLock;
 
 /// Whether the lines of the log start with their time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,42 +38,22 @@ impl Times {
     }
 }
 
-/// What starts a line with its time; it remembers the time of the line before.
-#[derive(Debug, Default)]
-pub struct Stamper {
-    last: Option<Zoned>,
-}
-
-impl Stamper {
-    /// The stamp of a line written at `now`: the time of day, or the whole time where the line before was of another
-    /// day or offset, or later, or there was none.
-    pub fn stamp(&mut self, now: Zoned) -> String {
-        let whole = self.last.as_ref().is_none_or(|last| {
-            last.date() != now.date()
-                || last.offset() != now.offset()
-                || now.timestamp() < last.timestamp()
-        });
-        let time = now.time();
-        let mut stamp = String::new();
-        if whole {
-            stamp.push_str(&format!("{}T", now.date()));
-        }
-        stamp.push_str(&format!(
-            "{:02}:{:02}:{:02}.{:03}",
-            time.hour(),
-            time.minute(),
-            time.second(),
-            time.millisecond()
-        ));
-        if whole {
-            let seconds = now.offset().seconds();
-            let sign = if seconds < 0 { '-' } else { '+' };
-            let minutes = seconds.unsigned_abs() / 60;
-            stamp.push_str(&format!("{sign}{:02}:{:02}", minutes / 60, minutes % 60));
-        }
-        self.last = Some(now);
-        stamp
-    }
+/// The stamp of a line written at `now`: the date, the time of day to the millisecond and the offset.
+pub fn stamp(now: &Zoned) -> String {
+    let time = now.time();
+    let seconds = now.offset().seconds();
+    let sign = if seconds < 0 { '-' } else { '+' };
+    let minutes = seconds.unsigned_abs() / 60;
+    format!(
+        "{}T{:02}:{:02}:{:02}.{:03}{sign}{:02}:{:02}",
+        now.date(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.millisecond(),
+        minutes / 60,
+        minutes % 60
+    )
 }
 
 /// Whether the lines start with their time, once it is decided: by `--log-time`, or else by where standard error goes.
@@ -93,9 +72,6 @@ pub fn detailed() -> bool {
     DETAILED.get().copied().unwrap_or(false)
 }
 
-/// The stamper of the program's lines, held while one is written.
-static STAMPER: Mutex<Stamper> = Mutex::new(Stamper { last: None });
-
 /// Decides whether the lines of the log start with their time. Called before the first line; a later call changes
 /// nothing.
 pub fn set_times(times: Times) {
@@ -112,10 +88,9 @@ pub fn set_times(times: Times) {
 pub fn say(line: &str) {
     let line = jukelet_plugin_api::log::text(line);
     let stamped = *STAMPED.get_or_init(|| !to_the_journal());
-    let mut stamper = STAMPER.lock().unwrap_or_else(PoisonError::into_inner);
     let mut out = std::io::stderr().lock();
     let _ = match stamped {
-        true => writeln!(out, "{} jukeletd: {line}", stamper.stamp(Zoned::now())),
+        true => writeln!(out, "{} jukeletd: {line}", stamp(&Zoned::now())),
         false => writeln!(out, "jukeletd: {line}"),
     };
 }
@@ -157,51 +132,30 @@ mod tests {
     }
 
     #[test]
-    fn a_line_has_the_time_of_day_and_the_first_the_whole_time() {
-        let mut stamper = Stamper::default();
-        let first = stamper.stamp(at("2026-12-08T14:03:07.412+01:00[+01:00]"));
-        let second = stamper.stamp(at("2026-12-08T14:03:11.005+01:00[+01:00]"));
-        assert_eq!(first, "2026-12-08T14:03:07.412+01:00");
-        assert_eq!(second, "14:03:11.005");
-    }
-
-    #[test]
-    fn a_new_day_a_new_offset_and_a_clock_set_back_give_the_whole_time() {
-        let mut stamper = Stamper::default();
-        stamper.stamp(at("2026-12-08T23:59:59.999+01:00[+01:00]"));
+    fn every_line_has_the_date_the_time_and_the_offset() {
         assert_eq!(
-            stamper.stamp(at("2026-12-09T00:00:00.000+01:00[+01:00]")),
+            stamp(&at("2026-12-08T14:03:07.412+01:00[+01:00]")),
+            "2026-12-08T14:03:07.412+01:00"
+        );
+        assert_eq!(
+            stamp(&at("2026-12-09T00:00:00.000+01:00[+01:00]")),
             "2026-12-09T00:00:00.000+01:00"
         );
+        // The end of summer time: the same hour twice, told apart by the offset.
         assert_eq!(
-            stamper.stamp(at("2026-12-09T00:00:00.500+01:00[+01:00]")),
-            "00:00:00.500"
-        );
-        // The end of summer time: the same day, an hour back, another offset.
-        let mut stamper = Stamper::default();
-        stamper.stamp(at("2026-10-25T02:59:59.000+02:00[Europe/Warsaw]"));
-        assert_eq!(
-            stamper.stamp(at("2026-10-25T02:00:00.000+01:00[Europe/Warsaw]")),
-            "2026-10-25T02:00:00.000+01:00"
-        );
-        // The clock set back within the same offset.
-        let mut stamper = Stamper::default();
-        stamper.stamp(at("2026-12-08T14:03:07.412+01:00[+01:00]"));
-        assert_eq!(
-            stamper.stamp(at("2026-12-08T14:02:00.000+01:00[+01:00]")),
-            "2026-12-08T14:02:00.000+01:00"
+            stamp(&at("2026-10-25T02:30:00.000+02:00[Europe/Warsaw]")),
+            "2026-10-25T02:30:00.000+02:00"
         );
         assert_eq!(
-            stamper.stamp(at("2026-12-08T14:02:00.001+01:00[+01:00]")),
-            "14:02:00.001"
+            stamp(&at("2026-10-25T02:30:00.000+01:00[Europe/Warsaw]")),
+            "2026-10-25T02:30:00.000+01:00"
         );
     }
 
     #[test]
     fn an_offset_west_of_greenwich_has_its_sign() {
-        let mut stamper = Stamper::default();
         assert_eq!(
-            stamper.stamp(at("2026-12-08T09:30:00.000-03:30[-03:30]")),
+            stamp(&at("2026-12-08T09:30:00.000-03:30[-03:30]")),
             "2026-12-08T09:30:00.000-03:30"
         );
     }
