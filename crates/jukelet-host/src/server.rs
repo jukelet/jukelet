@@ -148,6 +148,8 @@ enum Ask {
     Webhook(String, oneshot::Sender<bool>),
     /// A line for the node's log, from the server's side.
     Note(String),
+    /// A line of the log's detailed level, which the node leaves out unless asked for it (NF-OBS-2).
+    Detail(String),
     /// The current state of topics, and the position it is the state at.
     Snapshot(Vec<Topic>, oneshot::Sender<(u64, Vec<Event>)>),
 }
@@ -488,6 +490,7 @@ fn run(
             Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).cloned())),
             Ok(Ask::Webhook(token, answer)) => drop(answer.send(node.call_webhook(&token))),
             Ok(Ask::Note(line)) => node.note(line),
+            Ok(Ask::Detail(line)) => node.note_detail(line),
             Ok(Ask::Snapshot(topics, answer)) => {
                 let state = topics.iter().filter_map(|topic| match topic {
                     Topic::Surface { surface } => {
@@ -1028,9 +1031,120 @@ fn content_security_policy(host: &str) -> String {
     .join("; ")
 }
 
+/// Whether a node of this program asked for the detailed level of its log (NF-OBS-2): until one does, the media
+/// server writes no line of it and counts no bytes. A node that did not ask leaves the lines out all the same.
+pub(crate) static DETAILED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Serves a local file that the node handed to an output, whole or the byte range asked for, so that a player
 /// can seek in it; or a stream it handed to one, through the proxy.
-async fn media(State(api): State<Api>, Path(name): Path<String>, headers: HeaderMap) -> Response {
+async fn media(
+    State(api): State<Api>,
+    Path(name): Path<String>,
+    extensions: axum::http::Extensions,
+    headers: HeaderMap,
+) -> Response {
+    if !DETAILED.load(std::sync::atomic::Ordering::Relaxed) {
+        return served(&api, name, &headers).await;
+    }
+    // Each request is said in the detailed level of the log as it comes, and again with what it was sent as it ends,
+    // so that a player that fetches a stream again shows (NF-OBS-2).
+    let from = (extensions.get::<axum::extract::ConnectInfo<SocketAddr>>())
+        .map_or("a client".to_owned(), |from| from.0.ip().to_string());
+    let range = headers.get(RANGE).and_then(|range| range.to_str().ok());
+    let asked = format!(
+        "the media server: {from} asks for {}{}",
+        jukelet_plugin_api::log::address(&format!("/media/{name}")),
+        range.map_or(String::new(), |range| format!(", {range}"))
+    );
+    let _ = api.node.send(Ask::Detail(asked.clone()));
+    let response = served(&api, name, &headers).await;
+    let status = response.status();
+    if !status.is_success() {
+        let _ = (api.node).send(Ask::Detail(format!("{asked}: answered {status}")));
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let what = match (parts.headers.get(CONTENT_RANGE)).and_then(|range| range.to_str().ok()) {
+        Some(range) => format!("{status}, {range}"),
+        None => status.to_string(),
+    };
+    let length = (parts.headers.get(CONTENT_LENGTH))
+        .and_then(|length| length.to_str().ok())
+        .and_then(|length| length.parse().ok());
+    let counted = Counted {
+        inner: Box::pin(body.into_data_stream()),
+        sent: 0,
+        length,
+        done: false,
+        failed: None,
+        began: Instant::now(),
+        asked: format!("{asked}: answered {what}"),
+        node: api.node.clone(),
+    };
+    Response::from_parts(parts, axum::body::Body::from_stream(counted))
+}
+
+/// The body of a response of the media server, counted: when it ends, the detailed level of the log says how much was
+/// sent and how it ended, whole, closed by the client or failed.
+struct Counted<S> {
+    inner: std::pin::Pin<Box<S>>,
+    sent: u64,
+    /// What the response says it holds, if it says: a client that was sent that much has all of it, also when the
+    /// connection does not ask the body for its end.
+    length: Option<u64>,
+    done: bool,
+    failed: Option<String>,
+    began: Instant,
+    asked: String,
+    node: mpsc::Sender<Ask>,
+}
+
+impl<S, B, E> futures_core::Stream for Counted<S>
+where
+    S: futures_core::Stream<Item = Result<B, E>>,
+    B: AsRef<[u8]>,
+    E: std::fmt::Display,
+{
+    type Item = Result<B, E>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+        let polled = self.inner.as_mut().poll_next(context);
+        match &polled {
+            Poll::Ready(Some(Ok(bytes))) => {
+                self.sent += u64::try_from(bytes.as_ref().len()).unwrap_or(u64::MAX);
+            }
+            Poll::Ready(Some(Err(error))) => self.failed = Some(error.to_string()),
+            Poll::Ready(None) => self.done = true,
+            Poll::Pending => {}
+        }
+        polled
+    }
+}
+
+impl<S> Drop for Counted<S> {
+    fn drop(&mut self) {
+        let whole = self.done || self.length.is_some_and(|length| self.sent >= length);
+        let how = match (&self.failed, whole) {
+            (Some(error), _) => format!("then failed: {error}"),
+            (None, true) => "all of it".to_owned(),
+            (None, false) => "then the client closed it".to_owned(),
+        };
+        let _ = self.node.send(Ask::Detail(format!(
+            "{}; {} bytes sent in {:.3} s, {how}",
+            self.asked,
+            self.sent,
+            self.began.elapsed().as_secs_f64()
+        )));
+    }
+}
+
+/// What the media server answers a request of a file or a stream the node handed out.
+async fn served(api: &Api, name: String, headers: &HeaderMap) -> Response {
     let missing = || {
         failure(
             ErrorKind::Validation,
@@ -1038,18 +1152,18 @@ async fn media(State(api): State<Api>, Path(name): Path<String>, headers: Header
             "there is no media with this name",
         )
     };
-    let path = match ask(&api, |reply| Ask::Media(name, reply)).await {
+    let path = match ask(api, |reply| Ask::Media(name, reply)).await {
         Ok(Some(Media::File(path))) => path,
         // The proxy fetching from this node, as a redirect to its own address would make it, would take every place
         // of the proxy in turn.
-        Ok(Some(Media::Stream(_))) if from_the_proxy(&headers) => {
+        Ok(Some(Media::Stream(_))) if from_the_proxy(headers) => {
             return failure(
                 ErrorKind::Validation,
                 "proxy-loop",
                 "the proxy does not fetch from its own node",
             );
         }
-        Ok(Some(Media::Stream(url))) => return proxied(&api, url, &headers).await,
+        Ok(Some(Media::Stream(url))) => return proxied(api, url, headers).await,
         Ok(None) => return missing(),
         Err(error) => return respond(&error),
     };

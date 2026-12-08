@@ -85,18 +85,33 @@ fn serve_with(
     file: PathBuf,
     media: Option<std::net::SocketAddr>,
 ) -> (Server, Arc<Mutex<Option<String>>>) {
-    serve_any(file, None, media)
+    serve_any(file, None, media, None)
 }
 
 /// As [`serve`], with a stream at `url` for the source's one item.
 fn serve_stream(url: String) -> (Server, Arc<Mutex<Option<String>>>) {
-    serve_any(PathBuf::new(), Some(url), None)
+    serve_any(PathBuf::new(), Some(url), None, None)
+}
+
+/// As [`serve_with`] a listener for media, with the node's log at its detailed level, its lines kept in `lines` as
+/// the node gives them.
+fn serve_logged(
+    file: PathBuf,
+    lines: Arc<Mutex<Vec<String>>>,
+) -> (Server, Arc<Mutex<Option<String>>>) {
+    serve_any(
+        file,
+        None,
+        Some("127.0.0.1:0".parse().unwrap()),
+        Some(lines),
+    )
 }
 
 fn serve_any(
     file: PathBuf,
     stream: Option<String>,
     media: Option<std::net::SocketAddr>,
+    lines: Option<Arc<Mutex<Vec<String>>>>,
 ) -> (Server, Arc<Mutex<Option<String>>>) {
     let handed = Arc::new(Mutex::new(None));
     let seen = handed.clone();
@@ -116,7 +131,8 @@ fn serve_any(
                 file,
                 stream,
             };
-            let node = Node::start(&config, &plugins, Some(media))?;
+            let mut node = Node::start(&config, &plugins, Some(media))?;
+            node.log_in_detail(lines.is_some());
             let output = plugins
                 .simulators
                 .output
@@ -132,7 +148,18 @@ fn serve_any(
                     *seen.lock().unwrap() = Some(stream.url.clone());
                 }
             };
-            Ok((node, Box::new(move |_: &mut Node| tick()) as Tick))
+            let kept = move |node: &mut Node| {
+                if let Some(lines) = &lines {
+                    lines.lock().unwrap().extend(node.take_lines());
+                }
+            };
+            Ok((
+                node,
+                Box::new(move |node: &mut Node| {
+                    tick();
+                    kept(node);
+                }) as Tick,
+            ))
         })
         .expect("the server starts");
     (server, handed)
@@ -203,6 +230,92 @@ fn a_local_file_is_handed_to_an_http_output_as_an_address_of_this_server() {
     )
     .json();
     assert_eq!(playing["now"]["title"], "Wielki pożar");
+}
+
+#[test]
+fn each_request_of_a_file_is_in_the_detailed_log_with_what_it_was_sent() {
+    let (file, _) = fixture("logged");
+    // A file larger than what a connection holds on the systems the tests run on, so that a client that closes early
+    // is seen to.
+    std::fs::write(&file, vec![7u8; 64 * 1024 * 1024]).unwrap();
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let (server, handed) = serve_logged(file, lines.clone());
+    let media = server.media_address().unwrap();
+    let pressed = post(
+        server.address(),
+        "/api/v1/commands/surface.press",
+        json!({ "surface": "deck", "key": 0 }),
+    );
+    assert_eq!(pressed.status, 200);
+    let start = Instant::now();
+    let url = loop {
+        if let Some(url) = handed.lock().unwrap().clone() {
+            break url;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the output was handed nothing"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let path = url
+        .strip_prefix(&format!("http://{media}"))
+        .unwrap()
+        .to_owned();
+    let name = path.strip_prefix("/media/").unwrap();
+    let shown = format!("/media/{}….mp3", &name[..8]);
+    let part = request(media, "GET", &path, &["Range: bytes=10-19"], "");
+    assert_eq!(part.status, 206);
+    {
+        use std::io::{Read, Write};
+        let address = media;
+        let mut early = std::net::TcpStream::connect(address).unwrap();
+        write!(early, "GET {path} HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
+        let mut head = [0u8; 1024];
+        early.read_exact(&mut head).unwrap();
+    }
+    let ends = |lines: &[String]| {
+        (lines.iter())
+            .filter(|line| line.contains(" bytes sent in "))
+            .count()
+    };
+    let start = Instant::now();
+    while ends(&lines.lock().unwrap()) < 2 {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:#?}",
+            lines.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let lines = lines.lock().unwrap().clone();
+    let said: Vec<&String> = (lines.iter())
+        .filter(|line| line.starts_with("the media server"))
+        .collect();
+    assert_eq!(said.len(), 4, "{lines:#?}");
+    assert_eq!(
+        *said[0],
+        format!("the media server: 127.0.0.1 asks for {shown}, bytes=10-19")
+    );
+    assert!(
+        said[1].starts_with(&format!(
+            "the media server: 127.0.0.1 asks for {shown}, bytes=10-19: answered 206 Partial Content, bytes \
+             10-19/67108864; 10 bytes sent in "
+        )) && said[1].ends_with(" s, all of it"),
+        "{said:#?}"
+    );
+    assert_eq!(
+        *said[2],
+        format!("the media server: 127.0.0.1 asks for {shown}")
+    );
+    assert!(
+        said[3].starts_with(&format!(
+            "the media server: 127.0.0.1 asks for {shown}: answered 200 OK; "
+        )) && said[3].ends_with(" s, then the client closed it"),
+        "{said:#?}"
+    );
+    // The name that would fetch the file is in no line.
+    assert!(lines.iter().all(|line| !line.contains(name)), "{lines:#?}");
 }
 
 #[test]
