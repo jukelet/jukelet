@@ -110,6 +110,22 @@ private IPv4 address of its interfaces; on a machine with several, or with a ful
 In the same way `--hooks 0.0.0.0:7880` takes incoming webhooks from the local network, `POST /hooks/<token>` and
 nothing else; `jukeletd hook <name> --state <folder>` makes a token, and a rule with `when: { webhook: <name> }`
 fires when it is called (`docs/config-schema.md`, "Incoming webhooks as built").
+The program's log is standard error (NF-OBS-2). Each line starts with the local time to the millisecond, the first
+line of a run, of a day and after the offset changed with the date and the offset as well
+(`2026-12-08T14:03:07.412+01:00`); under systemd, which keeps the time itself, no time is written. `--log-time on` or
+`--log-time off` decides it either way. Each press is followed a line a step: its key and what the key showed, what
+the node decided, what the output was handed and whether it took it, and what the output said of the request after,
+also when what it says is of a request that is no longer its own. `--detailed-log` adds each key going down and up,
+each position an output reports, each request of the `--media` listener with its range and the bytes it was sent,
+and each command sent to a Sonos speaker or a Spotify Connect device with its answer and each change seen when
+asking it, named by the device's word (and a speaker's address, but never a Spotify account) and with the time it
+happened, which can be seconds before the line's own time
+(`jukeletd run home.yaml --detailed-log`; under systemd, on the line `ExecStart`). The detailed level writes about a
+line a second for each output that plays, and the program does not rotate a file its standard error goes to. No line
+holds the part of an address that grants access to it: the name and password before its host, its query, and a
+segment of its path that looks like a token are left out or cut; a token of another shape, or one written outside an
+address, is not recognised (row F5 of `docs/plan-0.4.md`). A key of a PIN's screen is named by its surface only. The
+commands run by hand (`pin`, `hook`, `secret`, `query`) write to the terminal, without a time and outside the log.
 An output with `plugin: sonos` is every Sonos speaker on the local network, each named by its room as a word
 (`Pokój Mii` is `pokoj-mii`), so a station plays on it with `output: <output>/<room>`. Speakers are searched for every
 minute; `settings: { hosts: [192.168.1.20] }` adds addresses for a network or a machine where the search finds none.
