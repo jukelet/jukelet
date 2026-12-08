@@ -3,7 +3,8 @@
 
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::{
-    Core, Effect, Event, Gesture, Input, Output, Setup, StationSetup, SurfaceId, Timings,
+    Core, Effect, Event, Gesture, Input, KeyAct, Output, Setup, StationSetup, SurfaceId, Taken,
+    Timings,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -218,6 +219,78 @@ fn a_key_without_gestures_acts_on_its_release() {
     let mut core = start(&config(json!({}), json!({})));
     assert_eq!(plays(&down(&mut core, SONG_KEY)), None);
     assert_eq!(plays(&up(&mut core, SONG_KEY)), Some(song()));
+}
+
+#[test]
+fn what_a_key_did_is_kept_for_the_log_until_the_next_step() {
+    let mut core = start(&config(json!({}), json!({})));
+    down(&mut core, SONG_KEY);
+    assert_eq!(core.acts(), []);
+    let outputs = up(&mut core, SONG_KEY);
+    // The request is the one the output's reports are about.
+    let (output, play) = (outputs.iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::Play { output, play, .. }) => Some((output.clone(), *play)),
+            _ => None,
+        })
+        .expect("the song plays");
+    assert_eq!(core.play_on(&output), Some(play));
+    let act = |gesture, taken| KeyAct {
+        surface: DECK,
+        key: SONG_KEY,
+        gesture,
+        taken,
+        label: Some("Lullaby".into()),
+        item: Some(song()),
+        pin: false,
+    };
+    assert_eq!(
+        core.acts(),
+        [act(Gesture::Press, Taken::As(Gesture::Press))]
+    );
+    wait(&mut core, 10);
+    assert_eq!(core.acts(), [], "the next step starts with none");
+    // A long press on a key that binds none is taken as a press.
+    down(&mut core, SONG_KEY);
+    wait(&mut core, 600);
+    up(&mut core, SONG_KEY);
+    assert_eq!(
+        core.acts(),
+        [act(Gesture::LongPress, Taken::As(Gesture::Press))]
+    );
+    // One that the household makes do nothing says so.
+    let behaviours = json!({ "core.gesture.long-press": "none" });
+    let mut core = start(&config(json!({}), behaviours));
+    down(&mut core, SONG_KEY);
+    wait(&mut core, 600);
+    up(&mut core, SONG_KEY);
+    assert_eq!(core.acts(), [act(Gesture::LongPress, Taken::Nothing)]);
+}
+
+/// A press made on something the surface no longer shows does nothing, and is kept for the log as such: a second
+/// press that is lost must be seen in the log (NF-OBS-2).
+#[test]
+fn a_press_on_what_the_surface_no_longer_shows_is_kept_for_the_log_as_dropped() {
+    let mut core = start(&config(json!({}), json!({})));
+    down(&mut core, SONG_KEY);
+    down(&mut core, MUSIC_KEY);
+    up(&mut core, MUSIC_KEY);
+    // The window of a double press passes: "music" opens while the song's key is still down.
+    wait(&mut core, 600);
+    let outputs = up(&mut core, SONG_KEY);
+    assert_eq!(plays(&outputs), None);
+    assert_eq!(
+        core.acts(),
+        [KeyAct {
+            surface: DECK,
+            key: SONG_KEY,
+            gesture: Gesture::Press,
+            taken: Taken::Dropped,
+            label: None,
+            item: None,
+            pin: false,
+        }]
+    );
 }
 
 #[test]

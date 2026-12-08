@@ -129,13 +129,20 @@ impl Keys {
 
     /// The surface's keys stand for something else now (`view` changed): a key that waits for a second press is
     /// forgotten without its press, and the keys that are down do nothing more, since what they stood for is gone.
-    pub(crate) fn settle(&mut self, view: u32) {
-        if self.waiting.is_some_and(|waiting| waiting.view != view) {
+    /// Returns the keys whose press comes to nothing so, for the log.
+    pub(crate) fn settle(&mut self, view: u32) -> Vec<usize> {
+        let mut dropped = Vec::new();
+        if let Some(waiting) = self.waiting.filter(|waiting| waiting.view != view) {
             self.waiting = None;
+            dropped.push(waiting.key);
         }
-        for held in self.held.values_mut().filter(|held| held.view != view) {
+        for (key, held) in
+            (self.held.iter_mut()).filter(|(_, held)| held.view != view && !held.spent)
+        {
             held.spent = true;
+            dropped.push(*key);
         }
+        dropped
     }
 
     /// The key went down; `binds` says which gestures it has actions of its own for, and `view` what the keys stand
