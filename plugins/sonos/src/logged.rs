@@ -43,7 +43,8 @@ struct Seen {
     elapsed: Option<u64>,
 }
 
-/// The local time of day to the millisecond when what a line tells of happened; the line's own stamp has the date.
+/// The local time of day to the millisecond when what a line tells of happened. The line's stamp, written at that time
+/// or later, has the date: that time's, or the day after for what happened just before midnight.
 fn now() -> String {
     let time = jiff::ZonedDateTime::now().time();
     format!(
