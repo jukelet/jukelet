@@ -3443,7 +3443,7 @@ fn in_order(lines: &[String], needles: &[&str]) {
     }
 }
 
-/// A time of day as the log writes it, `14:03:07.412`, in milliseconds since midnight.
+/// A time of day as a Sonos line gives when what it tells of happened, `14:03:07.412`, in milliseconds since midnight.
 fn of_day(time: &str) -> u64 {
     let (seconds, ms) = time.split_once('.').expect("milliseconds");
     let parts: Vec<u64> = (seconds.split(':'))

@@ -109,10 +109,9 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
   --node <address>:<port>
                  The node to ask (default 127.0.0.1:7878).
   --log-time <on|off>
-                 Whether each line the program writes to standard error starts with its time: the time
-                 of day to the millisecond, and the whole time with the date and the offset on the first
-                 line, on the first of each day and when the offset changes. Without it, on unless
-                 standard error goes to systemd's journal, which keeps the time itself.
+                 Whether each line the program writes to standard error starts with its time: the date,
+                 the time of day to the millisecond and the offset. Without it, on unless standard
+                 error goes to systemd's journal, which keeps the time itself.
   --detailed-log Also log each key going down and up, each position an output reports, each request
                  of the media server with the bytes it was sent, and each command sent to a Sonos
                  speaker or a Spotify Connect device with each change seen when asking it. Without

@@ -48,7 +48,7 @@ Then `sudo systemctl restart jukelet`.
 | Option | What it does |
 |---|---|
 | `--detailed-log` | Also logs each key going down and up, each position an output reports, each file a speaker fetches, and each command sent to a speaker with its answer. About a line a second for each output that plays. |
-| `--log-time on` or `off` | Writes the time at the start of each line, or not. Without it, the time is left out under systemd, whose journal keeps it, and written elsewhere. |
+| `--log-time on` or `off` | Writes the date and the time at the start of each line, or not. Without it, the time is left out under systemd, whose journal keeps it, and written elsewhere. |
 
 ## What it keeps out
 
