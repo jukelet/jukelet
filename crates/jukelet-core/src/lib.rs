@@ -141,6 +141,42 @@ pub struct SessionInfo {
     pub surface: Option<SurfaceId>,
 }
 
+/// A gesture on a key, as the core took it: what the host's log says of a press (NF-OBS-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyAct {
+    pub surface: SurfaceId,
+    /// The key, counted from 0 along the rows.
+    pub key: usize,
+    /// The gesture as the key's movements formed it.
+    pub gesture: Gesture,
+    /// What the key did for it.
+    pub taken: Taken,
+    /// The label the key showed when it was pressed, if it showed one.
+    pub label: Option<String>,
+    /// The item the key stood for, if it stood for one.
+    pub item: Option<ItemId>,
+    /// Whether the key was one of a PIN's screen (F-PRF-10). Its label and its place tell the digit, so the log
+    /// says neither; `label` and `item` are then none.
+    pub pin: bool,
+}
+
+/// What a key did for a gesture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// What it binds for this gesture, or, where it binds nothing for it, what a press does (D57, D60).
+    As(Gesture),
+    /// A long press that opened the menu of the key's item (D170).
+    Menu,
+    /// A long press that said the key's name (F-ACT-9).
+    Name,
+    /// A long press that did nothing, as `core.gesture.long-press` says.
+    Nothing,
+    /// Nothing: the surface showed something else by the time the gesture was formed or chosen, so what the key stood
+    /// for when it went down is not there to act on. Its label and item are none, as what the key shows now is not
+    /// what was pressed.
+    Dropped,
+}
+
 /// What the core is told: a command to carry out or an event that happened outside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
@@ -1299,6 +1335,11 @@ pub struct Core {
     /// The number of the last press, on any station: what tells the state before a press, kept for "oops", from that
     /// of an older press that waited for a container's entries.
     presses: u64,
+    /// What the keys did in the last step, for the host's log; emptied at the start of every step.
+    acts: Vec<KeyAct>,
+    /// The keys that went down on a PIN's screen and have not come up yet: what they form is of the PIN, also when the
+    /// screen changed meanwhile.
+    pin_keys: BTreeSet<(SurfaceId, usize)>,
     /// The household's rules (ADR 0009).
     rules: rules::Rules,
     /// The counters of the rules, with their counts (F-RULE-1).
@@ -1665,6 +1706,8 @@ impl Core {
             clock: time::Clock::default(),
             draws: 0x9E37_79B9_7F4A_7C15,
             presses: 0,
+            acts: Vec::new(),
+            pin_keys: BTreeSet::new(),
             counters: counter::Counters::new(counters_of(&setup.rules)),
             rules: setup.rules,
             schedules: schedule::Schedules::default(),
@@ -5756,6 +5799,9 @@ impl Core {
             self.keys.entry(surface).or_default().woke(key);
             return woke;
         }
+        if self.on_a_pin(surface) {
+            self.pin_keys.insert((surface, key));
+        }
         let view = self.settle_keys(s, surface);
         let binds = self.stations[s].navigation.binds(surface, key);
         let formed = (self.keys.entry(surface).or_default()).down(key, binds, view);
@@ -5780,15 +5826,18 @@ impl Core {
         let binds = self.stations[s].navigation.binds(surface, key);
         let timings = self.timings;
         let formed = (self.keys.entry(surface).or_default()).up(key, binds, view, timings);
-        self.formed(s, surface, formed)
+        let outputs = self.formed(s, surface, formed);
+        self.pin_keys.remove(&(surface, key));
+        outputs
     }
 
     /// Lets the keys of a surface know what its keys stand for now, so that a press made on something the surface no
     /// longer shows does nothing; says what they stand for.
     fn settle_keys(&mut self, s: usize, surface: SurfaceId) -> u32 {
         let view = self.stations[s].navigation.view(surface);
-        if let Some(keys) = self.keys.get_mut(&surface) {
-            keys.settle(view);
+        let dropped = (self.keys.get_mut(&surface)).map_or_else(Vec::new, |keys| keys.settle(view));
+        for key in dropped {
+            self.dropped(surface, key, Gesture::Press);
         }
         view
     }
@@ -5807,7 +5856,8 @@ impl Core {
                     self.stations[s].navigation.wait(surface, key);
                 }
                 // The key stood for something the surface no longer shows; the keys forget it at the next input.
-                Formed::Act { .. } | Formed::Waits { .. } => {}
+                Formed::Act { key, gesture, .. } => self.dropped(surface, key, gesture),
+                Formed::Waits { .. } => {}
             }
         }
         outputs
@@ -5817,25 +5867,83 @@ impl Core {
     /// says where the key is (D57), and for a double press what a press does (D60).
     fn act(&mut self, s: usize, surface: SurfaceId, key: usize, gesture: Gesture) -> Vec<Output> {
         let binds = self.stations[s].navigation.binds(surface, key);
+        let navigation = &self.stations[s].navigation;
+        let pin = self.keeps_secret(surface, key);
+        let mut act = KeyAct {
+            surface,
+            key,
+            gesture,
+            taken: Taken::As(gesture),
+            label: (navigation.tile_name(surface, key).map(String::from)).filter(|_| !pin),
+            item: (navigation.place(surface, key).and_then(|(_, _, item)| item)).filter(|_| !pin),
+            pin,
+        };
         // In exploration a long press on an item's tile opens the item's menu for a profile that may pin (D170);
         // for every other profile, and everywhere else, it does what `core.gesture.long-press` says.
         if gesture == Gesture::LongPress
             && !binds.long_press
             && let Some(item) = self.menu_of(s, surface, key)
         {
+            act.taken = Taken::Menu;
+            self.acts.push(act);
             return self.open_menu(s, surface, key, item);
         }
-        let gesture = match gesture {
+        let taken = match gesture {
             Gesture::LongPress if !binds.long_press => match self.long_press(s, surface, key) {
-                LongPress::AsAPress => Gesture::Press,
-                // The long press does nothing, so that a listener who holds a key does not start it.
-                LongPress::Nothing => return Vec::new(),
-                LongPress::SpeakName => return self.say_tile_name(s, surface, key),
+                LongPress::AsAPress => Taken::As(Gesture::Press),
+                LongPress::Nothing => Taken::Nothing,
+                LongPress::SpeakName => Taken::Name,
             },
-            Gesture::DoublePress if !binds.double_press => Gesture::Press,
-            gesture => gesture,
+            Gesture::DoublePress if !binds.double_press => Taken::As(Gesture::Press),
+            gesture => Taken::As(gesture),
         };
-        self.press(s, surface, key, gesture)
+        act.taken = taken;
+        self.acts.push(act);
+        match taken {
+            Taken::As(gesture) => self.press(s, surface, key, gesture),
+            // The long press does nothing, so that a listener who holds a key does not start it.
+            Taken::Nothing | Taken::Menu | Taken::Dropped => Vec::new(),
+            Taken::Name => self.say_tile_name(s, surface, key),
+        }
+    }
+
+    /// Keeps for the log a gesture that did nothing because the surface showed something else by then.
+    fn dropped(&mut self, surface: SurfaceId, key: usize, gesture: Gesture) {
+        let pin = self.keeps_secret(surface, key);
+        self.acts.push(KeyAct {
+            surface,
+            key,
+            gesture,
+            taken: Taken::Dropped,
+            label: None,
+            item: None,
+            pin,
+        });
+    }
+
+    /// Whether the surface shows the screen of a PIN's digits (F-PRF-10).
+    fn on_a_pin(&self, surface: SurfaceId) -> bool {
+        (self.station_of(surface))
+            .and_then(|s| self.stations[s].navigation.at(surface))
+            .is_some_and(|(screen, _)| matches!(screen, ScreenId::Pin(_)))
+    }
+
+    /// Whether a log must not say which key `key` of `surface` is, nor what it shows: a key of a PIN's screen, or one
+    /// that went down on it and has not come up, since the place of a key on the pad tells its digit.
+    pub fn keeps_secret(&self, surface: SurfaceId, key: usize) -> bool {
+        self.on_a_pin(surface) || self.pin_keys.contains(&(surface, key))
+    }
+
+    /// What the keys did in the last step, in their order: each gesture with what it was taken as, and what its key
+    /// showed then. For the host's log; the next step starts with none.
+    pub fn acts(&self) -> &[KeyAct] {
+        &self.acts
+    }
+
+    /// The request of Jukelet's that `output` plays or has paused, if any: what its reports are about, and what makes
+    /// a report of another request one the core passes over.
+    pub fn play_on(&self, output: &ConfigKey) -> Option<PlayId> {
+        self.playback.current_play(output)
     }
 
     /// The item whose menu a long press on the key opens: the key is an item's tile on a screen of exploration (a
@@ -6198,6 +6306,7 @@ impl Core {
     /// Takes one input and returns what follows from it: first the events, then the tiles that changed, then
     /// the other effects. Tiles come before the rest because they are the feedback for a press.
     pub fn step(&mut self, input: Input) -> Vec<Output> {
+        self.acts.clear();
         // What the node's state keeps of sources that ask for a sign-in changes with these.
         let kept_changes = matches!(
             input,
@@ -6264,6 +6373,8 @@ impl Core {
                     outputs.extend(self.formed(s, surface, waited.into_iter().collect()));
                     if self.stations[s].navigation.view(surface) == view {
                         outputs.extend(self.act(s, surface, key, gesture));
+                    } else {
+                        self.dropped(surface, key, gesture);
                     }
                     outputs
                 }
