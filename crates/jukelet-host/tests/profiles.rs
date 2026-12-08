@@ -573,3 +573,79 @@ fn the_blocked_interactions_are_journaled_and_given() {
     );
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// As [`press_shown`], with the key going down and up on the deck, as a hand moves it.
+fn move_shown(home: &mut Household, text: &str) {
+    const COLUMNS: usize = 3;
+    for _ in 0..8 {
+        let keys = (home.node.screen(&Screen {
+            surface: key("deck"),
+        }))
+        .unwrap()
+        .keys;
+        let find = |wanted: &str| keys.iter().position(|key| key.text == wanted);
+        let at = match find(text) {
+            Some(at) => at,
+            None => find("➡")
+                .or_else(|| find("⬅"))
+                .expect("a key to turn the page"),
+        };
+        home.press((at / COLUMNS) as u8, (at % COLUMNS) as u8);
+        if find(text).is_some() {
+            return;
+        }
+    }
+    panic!("no page shows a key {text:?}");
+}
+
+/// A PIN entered on the device is in no line of the log, at either level (NF-OBS-2): the digits are the labels of
+/// the keys of its screen and the place of a key on the pad tells its digit, so the log says only that a key of a
+/// PIN's screen was pressed, and what came of the PIN.
+#[test]
+fn a_pin_entered_on_the_device_is_in_no_line_of_the_log() {
+    let document = document().replacen(
+        "return: { after-inactivity: 2m } }",
+        "return: { after-inactivity: 2m }, switch: { pin: required } }",
+        1,
+    );
+    for detailed in [false, true] {
+        let mut home = household(&document);
+        let folder =
+            std::env::temp_dir().join(format!("jukelet-pin-log-{}-{detailed}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let mut identity = jukelet_host::identity::Identity::open(&folder).unwrap();
+        identity.set_pin("mia", "2468").unwrap();
+        home.node.use_identity(identity);
+        home.node.log_in_detail(detailed);
+        move_shown(&mut home, "Mia");
+        assert_eq!(shown_id(&home), "@pin/mia");
+        home.node.take_lines();
+        for digit in ["2", "4", "6", "8"] {
+            move_shown(&mut home, digit);
+        }
+        home.node.wait_for_pins(Duration::from_secs(10));
+        assert_eq!(shown_id(&home), "mia");
+        let lines = home.node.take_lines();
+        let _ = std::fs::remove_dir_all(&folder);
+        let pressed = (lines.iter()).filter(|line| {
+            line.starts_with(
+                "press on a key of a PIN's screen of the surface 'deck': a digit of a PIN",
+            )
+        });
+        assert!(pressed.count() >= 4, "{lines:#?}");
+        if detailed {
+            let moved = (lines.iter())
+                .filter(|line| *line == "a key of a PIN's screen of the surface 'deck' went down");
+            assert!(moved.count() >= 4, "{lines:#?}");
+        }
+        for line in &lines {
+            for digit in ['2', '4', '6', '8'] {
+                assert!(!line.contains(&format!("'{digit}'")), "{line}");
+            }
+            assert!(
+                !line.contains("key ") || line.contains("a key of a PIN's screen"),
+                "{line}"
+            );
+        }
+    }
+}
