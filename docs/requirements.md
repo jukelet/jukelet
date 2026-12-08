@@ -519,6 +519,19 @@ plus own edge cases) and improved or replaced in an ADR.
   authorised users; a private profile leaves no traces on physical devices **[1.0]**.
 - **NF-OBS-1** Structured logs, metrics, event tracing; diagnostics available in the panel without SSH; crash
   reporting only with consent (opt-in) **[1.0]**.
+- **NF-OBS-2** The node's log follows each press, a line a step, each line with its time: the gesture, the key and
+  what it showed, or that the press did nothing because the key no longer stood for what it showed; what the node
+  decided; what the output was handed and what it answered; and every change the output reported of the request,
+  including reports it set aside and why. A detailed level, switched on when the node starts, adds each key going down
+  and up, each position, each request of the media listener, and each command sent to a network speaker or a
+  service's player with each change seen in its state; a line of a speaker or a player names the output's device and
+  says when what it tells of happened, which may be earlier than the time it is written with. No line holds the
+  sign-in data of an address (F-CFG-6): the name and password before its host, its query, and a segment of its path
+  shaped as a token are left out or cut, in every address of a line. A token of another shape, or a secret written as
+  plain text outside an address (a `Bearer` header, a `token=` in a sentence), is not recognised; the limits are
+  listed in row F5 of `docs/plan-0.4.md`. No line says which keys of a PIN's screen were pressed. The commands run by
+  hand (`pin`, `hook`, `secret`, `query` and a usage error) tell the terminal at once, without a time and outside the
+  node's log, and show an address in a problem as the log does **[1.0]**.
 - **NF-I18N-1** All user-facing texts (including TTS utterances and category names) are translatable; documentation
   and code are in English **[1.0]**.
 - **NF-TEST-1** Test pyramid: dependency-free domain tests, contract tests for every plugin type, simulators of
