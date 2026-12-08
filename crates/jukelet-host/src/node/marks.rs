@@ -84,9 +84,8 @@ impl Node {
         item: ItemId,
         favourite: bool,
     ) {
-        let at = (self.config.items.iter())
-            .find(|known| known.id == item)
-            .map(|known| (known.source.clone(), known.external.clone()))
+        let at = self
+            .placed_at(item)
             .or_else(|| self.entries_at.get(&item).cloned());
         // An item the node has no title for is named by its identifier.
         let title = (self.titles.get(&item).cloned()).unwrap_or_else(|| item.to_string());
