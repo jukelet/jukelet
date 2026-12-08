@@ -1,15 +1,29 @@
 //! What the node asks its sources by itself (D230 of `plan-0.4.md`, the owner's decision of 2026-12-08): only the
 //! items on the pages the surfaces show, and those only again once the lifetime their source gave is over; an item
-//! pressed before it was described is asked for then; and reading the node through its API asks no source
-//! anything.
+//! pressed before it was described is asked for then; a wait a service asked for outlives a restart; and reading the
+//! node through its API asks no source anything.
 
 mod common;
 
 use common::*;
 use jukelet_api::surface::Screen;
-use jukelet_host::node::{DESCRIBE_EVERY, DESCRIBE_SOON};
+use jukelet_core::storage::{MemoryStore, Store, Write};
+use jukelet_host::cache::Cache;
+use jukelet_host::config::parse;
+use jukelet_host::node::{DESCRIBE_EVERY, DESCRIBE_SOON, Node, SERVICE_WAITS};
+use jukelet_host::storage::SqliteStore;
 use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+fn folder(test: &str) -> PathBuf {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("in-sight")
+        .join(test);
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
 
 /// The catalogue, with the episode on the first key let be kept for an hour, as a service gives its descriptions a
 /// lifetime.
@@ -198,7 +212,7 @@ fn a_wait_does_not_read_the_cache_at_every_tick() {
     let plugins = Simulators::default();
     plugins.throttle.wait(60 * 60);
     let cache = jukelet_host::cache::Cache::open(&folder.join("cache")).unwrap();
-    let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").unwrap();
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
     let store = Box::new(jukelet_core::storage::MemoryStore::default());
     let mut node = jukelet_host::node::Node::start_cached(
         &folder,
@@ -615,7 +629,7 @@ fn a_kept_item_is_trusted_only_with_its_picture() {
         policy: Default::default(),
         ancestors: Vec::new(),
     };
-    let now = std::time::SystemTime::now();
+    let now = SystemTime::now();
     cache
         .keep_for(&kept("sam/1", true), Some(60 * 60), now)
         .unwrap();
@@ -635,14 +649,79 @@ fn a_kept_item_is_trusted_only_with_its_picture() {
     );
 }
 
-/// A folder of its own for a test, empty.
-fn folder(test: &str) -> std::path::PathBuf {
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("in-sight")
-        .join(test);
-    let _ = std::fs::remove_dir_all(&path);
-    std::fs::create_dir_all(&path).unwrap();
-    path
+fn sqlite(folder: &Path) -> Box<dyn Store> {
+    Box::new(SqliteStore::open(folder.join("state.db")).expect("the store opens"))
+}
+
+fn started(folder: &Path, store: Box<dyn Store>, plugins: &Simulators) -> Node {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let cache = Cache::open(&folder.join("cache")).unwrap();
+    Node::start_cached(folder, store, cache, &config, plugins, None).expect("the node starts")
+}
+
+fn held(log: &[String]) -> usize {
+    (log.iter())
+        .filter(|line| line.contains("asked before the restart to wait until"))
+        .count()
+}
+
+/// A wait a service asked for is kept in the node's state: a node that restarts within it asks the source nothing,
+/// not even what is in sight, says once until when it holds it, and asks once the wait is over; the wait is then
+/// forgotten, so that the next restart holds nothing.
+#[test]
+fn a_wait_a_service_asked_for_outlives_a_restart() {
+    let folder = folder("wait");
+    let before = Simulators::default();
+    before.throttle.wait(2 * 60 * 60);
+    let mut node = started(&folder, sqlite(&folder), &before);
+    node.advance(DESCRIBE_SOON);
+    assert!(before.throttle.asked() > 0);
+    drop(node);
+
+    let after = Simulators::default();
+    let mut node = started(&folder, sqlite(&folder), &after);
+    assert_eq!(held(&node.take_log()), 1);
+    assert_eq!(after.throttle.asked(), 0, "nothing at the start");
+    node.advance(Duration::from_secs(60 * 60));
+    node.advance(DESCRIBE_EVERY);
+    assert_eq!(after.throttle.asked(), 0, "nothing within the wait");
+    node.advance(Duration::from_secs(60 * 60));
+    node.advance(DESCRIBE_SOON);
+    assert!(after.throttle.asked() > 0, "asked once the wait is over");
+    drop(node);
+
+    let again = Simulators::default();
+    let node = started(&folder, sqlite(&folder), &again);
+    drop(node);
+    let mut node = started(&folder, sqlite(&folder), &again);
+    assert_eq!(held(&node.take_log()), 0);
+}
+
+/// A wait kept beyond the longest the node takes from one answer, as a clock that went back leaves, is cut to that.
+#[test]
+fn a_wait_kept_beyond_the_longest_is_cut_to_it() {
+    let folder = folder("longest");
+    let mut store = MemoryStore::default();
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let until = now + 10 * 24 * 60 * 60;
+    store
+        .apply(vec![Write::Put {
+            collection: SERVICE_WAITS.into(),
+            key: "catalogue".into(),
+            value: format!("simulated-source {until}").into_bytes(),
+        }])
+        .unwrap();
+    let plugins = Simulators::default();
+    let mut node = started(&folder, Box::new(store), &plugins);
+    assert_eq!(held(&node.take_log()), 1);
+    let left = node.overview().requests[0]
+        .wait_s
+        .expect("the source waits");
+    assert!(left <= 24 * 60 * 60, "{left} s");
+    assert_eq!(plugins.throttle.asked(), 0);
 }
 
 /// Reading the node through its API, as the WebUI does, asks no source anything.

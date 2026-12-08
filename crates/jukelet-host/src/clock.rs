@@ -90,6 +90,23 @@ impl Zone {
         }
     }
 
+    /// A moment, in seconds since 1970 in UTC, as the household's clocks show it: `2026-12-08 14:05`. A moment the
+    /// zone cannot place is shown as its seconds since 1970.
+    pub fn local_text(&self, unix_s: i64) -> String {
+        let Ok(timestamp) = jiff::Timestamp::from_second(unix_s) else {
+            return format!("{unix_s} s since 1970");
+        };
+        let local = timestamp.to_zoned_datetime(self.0.clone());
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            local.year(),
+            local.month(),
+            local.day(),
+            local.hour(),
+            local.minute()
+        )
+    }
+
     /// How far the zone is ahead of UTC at the time `unix_ms`, in seconds.
     pub fn offset_s(&self, unix_ms: u64) -> i32 {
         let millis = i64::try_from(unix_ms).unwrap_or(i64::MAX);
@@ -103,6 +120,14 @@ impl Zone {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moment_is_shown_as_the_household_clocks_show_it() {
+        let warsaw = Zone::named(Some("Europe/Warsaw")).unwrap();
+        // 2026-12-08 at 13:05 UTC, and 2026-07-15 at 12:00 UTC.
+        assert_eq!(warsaw.local_text(1_796_735_100), "2026-12-08 14:05");
+        assert_eq!(warsaw.local_text(1_784_116_800), "2026-07-15 14:00");
+    }
 
     #[test]
     fn a_zone_is_found_by_its_name_and_gives_its_offset_with_summer_time() {
