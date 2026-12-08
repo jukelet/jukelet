@@ -3117,6 +3117,14 @@ impl Node {
         self.log.push(line);
     }
 
+    /// Adds a line of the log's detailed level, if the log has it: what the server was asked for and sent.
+    #[cfg(feature = "native")]
+    pub(crate) fn note_detail(&mut self, line: String) {
+        if self.detailed {
+            self.log.trace(line);
+        }
+    }
+
     /// What went wrong since the last call, in words: an item a source does not have, a device that refused
     /// an image. Diagnostics get a proper home with the event log of the panel.
     pub fn take_log(&mut self) -> Vec<String> {
@@ -3138,6 +3146,10 @@ impl Node {
     /// told (NF-OBS-2).
     pub fn log_in_detail(&mut self, detailed: bool) {
         self.detailed = detailed;
+        #[cfg(feature = "native")]
+        if detailed {
+            crate::server::DETAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// A key as the log names it: its number, row and column, and its surface.
