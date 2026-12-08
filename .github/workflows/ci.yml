@@ -48,6 +48,7 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
       # The node without the Spotify plugins, as a build that leaves them out makes it (D168).
       - run: cargo clippy --locked -p jukeletd --no-default-features --all-targets -- -D warnings
+      - run: 'cargo test --locked -p jukeletd --no-default-features --bin jukeletd plugins::'
       - run: >
           cargo check --locked --target riscv32imafc-unknown-none-elf
           -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api
