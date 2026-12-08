@@ -7,6 +7,14 @@
 //! that sends a request with the node's client ([`http::Exchange`]), the time ([`client::Clock`]), random bytes for
 //! a sign-in, and a place to keep tokens ([`tokens::TokenStore`]).
 //!
+//! The service's Developer Policy and Developer Terms bind the household's app, and some of their clauses meet what a
+//! jukebox does: no product integrated with streams or content of another service (policy III.5), people known or
+//! suspected to be children blocked (III.8), the licence only "on Approved Devices" (terms II.1, III.1.a), besides
+//! the clauses on overlap, alarms, voice, artwork and caching that the content-policy flags of the items carry
+//! (ADR 0015). `docs/risks.md`, R-03, lists them with the day they were read. The project keeps this plugin in its
+//! repository; `jukeletd` links it through its feature `spotify`, so that a build may leave it out, and whether the
+//! project's own builds carry it is decided at the first release (D168 of `docs/plan-0.4.md`).
+//!
 //! - [`pkce`]: the proof key of a sign-in.
 //! - [`sign_in`]: the app, the address a listener opens, and the code in what the listener brings back.
 //! - [`tokens`]: the tokens of an account, the day its sign-in ends, and the port they are kept behind.

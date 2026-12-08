@@ -46,6 +46,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+      # The node without the Spotify plugins, as a build that leaves them out makes it (D168).
+      - run: cargo clippy --locked -p jukeletd --no-default-features --all-targets -- -D warnings
       - run: >
           cargo check --locked --target riscv32imafc-unknown-none-elf
           -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api
