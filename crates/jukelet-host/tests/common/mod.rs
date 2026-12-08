@@ -368,12 +368,16 @@ fn cover() -> jukelet_plugin_api::types::Picture {
 /// The catalogue a source has from the next time it is asked, when the test set one.
 pub type Changed = Rc<std::cell::Cell<Option<fn() -> SimulatedSource>>>;
 
+/// What the test does when a source is asked for an item, with its path, before the source answers.
+pub type OnGet = Rc<RefCell<Option<Box<dyn FnMut(&str)>>>>;
+
 /// The catalogue as a service that can be out of reach, and that counts what it is asked.
 struct Remote {
     catalogue: SimulatedSource,
     offline: Rc<std::cell::Cell<bool>>,
     asked: Rc<std::cell::Cell<usize>>,
     gotten: Rc<RefCell<Vec<String>>>,
+    on_get: OnGet,
     changed: Changed,
     broken: Rc<std::cell::Cell<bool>>,
     waiting: Rc<std::cell::Cell<u32>>,
@@ -421,6 +425,9 @@ impl Source for Remote {
         self.called();
         self.asked.set(self.asked.get() + 1);
         self.gotten.borrow_mut().push(id.clone());
+        if let Some(hook) = self.on_get.borrow_mut().as_mut() {
+            hook(&id);
+        }
         self.reach()?.get(id, account)
     }
     fn children(
@@ -575,6 +582,8 @@ pub struct Simulators {
     pub asked: Rc<std::cell::Cell<usize>>,
     /// The items the sources were asked for, by their paths, in the order they were asked.
     pub gotten: Rc<RefCell<Vec<String>>>,
+    /// When set, called as a source is asked for an item, before it answers.
+    pub on_get: OnGet,
     /// When set, the catalogue the source has from the next time it is asked, as a folder whose files changed.
     pub changed: Changed,
     /// While set, every source of this program fails to read its catalogue, as a folder it may not read.
@@ -665,6 +674,7 @@ impl Plugins for Simulators {
                     offline: self.offline.clone(),
                     asked: self.asked.clone(),
                     gotten: self.gotten.clone(),
+                    on_get: self.on_get.clone(),
                     changed: self.changed.clone(),
                     broken: self.broken.clone(),
                     waiting: self.waiting.clone(),

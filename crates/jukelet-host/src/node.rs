@@ -57,8 +57,8 @@ use jukelet_core::series::{ListedEntry, ListedSeason};
 use jukelet_core::storage::{MemoryStore, Record, Store, StoreError};
 use jukelet_core::time::Confidence;
 use jukelet_core::{
-    Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, RequestOutcome, Setup,
-    SourceSignIns, StationSetup, SurfaceId, Transport,
+    Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, Refusal, RequestOutcome,
+    Setup, SourceSignIns, StationSetup, SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
@@ -433,11 +433,16 @@ impl Watched {
     /// While the source's service asked to be left alone, the answer to a call that would ask it: `rate-limited`
     /// with the seconds left, without the plugin being asked. What a press to play needs is asked all the same,
     /// unless the source itself refused such a call and the seconds it said have not passed.
+    ///
+    /// Such a call is answered with the seconds the source itself said, which may be fewer than those of the wait as a
+    /// whole: a press waits them out if they are few (D231).
     fn waiting(&self) -> Result<(), PluginError> {
+        let seconds = |left: Duration| (left.as_secs() + u64::from(left.subsec_nanos() > 0)) as u32;
         match self.wait_left() {
-            Some(left) if !self.through || !self.held.is_zero() => {
-                Err(PluginError::RateLimited(left))
+            Some(_) if self.through && !self.held.is_zero() => {
+                Err(PluginError::RateLimited(seconds(self.held)))
             }
+            Some(left) if !self.through => Err(PluginError::RateLimited(left)),
             _ => Ok(()),
         }
     }
@@ -724,6 +729,9 @@ impl SourceInstance {
 /// kept, and why the source cannot say when it runs out.
 type AccountSaid = (Option<u64>, Option<String>, Option<String>);
 
+/// The tiles held back for a surface while what it is to show is described: its screen, page, pages and tiles.
+type Held = (ScreenId, usize, usize, Vec<Tile>);
+
 /// How long before a sign-in runs out the node says so (S-19, D175 of `plan-0.4.md`).
 const SIGN_IN_ENDS_SOON: Duration = Duration::from_secs(21 * 24 * 60 * 60);
 
@@ -926,8 +934,40 @@ pub struct Node {
     zone: Zone,
     running: Duration,
     read_clock_in: Duration,
-    /// How long until the items that sources could not reach are asked for again, while there are any.
-    describe_again: Option<Duration>,
+    /// Where each item of the configuration is among its items, by its identifier: an item is looked up by it, so
+    /// that what that costs does not grow with the number of items the household placed.
+    placed: BTreeMap<ItemId, usize>,
+    /// When its source last said each item the node knows, and for how long it lets the item be kept (D230): an item
+    /// in sight is asked for again once that is over, or after [`DESCRIBE_EVERY`] when its source says no lifetime.
+    said: BTreeMap<ItemId, SaidAt>,
+    /// The items in sight whose sources could not say them, or have not answered yet, or do not have them, with when,
+    /// by the time the node has run, they are asked for again.
+    ask_after: BTreeMap<ItemId, Duration>,
+    /// The items whose sources said they do not have them, which the core does not know.
+    missing: BTreeSet<ItemId>,
+    /// While the node describes the items that came into sight and that it knows nothing of, at a start or as a
+    /// screen opens, the tiles the core gave each surface last, which are drawn once that is done.
+    holding: Option<BTreeMap<SurfaceId, Held>>,
+    /// The presses on items the node did not know, by the surface pressed, whose sources have not answered yet, with
+    /// how long the node has waited; they are asked again as time goes by, for [`LISTING_WAIT`].
+    describing: BTreeMap<SurfaceId, (ItemId, Duration)>,
+    /// The entries queues go on to that the node did not know, by output, whose sources have not answered yet, with
+    /// how long the node has waited; they are asked again as time goes by, for [`LISTING_WAIT`].
+    describing_next: BTreeMap<ConfigKey, (ItemId, Duration)>,
+    /// The rules of the clock the log said would play a `no-alarm` item, with the item: said once.
+    alarms_said: BTreeSet<(ConfigKey, String)>,
+    /// The items in sight when the node last looked at them ([`Node::look`]).
+    sight: Vec<ItemId>,
+    /// The items in sight and those to be played when the node last looked at them, and when, by the time the node
+    /// has run, it must look again whatever changes: the first moment one of them is to be asked again.
+    wanted: Vec<ItemId>,
+    look_at_the_latest: Duration,
+    /// The items of [`Self::wanted`] the node did not know and the cache had nothing of when it looked: the cache is
+    /// not read for them again until they leave sight or the configuration changes, so that an item whose source
+    /// cannot be asked does not cost a read of the card at every look.
+    not_in_cache: BTreeSet<ItemId>,
+    /// How many times the node looked at the items in sight and to be played ([`Node::looks`]).
+    looks: usize,
     /// The containers whose sources have not answered yet whether they have entries, by the surface whose press entered
     /// them, with how long the node has waited; they are asked again as time goes by.
     listing: BTreeMap<SurfaceId, (ItemId, Duration)>,
@@ -973,10 +1013,6 @@ pub struct Node {
     probe: Option<Box<dyn Probe>>,
     /// What the core and the log were last told of the connections.
     told: Told,
-    /// How long until every item of the screens is asked for again (D20).
-    describe_all: Duration,
-    /// The items still to be asked for in this round of [`DESCRIBE_EVERY`], a few at each tick.
-    sweep: VecDeque<ItemId>,
     queue: Queue,
     /// The configuration the node runs.
     config: Config,
@@ -1230,41 +1266,8 @@ impl Node {
             return Err(problems);
         };
 
-        let mut said = Vec::new();
-        let signed_in = signed_in_now(&mut sources, config);
-        let Described {
-            items,
-            unreached,
-            away,
-            kept,
-            unwritten,
-            urls,
-            unsigned,
-            ..
-        } = describe(
-            &mut sources,
-            config,
-            &BTreeMap::new(),
-            Which {
-                only: None,
-                in_sight: &homes_of(config),
-            },
-            SignIns {
-                refusing: &BTreeSet::new(),
-                signed_in: &signed_in,
-            },
-            &mut said,
-            cache.as_ref(),
-        );
-        log.extend(said.into_iter().map(|(_, line)| line));
+        // Nothing is asked of the sources yet: the items in sight are, once the surfaces show what they show (D230).
         log.extend(unknown_languages(config));
-        log.extend(unwritten);
-        let artwork_urls = (urls.into_iter())
-            .filter_map(|(item, url)| Some((item, url?)))
-            .collect();
-        log.extend(from_the_cache(&kept));
-        let titles = titles_of(&items);
-        let described = by_id(&items);
 
         // Both transformers of ADR 0015 serve what they hand out at the media address.
         let transformers: Vec<Transformer> = (media.iter())
@@ -1274,7 +1277,7 @@ impl Node {
             rules: config.rules.clone(),
             screens: config.screens.clone(),
             stations: station_setups(config),
-            items,
+            items: Vec::new(),
             transformers: transformers.clone(),
             behaviours: config.behaviours.clone(),
             household_slots: config.household_slots.clone(),
@@ -1316,18 +1319,28 @@ impl Node {
             zone,
             running: Duration::ZERO,
             read_clock_in: READ_CLOCK_EVERY,
-            describe_again: (!unreached.is_empty()).then_some(DESCRIBE_SOON),
-            unreached,
-            away,
+            placed: placed_in(config),
+            said: BTreeMap::new(),
+            ask_after: BTreeMap::new(),
+            missing: BTreeSet::new(),
+            holding: None,
+            describing: BTreeMap::new(),
+            describing_next: BTreeMap::new(),
+            alarms_said: BTreeSet::new(),
+            sight: Vec::new(),
+            wanted: Vec::new(),
+            look_at_the_latest: Duration::ZERO,
+            not_in_cache: BTreeSet::new(),
+            looks: 0,
+            unreached: BTreeSet::new(),
+            away: BTreeSet::new(),
             cache,
-            from_cache: kept,
-            artwork_urls,
+            from_cache: BTreeSet::new(),
+            artwork_urls: BTreeMap::new(),
             wanted_artwork: BTreeSet::new(),
             artwork_refused: BTreeMap::new(),
             probe: None,
             told: Told::default(),
-            describe_all: DESCRIBE_EVERY,
-            sweep: VecDeque::new(),
             queue,
             config: config.clone(),
             configuration: None,
@@ -1352,8 +1365,8 @@ impl Node {
             refusal: None,
             elsewhere: BTreeMap::new(),
             images: HashMap::new(),
-            items: described,
-            titles,
+            items: BTreeMap::new(),
+            titles: BTreeMap::new(),
             entries_at: BTreeMap::new(),
             listed_for: BTreeMap::new(),
             accounts: BTreeMap::new(),
@@ -1364,7 +1377,7 @@ impl Node {
             accounts_unknown: BTreeMap::new(),
             refusing: BTreeSet::new(),
             refusing_said: BTreeSet::new(),
-            unsigned_items: unsigned,
+            unsigned_items: BTreeSet::new(),
             told_accounts: Vec::new(),
             listing: BTreeMap::new(),
             listing_nodes: BTreeMap::new(),
@@ -1387,11 +1400,6 @@ impl Node {
             heard: BTreeMap::new(),
             replaced_rules: Default::default(),
         };
-        // A rule of the clock that would play a `no-alarm` item is refused when it fires; the start is not refused.
-        let said: Vec<String> = (alarms(&node.core, config).into_iter())
-            .map(|(rule, what)| alarm_said(&rule, &what))
-            .collect();
-        node.log.extend(said);
         node.pictures.use_only(named::in_config(config));
         if let Some(cache) = node.cache.clone() {
             node.pictures.use_cache(cache);
@@ -1405,10 +1413,20 @@ impl Node {
         for output in node.outputs.keys().copied().collect::<Vec<_>>() {
             node.refresh_output(output);
         }
+        // The surfaces come, and the items they show, and those the rules play, are described from the cache or by
+        // their sources before anything is drawn (D230).
+        node.holding = Some(BTreeMap::new());
         for surface in node.surfaces.keys().copied().collect::<Vec<_>>() {
             node.refresh_surface(surface);
         }
         node.pump();
+        node.look();
+        for (surface, (screen, page, pages, tiles)) in node.holding.take().unwrap_or_default() {
+            node.show_tiles(surface, screen, page, pages, tiles);
+        }
+        node.connect();
+        // What the sources said of their sign-ins while they were asked.
+        node.read_accounts();
         // Not at the start's own pump, but at the next, so that a program that gives the node the folder of its
         // sounds right after the start has them made there, not in a temporary folder.
         node.ahead_due = true;
@@ -1482,7 +1500,7 @@ impl Node {
             && !(self.told.internet && self.told.local)
             && !self.unreached.is_empty()
         {
-            self.describe_unreached();
+            self.ask_unreached_now();
         }
         // The artwork that could not be had while they were away is asked for again at once, not after its wait
         // (found by the review of A3's artwork).
@@ -2131,15 +2149,22 @@ impl Node {
         });
         // Items of a source that is as it was are not asked for again: a source that does not answer just
         // now must not take away tiles that work, and a change costs no more than what it changes.
-        let known: BTreeMap<ItemId, Item> = (self.items.iter())
-            .filter(|(id, _)| {
-                let at = config.items.iter().find(|item| item.id == **id);
-                at.is_some_and(|item| !new_sources.contains_key(&item.source))
-            })
-            // What the cache gave is asked for again, as the sweep of the unreached would.
-            .filter(|(id, _)| !self.from_cache.contains(id))
-            .map(|(id, item)| (*id, item.clone()))
-            .collect();
+        let placed = placed_in(config);
+        let keep = |id: &ItemId| {
+            (placed.get(id).and_then(|at| config.items.get(*at)))
+                .is_some_and(|item| !new_sources.contains_key(&item.source))
+        };
+        self.items.retain(|id, _| keep(id));
+        self.said.retain(|id, _| keep(id));
+        // What a source could not say, or does not have, is asked for again at a change, once it is in sight.
+        self.ask_after.clear();
+        // What a source said it does not have is asked as anew, and said again.
+        self.missing.clear();
+        // The cache is read again for what it had nothing of, as a source made again may have had it kept.
+        self.not_in_cache.clear();
+        self.unreached.retain(keep);
+        self.away.retain(keep);
+        self.from_cache.retain(keep);
         // A node being listed of a source made again is let go: its pages' cursors are the old plugin's.
         let from_replaced = |pending: &PendingNode| {
             pending
@@ -2165,57 +2190,19 @@ impl Node {
         self.sources.append(&mut new_sources);
         // Which accounts are signed in is asked of the plugins as they are now, for the accounts the new
         // configuration names; what changed is said and told to the core below, once it has the configuration.
-        let signed_in = signed_in_now(&mut self.sources, config);
-        let mut said = Vec::new();
-        let Described {
-            mut items,
-            unreached,
-            away,
-            mut kept,
-            unwritten,
-            urls,
-            asked,
-            unsigned,
-            ..
-        } = describe(
-            &mut self.sources,
-            config,
-            &known,
-            Which {
-                only: None,
-                in_sight: &self.core.items_in_sight(),
-            },
-            SignIns {
-                refusing: &self.refusing,
-                signed_in: &signed_in,
-            },
-            &mut said,
-            self.cache.as_ref(),
-        );
-        self.note_unsigned(&asked, unsigned);
         // What the configuration does not name any more waits for nothing.
-        (self.unsigned_items).retain(|id| config.items.iter().any(|item| item.id == *id));
-        self.keep_from_before(config, &unreached, &mut items, &mut kept);
-        (self.log).extend(said.into_iter().map(|(_, line)| line));
+        (self.unsigned_items).retain(|id| placed.contains_key(id));
         if config.stations != self.config.stations {
             (self.log).extend(unknown_languages(config));
         }
-        (self.log).extend(unwritten);
-        self.learn_artwork_urls(urls);
         // An item the configuration no longer has, and no list shows, needs no address.
         let entries_at = &self.entries_at;
-        let still = |item: &ItemId| {
-            config.items.iter().any(|known| known.id == *item) || entries_at.contains_key(item)
-        };
+        let still = |item: &ItemId| placed.contains_key(item) || entries_at.contains_key(item);
         (self.artwork_urls).retain(|item, _| still(item));
         (self.artwork_refused).retain(|item, _| still(item));
-        (self.log).extend(from_the_cache(&kept));
-        self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_SOON);
-        self.unreached = unreached;
-        self.away = away;
-        self.from_cache = kept;
-        self.items = by_id(&items);
-        let titles = titles_of(&items);
+        self.placed = placed;
+        // The core is given what the node knows of the items; the items in sight are asked for once it shows them.
+        let items: Vec<Item> = self.items.values().cloned().collect();
 
         let gone_outputs: Vec<usize> = (self.outputs.iter())
             .filter(|(_, output)| config.outputs.get(&output.key) != Some(&output.instance))
@@ -2262,8 +2249,6 @@ impl Node {
                 placed.push(number);
             }
         }
-        // An item that still plays keeps its title, also when no screen shows it any more.
-        self.titles.extend(titles);
         // What a station's surfaces are drawn with and how they are sent, by station: a station renamed or added with
         // another edge or shift counts as much as one whose edge or shift changed (found by the review of A5).
         let edges = |config: &Config| -> Vec<(ConfigKey, u8)> {
@@ -2283,6 +2268,9 @@ impl Node {
         let before = std::mem::replace(&mut self.config, config.clone());
         self.replaced_rules = before.rules;
         self.log.extend(alarms_said);
+        for said in alarms(&self.core, config) {
+            self.alarms_said.insert(said);
+        }
         self.ahead_due = true;
         if let Some(zone) = zone {
             // The core is told the offset of the new zone at the next tick.
@@ -2345,6 +2333,11 @@ impl Node {
         self.connect();
         // The accounts are the new configuration's, and a new plugin's.
         self.accounts.retain(|source, _| !replaced.contains(source));
+        self.read_accounts();
+        // The items in sight on the new screens, and those the new rules play, with the accounts signed in now; then
+        // what the sources said of their sign-ins while they were asked, and of their reach.
+        self.look();
+        self.connect();
         self.read_accounts();
         // A search that began again with a new plugin asks for the account the new configuration gives who pressed.
         let again: Vec<(SurfaceId, Vec<NodeAt>)> = (self.searching_nodes.iter())
@@ -2453,28 +2446,22 @@ impl Node {
             cache.trim_if_wanted();
         }
         self.fetch_artwork(ARTWORK_AT_ONCE);
-        if let Some(left) = self.describe_again {
-            match left.checked_sub(elapsed) {
-                Some(left) if !left.is_zero() => self.describe_again = Some(left),
-                _ => self.describe_unreached(),
+        for (surface, (item, waited)) in std::mem::take(&mut self.describing) {
+            // A press elsewhere, or the surface leaving, gave the press up: nobody waits for the item.
+            if self.core.awaits_description(surface, item) {
+                self.describe_for_press(surface, item, waited + elapsed);
             }
         }
-        match self.describe_all.checked_sub(elapsed) {
-            Some(left) if !left.is_zero() => self.describe_all = left,
-            _ => {
-                self.describe_all = DESCRIBE_EVERY;
-                // The tiles in sight first, so that a source that answers a few at a time keeps them fresh first.
-                let in_sight = self.core.items_in_sight();
-                let ids: BTreeSet<ItemId> = self.config.items.iter().map(|item| item.id).collect();
-                let mut ids: Vec<ItemId> = ids.into_iter().collect();
-                ids.sort_by_key(|id| {
-                    in_sight
-                        .iter()
-                        .position(|seen| seen == id)
-                        .unwrap_or(usize::MAX)
-                });
-                self.sweep = ids.into_iter().collect();
+        for (output, (item, waited)) in std::mem::take(&mut self.describing_next) {
+            // A play started on the output meanwhile gave the queue up.
+            if self.core.awaits_next(&output, item) {
+                self.describe_next(output, item, waited + elapsed);
             }
+        }
+        // The items in sight are looked at only when what is wanted changed or one of them is due: a tick in which
+        // nothing did costs a comparison, not a read of the cache or a pass over what the node knows of them.
+        if self.running >= self.look_at_the_latest || self.wanted_now() != self.wanted {
+            self.look();
         }
         for (surface, (item, waited)) in std::mem::take(&mut self.listing) {
             // A press elsewhere, a profile switch or the surface leaving gave the list up: nobody waits for it.
@@ -2514,11 +2501,6 @@ impl Node {
         self.wait_for_marks(elapsed);
         for ((output, item), (profile, mode, waited)) in std::mem::take(&mut self.listing_artists) {
             self.list_artist(output, profile, mode, item, waited + elapsed);
-        }
-        if !self.sweep.is_empty() {
-            let count = self.sweep.len().min(DESCRIBE_AT_ONCE);
-            let batch: BTreeSet<ItemId> = self.sweep.drain(..count).collect();
-            self.describe_again_some(&batch);
         }
         self.connect();
         if !self.core.waits() {
@@ -2567,6 +2549,13 @@ impl Node {
             }
             _ => {}
         }
+    }
+
+    /// How many times the node has looked at the items in sight and those to be played, to see which to describe
+    /// (D230): at a start, when they change, and when the first lifetime or wait among them ends, not at every tick.
+    /// For a measurement of what a tick costs.
+    pub fn looks(&self) -> usize {
+        self.looks
     }
 
     /// Gives the node the clock its time service reads (ADR 0018): the machine's ([`crate::clock::SystemClock`]), or a
@@ -2618,120 +2607,109 @@ impl Node {
         }
     }
 
-    /// Asks the sources again for the items they could not reach, as a node that started before its network did
-    /// must: the tiles of those items play once their sources answer. Nothing is logged again for an item still
-    /// not reached; what was found is handed to the core as the configuration's items.
-    fn describe_unreached(&mut self) {
-        // What the cache gave is asked for again too.
-        let only = std::mem::take(&mut self.unreached);
-        let known: BTreeMap<ItemId, Item> = (self.items.iter())
-            .filter(|(id, _)| !(self.from_cache.contains(id) && only.contains(id)))
-            .map(|(id, item)| (*id, item.clone()))
-            .collect();
-        let config = self.config.clone();
+    /// Describes the items in sight, and those the rules and the queues will play (D230): one the node does not know
+    /// is drawn at once from what the cache kept of it, if anything, and one whose source has not said it within the
+    /// lifetime it gave, or within [`DESCRIBE_EVERY`] when it gave none, is asked of its source; one whose source
+    /// could not say it is asked again when [`Self::ask_after`] says. Nothing else is asked: an item no surface shows
+    /// costs its source nothing, and what this costs grows with the keys in sight, not with the items placed.
+    fn look(&mut self) {
+        // What was described may change what is wanted, as a queue's next entry that turns out to be a folder and is
+        // passed over: the entry after it is looked at at once, a few times at most.
+        for _ in 0..4 {
+            self.look_at(false);
+            if self.wanted_now() == self.wanted {
+                break;
+            }
+        }
+    }
+
+    /// [`Self::look`], asking only for the items the node knows nothing of when `unknown_only`: what a screen that
+    /// opens must wait for before it is drawn, while the description of an item it shows already is renewed after.
+    fn look_at(&mut self, unknown_only: bool) {
+        self.looks += 1;
+        let wanted = self.wanted_now();
+        self.sight = self.core.items_in_sight();
+        (self.not_in_cache).retain(|id| wanted.contains(id));
+        let now = wall();
+        let mut from_cache = Vec::new();
+        let mut due = Vec::new();
+        for &id in &wanted {
+            if !self.placed.contains_key(&id) {
+                continue;
+            }
+            let unknown = !self.items.contains_key(&id) && !self.missing.contains(&id);
+            let kept = match (&self.cache, unknown && !self.not_in_cache.contains(&id)) {
+                (Some(cache), true) => cache.kept(id, now),
+                _ => None,
+            };
+            if unknown && kept.is_none() {
+                self.not_in_cache.insert(id);
+            }
+            if let Some(cache) = &self.cache
+                && let Some((item, at, lifetime)) = kept
+            {
+                // Its source is asked at once all the same when it said no lifetime, as a folder of files the node
+                // reads at no cost, and when the cache has not its picture, as the cache does not keep where it is.
+                let pictured = !item.artwork || cache.has_artwork(id);
+                if lifetime.is_some() && pictured {
+                    (self.said).insert(id, SaidAt::kept(self.running, now, at, lifetime));
+                }
+                self.from_cache.insert(id);
+                self.items.insert(id, item.clone());
+                from_cache.push(item);
+            }
+            if (self.ask_after.get(&id)).is_some_and(|after| self.running < *after) {
+                continue;
+            }
+            let fresh = (self.said.get(&id)).is_some_and(|said| !said.over(self.running));
+            if !fresh && !(unknown_only && self.items.contains_key(&id)) {
+                due.push(id);
+            }
+        }
+        if !from_cache.is_empty() {
+            self.hand_described(from_cache, Vec::new());
+        }
+        if !due.is_empty() {
+            self.describe_some(&due);
+        }
+        self.look_at_the_latest = self.next_look(&wanted);
+        self.wanted = wanted;
+    }
+
+    /// The items in sight, then those the rules and the queues will play, each once.
+    fn wanted_now(&self) -> Vec<ItemId> {
+        let mut wanted = self.core.items_in_sight();
+        for item in self.core.items_to_play() {
+            if !wanted.contains(&item) {
+                wanted.push(item);
+            }
+        }
+        wanted
+    }
+
+    /// When, by the time the node has run, the first of `wanted` is to be asked again: when it may be asked again
+    /// after its source could not say it, or when what its source said is over; within [`DESCRIBE_EVERY`] at the
+    /// latest, and not before [`DESCRIBE_SOON`] from now, so that an item nothing settles is not looked at each tick.
+    fn next_look(&self, wanted: &[ItemId]) -> Duration {
+        let mut next = self.running + DESCRIBE_EVERY;
+        for id in wanted.iter().filter(|id| self.placed.contains_key(id)) {
+            let due = match (self.ask_after.get(id), self.said.get(id)) {
+                (Some(after), _) => Some(*after),
+                (None, Some(said)) => Some(said.ends()),
+                (None, None) => None,
+            };
+            if let Some(due) = due {
+                next = next.min(due);
+            }
+        }
+        next.max(self.running + DESCRIBE_SOON)
+    }
+
+    /// Asks the sources of `which` what those items are now, and hands the core what changed.
+    fn describe_some(&mut self, which: &[ItemId]) {
         let mut said = Vec::new();
         let Described {
-            mut items,
-            unreached,
-            away,
-            mut kept,
-            unwritten,
-            urls,
-            asked,
-            unsigned,
-            ..
-        } = describe(
-            &mut self.sources,
-            &config,
-            &known,
-            Which {
-                only: Some(&only),
-                in_sight: &self.core.items_in_sight(),
-            },
-            SignIns {
-                refusing: &self.refusing,
-                signed_in: &self.accounts,
-            },
-            &mut said,
-            self.cache.as_ref(),
-        );
-        self.note_unsigned(&asked, unsigned);
-        self.keep_from_before(&config, &unreached, &mut items, &mut kept);
-        self.log.extend(unwritten);
-        self.learn_artwork_urls(urls);
-        self.describe_again = (!unreached.is_empty()).then_some(DESCRIBE_AGAIN);
-        // The artwork of an item reached again, which could not be had while its source was away, is asked for again
-        // at once (found by the reviews of A3's artwork).
-        for id in only.difference(&unreached) {
-            self.pictures.renew(*id);
-        }
-        self.unreached = unreached;
-        self.away = away;
-        let answered = (items.iter())
-            .filter(|item| !known.contains_key(&item.id) && !kept.contains(&item.id))
-            .count();
-        self.from_cache = kept;
-        // That a source is still out of reach was said when it first was; anything else is said now.
-        (self.log).extend(
-            (said.into_iter())
-                .map(|(_, line)| line)
-                .filter(|line| !line.contains(OUT_OF_REACH)),
-        );
-        if by_id(&items) == self.items {
-            return;
-        }
-        if answered > 0 {
-            self.log.push(format!(
-                "items described now that their sources have answered: {answered}"
-            ));
-        }
-        self.hand_items(items);
-    }
-
-    /// Notes which of the items `asked` for their sources answered `authorisation-needed` for, and tells the core at
-    /// the next tick if that changed.
-    fn note_unsigned(&mut self, asked: &BTreeSet<ItemId>, unsigned: BTreeSet<ItemId>) {
-        let before = self.unsigned_items.clone();
-        self.unsigned_items.retain(|id| !asked.contains(id));
-        self.unsigned_items.extend(unsigned);
-        self.accounts_now |= self.unsigned_items != before;
-    }
-
-    /// Keeps, of the items that came from the cache and that their sources still cannot say, those the cache does not
-    /// have any more, as a file removed meanwhile, as the node had them: an item asked for again is not lost by it.
-    fn keep_from_before(
-        &self,
-        config: &Config,
-        unreached: &BTreeSet<ItemId>,
-        items: &mut Vec<Item>,
-        kept: &mut BTreeSet<ItemId>,
-    ) {
-        let lost: Vec<&Item> = (self.from_cache.iter())
-            .filter(|id| unreached.contains(id) && !items.iter().any(|item| item.id == **id))
-            .filter_map(|id| self.items.get(id))
-            .collect();
-        if lost.is_empty() {
-            return;
-        }
-        for item in lost {
-            kept.insert(item.id);
-            items.push(item.clone());
-        }
-        // In the configuration's order, as `describe` gives them.
-        items.sort_by_key(|item| config.items.iter().position(|at| at.id == item.id));
-    }
-
-    /// Asks the sources again for some of the items of the screens, as a source has no way yet to say that its items
-    /// changed (D20): every item is asked for every [`DESCRIBE_EVERY`], [`DESCRIBE_AT_ONCE`] at each tick, so that a
-    /// tile follows a file that was retagged, removed or added. Only an item its source says it does not have is
-    /// gone: one whose source failed otherwise, or was out of reach, as a media folder on a drive that is not
-    /// mounted, keeps what it was last described as, and that its source is away is not said. Of the rest only what
-    /// changed is said, and handed to the core.
-    fn describe_again_some(&mut self, batch: &BTreeSet<ItemId>) {
-        let config = self.config.clone();
-        let mut said = Vec::new();
-        let Described {
-            items,
+            described,
             unreached,
             away,
             missing,
@@ -2742,12 +2720,9 @@ impl Node {
             unsigned,
         } = describe(
             &mut self.sources,
-            &config,
-            &BTreeMap::new(),
-            Which {
-                only: Some(batch),
-                in_sight: &self.core.items_in_sight(),
-            },
+            &self.config,
+            &self.placed,
+            which,
             SignIns {
                 refusing: &self.refusing,
                 signed_in: &self.accounts,
@@ -2755,116 +2730,275 @@ impl Node {
             &mut said,
             self.cache.as_ref(),
         );
+        let refused = unsigned.clone();
         self.note_unsigned(&asked, unsigned);
         self.log.extend(unwritten);
         self.learn_artwork_urls(urls);
-        // What the cache gives an item the node knows is no newer than what the node knows: the node keeps its own,
-        // and an item that came from the cache stays so until its source says it. An item the node does not know is
-        // taken from the cache, and asked for again, as at the start.
-        let mut now = self.items.clone();
-        for id in batch {
-            // Only what the source says now makes an item its own again; a source still away whose item the cache
-            // does not have any more leaves it as it came.
-            let said = missing.contains(id)
-                || (items.iter()).any(|item| item.id == *id && !kept.contains(id));
-            if said {
-                self.from_cache.remove(id);
+        let mut handed = Vec::new();
+        let mut gone = Vec::new();
+        let mut answered = 0;
+        let mut changed = 0;
+        // What the log says of an item is said when what became of it changed: an item still out of reach, or still
+        // missing, is not said again each time it is asked.
+        let mut news = BTreeSet::new();
+        for (item, lifetime) in described {
+            let id = item.id;
+            (self.said).insert(id, SaidAt::now(self.running, lifetime));
+            self.ask_after.remove(&id);
+            self.away.remove(&id);
+            let was_cached = self.from_cache.remove(&id);
+            if self.unreached.remove(&id) {
+                answered += 1;
+                news.insert(id);
+                // Its artwork that could not be had while its source was away is asked for again at once (found by
+                // the reviews of A3's artwork).
+                self.pictures.renew(id);
             }
-            match (items.iter()).find(|item| item.id == *id && !kept.contains(id)) {
-                Some(item) => {
-                    now.insert(*id, item.clone());
-                }
-                None if missing.contains(id) => {
-                    now.remove(id);
-                }
-                None if kept.contains(id) && !self.items.contains_key(id) => {
-                    if let Some(item) = items.iter().find(|item| item.id == *id) {
-                        now.insert(*id, item.clone());
-                        self.from_cache.insert(*id);
-                        self.unreached.insert(*id);
-                        self.describe_again.get_or_insert(DESCRIBE_AGAIN);
-                    }
-                }
-                None => {}
+            let was_missing = self.missing.remove(&id);
+            if was_missing {
+                news.insert(id);
+            }
+            if self.items.get(&id) == Some(&item) {
+                continue;
+            }
+            // What the node had from its source, or knew was not there, and is otherwise now.
+            if (self.items.contains_key(&id) && !was_cached) || was_missing {
+                changed += 1;
+            }
+            news.insert(id);
+            self.items.insert(id, item.clone());
+            handed.push(item);
+        }
+        // An item its source cannot say now is shown as the cache kept it, unless the node knows it already.
+        let mut shown_kept = BTreeSet::new();
+        for item in kept {
+            if !self.items.contains_key(&item.id) {
+                shown_kept.insert(item.id);
+                self.from_cache.insert(item.id);
+                self.items.insert(item.id, item.clone());
+                handed.push(item);
             }
         }
-        // Of the items asked for again soon, those still out of reach stay so; this adds none but those the cache gave
-        // above, as an item it cannot reach now was described, or found missing, before. What became of the others is
-        // said once, as the retry of C4 says it.
-        let settled: BTreeSet<ItemId> = (batch.iter())
-            .filter(|id| self.unreached.contains(id) && !unreached.contains(id))
-            .copied()
-            .collect();
-        for id in &settled {
-            self.unreached.remove(id);
-            // Its artwork that could not be had while its source was away is asked for again at once (found by the
-            // review of A3's artwork).
-            self.pictures.renew(*id);
-        }
-        // An item still out of reach is so for the reason its source gives now.
-        for id in batch {
-            match self.unreached.contains(id) && away.contains(id) {
+        for id in &unreached {
+            // An item its source described in this run, or said it does not have, and that it cannot say again now
+            // stays as it was, and that its source is away is not said (D20): it is asked again after a minute, or in
+            // a moment when the source has only not answered yet.
+            let known = self.items.contains_key(id) && !self.from_cache.contains(id);
+            if (known && !self.unreached.contains(id)) || self.missing.contains(id) {
+                let wait = match away.contains(id) || refused.contains(id) {
+                    true => DESCRIBE_EVERY,
+                    false => DESCRIBE_SOON,
+                };
+                self.ask_after.insert(*id, self.running + wait);
+                continue;
+            }
+            let first = self.unreached.insert(*id);
+            if first {
+                news.insert(*id);
+                // Taken from the cache when it came into sight, it stays so while its source cannot say it.
+                if self.from_cache.contains(id) {
+                    shown_kept.insert(*id);
+                }
+            }
+            let wait = match first {
+                true => DESCRIBE_SOON,
+                false => DESCRIBE_AGAIN,
+            };
+            self.ask_after.insert(*id, self.running + wait);
+            match away.contains(id) {
                 true => self.away.insert(*id),
                 false => self.away.remove(id),
             };
         }
-        if self.unreached.is_empty() {
-            self.describe_again = None;
-        }
-        let changed: BTreeSet<ItemId> = (batch.iter())
-            .filter(|id| now.get(id) != self.items.get(id))
-            .copied()
-            .collect();
-        (self.log).extend(
-            (said.into_iter())
-                .filter(|(id, line)| {
-                    (changed.contains(id) || settled.contains(id)) && !line.contains(OUT_OF_REACH)
-                })
-                .map(|(_, line)| line),
-        );
-        if changed.is_empty() {
-            return;
-        }
-        self.log.push(format!(
-            "items that changed at their sources: {}",
-            changed.len()
-        ));
-        // In the configuration's order, as at the start.
-        let mut items: Vec<Item> = Vec::new();
-        for item in &config.items {
-            if let Some(found) = now.get(&item.id)
-                && !items.iter().any(|known| known.id == item.id)
-            {
-                items.push(found.clone());
+        for id in missing {
+            let first = self.missing.insert(id);
+            if first {
+                news.insert(id);
+            }
+            self.ask_after.insert(id, self.running + DESCRIBE_EVERY);
+            self.unreached.remove(&id);
+            self.away.remove(&id);
+            self.from_cache.remove(&id);
+            self.said.remove(&id);
+            if self.items.remove(&id).is_some() {
+                changed += 1;
+                gone.push(id);
+            } else if first {
+                // The core is told of one it never knew too: a queue that took it in passes over it (D230).
+                gone.push(id);
             }
         }
-        self.hand_items(items);
+        (self.log).extend(
+            (said.into_iter())
+                .filter(|(id, _)| news.contains(id))
+                .map(|(_, line)| line),
+        );
+        self.log.extend(from_the_cache(&shown_kept));
+        if answered > 0 {
+            self.log.push(format!(
+                "items described now that their sources have answered: {answered}"
+            ));
+        }
+        if changed > 0 {
+            self.log
+                .push(format!("items that changed at their sources: {changed}"));
+        }
+        if !handed.is_empty() || !gone.is_empty() {
+            self.hand_described(handed, gone);
+        }
     }
 
-    /// Hands the core the items of the screens as they are described now, with the rest of the setup as it is.
-    fn hand_items(&mut self, items: Vec<Item>) {
-        self.items = by_id(&items);
-        self.aim_probe();
+    /// Asks again at once for the items in sight whose sources could not reach them, as when the network comes back.
+    fn ask_unreached_now(&mut self) {
+        for id in &self.unreached {
+            self.ask_after.remove(id);
+        }
+        self.look();
+    }
+
+    /// Hands the core what sources said of some items, or that they do not have them (`gone`): only those, so that
+    /// what this costs does not grow with the items placed.
+    fn hand_described(&mut self, items: Vec<Item>, gone: Vec<ItemId>) {
         self.titles.extend(titles_of(&items));
-        let setup = Setup {
-            rules: self.config.rules.clone(),
-            screens: self.config.screens.clone(),
-            stations: station_setups(&self.config),
-            items,
-            transformers: self.transformers.clone(),
-            behaviours: self.config.behaviours.clone(),
-            household_slots: self.config.household_slots.clone(),
-            finished_rule: self.config.finished_rule,
-            gestures: self.config.gestures,
-            series: self.config.series.clone(),
-            collections: self.config.collections.clone(),
-            trees: self.config.trees.clone(),
-            modes: self.config.modes.clone(),
-        };
-        self.step(Input::SetupChanged {
-            setup: Box::new(setup),
-        });
+        self.aim_probe();
+        self.step(Input::ItemsDescribed { items, gone });
         self.pump();
+        self.say_alarms();
+    }
+
+    /// Says once each rule of the clock the node runs that would play an item whose source, as the node knows it now,
+    /// does not let it play by itself at a set time (`no-alarm`): it is refused each time it fires.
+    fn say_alarms(&mut self) {
+        for (rule, what) in alarms(&self.core, &self.config) {
+            let line = alarm_said(&rule, &what);
+            if self.alarms_said.insert((rule, what)) {
+                self.log.push(line);
+            }
+        }
+    }
+
+    /// Asks the source of `item`, placed in the configuration, what it is, for a press on `surface` that waits for it
+    /// ([`Effect::DescribeItem`]), and tells the core when it is known or cannot be had ([`Input::ItemDescribed`]).
+    fn describe_for_press(&mut self, surface: SurfaceId, item: ItemId, waited: Duration) {
+        self.describing.remove(&surface);
+        match self.describe_now(item, waited, "the press on") {
+            Asked::Answered(refused) => self.step(Input::ItemDescribed {
+                surface,
+                item,
+                refused,
+            }),
+            Asked::Waiting => {
+                // Not there at once: the core marks the key busy while it is waited for (ADR 0038).
+                if waited.is_zero() {
+                    self.step(Input::ListAwaited { surface });
+                }
+                self.describing.insert(surface, (item, waited));
+            }
+        }
+    }
+
+    /// Asks the source of `item`, an entry a queue on `output` goes on to that the node does not know yet, what it is
+    /// ([`Effect::DescribeNext`]), and tells the core when it is known or cannot be had ([`Input::NextDescribed`]). One
+    /// its source said it does not have is not asked again: the queue passes over it.
+    fn describe_next(&mut self, output: ConfigKey, item: ItemId, waited: Duration) {
+        self.describing_next.remove(&output);
+        let answer = match self.missing.contains(&item) {
+            true => Asked::Answered(None),
+            false => self.describe_now(item, waited, "the queue at"),
+        };
+        match answer {
+            Asked::Answered(refused) => self.step(Input::NextDescribed {
+                output,
+                item,
+                refused,
+            }),
+            Asked::Waiting => {
+                self.describing_next.insert(output, (item, waited));
+            }
+        }
+    }
+
+    /// Asks the source of `item`, placed in the configuration, for its forms and its description as a press does, past
+    /// a wait of its service as a play is (D172), and hands what it says to the core ([`Input::ItemsDescribed`]). A
+    /// source that answers later, or whose service asks to wait no longer than a list is waited for, is waited for, for
+    /// [`LISTING_WAIT`] since `waited` began. Otherwise the answer is none when the item is known now or its source said
+    /// it does not have it, or why it could not be had: what refuses `what` and the item, for the log.
+    fn describe_now(&mut self, item: ItemId, waited: Duration, what: &str) -> Asked {
+        let Some(placed) = (self.placed.get(&item)).and_then(|at| self.config.items.get(*at))
+        else {
+            return Asked::Answered(None);
+        };
+        let placed = placed.clone();
+        let (account, _) = account_to_describe(&self.config, &self.accounts, &placed.source, item);
+        let instance = self
+            .sources
+            .get_mut(&placed.source)
+            .expect("validation checked that the source exists");
+        let kind = instance.instance.plugin.clone();
+        let before = std::mem::replace(&mut instance.plugin.through, true);
+        let answer = (instance.plugin)
+            .forms(placed.external.clone(), account.clone())
+            .and_then(|forms| {
+                let described = (instance.plugin).get(placed.external.clone(), account.clone())?;
+                Ok((described, forms))
+            });
+        instance.plugin.through = before;
+        match answer {
+            Ok((described, forms)) => {
+                let cache_for = described.cache_for;
+                let mut said = Vec::new();
+                let (described, url) = described_item(&placed, &kind, described, &forms, &mut said);
+                self.log.extend(said.into_iter().map(|(_, line)| line));
+                if let Some(cache) = &self.cache
+                    && let Err(error) = cache.keep_for(&described, cache_for, wall())
+                    && cache.first_failure()
+                {
+                    self.log.push(error);
+                }
+                self.learn_artwork_urls(BTreeMap::from([(item, url)]));
+                (self.said).insert(item, SaidAt::now(self.running, cache_for));
+                self.ask_after.remove(&item);
+                self.unreached.remove(&item);
+                self.away.remove(&item);
+                self.missing.remove(&item);
+                self.from_cache.remove(&item);
+                self.items.insert(item, described.clone());
+                self.hand_described(vec![described], Vec::new());
+                Asked::Answered(None)
+            }
+            Err(PluginError::Timeout) if waited < LISTING_WAIT => Asked::Waiting,
+            Err(PluginError::RateLimited(seconds))
+                if waited < LISTING_WAIT && u64::from(seconds) <= LISTING_WAIT.as_secs() =>
+            {
+                Asked::Waiting
+            }
+            Err(error) => {
+                let title = self.titles.get(&item).cloned().unwrap_or_default();
+                let why = match &error {
+                    PluginError::RateLimited(seconds) => {
+                        format!("its service asks to wait {seconds} s")
+                    }
+                    PluginError::Timeout => {
+                        format!("it did not answer within {} s", LISTING_WAIT.as_secs())
+                    }
+                    error => format!("{error:?}"),
+                };
+                self.log.push(format!(
+                    "source '{}' did not say what '{}' is: {why}; {what} '{title}' was refused",
+                    placed.source, placed.external
+                ));
+                Asked::Answered(refusal_of(&error, &placed.source))
+            }
+        }
+    }
+
+    /// Notes which of the items `asked` for their sources answered `authorisation-needed` for, and tells the core at
+    /// the next tick if that changed.
+    fn note_unsigned(&mut self, asked: &BTreeSet<ItemId>, unsigned: BTreeSet<ItemId>) {
+        let before = self.unsigned_items.clone();
+        self.unsigned_items.retain(|id| !asked.contains(id));
+        self.unsigned_items.extend(unsigned);
+        self.accounts_now |= self.unsigned_items != before;
     }
 
     /// Handles everything the plugins have reported, and what follows from it, until nothing is left. Returns
@@ -3345,7 +3479,30 @@ impl Node {
                 None => self.elsewhere.remove(&output),
             };
         }
+        // A step that brings other items into sight, as a press that opens a screen or turns a page, has them described
+        // before the surface is drawn, so that each key is drawn once with what is known of it (D230). A step within
+        // such a step leaves that to the outer one; one that changes no item in sight, as a press that plays, is
+        // carried out as it comes.
+        let shows = (outputs.iter()).any(|output| {
+            matches!(
+                output,
+                CoreOutput::Effect(Effect::ShowTiles {
+                    screen: ScreenId::Library(_),
+                    ..
+                })
+            )
+        });
+        if !shows || self.holding.is_some() || self.core.items_in_sight() == self.sight {
+            self.carry_out(outputs, true);
+            return;
+        }
+        self.holding = Some(BTreeMap::new());
         self.carry_out(outputs, true);
+        self.look_at(true);
+        for (surface, (screen, page, pages, tiles)) in self.holding.take().unwrap_or_default() {
+            self.show_tiles(surface, screen, page, pages, tiles);
+        }
+        self.look();
     }
 
     /// Takes what the sources answered about signing in since this was last done (F-SRC-9). After a call that was
@@ -3527,7 +3684,7 @@ impl Node {
             self.kept_unread = unread;
         }
         if back && !self.unreached.is_empty() {
-            self.describe_unreached();
+            self.ask_unreached_now();
             // What the sources answered just now counts at once: a source that answers again does not refuse.
             self.heed_sources();
             self.accounts_now = false;
@@ -4131,15 +4288,13 @@ impl Node {
                     pages,
                     tiles,
                 }) => {
-                    // The next page of a node is asked while the surface is one page short of the end of what was
-                    // listed, so that it is there when the surface comes to it (E3).
-                    let near_end = page + 2 >= pages;
-                    self.show(surface, &screen, page, pages, tiles);
-                    if let ScreenId::Tree(node) = screen
-                        && near_end
-                    {
-                        self.list_further(surface, node);
+                    // While a starting node describes what its surfaces show first, the tiles wait, so that each
+                    // key is drawn once with what is known of it.
+                    if let Some(held) = &mut self.holding {
+                        held.insert(surface, (screen, page, pages, tiles));
+                        continue;
                     }
+                    self.show_tiles(surface, screen, page, pages, tiles);
                 }
                 CoreOutput::Effect(Effect::Play {
                     output,
@@ -4225,6 +4380,12 @@ impl Node {
                 }) => pins.push((surface, key, item, screen, placement, order)),
                 CoreOutput::Effect(Effect::ListEntries { surface, item }) => {
                     self.list_entries(surface, item, Duration::ZERO);
+                }
+                CoreOutput::Effect(Effect::DescribeNext { output, item }) => {
+                    self.describe_next(output, item, Duration::ZERO);
+                }
+                CoreOutput::Effect(Effect::DescribeItem { surface, item }) => {
+                    self.describe_for_press(surface, item, Duration::ZERO);
                 }
                 CoreOutput::Effect(Effect::ListNode {
                     surface,
@@ -5666,6 +5827,25 @@ impl Node {
         self.undrawable.remove(&surface);
     }
 
+    /// Shows a surface the tiles the core gave it, and asks the next page of a node it shows while the surface is one
+    /// page short of the end of what was listed, so that it is there when the surface comes to it (E3).
+    fn show_tiles(
+        &mut self,
+        surface: SurfaceId,
+        screen: ScreenId,
+        page: usize,
+        pages: usize,
+        tiles: Vec<Tile>,
+    ) {
+        let near_end = page + 2 >= pages;
+        self.show(surface, &screen, page, pages, tiles);
+        if let ScreenId::Tree(node) = screen
+            && near_end
+        {
+            self.list_further(surface, node);
+        }
+    }
+
     /// Renders tiles and sends them to a surface, one per key. Every key is in what the API says the surface
     /// shows, at its place, also one whose tile cannot be rendered: a client that presses by position must press
     /// the key it sees (found by the review of A3). The device is sent only the images of keys that changed: a key
@@ -5772,8 +5952,8 @@ impl Node {
                 Some(url) => self.artwork_urls.insert(item, url),
                 None => self.artwork_urls.remove(&item),
             };
-            // Artwork that could not be had is asked for again when its source now says another way to have it. Items
-            // are described every minute, so a description that is the same changes nothing.
+            // Artwork that could not be had is asked for again when its source now says another way to have it. An item
+            // is described again as its lifetime ends, so a description that is the same changes nothing.
             if before.as_ref() != self.artwork_urls.get(&item) {
                 self.artwork_refused.remove(&item);
                 self.pictures.renew(item);
@@ -5806,21 +5986,16 @@ impl Node {
             }
             // An item shown as the cache kept it has not been described by its source since the node started, so the
             // node does not know whether the source hands its picture over: the cache gives it until the source
-            // describes the item (found by the review of A3's artwork).
+            // describes the item (found by the review of A3's artwork). Its source is not asked for it while the
+            // lifetime it gave is not over (D230), and the node takes such an item from the cache only with its
+            // picture.
             None if self.from_cache.contains(&item) => {
                 Had::Kept("its source has not described it since the node started")
             }
-            // So is one the cache trusts, whose source was not asked for it (D223): the cache has its picture, as it
-            // trusts only a description whose picture it has.
+            // Kept, in this run or a run before, as its source handed it over less than the cache's life ago: its
+            // source is not asked again for it (found by the review of A3's artwork; D230).
             None if (self.cache.as_ref())
-                .is_some_and(|cache| cache.trusted(item, wall()).is_some()) =>
-            {
-                Had::Kept("the cache trusts what it kept of it")
-            }
-            // Had before in this run and kept: its source is not asked again for it (found by the review of A3's
-            // artwork).
-            None if self.pictures.had(item)
-                && (self.cache.as_ref()).is_some_and(|cache| cache.has_artwork(item)) =>
+                .is_some_and(|cache| cache.has_artwork_from(item, None)) =>
             {
                 Had::Kept("the cache has it")
             }
@@ -6634,10 +6809,6 @@ fn new_surface(
     }
 }
 
-fn by_id(items: &[Item]) -> BTreeMap<ItemId, Item> {
-    items.iter().map(|item| (item.id, item.clone())).collect()
-}
-
 fn titles_of(items: &[Item]) -> BTreeMap<ItemId, String> {
     (items.iter())
         .map(|item| (item.id, item.title.clone()))
@@ -6658,15 +6829,74 @@ pub const ACCOUNTS_EVERY: Duration = Duration::from_secs(15);
 pub const READ_CLOCK_EVERY: Duration = Duration::from_secs(5);
 pub const DESCRIBE_AGAIN: Duration = Duration::from_secs(30);
 
-/// How often the node asks its sources again for every item of its screens, so that a tile follows a file that was
-/// retagged, removed or added (D20). A source cannot say yet that its items changed; the draft's
+/// How often the node asks its sources again for an item in sight whose source says no lifetime, as a folder of files
+/// the node reads at no cost, so that a tile follows a file that was retagged, removed or added (D20); and for one in
+/// sight that its source said it does not have. A source cannot say yet that its items changed; the draft's
 /// `source.changes-since` waits for 1.0, and would change only when the node asks.
 pub const DESCRIBE_EVERY: Duration = Duration::from_secs(60);
 
-/// How many items the node asks for again at one tick of [`DESCRIBE_EVERY`]'s round, so that a press waits for no more
-/// than these few descriptions, whatever the number of items; with the server's tick of 20 ms, 200 items take half a
-/// second.
-pub const DESCRIBE_AT_ONCE: usize = 8;
+/// When a source last said an item, by the time the node has run, in milliseconds, before the node started for what
+/// the cache kept, and for how many seconds the source lets it be kept, if it said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SaidAt {
+    pub(crate) at_ms: i64,
+    pub(crate) lifetime: Option<u32>,
+}
+
+impl SaidAt {
+    /// Said now, when the node has run for `running`.
+    fn now(running: Duration, lifetime: Option<u32>) -> Self {
+        Self {
+            at_ms: millis(running),
+            lifetime,
+        }
+    }
+
+    /// Kept by the cache at `kept`, by the machine's clock, which says `now` when the node has run for `running`.
+    fn kept(running: Duration, now: SystemTime, kept: SystemTime, lifetime: Option<u32>) -> Self {
+        let age = now.duration_since(kept).unwrap_or(Duration::MAX);
+        Self {
+            at_ms: millis(running).saturating_sub(millis(age)),
+            lifetime,
+        }
+    }
+
+    /// Whether what was said is over when the node has run for `running`: its lifetime has gone by, or
+    /// [`DESCRIBE_EVERY`] where the source gave none, or said that it may not be kept at all, which is of what outlives
+    /// the node, not of what it holds while it runs (D90).
+    fn over(&self, running: Duration) -> bool {
+        millis(running).saturating_sub(self.at_ms) >= millis(self.life())
+    }
+
+    /// When, by the time the node has run, what was said is over ([`Self::over`]).
+    fn ends(&self) -> Duration {
+        let ends = self.at_ms.saturating_add(millis(self.life()));
+        Duration::from_millis(u64::try_from(ends).unwrap_or(0))
+    }
+
+    /// How long what was said holds: its lifetime, or [`DESCRIBE_EVERY`] where the source gave none.
+    fn life(&self) -> Duration {
+        match self.lifetime {
+            Some(seconds) if seconds > 0 => Duration::from_secs(u64::from(seconds)),
+            _ => DESCRIBE_EVERY,
+        }
+    }
+}
+
+/// A duration in milliseconds, as far as an `i64` holds it.
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Where each item of the configuration is among its items, by its identifier; an item placed twice is found at its
+/// first place.
+fn placed_in(config: &Config) -> BTreeMap<ItemId, usize> {
+    let mut placed = BTreeMap::new();
+    for (at, item) in config.items.iter().enumerate() {
+        placed.entry(item.id).or_insert(at);
+    }
+    placed
+}
 
 /// The words of the log for a source out of reach, which are not said again at each retry.
 const OUT_OF_REACH: &str = "could not be reached for";
@@ -6679,23 +6909,6 @@ struct SignIns<'a> {
     /// The sources that ask for a sign-in as a whole.
     refusing: &'a BTreeSet<ConfigKey>,
     signed_in: &'a SignedIn,
-}
-
-/// Which accounts of the sources that the configuration gives accounts are signed in, as the plugins say now: for a
-/// node that is being made, which has not asked yet. A plugin answers from what it knows, without its service.
-fn signed_in_now(sources: &mut BTreeMap<ConfigKey, SourceInstance>, config: &Config) -> SignedIn {
-    (config.sources.iter())
-        .filter(|(_, written)| !written.accounts.is_empty())
-        .filter_map(|(key, written)| {
-            let states = sources.get_mut(key)?.plugin.accounts().ok()?;
-            // Only the accounts the configuration gives the source: the node asks with no other.
-            let signed_in = (states.iter())
-                .filter_map(|state| Some((state.account.parse().ok()?, state.authorised)))
-                .filter(|(account, _)| written.accounts.contains_key(account))
-                .collect();
-            Some((key.clone(), signed_in))
-        })
-        .collect()
 }
 
 /// The account that a source is asked with for what an item of the configuration is (contract 0.11), and whether it
@@ -6745,18 +6958,18 @@ fn account_to_describe(
     }
 }
 
-/// The items the screens of a configuration show. One that is `known` is taken as it is, and so is one the cache
-/// trusts (D223); the others are asked of their sources, as the sources describe them now, those `in_sight` first, so
-/// that the tiles a surface shows are drawn before the others when a source answers a few at a time; they are given
-/// in the configuration's order. An item that a source does not have is left out and what is said is said of the
-/// item it is about; whether some were left out because their source could not be reached, or did not answer in
-/// time, is returned too, so that they are asked for again, and which were left out because their source does not
-/// have them.
+/// Asks the sources of `which`, items of the configuration found by `placed`, what they are now, in this order: the
+/// items in sight, as only those are described (D230). What the sources describe is returned with how long they let
+/// it be kept, and what the cache kept of an item whose source cannot say it now (NF-OFF-3); an item that a source
+/// does not have is said so, and what is said is said of the item it is about. Whether some were left out because
+/// their source could not be reached, or did not answer in time, is returned too, so that they are asked for again,
+/// and which were left out because their source does not have them. What this costs grows with `which`, not with
+/// the items the configuration places.
 fn describe(
     sources: &mut BTreeMap<ConfigKey, SourceInstance>,
     config: &Config,
-    known: &BTreeMap<ItemId, Item>,
-    Which { only, in_sight }: Which,
+    placed: &BTreeMap<ItemId, usize>,
+    which: &[ItemId],
     SignIns {
         refusing,
         signed_in,
@@ -6764,11 +6977,11 @@ fn describe(
     log: &mut Vec<(ItemId, String)>,
     cache: Option<&Cache>,
 ) -> Described {
-    let mut items = Vec::new();
+    let mut described = Vec::new();
     let mut unreached = BTreeSet::new();
     let mut away = BTreeSet::new();
     let mut missing = BTreeSet::new();
-    let mut kept = BTreeSet::new();
+    let mut kept = Vec::new();
     let mut unwritten = None;
     let mut urls = BTreeMap::new();
     // A source that asks for a sign-in as a whole (`refusing`) and still does is not asked for each of its items:
@@ -6778,27 +6991,10 @@ fn describe(
     let mut asked = BTreeSet::new();
     let mut unsigned_items = BTreeSet::new();
     let now = wall();
-    let mut order: Vec<_> = config.items.iter().collect();
-    order.sort_by_key(|item| {
-        in_sight
-            .iter()
-            .position(|id| *id == item.id)
-            .unwrap_or(usize::MAX)
-    });
-    for item in order {
-        if let Some(known) = known.get(&item.id) {
-            items.push(known.clone());
+    for id in which {
+        let Some(item) = placed.get(id).and_then(|at| config.items.get(*at)) else {
             continue;
-        }
-        if only.is_some_and(|only| !only.contains(&item.id)) {
-            continue;
-        }
-        // What the cache keeps from the first half of its life is taken as its source would say it now: the source is
-        // not asked for it, at a start or by the minute's pass (D223).
-        if let Some(trusted) = cache.and_then(|cache| cache.trusted(item.id, now)) {
-            items.push(trusted);
-            continue;
-        }
+        };
         let instance = sources
             .get_mut(&item.source)
             .expect("validation checked that the source exists");
@@ -6806,7 +7002,7 @@ fn describe(
         let source = &mut instance.plugin;
         asked.insert(item.id);
         let (account, stands_in) = account_to_describe(config, signed_in, &item.source, item.id);
-        let described = match refused.contains(&item.source) {
+        let answer = match refused.contains(&item.source) {
             true => Err(PluginError::AuthorisationNeeded),
             false => (source.get(item.external.clone(), account.clone())).and_then(|described| {
                 let forms = source.forms(item.external.clone(), account.clone())?;
@@ -6815,53 +7011,22 @@ fn describe(
         };
         // An account that stands in for the item's own cannot say that the item is not there: only its own can, once
         // it is signed in.
-        let described = match described {
+        let answer = match answer {
             Err(PluginError::NotFound) if stands_in => Err(PluginError::AuthorisationNeeded),
             other => other,
         };
-        match described {
-            Ok((described, forms)) => {
-                let described_artwork = described.artwork.clone();
-                let cache_for = described.cache_for;
-                let forms = forms.iter().filter_map(|form| match domain_form(form) {
-                    Ok(form) => Some(form),
-                    Err(reason) => {
-                        log.push((
-                            item.id,
-                            format!(
-                                "source '{}', item '{}': {reason}",
-                                item.source, item.external
-                            ),
-                        ));
-                        None
-                    }
-                });
-                let described = Item {
-                    id: item.id,
-                    title: described.title,
-                    forms: forms.collect(),
-                    item_type: described.kind.map(item_type),
-                    has_children: described.has_children,
-                    artwork: described.artwork.is_some(),
-                    policy: policy(described.policy),
-                    ancestors: (described.ancestors.iter())
-                        .map(|ancestor| ItemId::derive(&kind, ancestor))
-                        .collect(),
-                };
-                urls.insert(
-                    item.id,
-                    match described_artwork {
-                        Some(PluginArtwork::Url(url)) => Some(url),
-                        _ => None,
-                    },
-                );
+        match answer {
+            Ok((answered, forms)) => {
+                let cache_for = answered.cache_for;
+                let (item_now, url) = described_item(item, &kind, answered, &forms, log);
+                urls.insert(item.id, url);
                 if let Some(cache) = cache
-                    && let Err(error) = cache.keep_for(&described, cache_for, now)
+                    && let Err(error) = cache.keep_for(&item_now, cache_for, now)
                     && cache.first_failure()
                 {
                     unwritten = Some(error);
                 }
-                items.push(described);
+                described.push((item_now, cache_for));
             }
             Err(error) => {
                 // What the source said before, while it cannot say it now (NF-OFF-3): the tile looks as it did, and
@@ -6876,10 +7041,7 @@ fn describe(
                 .then(|| cache.and_then(|cache| cache.item(item.id, now)))
                 .flatten();
                 let cached = from_cache.is_some();
-                if let Some(described) = from_cache {
-                    kept.insert(item.id);
-                    items.push(described);
-                }
+                kept.extend(from_cache);
                 // A source that asks on a thread of its own answers `timeout` until its answer comes: not a
                 // failure to say, only a reason to ask again.
                 // So does a source whose service asks to wait: the item is asked for again, which costs the service
@@ -6917,14 +7079,14 @@ fn describe(
                 log.push((item.id, match (far, unsigned) {
                     (true, _) => format!(
                         "source '{}' {OUT_OF_REACH} '{}' ({error:?}); it is asked again in a moment, then every {} \
-                         s{instead}",
+                         s while its tiles are in sight{instead}",
                         item.source,
                         item.external,
                         DESCRIBE_AGAIN.as_secs()
                     ),
                     (false, true) => format!(
                         "source '{}' {OUT_OF_REACH} '{}': it needs a sign-in; the source is asked again every {} \
-                         s{instead}",
+                         s while its tiles are in sight{instead}",
                         item.source,
                         item.external,
                         DESCRIBE_AGAIN.as_secs()
@@ -6937,9 +7099,8 @@ fn describe(
             }
         }
     }
-    items.sort_by_key(|item| config.items.iter().position(|at| at.id == item.id));
     Described {
-        items,
+        described,
         unreached,
         away,
         missing,
@@ -6949,6 +7110,47 @@ fn describe(
         asked,
         unsigned: unsigned_items,
     }
+}
+
+/// The item of the configuration `placed` as its source describes it now, with its forms, and where its artwork is
+/// on the network if the source gives an address; a form the domain does not take is left out, and said.
+fn described_item(
+    placed: &ItemAtSource,
+    kind: &Slug,
+    described: jukelet_plugin_api::types::Item,
+    forms: &[jukelet_plugin_api::types::PlayableForm],
+    log: &mut Vec<(ItemId, String)>,
+) -> (Item, Option<String>) {
+    let forms = forms.iter().filter_map(|form| match domain_form(form) {
+        Ok(form) => Some(form),
+        Err(reason) => {
+            log.push((
+                placed.id,
+                format!(
+                    "source '{}', item '{}': {reason}",
+                    placed.source, placed.external
+                ),
+            ));
+            None
+        }
+    });
+    let url = match &described.artwork {
+        Some(PluginArtwork::Url(url)) => Some(url.clone()),
+        _ => None,
+    };
+    let item = Item {
+        id: placed.id,
+        title: described.title,
+        forms: forms.collect(),
+        item_type: described.kind.map(item_type),
+        has_children: described.has_children,
+        artwork: described.artwork.is_some(),
+        policy: policy(described.policy),
+        ancestors: (described.ancestors.iter())
+            .map(|ancestor| ItemId::derive(kind, ancestor))
+            .collect(),
+    };
+    (item, url)
 }
 
 /// What the core and the log were last told of the connections; at first, that everything is there, as the core
@@ -6973,25 +7175,6 @@ impl Default for Told {
     }
 }
 
-/// Which items [`describe`] asks for: all, or `only` these; and those `in_sight` first, in this order.
-struct Which<'a> {
-    only: Option<&'a BTreeSet<ItemId>>,
-    in_sight: &'a [ItemId],
-}
-
-/// The items placed on the home screen of each station's default profile, which its surfaces show when they come:
-/// those a node that starts asks its sources for first.
-fn homes_of(config: &Config) -> Vec<ItemId> {
-    (config.stations.iter())
-        .filter_map(|station| config.screens.get(&station.profiles.default_profile().home))
-        .flat_map(|screen| screen.placements())
-        .filter_map(|placement| match placement.target {
-            Some(jukelet_domain::screen::Target::Item(item)) => Some(item),
-            _ => None,
-        })
-        .collect()
-}
-
 /// The line of the log that says which items the cache gave, if any.
 fn from_the_cache(kept: &BTreeSet<ItemId>) -> Option<String> {
     (!kept.is_empty()).then(|| {
@@ -7002,21 +7185,20 @@ fn from_the_cache(kept: &BTreeSet<ItemId>) -> Option<String> {
     })
 }
 
-/// What the sources said of the items they were asked for: the items described, in the configuration's order; those
-/// whose sources could not reach them or had not answered yet; of those, the ones whose sources said they could not
-/// reach them (the rest are still waited for); and those the sources do not have.
+/// What the sources said of the items they were asked for: the items described, with how long their sources let them
+/// be kept; those whose sources could not reach them or had not answered yet; of those, the ones whose sources said
+/// they could not reach them (the rest are still waited for); and those the sources do not have.
 struct Described {
-    items: Vec<Item>,
+    described: Vec<(Item, Option<u32>)>,
     unreached: BTreeSet<ItemId>,
     away: BTreeSet<ItemId>,
     missing: BTreeSet<ItemId>,
-    /// Of `items`, those the cache gave, as their sources could not say them now.
-    kept: BTreeSet<ItemId>,
+    /// What the cache kept of items whose sources could not say them now.
+    kept: Vec<Item>,
     /// Why the cache could not keep what a source said, the first time since it last could: said whatever became of
     /// the item, as it is of the cache, not of the item.
     unwritten: Option<String>,
-    /// Of `items`, those the source described now, with where their artwork is on the network, if their sources give
-    /// an address.
+    /// Of the items described, where their artwork is on the network, if their sources give an address.
     urls: BTreeMap<ItemId, Option<String>>,
     /// The items their sources were asked for, or counted as refused without asking.
     asked: BTreeSet<ItemId>,
@@ -7915,6 +8097,31 @@ fn policy(policy: jukelet_plugin_api::types::ContentPolicy) -> jukelet_domain::i
         no_alarm: policy.no_alarm,
         metadata_required: policy.metadata_required,
         artwork_as_given: policy.artwork_as_given,
+    }
+}
+
+/// What came of asking a source what an item is: an answer for the core, with why the item could not be had if it
+/// could not, or nothing yet.
+enum Asked {
+    Answered(Option<Refusal>),
+    Waiting,
+}
+
+/// Why a press on an item its source could not say is refused, as a press on an item the node knows would be: its
+/// service away, asking to wait or not answering in time, as offline; an account to sign in, as such. None where the
+/// source said it does not have the item, or failed otherwise: the item is refused as one the node does not know.
+fn refusal_of(error: &PluginError, source: &ConfigKey) -> Option<Refusal> {
+    match error {
+        PluginError::Unreachable(_)
+        | PluginError::DeviceGone
+        | PluginError::Timeout
+        | PluginError::RateLimited(_) => Some(Refusal::Offline),
+        // The core names the account to sign in, as it does for an item it knows.
+        PluginError::AuthorisationNeeded => Some(Refusal::AuthorisationNeeded {
+            source: source.clone(),
+            account: None,
+        }),
+        _ => None,
     }
 }
 

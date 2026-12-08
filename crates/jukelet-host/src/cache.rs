@@ -8,10 +8,11 @@
 //! The cache may be deleted, whole or file by file, without losing anything a listener did: what is missing is asked
 //! of the sources again. A description is kept for [`LIVES`], or for as long as its source says if that is less
 //! (`cache-for` of the plugin contract, D90), and is written again only when it changed or half its life has gone, so
-//! that the minute's sweep (D20) does not wear the card of a board. What a source says is not to be kept at all is
-//! not written, and what the cache held of it is removed; a picture has the lifetime its item has, counted from when
-//! it was fetched. The folder is kept under its bound by dropping the files that were used least recently
-//! first: a file is used when it is written or read, marked so at most once a day.
+//! that an item asked for every minute while it is in sight (D20, D230) does not wear the card of a board. What a
+//! source says is not to be kept at all is not written, and what the cache held of it is removed; a picture has the
+//! lifetime its item has, counted from when it was fetched, and stands for the one at its address, after a restart
+//! too, only for [`LIVES`] from then. The folder is kept under its bound by dropping the files
+//! that were used least recently first: a file is used when it is written or read, marked so at most once a day.
 
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType, Policy};
@@ -22,7 +23,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -39,8 +40,8 @@ pub const LIVES: Duration = Duration::from_secs(30 * 24 * 3600);
 /// They leave with the files used least.
 const BY_ACCOUNT: u32 = 2;
 
-/// How long a use of a file is not marked again: a file is marked used at most once a day, so that the minute's
-/// sweep does not write to the card even what a file's time of use is, and the bound drops by the day.
+/// How long a use of a file is not marked again: a file is marked used at most once a day, so that an item asked for
+/// every minute does not write to the card even what a file's time of use is, and the bound drops by the day.
 const USED: Duration = Duration::from_secs(24 * 3600);
 
 /// How old a file being written must be to count as left behind by a write that was cut off: far longer than writing
@@ -69,6 +70,8 @@ pub struct Cache {
     /// For how many seconds the source of an item lets it be kept, of the items whose source says: what a picture
     /// that is fetched later, on the thread of the image service, is kept by ([`Cache::lifetime`]).
     lifetimes: Arc<Mutex<BTreeMap<ItemId, u32>>>,
+    /// How many times an item's file was looked up ([`Cache::kept`]), by every clone of this cache.
+    looked_up: Arc<AtomicUsize>,
 }
 
 impl Cache {
@@ -90,6 +93,7 @@ impl Cache {
             trimmed: Default::default(),
             wanted: Default::default(),
             lifetimes: Default::default(),
+            looked_up: Default::default(),
         };
         cache.trim();
         Ok(cache)
@@ -125,24 +129,34 @@ impl Cache {
         item
     }
 
-    /// What the cache holds of an item at `now` that is trusted as its source would say it now, without asking it:
-    /// a description its source gave a lifetime, in the first half of that life, with its picture if it has one
-    /// (D223). A source that says no lifetime, as a folder of files the node reads at no cost, is asked as before.
-    pub fn trusted(&self, id: ItemId, now: SystemTime) -> Option<Item> {
+    /// What the cache holds of an item at `now`, as [`Cache::item`] gives it, with when it was kept and for how many
+    /// seconds its source lets it be kept, if it said: the node draws the item from it, and asks its source again
+    /// once that lifetime is over (D230). A time kept after `now`, as a clock that was ahead wrote it, is given as
+    /// 1970, so that the item is asked for again.
+    pub fn kept(&self, id: ItemId, now: SystemTime) -> Option<(Item, SystemTime, Option<u32>)> {
+        self.looked_up.fetch_add(1, Ordering::Relaxed);
         let path = self.file(id);
-        let kept = read(&path, id)?;
-        let lives_s = kept.lives_s?;
-        let age = seconds(now).saturating_sub(kept.kept_s);
-        if !(0..=life_of(lives_s) / 2).contains(&age) {
+        let kept = read(&path, id);
+        let item = (kept.as_ref())
+            .filter(|kept| !over(kept.kept_s, kept.lives_s, now))
+            .and_then(|kept| kept.item.to_item(id));
+        let Some((item, kept)) = item.zip(kept) else {
+            self.remove(&path);
             return None;
-        }
-        let item = kept.item.to_item(id)?;
-        if item.artwork && !self.has_artwork(id) {
-            return None;
-        }
+        };
         touch(&path);
-        self.lifetime(id, Some(lives_s));
-        Some(item)
+        self.lifetime(id, kept.lives_s);
+        let at = (UNIX_EPOCH
+            .checked_add(Duration::from_secs(u64::try_from(kept.kept_s).unwrap_or(0))))
+        .filter(|at| *at <= now)
+        .unwrap_or(UNIX_EPOCH);
+        Some((item, at, kept.lives_s))
+    }
+
+    /// How many times an item's file was looked up since the cache was opened, by every clone of it: each costs a read
+    /// of the card, and a removal when the file is over its life.
+    pub fn looked_up(&self) -> usize {
+        self.looked_up.load(Ordering::Relaxed)
     }
 
     /// Notes how long the source of an item lets it be kept, for the picture that is fetched for it later, on
@@ -276,7 +290,7 @@ impl Cache {
     }
 
     /// Whether a failure to write is the first since the last write that succeeded: a folder that cannot be written
-    /// is said once, not at every item of every minute's sweep.
+    /// is said once, not at every item asked for.
     pub fn first_failure(&self) -> bool {
         !self.said.swap(true, Ordering::Relaxed)
     }
@@ -286,6 +300,7 @@ impl Cache {
         self.remove(&self.file(id));
         self.remove(&self.picture(id));
         self.remove(&self.picture_for_a_while(id));
+        self.remove(&self.picture_from(id));
     }
 
     /// The file of a picture that is kept by the cache's own rule: the bytes as they were had.
@@ -297,6 +312,38 @@ impl Cache {
     /// were had. A file of its own name, so that a picture kept by the cache's own rule is never read as one.
     fn picture_for_a_while(&self, id: ItemId) -> PathBuf {
         self.items.join(format!("{id}.picture-for-a-while"))
+    }
+
+    /// The file that says where the picture of an item was had from and when ([`PictureFrom`]).
+    fn picture_from(&self, id: ItemId) -> PathBuf {
+        self.items.join(format!("{id}.picture-from"))
+    }
+
+    /// Where the picture the cache keeps of an item was had from, and when, if the cache says; an old one for a
+    /// picture kept before the cache said, or whose file the bound let go of first.
+    fn had_from(&self, id: ItemId) -> Option<PictureFrom> {
+        let path = self.picture_from(id);
+        let from = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+        touch(&path);
+        Some(from)
+    }
+
+    /// Whether the picture the cache keeps of an item may be taken for the one at `url`, or for the one its source
+    /// hands over for `None`, without having it again: it was had from there, and less than [`LIVES`] ago. One whose
+    /// source gives no lifetime is otherwise kept as long as it is in use, so a cover that changed, at the same address
+    /// or at another, would never be had again. One had after now, by a clock that has since gone back, is as
+    /// untrusted as an old one, as [`Cache::kept`] treats a description.
+    fn had_lately_from(&self, id: ItemId, url: Option<&str>) -> bool {
+        let now = SystemTime::now();
+        self.had_from(id).is_some_and(|from| {
+            from.url.as_deref() == url && from.had_s <= seconds(now) && !over(from.had_s, None, now)
+        })
+    }
+
+    /// Whether the cache has the artwork of an item, had from `url`, or handed over by its source for `None`, less
+    /// than [`LIVES`] ago.
+    pub fn has_artwork_from(&self, id: ItemId, url: Option<&str>) -> bool {
+        self.has_artwork(id) && self.had_lately_from(id, url)
     }
 
     /// The bytes of the artwork of an item as the cache kept them, if it did. They live as the files of
@@ -325,15 +372,18 @@ impl Cache {
         Some(bytes)
     }
 
-    /// Keeps the bytes of the artwork of an item, unless the cache holds the same, for as long as the item's source
-    /// lets the item be kept ([`Cache::lifetime`]): not at all if that is no time, and from now if it is a while. A
-    /// failure that is the first since the last write that succeeded is kept for [`Cache::take_unsaid`].
-    pub fn keep_artwork(&self, id: ItemId, bytes: &[u8]) {
+    /// Keeps the bytes of the artwork of an item, had now from `url`, or handed over by its source for `None`, unless
+    /// the cache holds the same, for as long as the item's source lets the item be kept ([`Cache::lifetime`]): not at
+    /// all if that is no time, and from now if it is a while. Where it was had from and when is kept beside it, written
+    /// again when the address changed or half of [`LIVES`] has gone. A failure that is the first since the last write
+    /// that succeeded is kept for [`Cache::take_unsaid`].
+    pub fn keep_artwork(&self, id: ItemId, bytes: &[u8], url: Option<&str>) {
         let (path, limited) = (self.picture(id), self.picture_for_a_while(id));
         let written = match self.lifetime_of(id) {
             Some(0) => {
                 self.remove(&path);
                 self.remove(&limited);
+                self.remove(&self.picture_from(id));
                 return;
             }
             Some(lives_s) => {
@@ -348,6 +398,7 @@ impl Cache {
                     })
                 }) {
                     touch(&limited);
+                    self.keep_from(id, url);
                     return;
                 }
                 let life = PictureLife {
@@ -360,11 +411,13 @@ impl Cache {
                 self.remove(&limited);
                 if fs::read(&path).is_ok_and(|kept| kept == bytes) {
                     touch(&path);
+                    self.keep_from(id, url);
                     return;
                 }
                 self.write(&path, bytes, false)
             }
         };
+        let written = written.and_then(|()| self.write_from(id, url));
         if let Err(error) = written
             && self.first_failure()
         {
@@ -373,6 +426,34 @@ impl Cache {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
         }
+    }
+
+    /// Says beside the picture of an item, which the cache holds as it was had again now, where it was had from and
+    /// when, unless it says so already of less than half of [`LIVES`] ago.
+    fn keep_from(&self, id: ItemId, url: Option<&str>) {
+        let now = seconds(SystemTime::now());
+        let said = self.had_from(id).is_some_and(|from| {
+            from.url.as_deref() == url
+                && (0..=life(None) / 2).contains(&now.saturating_sub(from.had_s))
+        });
+        if !said
+            && let Err(error) = self.write_from(id, url)
+            && self.first_failure()
+        {
+            *self
+                .unsaid
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(error);
+        }
+    }
+
+    fn write_from(&self, id: ItemId, url: Option<&str>) -> Result<(), String> {
+        let from = PictureFrom {
+            url: url.map(String::from),
+            had_s: seconds(SystemTime::now()),
+        };
+        let text = serde_json::to_vec(&from).map_err(|error| error.to_string())?;
+        self.write(&self.picture_from(id), &text, false)
     }
 
     /// Whether the cache has the artwork of an item.
@@ -590,6 +671,15 @@ fn life_of(lives_s: u32) -> i64 {
 /// Whether a life that began at `kept_s`, of what its source lets be kept for `cache_for` seconds, is over at `now`.
 fn over(kept_s: i64, cache_for: Option<u32>, now: SystemTime) -> bool {
     seconds(now).saturating_sub(kept_s) > life(cache_for)
+}
+
+/// Where a picture the cache keeps was had from, and when: the file beside it.
+#[derive(Debug, Serialize, Deserialize)]
+struct PictureFrom {
+    /// The address it was fetched from; none for one its source handed over.
+    url: Option<String>,
+    /// When it was had, in seconds since 1970 in UTC by the machine's clock.
+    had_s: i64,
 }
 
 /// What a picture that is kept for a while only begins with in its file: when it was had, in seconds since 1970 in
@@ -1009,58 +1099,53 @@ mod tests {
 
         // Kept by the cache's own rule and then not to be kept at all: nothing of it stays, its picture neither.
         cache.keep(&item, now).unwrap();
-        cache.keep_artwork(item.id, b"a picture");
+        cache.keep_artwork(item.id, b"a picture", None);
         assert!(cache.has_artwork(item.id));
         cache.keep_for(&item, Some(0), now).unwrap();
         assert_eq!(cache.item(item.id, now), None);
         assert!(!cache.has_artwork(item.id));
-        cache.keep_artwork(item.id, b"a picture");
+        cache.keep_artwork(item.id, b"a picture", None);
         assert_eq!(cache.artwork(item.id), None);
     }
 
     #[test]
-    fn the_first_half_of_a_life_its_source_said_is_trusted() {
-        let cache = Cache::open(&folder("trusted")).unwrap();
+    fn what_is_kept_comes_with_when_and_for_how_long() {
+        let cache = Cache::open(&folder("kept")).unwrap();
         let now = UNIX_EPOCH + Duration::from_secs(1_796_299_200);
         let item = station("Trójka");
         cache.keep_for(&item, Some(24 * 3600), now).unwrap();
-        assert_eq!(cache.trusted(item.id, now), Some(item.clone()));
-        assert_eq!(cache.trusted(item.id, now + DAY / 2), Some(item.clone()));
+        let later = now + DAY / 2;
         assert_eq!(
-            cache.trusted(item.id, now + DAY / 2 + Duration::from_secs(1)),
+            cache.kept(item.id, later),
+            Some((item.clone(), now, Some(24 * 3600)))
+        );
+        // Its life over, it is not given any more, and its file goes.
+        assert_eq!(
+            cache.kept(item.id, now + DAY + Duration::from_secs(1)),
             None
         );
-        // Read all the same while its life is not over, for a source that cannot be reached.
+        assert_eq!(cache.item(item.id, now), None);
+        // Kept at a time after now, as by a clock that was ahead: given as kept long ago, so that it is asked again.
+        cache.keep_for(&item, Some(24 * 3600), now).unwrap();
         assert_eq!(
-            cache.item(item.id, now + DAY / 2 + Duration::from_secs(1)),
-            Some(item.clone())
+            cache.kept(item.id, now - Duration::from_secs(1)),
+            Some((item.clone(), UNIX_EPOCH, Some(24 * 3600)))
         );
-        // Kept at a time after now, as by a clock that was ahead: asked again.
-        assert_eq!(cache.trusted(item.id, now - Duration::from_secs(1)), None);
-        // Kept by the cache's own rule, as for a source that says no lifetime: asked as before.
+        // Kept by the cache's own rule, as for a source that says no lifetime.
         cache.keep(&item, now).unwrap();
-        assert_eq!(cache.trusted(item.id, now), None);
-        // A description with a picture is trusted only with its picture.
-        let pictured = Item {
-            artwork: true,
-            ..item
-        };
-        cache.keep_for(&pictured, Some(24 * 3600), now).unwrap();
-        assert_eq!(cache.trusted(pictured.id, now), None);
-        cache.keep_artwork(pictured.id, b"a picture");
-        assert_eq!(cache.trusted(pictured.id, now), Some(pictured));
+        assert_eq!(cache.kept(item.id, later), Some((item, now, None)));
     }
 
     #[test]
     fn a_picture_is_kept_for_as_long_as_its_item_is() {
         let cache = Cache::open(&folder("picture-for")).unwrap();
         let item = station("Trójka");
-        cache.keep_artwork(item.id, b"a picture");
+        cache.keep_artwork(item.id, b"a picture", None);
         assert!(cache.picture(item.id).is_file());
 
         // The source says a lifetime: the picture is kept as one that has it, from when it is had.
         cache.lifetime(item.id, Some(3600));
-        cache.keep_artwork(item.id, b"a picture");
+        cache.keep_artwork(item.id, b"a picture", None);
         assert!(!cache.picture(item.id).exists());
         assert_eq!(cache.artwork(item.id), Some(b"a picture".to_vec()));
         // Had two hours ago, it is over, and removed when it is asked for.
@@ -1080,11 +1165,78 @@ mod tests {
         assert_eq!(cache.artwork(item.id), None);
 
         // The source says none again: kept by the cache's own rule.
-        cache.keep_artwork(item.id, b"a picture");
+        cache.keep_artwork(item.id, b"a picture", None);
         cache.lifetime(item.id, None);
-        cache.keep_artwork(item.id, b"a picture");
+        cache.keep_artwork(item.id, b"a picture", None);
         assert!(cache.picture(item.id).is_file());
         assert!(!cache.picture_for_a_while(item.id).exists());
+    }
+
+    /// A kept picture stands for the one at an address, or for the one its source hands over, only if it was had
+    /// from there less than [`LIVES`] ago, whatever its lifetime: one whose source says none is otherwise kept as long
+    /// as it is in use, and a cover that changed would never be had again.
+    #[test]
+    fn a_kept_picture_stands_for_where_it_was_had_from_for_a_life() {
+        let cache = Cache::open(&folder("picture-from")).unwrap();
+        let item = station("Trójka");
+        let (logo, moved) = (
+            "https://images.example/logo.png",
+            "https://images.example/new.png",
+        );
+        cache.keep_artwork(item.id, b"a picture", Some(logo));
+        assert!(cache.has_artwork_from(item.id, Some(logo)));
+        assert!(
+            !cache.has_artwork_from(item.id, Some(moved)),
+            "another address"
+        );
+        assert!(!cache.has_artwork_from(item.id, None), "not handed over");
+        // The cache alone still gives it, as when its source cannot be reached.
+        assert_eq!(cache.artwork(item.id), Some(b"a picture".to_vec()));
+        // The same picture had from the new address stands for that one.
+        cache.keep_artwork(item.id, b"a picture", Some(moved));
+        assert!(cache.has_artwork_from(item.id, Some(moved)));
+        assert!(!cache.has_artwork_from(item.id, Some(logo)));
+
+        // Had more than a life ago, it stands for nothing, though it was used since.
+        let old = PictureFrom {
+            url: Some(moved.into()),
+            had_s: seconds(SystemTime::now() - LIVES - DAY),
+        };
+        fs::write(
+            cache.picture_from(item.id),
+            serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+        assert!(!cache.has_artwork_from(item.id, Some(moved)));
+        // Had again, it is the same picture from now.
+        cache.keep_artwork(item.id, b"a picture", Some(moved));
+        assert!(cache.has_artwork_from(item.id, Some(moved)));
+        // Had after now, by a clock that ran ahead, it stands for nothing either.
+        let ahead = PictureFrom {
+            url: Some(moved.into()),
+            had_s: seconds(SystemTime::now() + 30 * DAY),
+        };
+        fs::write(
+            cache.picture_from(item.id),
+            serde_json::to_vec(&ahead).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !cache.has_artwork_from(item.id, Some(moved)),
+            "had after now"
+        );
+        cache.keep_artwork(item.id, b"a picture", Some(moved));
+        assert!(cache.has_artwork_from(item.id, Some(moved)));
+
+        // One its source hands over, kept for a while.
+        cache.lifetime(item.id, Some(3600));
+        cache.keep_artwork(item.id, b"a picture", None);
+        assert!(cache.has_artwork_from(item.id, None));
+        assert!(!cache.has_artwork_from(item.id, Some(moved)));
+        // Kept before the cache said where it was had from: had again.
+        fs::remove_file(cache.picture_from(item.id)).unwrap();
+        assert!(!cache.has_artwork_from(item.id, None));
+        assert!(cache.has_artwork(item.id));
     }
 
     /// A picture kept by the cache's own rule, as before its source said a lifetime, is not served once the source
@@ -1093,7 +1245,7 @@ mod tests {
     fn a_picture_kept_before_its_source_said_a_lifetime_is_had_again() {
         let cache = Cache::open(&folder("picture-before")).unwrap();
         let item = station("Trójka");
-        cache.keep_artwork(item.id, b"a picture");
+        cache.keep_artwork(item.id, b"a picture", None);
         assert_eq!(cache.artwork(item.id), Some(b"a picture".to_vec()));
         cache.lifetime(item.id, Some(3600));
         assert!(!cache.has_artwork(item.id));
@@ -1307,7 +1459,7 @@ mod tests {
             .unwrap();
         assert_eq!(cache.node(&source, Some("shelf"), None, now), None);
         // The picture of an entry is kept by what the listing said of it.
-        cache.keep_artwork(entries[1].item.id, b"a picture");
+        cache.keep_artwork(entries[1].item.id, b"a picture", None);
         assert_eq!(cache.artwork(entries[1].item.id), None);
     }
 
@@ -1459,7 +1611,7 @@ mod tests {
         let mut cache = Cache::open(&path).unwrap();
         cache.bound = 10;
         let item = station("Trójka").id;
-        cache.keep_artwork(item, &[7; 100]);
+        cache.keep_artwork(item, &[7; 100], None);
         assert!(
             cache.picture(item).exists(),
             "not trimmed on the image service's thread"

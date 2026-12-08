@@ -228,6 +228,83 @@ fn the_picture_of_a_trusted_item_comes_from_the_cache() {
     assert!(!plugins.gotten.borrow().contains(&"trojka".to_owned()));
 }
 
+/// The radio of the household with a picture its source hands over, of the colour given, and no lifetime: it is
+/// described again at each start.
+fn pictured_in(colour: [u8; 4]) -> SimulatedSource {
+    let mut picture = picture();
+    let mut file = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut file, 2, 2);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&colour.repeat(4)).unwrap();
+        writer.finish().unwrap();
+    }
+    picture.bytes = file;
+    SimulatedSource::new(vec![
+        Entry::track(
+            "trojka",
+            "Trójka",
+            stream("https://stream.example/trojka.aac"),
+        )
+        .with_picture(picture),
+    ])
+}
+
+/// A node that starts again takes the picture its cache kept in the run before, of an item whose source gives no
+/// lifetime and hands its pictures over, rather than ask the source for it again (D230): its tile shows the kept one
+/// though the source would hand another now. Only one the cache says was handed over less than its life ago.
+#[test]
+fn a_restart_takes_a_kept_picture_without_asking_its_source() {
+    let folder = folder("kept-picture");
+    let first = Simulators::default();
+    first.changed.set(Some(|| pictured_in([40, 60, 200, 255])));
+    let mut node_before = node(&folder, &first);
+    assert!(node_before.wait_for_pictures(std::time::Duration::from_secs(5)));
+    let surface = first.surface.borrow().clone().unwrap();
+    let screen =
+        |surface: &std::rc::Rc<std::cell::RefCell<jukelet_plugin_simulators::VirtualSurface>>| {
+            (0..2)
+                .flat_map(|row| (0..3).map(move |column| (row, column)))
+                .map(|(row, column)| surface.borrow().image("deck", row, column).cloned())
+                .collect::<Vec<_>>()
+        };
+    let before = screen(&surface);
+    drop(node_before);
+    let plugins = Simulators::default();
+    plugins
+        .changed
+        .set(Some(|| pictured_in([200, 60, 40, 255])));
+    let mut node = node(&folder, &plugins);
+    assert!(node.wait_for_pictures(std::time::Duration::from_secs(5)));
+    node.pump();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    assert_eq!(screen(&surface), before, "the kept picture is shown");
+    drop(node);
+
+    // A picture kept before the cache said where it was had from and when, as by an older node, is had again.
+    for entry in std::fs::read_dir(folder.join("cache").join("items")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.to_string_lossy().ends_with(".picture-from") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    let plugins = Simulators::default();
+    plugins
+        .changed
+        .set(Some(|| pictured_in([200, 60, 40, 255])));
+    let mut node = self::node(&folder, &plugins);
+    assert!(node.wait_for_pictures(std::time::Duration::from_secs(5)));
+    node.pump();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    assert_ne!(
+        screen(&surface),
+        before,
+        "the picture handed over now is shown"
+    );
+}
+
 /// A description its source let be kept for a while is taken from the cache in the first half of that while: a node
 /// that restarts does not ask for it, nor does the minute's pass; what its source let be kept by the cache's own rule
 /// is asked as before (D223).

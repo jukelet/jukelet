@@ -43,10 +43,11 @@ screens:
       album: { order: 40, item: { source: catalogue, path: album } }
 "#;
 
-/// The simulators, with every item's artwork at an address of `server`.
+/// The simulators, with every item's artwork at an address of `server`, its name ending in `cover`.
 struct Addressed {
     inner: Simulators,
     server: String,
+    cover: &'static str,
 }
 
 impl Plugins for Addressed {
@@ -55,6 +56,7 @@ impl Plugins for Addressed {
         Ok(Box::new(AtAddress {
             inner,
             server: self.server.clone(),
+            cover: self.cover,
         }))
     }
     fn output(
@@ -78,6 +80,7 @@ impl Plugins for Addressed {
 struct AtAddress {
     inner: Box<dyn Source>,
     server: String,
+    cover: &'static str,
 }
 
 impl Source for AtAddress {
@@ -87,7 +90,10 @@ impl Source for AtAddress {
     fn get(&mut self, id: ExternalId, account: Option<AccountId>) -> Result<Item, Error> {
         let mut item = self.inner.get(id.clone(), account)?;
         let name = id.replace('/', "-");
-        item.artwork = Some(Artwork::Url(format!("{}/{name}.png", self.server)));
+        item.artwork = Some(Artwork::Url(format!(
+            "{}/{name}{}.png",
+            self.server, self.cover
+        )));
         Ok(item)
     }
     fn children(
@@ -193,6 +199,7 @@ fn the_pictures_of_a_screen_are_fetched_four_at_once() {
     let plugins = Addressed {
         inner: Simulators::default(),
         server: address,
+        cover: "",
     };
     let config = jukelet_host::config::parse(DOCUMENT, "home.yaml").unwrap();
     let cache = jukelet_host::cache::Cache::open(&folder.join("cache")).unwrap();
@@ -210,5 +217,87 @@ fn the_pictures_of_a_screen_are_fetched_four_at_once() {
         came.0.lock().unwrap().1,
         4,
         "pictures asked of the server at once"
+    );
+}
+
+/// A server of pictures that answers each at once, and counts them.
+fn counting_server() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let fetched = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = fetched.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|read| read > 2) {
+                line.clear();
+            }
+            fetched.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let body = dot();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        }
+    });
+    (address, counted)
+}
+
+/// A node that starts again takes the pictures its cache kept from the run before, also of items whose source gives
+/// no lifetime and is asked for them again, rather than fetch them again (D230: what is not needed is not fetched).
+/// A picture whose source names another address now is fetched from there: the one kept is not that one.
+#[test]
+fn a_restart_takes_the_pictures_the_cache_kept_without_fetching_them() {
+    jukelet_host::http::reach_this_machine();
+    let (address, fetched) = counting_server();
+    let folder = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("artwork-kept");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let plugins = Addressed {
+        inner: Simulators::default(),
+        server: address,
+        cover: "",
+    };
+    let config = jukelet_host::config::parse(DOCUMENT, "home.yaml").unwrap();
+    let run = |plugins: &Addressed, wait_for: usize| {
+        let cache = jukelet_host::cache::Cache::open(&folder.join("cache")).unwrap();
+        let store = Box::new(jukelet_core::storage::MemoryStore::default());
+        let mut node = Node::start_cached(&folder, store, cache, &config, plugins, None).unwrap();
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(2)
+            && (fetched.load(std::sync::atomic::Ordering::SeqCst) < wait_for
+                || began.elapsed() < Duration::from_millis(500))
+        {
+            node.advance(Duration::from_millis(20));
+            node.pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    run(&plugins, 4);
+    assert_eq!(
+        fetched.load(std::sync::atomic::Ordering::SeqCst),
+        4,
+        "the first run fetches each"
+    );
+    run(&plugins, usize::MAX);
+    assert_eq!(
+        fetched.load(std::sync::atomic::Ordering::SeqCst),
+        4,
+        "the restart fetches none"
+    );
+    // The covers move to new addresses: each is fetched again.
+    let moved = Addressed {
+        cover: "-new",
+        ..plugins
+    };
+    run(&moved, 8);
+    assert_eq!(
+        fetched.load(std::sync::atomic::Ordering::SeqCst),
+        8,
+        "the restart fetches each from its new address"
     );
 }

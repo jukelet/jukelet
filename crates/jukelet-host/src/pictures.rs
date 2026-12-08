@@ -251,7 +251,7 @@ pub(crate) struct Pictures {
     /// The pictures of items asked for in a way their source no longer gives, whose answers are dropped.
     stale: BTreeSet<ImageRef>,
     /// The items whose artwork was had in this run: asked for again, after the bound forgot it, it is taken from the
-    /// cache first. A new run fetches it again, which shows a cover that changed.
+    /// cache first, as is one the cache kept from a run before.
     had: BTreeSet<ItemId>,
     /// How many jobs were handed to the worker, for the tests.
     #[cfg(test)]
@@ -349,16 +349,24 @@ impl Pictures {
     }
 
     /// How the artwork of an item is had: from the cache first when it was had before in this run, as after the bound
-    /// forgot it, so that it is not fetched again (found by the review of A3's artwork).
+    /// forgot it, so that it is not fetched again (found by the review of A3's artwork), and when the cache kept it in
+    /// a run before, so that a start does not fetch what it has (D230). One kept in a run before is taken only if it
+    /// was fetched from the same address less than [`LIVES`](crate::cache::LIVES) ago ([`Cache::has_artwork_from`]): a
+    /// start fetches a cover at a new address, and one that changed at the same address shows once the cache lets go
+    /// of the one it kept, with its item's lifetime, or that long after it was fetched.
     fn origin(&self, item: ItemId, origin: Origin) -> Origin {
+        let kept = |url: &str| {
+            (self.cache.as_ref()).is_some_and(|cache| cache.has_artwork_from(item, Some(url)))
+        };
         match origin {
-            Origin::Url(url) if self.had.contains(&item) => Origin::KeptOr(url),
+            Origin::Url(url) if self.had.contains(&item) || kept(&url) => Origin::KeptOr(url),
             other => other,
         }
     }
 
     /// Whether the artwork of the item was had in this run.
-    pub(crate) fn had(&self, item: ItemId) -> bool {
+    #[cfg(test)]
+    fn had(&self, item: ItemId) -> bool {
         self.had.contains(&item)
     }
 
@@ -840,13 +848,18 @@ fn decoded(bytes: &[u8], seen: Seen) -> Outcome {
 /// `cache` when it cannot be had otherwise.
 fn read_artwork(item: ItemId, origin: Origin, cache: Option<&Cache>) -> Outcome {
     let kept = || cache.and_then(|cache| cache.artwork(item));
+    let mut from = None;
     let had = match origin {
         Origin::KeptOr(url) => match kept() {
             Some(bytes) => return decoded(&bytes, Seen::default()),
             None => return read_artwork(item, Origin::Url(url), cache),
         },
-        Origin::Url(url) => crate::http::fetch(&url)
-            .map_err(|error| format!("it cannot be fetched from {url}: {error}")),
+        Origin::Url(url) => {
+            let fetched = crate::http::fetch(&url)
+                .map_err(|error| format!("it cannot be fetched from {url}: {error}"));
+            from = Some(url);
+            fetched
+        }
         Origin::Bytes(bytes) => Ok(bytes),
         Origin::Kept(why) => Err(why.into()),
     };
@@ -857,7 +870,7 @@ fn read_artwork(item: ItemId, origin: Origin, cache: Option<&Cache>) -> Outcome 
                 // of the cover the cache has. A picture that cannot be kept is shown all the same; the node says
                 // why, once.
                 if let Some(cache) = cache {
-                    cache.keep_artwork(item, &bytes);
+                    cache.keep_artwork(item, &bytes, from.as_deref());
                 }
                 return read;
             }
@@ -1337,9 +1350,20 @@ mod tests {
             ),
             Outcome::Read { .. }
         ));
-        // An item not had in this run is fetched.
+        // An item not had in this run is fetched, unless the cache kept it in a run before, from the same address.
         let other = ItemId::derive(&"radio".parse().unwrap(), "other");
         assert!(matches!(pictures.origin(other, url()), Origin::Url(_)));
+        let mut restarted = Pictures::new(None);
+        restarted.use_cache(cache.clone());
+        assert!(!restarted.had(item));
+        assert!(
+            matches!(restarted.origin(item, url()), Origin::Url(_)),
+            "handed over, not had from the address"
+        );
+        cache.keep_artwork(item, &dot(), Some("https://covers.example/trojka.png"));
+        assert!(matches!(restarted.origin(item, url()), Origin::KeptOr(_)));
+        let moved = Origin::Url("https://covers.example/new.png".into());
+        assert!(matches!(restarted.origin(item, moved), Origin::Url(_)));
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
