@@ -222,6 +222,87 @@ fn a_node_without_its_output_refuses_and_says_which() {
     );
 }
 
+/// A probe that counts how often it was asked, and finds the network as it was.
+#[derive(Clone, Default)]
+struct Asked(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl jukelet_host::connectivity::Probe for Asked {
+    fn reach(&self) -> Option<jukelet_host::connectivity::Reach> {
+        None
+    }
+    fn ask(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn aim(&self, _: Vec<jukelet_host::connectivity::Host>) {}
+}
+
+/// An output that answers a play `timeout` cannot take it now, as one that paces its own requests (contract 0.13,
+/// `rate-limited`): the start fails as any refused start, and its tile says so, but the network is not looked at,
+/// which a speaker out of reach makes the host do.
+#[test]
+fn an_output_that_cannot_take_a_play_now_is_no_sign_of_the_network() {
+    let config = parse(
+        &HOUSEHOLD.replacen("plugin: simulated-output", "plugin: fickle-output", 1),
+        "home.yaml",
+    )
+    .unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let probe = Asked::default();
+    node.use_probe(Box::new(probe.clone()));
+    let state = plugins.fickle.borrow().clone().unwrap();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    node.take_events();
+    node.take_log();
+    let press = |node: &mut Node| {
+        let asked = probe.0.load(std::sync::atomic::Ordering::SeqCst);
+        surface.borrow_mut().press("deck", 0, 0).unwrap();
+        node.pump();
+        let events = node.take_events();
+        let tile = surface.borrow().image("deck", 0, 0).cloned();
+        (
+            events,
+            tile,
+            probe.0.load(std::sync::atomic::Ordering::SeqCst) - asked,
+        )
+    };
+
+    state.borrow_mut().busy = true;
+    let (events, tile, probed) = press(&mut node);
+    assert!(
+        matches!(
+            &events[..],
+            [
+                Event::PlayRequested { .. },
+                Event::PlaybackChanged {
+                    state: Transport::Stopped,
+                    ..
+                },
+                Event::StartFailed { .. }
+            ]
+        ),
+        "{events:?}"
+    );
+    assert_eq!(tile, drawn(Some("🚒"), "Wielki pożar", Live::Failed));
+    assert_eq!(probed, 0, "the network is not looked at");
+    let log = node.take_log();
+    assert!(
+        log.iter()
+            .any(|line| line.contains("could not take the request now")
+                && line.contains("no sign of the network")),
+        "{log:?}"
+    );
+
+    // A speaker out of reach is a sign of the network.
+    {
+        let mut state = state.borrow_mut();
+        state.busy = false;
+        state.refuses = true;
+    }
+    let (_, _, probed) = press(&mut node);
+    assert_eq!(probed, 1);
+}
+
 #[test]
 fn an_output_that_refuses_or_goes_away_does_not_leave_a_tile_starting() {
     let config = parse(
