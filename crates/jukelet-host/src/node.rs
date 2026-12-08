@@ -2011,8 +2011,9 @@ impl Node {
                 |rules: &jukelet_core::rules::Rules| (rules.iter()).any(|known| Some(known) == new);
             same(&self.config.rules) || same(&self.replaced_rules)
         };
-        let (kept, saved): (Vec<_>, Vec<_>) =
-            (alarms(&self.core, config).into_iter()).partition(|(rule, _)| ran(rule));
+        let (kept, saved): (Vec<_>, Vec<_>) = (alarms(&self.core, config, &placed_in(config))
+            .into_iter())
+        .partition(|(rule, _)| ran(rule));
         let refused = (saved.into_iter())
             .map(|(rule, what)| {
                 format!(
@@ -2274,7 +2275,7 @@ impl Node {
         let before = std::mem::replace(&mut self.config, config.clone());
         self.replaced_rules = before.rules;
         self.log.extend(alarms_said);
-        for said in alarms(&self.core, config) {
+        for said in alarms(&self.core, config, &self.placed) {
             self.alarms_said.insert(said);
         }
         self.ahead_due = true;
@@ -2875,7 +2876,7 @@ impl Node {
     /// Says once each rule of the clock the node runs that would play an item whose source, as the node knows it now,
     /// does not let it play by itself at a set time (`no-alarm`): it is refused each time it fires.
     fn say_alarms(&mut self) {
-        for (rule, what) in alarms(&self.core, &self.config) {
+        for (rule, what) in alarms(&self.core, &self.config, &self.placed) {
             let line = alarm_said(&rule, &what);
             if self.alarms_said.insert((rule, what)) {
                 self.log.push(line);
@@ -3733,9 +3734,9 @@ impl Node {
                     .map(|(account, _)| account.clone())
                     .collect();
                 let refuses = self.refusing.contains(source) && unsigned.is_empty();
-                let refused: Vec<ItemId> = (self.config.items.iter())
-                    .filter(|item| item.source == *source && self.unsigned_items.contains(&item.id))
-                    .map(|item| item.id)
+                let refused: Vec<ItemId> = (self.unsigned_items.iter())
+                    .filter(|item| self.placed_at(**item).is_some_and(|(at, _)| at == *source))
+                    .copied()
                     .collect();
                 if written.accounts.is_empty() && !refuses && refused.is_empty() {
                     return None;
@@ -4491,13 +4492,21 @@ impl Node {
         }
     }
 
+    /// Where the configuration places an item at its source, by the index of its items: its source and its path there.
+    pub(super) fn placed_at(&self, item: ItemId) -> Option<(ConfigKey, String)> {
+        let known = self
+            .placed
+            .get(&item)
+            .and_then(|at| self.config.items.get(*at))?;
+        Some((known.source.clone(), known.external.clone()))
+    }
+
     /// Places an item on a screen of the library, as a change of the managed layer of the configuration (ADR 0005,
     /// F-EXP-6): the placement `placement` of `screen`, with this order and the item as its source names it. Whether
     /// it was placed; why not is said in the log.
     fn pin(&mut self, item: ItemId, screen: &ConfigKey, placement: &Slug, order: i32) -> bool {
-        let at = (self.config.items.iter())
-            .find(|known| known.id == item)
-            .map(|known| (known.source.clone(), known.external.clone()))
+        let at = self
+            .placed_at(item)
             .or_else(|| self.entries_at.get(&item).cloned());
         let Some((source, external)) = at else {
             self.log.push(format!(
@@ -4547,9 +4556,8 @@ impl Node {
     fn list_entries(&mut self, surface: SurfaceId, item: ItemId, waited: Duration) {
         self.listing.remove(&surface);
         self.forget_entries();
-        let at = (self.config.items.iter())
-            .find(|known| known.id == item)
-            .map(|known| (known.source.clone(), known.external.clone()))
+        let at = self
+            .placed_at(item)
             .or_else(|| self.entries_at.get(&item).cloned());
         let title = self.titles.get(&item).cloned().unwrap_or_default();
         let Some((source, external)) = at else {
@@ -5214,9 +5222,8 @@ impl Node {
         waited: Duration,
     ) {
         self.listing_artists.remove(&(output.clone(), item));
-        let at = (self.config.items.iter())
-            .find(|known| known.id == item)
-            .map(|known| (known.source.clone(), known.external.clone()))
+        let at = self
+            .placed_at(item)
             .or_else(|| self.entries_at.get(&item).cloned());
         let title = self.titles.get(&item).cloned().unwrap_or_default();
         let Some((source, external)) = at else {
@@ -5379,7 +5386,7 @@ impl Node {
         for item in gone {
             self.entries_at.remove(&item);
             self.listed_for.remove(&item);
-            if !self.config.items.iter().any(|known| known.id == item) {
+            if !self.placed.contains_key(&item) {
                 self.artwork_urls.remove(&item);
                 self.artwork_refused.remove(&item);
                 self.titles.remove(&item);
@@ -6104,9 +6111,7 @@ impl Node {
             }
             Some(url) => Had::Url(url.clone()),
             None => {
-                let placed = (self.config.items.iter())
-                    .find(|known| known.id == item)
-                    .map(|known| (known.source.clone(), known.external.clone()));
+                let placed = self.placed_at(item);
                 // An entry that was listed is asked for with the account it was listed for, which has it: it may
                 // be of that account's own library, which the household's account cannot read.
                 let listed_for = match placed {
@@ -6686,11 +6691,15 @@ fn station_setups(config: &Config) -> Vec<StationSetup> {
 /// The rules of `config` set off by the clock that would play an item whose source, as far as `core` knows it now, does
 /// not let it play by itself at a set time (`no-alarm`, ADR 0015), each with the item as the log names it: its title,
 /// and its source and path as the configuration writes them.
-fn alarms(core: &Core, config: &Config) -> Vec<(ConfigKey, String)> {
+fn alarms(
+    core: &Core,
+    config: &Config,
+    placed: &BTreeMap<ItemId, usize>,
+) -> Vec<(ConfigKey, String)> {
     (core.alarms(&config.rules).into_iter())
         .map(|(rule, item)| {
             let title = core.title(item).unwrap_or("an item");
-            let named = (config.items.iter()).find(|known| known.id == item);
+            let named = placed.get(&item).and_then(|at| config.items.get(*at));
             let at = named.map_or_else(
                 || format!("{item}"),
                 |known| format!("{}/{}", known.source, known.external),
