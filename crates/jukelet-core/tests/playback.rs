@@ -334,8 +334,20 @@ fn what_cannot_be_played_is_refused_with_the_reason_and_marked_on_the_tile() {
     );
     assert_eq!(lives(&album_refused), only(2, Live::Refused));
 
-    // The mark moves with the next refusal.
-    let missing_refused = core.step(press(3));
+    // The mark moves with the next refusal: an item the node does not know is asked of its host first (D230), and
+    // refused when the host has no description of it either.
+    assert!(
+        core.step(press(3))
+            .contains(&Output::Effect(Effect::DescribeItem {
+                surface: DECK,
+                item: missing()
+            }))
+    );
+    let missing_refused = core.step(Input::ItemDescribed {
+        surface: DECK,
+        item: missing(),
+        refused: None,
+    });
     assert_eq!(
         events(&missing_refused),
         refused(missing(), Refusal::UnknownItem)
@@ -761,7 +773,12 @@ fn the_tile_of_an_item_its_source_does_not_have_is_marked_unavailable() {
             vec![]
         ])
     );
-    let pressed = core.step(press(3));
+    core.step(press(3));
+    let pressed = core.step(Input::ItemDescribed {
+        surface: DECK,
+        item: missing(),
+        refused: None,
+    });
     assert_eq!(lives(&pressed), only(3, Live::Refused));
     assert_eq!(badges(&pressed).unwrap()[3], unavailable);
 }

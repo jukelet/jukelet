@@ -617,10 +617,10 @@ fn items_that_changed_at_their_source_are_seen_within_a_minute() {
     ));
 }
 
-/// An item that was out of reach and that the minute's ask finds its source does not have, before the retry of C4
-/// asks for it, is said once all the same (found by the review of C5).
+/// An item that was out of reach and that its source, once back, says it does not have is said once, and not again
+/// while it stays in sight (found by the review of C5; D230: nothing is asked of all placed items each minute).
 #[test]
-fn an_item_out_of_reach_that_the_minute_finds_missing_is_said_once() {
+fn an_item_out_of_reach_that_its_source_then_does_not_have_is_said_once() {
     use jukelet_host::node::{DESCRIBE_AGAIN, DESCRIBE_EVERY};
     use std::time::Duration;
 
@@ -640,8 +640,7 @@ fn an_item_out_of_reach_that_the_minute_finds_missing_is_said_once() {
     home.node.advance(Duration::from_secs(2));
     home.node.take_log();
     home.plugins.offline.set(false);
-    // The minute comes 2 s before the retry would.
-    home.node.advance(DESCRIBE_EVERY - Duration::from_secs(32));
+    home.node.advance(DESCRIBE_AGAIN);
     let said = home.node.take_log();
     assert_eq!(
         said.iter()
@@ -654,34 +653,8 @@ fn an_item_out_of_reach_that_the_minute_finds_missing_is_said_once() {
         home.surface().borrow().image("deck", 0, 2).cloned(),
         unavailable("Kind of Blue", Live::Idle)
     );
-    home.node.advance(DESCRIBE_AGAIN);
-    assert_eq!(home.node.take_log(), Vec::<String>::new());
-}
-
-/// The minute's ask is spread over the ticks, a few items at each, so that a press waits for no more than those
-/// (found by the review of C5).
-#[test]
-fn the_minute_asks_a_few_items_at_each_tick() {
-    use jukelet_host::node::{DESCRIBE_AT_ONCE, DESCRIBE_EVERY};
-    use std::time::Duration;
-
-    let more: String = (1..=6)
-        .map(|n| format!("      extra-{n}: {{ order: {}, item: {{ source: catalogue, path: extra/{n} }} }}\n", 40 + n))
-        .collect();
-    let gone = "      gone: { order: 40, item: { source: catalogue, path: deleted }, label: \"Missing\" }\n";
-    let mut home = Running::start();
-    assert_eq!(
-        home.apply(&household_with(gone, &format!("{gone}{more}"))),
-        Ok(true)
-    );
-    // Ten items: four of the household and six more.
-    let asked = home.plugins.asked.get();
     home.node.advance(DESCRIBE_EVERY);
-    assert_eq!(home.plugins.asked.get(), asked + DESCRIBE_AT_ONCE);
-    home.node.advance(Duration::from_millis(20));
-    assert_eq!(home.plugins.asked.get(), asked + 10);
-    home.node.advance(Duration::from_millis(20));
-    assert_eq!(home.plugins.asked.get(), asked + 10);
+    assert_eq!(home.node.take_log(), Vec::<String>::new());
 }
 
 #[test]

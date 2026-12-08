@@ -100,6 +100,100 @@ fn a_node_that_starts_without_the_sign_in_recovers_when_it_is_made() {
     assert!(played(&press(&mut node, &plugins, 1)));
 }
 
+/// A press on an item the node could not describe yet, whose source then says that it needs a sign-in, is refused for
+/// that sign-in, naming the account the listener hears the source with, as for an item the node knows (D231), also
+/// before the node learnt that the account is not signed in any more.
+#[test]
+fn a_press_on_an_item_not_described_that_needs_a_sign_in_names_the_account() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("home");
+    plugins.throttle.wait(40);
+    let config = parse(SERVICE, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.take_events();
+    plugins.throttle.wait(0);
+    plugins.accounts.run_out("home");
+    let events = press(&mut node, &plugins, 1);
+    assert!(
+        (events.iter()).any(|event| matches!(
+            event,
+            Event::PlayRefused {
+                reason: jukelet_core::Refusal::AuthorisationNeeded { source, account },
+                ..
+            } if source.to_string() == "streaming"
+                && account.as_ref().map(|account| account.as_str()) == Some("home")
+        )),
+        "{events:?}"
+    );
+}
+
+/// The key of next pressed by another profile than the one whose session plays, at an entry the node could not
+/// describe yet whose source needs a sign-in, names the account of the session's owner, for whom the queue plays its
+/// entries, as it would for an entry the node knows.
+#[test]
+fn next_by_another_profile_at_an_entry_not_described_names_the_owners_account() {
+    let document = r#"
+schema: 1
+sources:
+  streaming:
+    plugin: simulated-source
+    settings: { service: true }
+    accounts: { family: {}, kids: {} }
+    default-account: family
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+    selectable-profiles: [family, kid]
+profiles:
+  family: { name: Rodzina, home: music }
+  kid: { name: Dziecko, home: music, behaviours: { core.account.streaming: kids } }
+screens:
+  music:
+    name: Music
+    behaviours: { core.next: group }
+    placements:
+      next: { order: 0, action: playback.next }
+      first: { order: 1, item: { source: streaming, path: songs/1 } }
+      second: { order: 2, item: { source: streaming, path: songs/2 } }
+      tune: { order: 3, item: { source: streaming, path: tune } }
+      third: { order: 4, item: { source: streaming, path: songs/3 } }
+"#;
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    // Nothing is described at the start, and nothing in the background while the service's wait lasts.
+    plugins.throttle.wait(40);
+    let mut node = Node::start(&parse(document, "home.yaml").unwrap(), &plugins, None).unwrap();
+    node.take_events();
+    plugins.throttle.wait(0);
+    // The family's session plays the second song; the kid takes the station, and presses next.
+    assert!(played(&press(&mut node, &plugins, 2)));
+    plugins.accounts.run_out("family");
+    let switch = jukelet_api::station::SwitchProfile {
+        station: "demo".parse().unwrap(),
+        profile: "kid".parse().unwrap(),
+    };
+    node.switch_profile(&switch).unwrap();
+    node.take_events();
+    let events = press(&mut node, &plugins, 0);
+    assert!(
+        (events.iter()).any(|event| matches!(
+            event,
+            Event::PlayRefused {
+                reason: jukelet_core::Refusal::AuthorisationNeeded { source, account },
+                ..
+            } if source.to_string() == "streaming"
+                && account.as_ref().map(|account| account.as_str()) == Some("family")
+        )),
+        "{events:?}"
+    );
+}
+
 /// A sign-in that runs out is learnt at the next asking, [`ACCOUNTS_EVERY`] apart, and not before.
 #[test]
 fn the_sources_are_asked_for_their_accounts_at_intervals() {

@@ -761,6 +761,30 @@ impl Navigation {
         self.surfaces.get(&surface).map(|shown| shown.grid)
     }
 
+    /// The items placed on the page of a library screen that a surface shows, in the order of its keys: what it costs
+    /// to find them grows with the keys of the surface, not with the placements of the screen.
+    pub(crate) fn items_shown(&self, surface: SurfaceId) -> Vec<ItemId> {
+        let Some(shown) = self.surfaces.get(&surface) else {
+            return Vec::new();
+        };
+        if shown.trail.at.screen.library().is_none() {
+            return Vec::new();
+        }
+        let Some((screen, page)) = resolve(&self.screens, &shown.trail.at, shown.grid) else {
+            return Vec::new();
+        };
+        (page.cells.iter())
+            .filter_map(|cell| match cell {
+                Cell::Entry(index) => screen.placements().get(*index),
+                _ => None,
+            })
+            .filter_map(|placement| match placement.target {
+                Some(Target::Item(item)) => Some(item),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The screen and the page a surface shows.
     pub(crate) fn at(&self, surface: SurfaceId) -> Option<(ScreenId, usize)> {
         let at = &self.surfaces.get(&surface)?.trail.at;

@@ -1,5 +1,5 @@
-//! The items in sight (`Core::items_in_sight`): those of the library screens the surfaces show, then those of each
-//! station's home screen, each once, which a host asks its sources for before the others (row C1 of `plan-0.4.md`).
+//! The items in sight (`Core::items_in_sight`): those on the pages of library screens the surfaces show, each once,
+//! the only items of the setup a host asks its sources to describe by itself (rows C1 and D230 of `plan-0.4.md`).
 
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{Core, Effect, Input, Output, Setup, StationSetup, SurfaceId};
@@ -45,7 +45,7 @@ fn placement(key: &str, order: i32, target: Target) -> Placement {
 }
 
 /// The family's home: a way to the shelf, items 1 and 2, the profile switcher. The shelf: items 3 and 2. Mia's home:
-/// item 4.
+/// item 4. The attic: items 10 to 19, more than a page of a deck of 2 × 2 keys shows.
 fn screens() -> BTreeMap<ConfigKey, Screen> {
     let home = [
         placement("to-shelf", 0, Target::Screen(key("shelf"))),
@@ -58,7 +58,18 @@ fn screens() -> BTreeMap<ConfigKey, Screen> {
         placement("two", 1, Target::Item(id(2))),
     ];
     let mia = [placement("four", 0, Target::Item(id(4)))];
+    let attic = (10..20).map(|number| {
+        placement(
+            &format!("i{number}"),
+            number as i32,
+            Target::Item(id(number)),
+        )
+    });
     BTreeMap::from([
+        (
+            key("attic"),
+            Screen::new(key("attic"), "Attic", attic).unwrap(),
+        ),
         (key("home"), Screen::new(key("home"), "Home", home).unwrap()),
         (
             key("shelf"),
@@ -79,12 +90,12 @@ fn station(name: &str, default: &str) -> StationSetup {
     }
 }
 
-fn core(stations: Vec<StationSetup>) -> Core {
-    Core::new(Setup {
+fn setup() -> Setup {
+    Setup {
         rules: Default::default(),
-        stations,
+        stations: Vec::new(),
         screens: screens(),
-        items: (1..=4).map(item).collect(),
+        items: (1..=4).chain(10..20).map(item).collect(),
         transformers: Vec::new(),
         behaviours: Default::default(),
         household_slots: Vec::new(),
@@ -94,6 +105,13 @@ fn core(stations: Vec<StationSetup>) -> Core {
         collections: Vec::new(),
         trees: Vec::new(),
         modes: Vec::new(),
+    }
+}
+
+fn core(stations: Vec<StationSetup>) -> Core {
+    Core::new(Setup {
+        stations,
+        ..setup()
     })
 }
 
@@ -120,28 +138,27 @@ fn press(core: &mut Core, surface: SurfaceId, key: usize) -> Option<ScreenId> {
 }
 
 #[test]
-fn without_a_surface_the_home_screens_are_in_sight_each_item_once() {
+fn without_a_surface_nothing_is_in_sight() {
     let core = core(vec![
         station("kitchen", "family"),
         station("study", "family"),
         station("attic", "mia"),
     ]);
-    assert_eq!(core.items_in_sight(), [id(1), id(2), id(4)]);
+    assert_eq!(core.items_in_sight(), []);
 }
 
 #[test]
-fn the_screens_shown_come_before_the_home_screens() {
+fn only_the_screens_the_surfaces_show_are_in_sight_each_item_once() {
     let mut core = core(vec![station("kitchen", "family"), station("study", "mia")]);
     attach(&mut core, KITCHEN_DECK, "kitchen");
     attach(&mut core, STUDY_DECK, "study");
     assert_eq!(core.items_in_sight(), [id(1), id(2), id(4)]);
-    // The kitchen's deck opens the shelf: the screens the decks show come first, the shelf and Mia's home, item 2
-    // once; then the family's home, which the kitchen's deck shows when it comes back.
+    // The kitchen's deck opens the shelf: the family's home is no longer in sight, item 2 is given once.
     assert_eq!(
         press(&mut core, KITCHEN_DECK, 0),
         Some(ScreenId::Library(key("shelf")))
     );
-    assert_eq!(core.items_in_sight(), [id(3), id(2), id(4), id(1)]);
+    assert_eq!(core.items_in_sight(), [id(3), id(2), id(4)]);
 }
 
 #[test]
@@ -150,5 +167,131 @@ fn a_screen_that_is_not_of_the_library_adds_nothing() {
     attach(&mut core, KITCHEN_DECK, "kitchen");
     // The profile switcher shows the station's profiles, not a screen of the library.
     assert_eq!(press(&mut core, KITCHEN_DECK, 3), Some(ScreenId::Profiles));
-    assert_eq!(core.items_in_sight(), [id(1), id(2)]);
+    assert_eq!(core.items_in_sight(), []);
+}
+
+/// Of a screen longer than a page, only the page a surface shows is in sight; turning the page brings the next.
+#[test]
+fn only_the_page_shown_is_in_sight() {
+    let family = Profile::new(key("family"), "Family", key("attic"));
+    let mut attic = Core::new(Setup {
+        stations: vec![StationSetup {
+            profiles: Profiles::new(vec![family], &key("family")).unwrap(),
+            ..station("attic", "family")
+        }],
+        ..setup()
+    });
+    attach(&mut attic, KITCHEN_DECK, "attic");
+    let first = attic.items_in_sight();
+    assert!(!first.is_empty() && first.len() < 10, "{first:?}");
+    assert_eq!(first[0], id(10));
+    // The last key of a page of the automatic layout turns to the next page.
+    let turned = attic.step(Input::KeyPressed {
+        surface: KITCHEN_DECK,
+        key: 3,
+    });
+    assert!(!turned.is_empty());
+    let second = attic.items_in_sight();
+    assert!(!second.is_empty(), "{turned:?}");
+    assert!(
+        second.iter().all(|item| !first.contains(item)),
+        "{first:?} then {second:?}"
+    );
+}
+
+/// The kitchen's core without a description of item 1, which its home places on key 1.
+fn without_item_one() -> Core {
+    let mut core = Core::new(Setup {
+        stations: vec![station("kitchen", "family")],
+        items: (2..=4).chain(10..20).map(item).collect(),
+        ..setup()
+    });
+    attach(&mut core, KITCHEN_DECK, "kitchen");
+    core
+}
+
+fn refusal(outputs: &[Output]) -> Option<&jukelet_core::Refusal> {
+    outputs.iter().find_map(|output| match output {
+        Output::Event(jukelet_core::Event::PlayRefused { reason, .. }) => Some(reason),
+        _ => None,
+    })
+}
+
+/// A press on an item the node does not know asks the host to describe it, and goes on once it is: here to the output,
+/// which is not attached; an item still not known then is refused as one the node does not know.
+#[test]
+fn a_press_on_an_item_not_described_waits_for_its_description() {
+    let mut core = without_item_one();
+    let pressed = core.step(Input::KeyPressed {
+        surface: KITCHEN_DECK,
+        key: 1,
+    });
+    assert!(
+        pressed.contains(&Output::Effect(Effect::DescribeItem {
+            surface: KITCHEN_DECK,
+            item: id(1),
+        })),
+        "{pressed:?}"
+    );
+    assert_eq!(refusal(&pressed), None);
+    assert!(core.awaits_description(KITCHEN_DECK, id(1)));
+    core.step(Input::ItemsDescribed {
+        items: vec![item(1)],
+        gone: Vec::new(),
+    });
+    let went_on = core.step(Input::ItemDescribed {
+        surface: KITCHEN_DECK,
+        item: id(1),
+        refused: None,
+    });
+    assert!(
+        matches!(
+            refusal(&went_on),
+            Some(jukelet_core::Refusal::OutputUnavailable { .. })
+        ),
+        "{went_on:?}"
+    );
+    assert!(!core.awaits_description(KITCHEN_DECK, id(1)));
+
+    let mut core = without_item_one();
+    core.step(Input::KeyPressed {
+        surface: KITCHEN_DECK,
+        key: 1,
+    });
+    let refused = core.step(Input::ItemDescribed {
+        surface: KITCHEN_DECK,
+        item: id(1),
+        refused: None,
+    });
+    assert_eq!(refusal(&refused), Some(&jukelet_core::Refusal::UnknownItem));
+
+    // One whose source could not be asked is refused for that reason, as a press on an item the node knows would be.
+    let mut core = without_item_one();
+    core.step(Input::KeyPressed {
+        surface: KITCHEN_DECK,
+        key: 1,
+    });
+    let offline = core.step(Input::ItemDescribed {
+        surface: KITCHEN_DECK,
+        item: id(1),
+        refused: Some(jukelet_core::Refusal::Offline),
+    });
+    assert_eq!(refusal(&offline), Some(&jukelet_core::Refusal::Offline));
+}
+
+/// A description handed for some items changes only those: the others stay known, and one gone is forgotten.
+#[test]
+fn items_described_change_only_themselves() {
+    let mut core = without_item_one();
+    assert_eq!(core.title(id(2)), Some("Item 2"));
+    let mut renamed = item(2);
+    renamed.title = "Renamed".into();
+    core.step(Input::ItemsDescribed {
+        items: vec![renamed, item(1)],
+        gone: vec![id(3)],
+    });
+    assert_eq!(core.title(id(1)), Some("Item 1"));
+    assert_eq!(core.title(id(2)), Some("Renamed"));
+    assert_eq!(core.title(id(3)), None);
+    assert_eq!(core.title(id(4)), Some("Item 4"));
 }

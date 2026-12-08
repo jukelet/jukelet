@@ -69,7 +69,7 @@ use jukelet_domain::tile::{Icon, Tile};
 use jukelet_domain::tree::{Node, NodeAt};
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
-use playback::{Origin, PREVIOUS_RESTARTS, Playback, Queue};
+use playback::{Following, Origin, PREVIOUS_RESTARTS, Playback, Queue};
 use profile::{Profile, Profiles};
 use volume::Volumes;
 
@@ -279,6 +279,34 @@ pub enum Input {
     /// refused press, and is sent tiles only if they, their screen, their page or the number of pages changed.
     /// If the brightness changed, every surface is awake again and is told the new one.
     SetupChanged { setup: Box<Setup> },
+    /// What sources said of some items of the setup now, or that they do not have them (`gone`): the setup's items as
+    /// they were, with these in place of what was known of them, and without those gone. Only what sources say
+    /// changes: the screens, the stations, their lists and the marks of refused presses are as they were. The host
+    /// hands what it learns of the items in sight this way, so that what a description costs does not grow with the
+    /// number of items the household placed.
+    ItemsDescribed { items: Vec<Item>, gone: Vec<ItemId> },
+    /// What the host learnt of `item`, which a press on `surface` asked for with [`Effect::DescribeItem`], has been
+    /// handed with [`Input::ItemsDescribed`] or could not be had: the press goes on as if it had come now, if the
+    /// surface still shows what it showed at the press. If the item is still not known it is refused, for the reason
+    /// `refused` gives when its source could not be asked or could not answer (its service away or asking to wait,
+    /// [`Refusal::Offline`]; an account to sign in, [`Refusal::AuthorisationNeeded`]), as a press on an item the node
+    /// knows would be, and as one on an item the node does not know when its source said it does not have it.
+    ItemDescribed {
+        surface: SurfaceId,
+        item: ItemId,
+        refused: Option<Refusal>,
+    },
+    /// What the host learnt of `item`, the entry a queue on `output` goes on to, which the core asked for with
+    /// [`Effect::DescribeNext`], has been handed with [`Input::ItemsDescribed`] or could not be had. The queue goes on:
+    /// with the entry if it plays there, past it if it is a container, does not play on the output or is still not
+    /// known while `refused` is none (its source said it does not have it), and it ends there with the reason
+    /// `refused` gives when its source could not be asked or could not answer. Nothing if the output plays something
+    /// else by now.
+    NextDescribed {
+        output: ConfigKey,
+        item: ItemId,
+        refused: Option<Refusal>,
+    },
     /// Start a mode on a station, in place of the one active there, as a rule's `mode.start` does (D158). A station or
     /// a mode the setup does not have changes nothing.
     StartMode {
@@ -1176,6 +1204,15 @@ pub enum Effect {
     /// Ask the source of a container for its entries, described as the setup's items are, and answer with
     /// [`Input::EntriesListed`] or [`Input::EntriesNotListed`]. A press on `surface` entered it.
     ListEntries { surface: SurfaceId, item: ItemId },
+    /// Ask the source of an item of the setup that the node does not know yet what it is, its description and the
+    /// forms it plays in, before anything else it asks, as a press on `surface` waits for it; hand what it says with
+    /// [`Input::ItemsDescribed`], then answer with [`Input::ItemDescribed`], also when it could not be had.
+    DescribeItem { surface: SurfaceId, item: ItemId },
+    /// Ask the source of the entry `item` of a queue on `output` what it is, as for [`Effect::DescribeItem`]: the
+    /// queue goes on to it, by itself or by the key of next or previous, and it was queued before it was described.
+    /// Hand what it says with [`Input::ItemsDescribed`], then answer with [`Input::NextDescribed`], also when it could
+    /// not be had.
+    DescribeNext { output: ConfigKey, item: ItemId },
     /// Ask the trees of the sources of the nodes `from` for what is below each, and answer for `node` with
     /// [`Input::NodeListed`], with what those that answered listed, or with [`Input::NodeNotListed`] when none did. A
     /// press on `surface` opened `node`: a node of a source's tree, or the roots of one, is its own `from`; a node of a
@@ -1317,6 +1354,15 @@ pub struct Core {
     series: series::AllSeries,
     /// The presses that entered a container whose entries were asked for, by surface.
     entering: BTreeMap<SurfaceId, Entering>,
+    /// The presses on items the node does not know yet, by the surface pressed: each waits for the host to say what
+    /// the item's source said of it ([`Effect::DescribeItem`]).
+    describing: BTreeMap<SurfaceId, Describing>,
+    /// The queues that go on to an entry the node does not know yet, by output: each waits for the host to say what
+    /// the entry's source said of it ([`Effect::DescribeNext`]).
+    awaiting_next: BTreeMap<ConfigKey, AwaitedNext>,
+    /// What the host answered for such an entry that is still not known: whether its source could not be asked, and
+    /// why, by output, until the queue goes on.
+    next_answers: BTreeMap<ConfigKey, (ItemId, Option<Refusal>)>,
     /// The presses that opened a node of a tree whose child nodes and entries were asked for, by surface.
     exploring: BTreeMap<SurfaceId, Exploring>,
     /// The presses that search a node of a tree, by surface, while its trees answer (F-EXP-4).
@@ -1600,6 +1646,45 @@ struct Entering {
     before: Option<Before>,
 }
 
+/// How a queue goes on: by itself, after an item came to its end, or by a press on next or previous.
+#[derive(Debug, Clone, Copy)]
+enum GoingOn {
+    ByItself,
+    Skip {
+        surface: SurfaceId,
+        key: usize,
+        by: isize,
+    },
+}
+
+/// A queue that goes on to an entry the node does not know yet, which waits for its source to say what it is: where it
+/// goes on, how, and what its output played as it began to wait, so that it does not go on over a play started since.
+#[derive(Debug, Clone)]
+struct AwaitedNext {
+    following: Following,
+    going: GoingOn,
+    playing: Option<PlayId>,
+}
+
+/// What a queue goes on to ([`Core::next_to_play`]): an entry to play, an entry to ask for first, an entry that cannot
+/// be asked for and why, or its end.
+enum Next {
+    Play(Following),
+    Wait(Vec<Output>),
+    Refused(Following, ItemId, Refusal),
+    Over,
+}
+
+/// A press on an item of the setup that the node does not know yet, which waits for its source to say what it is.
+#[derive(Debug, Clone)]
+struct Describing {
+    item: ItemId,
+    key: usize,
+    /// The screen and page the surface showed: the press goes on, or the key is marked, only while it is the same.
+    at: Option<(ScreenId, usize)>,
+    origin: Option<Origin>,
+}
+
 /// What a press on a container does (`core.on-enter`, F-BEH-2; D74).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Enter {
@@ -1697,6 +1782,9 @@ impl Core {
             trees: by_key(setup.trees),
             series: series::AllSeries::new(setup.series),
             entering: BTreeMap::new(),
+            describing: BTreeMap::new(),
+            awaiting_next: BTreeMap::new(),
+            next_answers: BTreeMap::new(),
             exploring: BTreeMap::new(),
             searching: BTreeMap::new(),
             household_slots: setup.household_slots,
@@ -2122,10 +2210,7 @@ impl Core {
         }
         // The mode is that of the station whose surface was pressed, as its tiles are drawn and as the host asks the
         // source ([`Core::account`]); of the first station on the output for what no surface asked.
-        let pressed = surface.and_then(|surface| self.station_of(surface));
-        let mode = pressed
-            .or_else(|| self.stations_on(output).first().copied())
-            .and_then(|s| self.modes.active(&self.stations[s].key));
+        let mode = self.mode_for(output, surface);
         let (source, account) =
             (self.playback).unauthorised(item, &self.behaviours, owner, mode)?;
         Some(vec![Output::Event(Event::PlayRefused {
@@ -2133,6 +2218,31 @@ impl Core {
             item,
             reason: Refusal::AuthorisationNeeded { source, account },
         })])
+    }
+
+    /// The mode of the station whose surface was pressed, as its tiles are drawn and as the host asks the source
+    /// ([`Core::account`]); of the first station on the output for what no surface asked.
+    fn mode_for(&self, output: &ConfigKey, surface: Option<SurfaceId>) -> Option<&ConfigKey> {
+        let pressed = surface.and_then(|surface| self.station_of(surface));
+        pressed
+            .or_else(|| self.stations_on(output).first().copied())
+            .and_then(|s| self.modes.active(&self.stations[s].key))
+    }
+
+    /// The account of `source` to sign in that a refusal of `item` names, for `owner` on `output`, when the source
+    /// said it needs one to say what the item is: the one the listener hears the source with, as [`Core::unauthorised`]
+    /// names it for an item the node knows, also while the host has not said yet that it is not signed in; none for a
+    /// source the configuration gives no accounts.
+    fn account_to_sign_in(
+        &self,
+        output: &ConfigKey,
+        surface: Option<SurfaceId>,
+        source: &ConfigKey,
+        item: ItemId,
+        owner: &ConfigKey,
+    ) -> Option<Slug> {
+        let mode = self.mode_for(output, surface);
+        (self.playback).listener_account(source, item, &self.behaviours, owner, mode)
     }
 
     /// Tells the playback the sources of the items that the node's own state keeps: the entries of the lists of
@@ -2603,35 +2713,35 @@ impl Core {
         self.surfaces.get(&surface)
     }
 
-    /// The items placed on the library screens the surfaces show now, then those on the home screen of each
-    /// station's active profile, which a surface shows when it comes: those whose tiles are in sight, which a host
-    /// asks its sources for before the others, in this order. Each is given once.
+    /// The items placed on the pages of library screens that the surfaces show now, in the order of the surfaces and
+    /// their keys: those whose tiles are in sight, the only ones of the setup a host asks its sources to describe by
+    /// itself (D230). Each is given once. A station without a surface, and a page no surface shows, shows nothing; what
+    /// this costs grows with the surfaces and their keys, not with the items the household placed.
     pub fn items_in_sight(&self) -> Vec<ItemId> {
-        let mut screens: Vec<&ConfigKey> = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut items = Vec::new();
         for (surface, station) in &self.surfaces {
             let Some(s) = self.station(station) else {
                 continue;
             };
-            if let Some((screen, _)) = self.stations[s].navigation.at(*surface)
-                && let Some(key) = screen.library()
-                && let Some((key, _)) = self.screens.get_key_value(key)
-            {
-                screens.push(key);
+            for item in self.stations[s].navigation.items_shown(*surface) {
+                if seen.insert(item) {
+                    items.push(item);
+                }
             }
         }
-        screens.extend(
-            self.stations
-                .iter()
-                .map(|station| &station.active_profile().home),
-        );
+        items
+    }
+
+    /// The items of the setup the node will play without a press on their tiles: those its rules play, and the next
+    /// of every queue that plays. A host asks their sources for them as it does for those in sight, so that a rule
+    /// that fires with nobody looking, and a queue that goes on, find them described. Each is given once; what this
+    /// costs grows with the rules and the outputs, not with the items placed.
+    pub fn items_to_play(&self) -> Vec<ItemId> {
         let mut seen = BTreeSet::new();
-        (screens.into_iter())
-            .filter_map(|key| self.screens.get(key))
-            .flat_map(|screen| screen.placements())
-            .filter_map(|placement| match placement.target {
-                Some(Target::Item(item)) => Some(item),
-                _ => None,
-            })
+        let ruled = (self.rules.iter()).flat_map(|rule| rule.plays());
+        let queued = self.playback.next_items();
+        (ruled.chain(queued))
             .filter(|item| seen.insert(*item))
             .collect()
     }
@@ -2983,6 +3093,7 @@ impl Core {
         let output = self.stations[s].output.clone();
         self.playback.forget_failure(&output);
         self.entering.remove(&surface);
+        self.describing.remove(&surface);
         self.exploring.remove(&surface);
         self.searching.remove(&surface);
         self.presses += 1;
@@ -3372,6 +3483,34 @@ impl Core {
                     rule: denial.rule,
                     feedback: denial.feedback,
                 })]
+            }
+            // An item the node does not know yet is asked of its source before the press goes on: the host draws
+            // tiles only for what it knows, and asks only for what is in sight. One whose source is out of reach is
+            // refused at once, as it is when it is known.
+            Pressed::Item { item, origin }
+                if self.playback.item(item).is_none()
+                    && !self.collections.contains_key(&item)
+                    && !self.playback.offline(&self.stations[s].output, item) =>
+            {
+                // What the account the listener hears the source with is not signed in for is refused at once, as
+                // for an item the node knows (F-SRC-9): the source could not say what it is.
+                let output = self.stations[s].output.clone();
+                let active = self.stations[s].active.clone();
+                if let Some(refused) = self.unauthorised(&output, Some(surface), item, &active) {
+                    self.stations[s].navigation.refuse(surface, key);
+                    return refused;
+                }
+                let at = self.stations[s].navigation.at(surface);
+                (self.describing).insert(
+                    surface,
+                    Describing {
+                        item,
+                        key,
+                        at,
+                        origin,
+                    },
+                );
+                vec![Output::Effect(Effect::DescribeItem { surface, item })]
             }
             Pressed::Item { item, origin } => {
                 let enter = (self.playback.item(item))
@@ -3815,6 +3954,39 @@ impl Core {
             self.stations[s].navigation.refuse(surface, key);
             return vec![Output::Event(Event::SkipRefused { surface, output })];
         };
+        self.skip_to(s, surface, key, by, following)
+    }
+
+    /// The press on next or previous goes on to `following`, or past it to the first entry after it, in the direction
+    /// of `by`, that the output plays; an entry the node does not know yet is asked for first (D230).
+    fn skip_to(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        by: isize,
+        following: Following,
+    ) -> Vec<Output> {
+        let output = following.output.clone();
+        let following = match self.next_to_play(following, GoingOn::Skip { surface, key, by }) {
+            Next::Play(following) => following,
+            Next::Wait(outputs) => {
+                self.stations[s].navigation.await_list(surface, key);
+                return outputs;
+            }
+            Next::Refused(_, item, reason) => {
+                self.stations[s].navigation.refuse(surface, key);
+                return vec![Output::Event(Event::PlayRefused {
+                    surface: Some(surface),
+                    item,
+                    reason,
+                })];
+            }
+            Next::Over => {
+                self.stations[s].navigation.refuse(surface, key);
+                return vec![Output::Event(Event::SkipRefused { surface, output })];
+            }
+        };
         let item = following.queue.item();
         // The next goes on where its owner left it; previous starts its item from the beginning, as players do.
         let start_ms = match by < 0 {
@@ -3956,9 +4128,12 @@ impl Core {
             .flatten();
         let mut items: Vec<ItemId> = match series {
             Some(entries) => entries,
+            // An entry the node does not know yet, as an item of a library screen out of sight (D230), is kept: the
+            // host describes the next of a queue as the one before it plays, and one that turns out to be a container,
+            // or not to play on the output, is passed over then (`Playback::describe`).
             None => (listed.into_iter())
                 .filter(|entry| {
-                    self.playback.item(*entry).is_some_and(|entry| {
+                    self.playback.item(*entry).is_none_or(|entry| {
                         !entry.has_children && self.playback.playable(&station.output, entry)
                     })
                 })
@@ -5730,6 +5905,10 @@ impl Core {
             .map(|entering| (entering.key, entering.at.clone())))
         .or_else(|| {
             (self.exploring.get(&surface)).map(|exploring| (exploring.key, exploring.at.clone()))
+        })
+        .or_else(|| {
+            (self.describing.get(&surface))
+                .map(|describing| (describing.key, describing.at.clone()))
         });
         if let (Some((key, at)), Some(s)) = (pressed, self.station_of(surface)) {
             let navigation = &mut self.stations[s].navigation;
@@ -5738,6 +5917,245 @@ impl Core {
             }
         }
         Vec::new()
+    }
+
+    /// Whether a queue on `output` waits for what the source of its entry `item` says it is ([`Effect::DescribeNext`]).
+    pub fn awaits_next(&self, output: &ConfigKey, item: ItemId) -> bool {
+        (self.awaiting_next.get(output))
+            .is_some_and(|awaited| awaited.following.queue.item() == item)
+    }
+
+    /// Whether a press on `surface` waits for what the source of `item` says it is ([`Effect::DescribeItem`]).
+    pub fn awaits_description(&self, surface: SurfaceId, item: ItemId) -> bool {
+        (self.describing.get(&surface)).is_some_and(|describing| describing.item == item)
+    }
+
+    /// The host has said what it learnt of an item a press waited for: the press goes on where the surface still shows
+    /// what it showed then, and is refused if the item is still not known.
+    fn item_described(
+        &mut self,
+        surface: SurfaceId,
+        item: ItemId,
+        refused: Option<Refusal>,
+    ) -> Vec<Output> {
+        let Some(describing) =
+            (self.describing.remove(&surface)).filter(|describing| describing.item == item)
+        else {
+            return Vec::new();
+        };
+        self.no_longer_awaited(surface);
+        let Some(s) = self.station_of(surface) else {
+            return Vec::new();
+        };
+        if self.stations[s].navigation.at(surface) != describing.at {
+            return Vec::new();
+        }
+        if self.playback.item(item).is_none() {
+            self.stations[s].navigation.refuse(surface, describing.key);
+            // A sign-in to make names the account of who pressed, as for an item the node knows.
+            let reason = match refused {
+                Some(Refusal::AuthorisationNeeded { source, .. }) => {
+                    let output = self.stations[s].output.clone();
+                    let active = self.stations[s].active.clone();
+                    let account =
+                        self.account_to_sign_in(&output, Some(surface), &source, item, &active);
+                    Refusal::AuthorisationNeeded { source, account }
+                }
+                refused => refused.unwrap_or(Refusal::UnknownItem),
+            };
+            return vec![Output::Event(Event::PlayRefused {
+                surface: Some(surface),
+                item,
+                reason,
+            })];
+        }
+        let pressed = Pressed::Item {
+            item,
+            origin: describing.origin,
+        };
+        self.pressed(s, surface, describing.key, pressed)
+    }
+
+    /// The entry of a queue that `following` stands at, or the first after it that the output plays, in the direction
+    /// the queue goes: one that is a container or does not play there is passed over, as it would have been had it
+    /// been known when the queue was made, and so is one the node does not know whose source said it does not have
+    /// it. One the node does not know yet is asked for ([`Effect::DescribeNext`]) and the queue waits; one whose
+    /// source could not be asked ends the queue for the reason it gave. One whose source is out of reach is played,
+    /// which refuses it offline as one that is known.
+    fn next_to_play(&mut self, mut following: Following, going: GoingOn) -> Next {
+        let step = match going {
+            GoingOn::Skip { by, .. } if by < 0 => -1,
+            _ => 1,
+        };
+        loop {
+            let item = following.queue.item();
+            let output = following.output.clone();
+            let usable = (self.playback.item(item))
+                .map(|known| !known.has_children && self.playback.playable(&output, known));
+            match usable {
+                Some(true) => return Next::Play(following),
+                Some(false) => {}
+                None if self.playback.offline(&output, item) => return Next::Play(following),
+                None => match (self.next_answers.remove(&output)).filter(|(of, _)| *of == item) {
+                    Some((_, None)) => {}
+                    Some((_, Some(reason))) => return Next::Refused(following, item, reason),
+                    None => {
+                        let playing = self.playback.current_play(&output);
+                        let replaced = self.awaiting_next.insert(
+                            output.clone(),
+                            AwaitedNext {
+                                following,
+                                going,
+                                playing,
+                            },
+                        );
+                        // A press of next that waited is overtaken, as when the queue goes on by itself meanwhile:
+                        // its key is no longer busy.
+                        if let Some(AwaitedNext {
+                            going: GoingOn::Skip { surface, .. },
+                            ..
+                        }) = replaced
+                        {
+                            self.no_longer_awaited(surface);
+                        }
+                        return Next::Wait(vec![Output::Effect(Effect::DescribeNext {
+                            output,
+                            item,
+                        })]);
+                    }
+                },
+            }
+            match following.queue.moved(step) {
+                Some(queue) => following.queue = queue,
+                None => return Next::Over,
+            }
+        }
+    }
+
+    /// Plays the entry of a queue that `following` stands at, as the queue goes on by itself after an item that came
+    /// to its end: for the session's owner, as what a rule denies to them now does not start (F-RULE-1).
+    fn follow(&mut self, following: &Following) -> Vec<Output> {
+        let item = following.queue.item();
+        let start_ms = self.progresses.start(&following.owner, item);
+        let played = match self.stations_on(&following.output).first() {
+            Some(&s) => self.play(
+                s,
+                following.surface,
+                item,
+                None,
+                &following.owner,
+                &following.owner,
+                start_ms,
+                Some(following.queue.clone()),
+            ),
+            None => {
+                let refused =
+                    self.unauthorised(&following.output, following.surface, item, &following.owner);
+                // On an output that no station plays on any more, the sign-in is all there is to ask.
+                refused.unwrap_or_else(|| {
+                    (self.playback).play(
+                        &following.output,
+                        following.surface,
+                        item,
+                        None,
+                        &following.owner,
+                        start_ms,
+                        Some(following.queue.clone()),
+                    )
+                })
+            }
+        };
+        if (played.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))) {
+            self.playback.started_by_itself(&following.output);
+        }
+        played
+    }
+
+    /// The end of a queue that went on by itself, for each entry of `played` that was refused, with its reason; a
+    /// queue that a rule ends is in the rule log, as no press (D104).
+    fn queue_refused(&mut self, following: &Following, played: &[Output]) -> Vec<Output> {
+        let ended: Vec<Output> = (played.iter())
+            .filter_map(|output| match output {
+                Output::Event(Event::PlayRefused { item, reason, .. }) => {
+                    Some(Output::Event(Event::QueueEnded {
+                        output: following.output.clone(),
+                        item: *item,
+                        reason: reason.clone(),
+                    }))
+                }
+                _ => None,
+            })
+            .collect();
+        for output in played {
+            if let Output::Event(Event::PlayRefused {
+                item,
+                reason: Refusal::Restricted { rule, .. },
+                ..
+            }) = output
+                && let Some(&s) = self.stations_on(&following.output).first()
+            {
+                self.logged.push(rule_log::What::QueueRefused {
+                    rule: rule.clone(),
+                    station: self.stations[s].key.clone(),
+                    item: *item,
+                });
+            }
+        }
+        ended
+    }
+
+    /// The host has said what it learnt of the entry a queue waited for: the queue goes on as it would have, unless
+    /// its output plays something else by now.
+    fn next_described(
+        &mut self,
+        output: ConfigKey,
+        item: ItemId,
+        refused: Option<Refusal>,
+    ) -> Vec<Output> {
+        let Some(awaited) = (self.awaiting_next.remove(&output))
+            .filter(|awaited| awaited.following.queue.item() == item)
+        else {
+            return Vec::new();
+        };
+        if let GoingOn::Skip { surface, .. } = awaited.going {
+            self.no_longer_awaited(surface);
+        }
+        if self.playback.current_play(&output) != awaited.playing {
+            return Vec::new();
+        }
+        if self.playback.item(item).is_none() {
+            // A sign-in to make names the account of the session's owner, for whom the queue plays its entries
+            // whoever pressed next, as for an entry the node knows.
+            let refused = refused.map(|refused| match (refused, &awaited.going) {
+                (Refusal::AuthorisationNeeded { source, .. }, going) => {
+                    let surface = match going {
+                        GoingOn::Skip { surface, .. } => Some(*surface),
+                        GoingOn::ByItself => awaited.following.surface,
+                    };
+                    let owner = &awaited.following.owner;
+                    let account = self.account_to_sign_in(&output, surface, &source, item, owner);
+                    Refusal::AuthorisationNeeded { source, account }
+                }
+                (refused, _) => refused,
+            });
+            self.next_answers.insert(output.clone(), (item, refused));
+        }
+        match awaited.going {
+            // The queue goes on at the end of the step, as after an item that came to its end.
+            GoingOn::ByItself => {
+                self.playback.follow_again(awaited.following);
+                Vec::new()
+            }
+            GoingOn::Skip { surface, key, by } => match self.station_of(surface) {
+                Some(s) => self.skip_to(s, surface, key, by, awaited.following),
+                // The surface is gone, and with it the press: the answer is not kept for a later queue, which asks
+                // again.
+                None => {
+                    self.next_answers.remove(&output);
+                    Vec::new()
+                }
+            },
+        }
     }
 
     /// Takes away the busy mark of the key whose list a surface waited for (ADR 0038).
@@ -6218,6 +6636,7 @@ impl Core {
     /// name.
     fn detach(&mut self, surface: SurfaceId) -> Vec<Output> {
         self.entering.remove(&surface);
+        self.describing.remove(&surface);
         self.exploring.remove(&surface);
         self.searching.remove(&surface);
         self.keys.remove(&surface);
@@ -6619,6 +7038,21 @@ impl Core {
             } => self.listed(surface, item, entries, &released),
             Input::EntriesNotListed { surface, item } => self.not_listed(surface, item),
             Input::ListAwaited { surface } => self.list_awaited(surface),
+            Input::ItemsDescribed { items, gone } => {
+                // The tiles are made again at the end of every step.
+                self.playback.describe(items, &gone);
+                Vec::new()
+            }
+            Input::ItemDescribed {
+                surface,
+                item,
+                refused,
+            } => self.item_described(surface, item, refused),
+            Input::NextDescribed {
+                output,
+                item,
+                refused,
+            } => self.next_described(output, item, refused),
             Input::ArtistListed {
                 output,
                 item,
@@ -7043,74 +7477,32 @@ impl Core {
         // An item that came to its end is followed by the next of its queue, from where its owner left that one.
         let (mut events, mut effects) = (events, effects);
         if let Some(following) = self.playback.take_following() {
-            let item = following.queue.item();
-            let start_ms = self.progresses.start(&following.owner, item);
-            // A queue that goes on by itself acts for the session's owner: what a rule denies to them now does not
-            // start, and the queue ends there (F-RULE-1).
-            let played = match self.stations_on(&following.output).first() {
-                Some(&s) => self.play(
-                    s,
-                    following.surface,
-                    item,
-                    None,
-                    &following.owner,
-                    &following.owner,
-                    start_ms,
-                    Some(following.queue),
-                ),
-                None => {
-                    let refused = self.unauthorised(
-                        &following.output,
-                        following.surface,
+            // An entry queued before it was described is asked for first, and one that does not play is passed over.
+            let (following, played) = match self.next_to_play(following, GoingOn::ByItself) {
+                Next::Play(following) => (Some(following), Vec::new()),
+                Next::Wait(outputs) => (None, outputs),
+                Next::Refused(following, item, reason) => {
+                    let refused = vec![Output::Event(Event::PlayRefused {
+                        surface: following.surface,
                         item,
-                        &following.owner,
-                    );
-                    // On an output that no station plays on any more, the sign-in is all there is to ask.
-                    refused.unwrap_or_else(|| {
-                        (self.playback).play(
-                            &following.output,
-                            following.surface,
-                            item,
-                            None,
-                            &following.owner,
-                            start_ms,
-                            Some(following.queue),
-                        )
-                    })
+                        reason,
+                    })];
+                    (Some(following), refused)
                 }
+                Next::Over => (None, Vec::new()),
             };
-            if (played.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))) {
-                self.playback.started_by_itself(&following.output);
-            }
-            let ended: Vec<Output> = (played.iter())
-                .filter_map(|output| match output {
-                    Output::Event(Event::PlayRefused { item, reason, .. }) => {
-                        Some(Output::Event(Event::QueueEnded {
-                            output: following.output.clone(),
-                            item: *item,
-                            reason: reason.clone(),
-                        }))
-                    }
-                    _ => None,
-                })
-                .collect();
-            events.extend(ended);
-            // A queue that a rule ends is in the rule log, as no press (D104).
-            for output in &played {
-                if let Output::Event(Event::PlayRefused {
-                    item,
-                    reason: Refusal::Restricted { rule, .. },
-                    ..
-                }) = output
-                    && let Some(&s) = self.stations_on(&following.output).first()
-                {
-                    self.logged.push(rule_log::What::QueueRefused {
-                        rule: rule.clone(),
-                        station: self.stations[s].key.clone(),
-                        item: *item,
-                    });
+            let (following, played) = match following {
+                Some(following) if played.is_empty() => {
+                    let played = self.follow(&following);
+                    (Some(following), played)
                 }
-            }
+                following => (following, played),
+            };
+            let ended: Vec<Output> = match &following {
+                Some(following) => self.queue_refused(following, &played),
+                None => Vec::new(),
+            };
+            events.extend(ended);
             for output in played {
                 match output {
                     Output::Event(_) => events.push(output),

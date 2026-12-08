@@ -404,7 +404,7 @@ fn the_list_of_a_series_is_not_asked_for_while_the_service_asks_to_wait() {
 /// Thirty-six tracks of the catalogue's folder `many`, in three twelves by their identifiers, which is the order of
 /// the configuration's items: the first on the attic, the second on the shelf, the third on the home screen, after a
 /// key that opens the shelf. So the configuration names the attic's first, then the shelf's, then the home screen's.
-fn in_sight() -> (String, Vec<String>, Vec<String>) {
+fn in_sight() -> (String, Vec<String>, Vec<String>, Vec<String>) {
     let mut paths: Vec<String> = (1..=36).map(|n| format!("many/{n}")).collect();
     paths.sort_by_key(|path| item(path));
     let (attic, rest) = paths.split_at(12);
@@ -451,30 +451,31 @@ screens:
         placements(shelf),
         placements(home)
     );
-    (document, shelf.to_vec(), home.to_vec())
+    (document, shelf.to_vec(), home.to_vec(), attic.to_vec())
 }
 
-/// The items of the screens in sight are asked for before the others, at the start and in the minute's pass, so that
-/// a source that answers a few a time draws the tiles that are seen first (row C1, 2026-12-07). There are more of
-/// them than the pass asks for in one tick, and the configuration names the others first.
+/// Only the items on the pages the surfaces show are asked for, at the start and later: those of screens no one looks
+/// at are never asked, however long the node runs, and those of a screen opened are asked when it opens (D230, the
+/// owner's decision of 2026-12-08). The configuration names the attic's and the shelf's items before the home
+/// screen's.
 #[test]
-fn the_items_in_sight_are_asked_for_first() {
-    let (document, shelf, home) = in_sight();
-    let mut home_screen = household(&document);
+fn only_the_items_in_sight_are_asked_for() {
+    let (document, shelf, home, attic) = in_sight();
+    let mut household = household(&document);
     let gotten = |household: &Household| household.plugins.gotten.borrow().clone();
-    let sorted = |mut paths: Vec<String>| {
-        paths.sort();
-        paths
-    };
-    // At the start the home screen's items come first, though the configuration names the shelf's before them.
-    let asked = gotten(&home_screen);
-    assert_eq!(asked.len(), 36, "{asked:?}");
-    assert_eq!(sorted(asked[..12].to_vec()), sorted(home.clone()));
+    // At the start the page of the home screen the deck shows: at most its six keys, none of another screen.
+    let asked = gotten(&household);
+    assert!(!asked.is_empty() && asked.len() <= 6, "{asked:?}");
+    assert!(asked.iter().all(|path| home.contains(path)), "{asked:?}");
+    // Hours later nothing of the shelf or the attic was asked.
+    advance(&mut household, DESCRIBE_EVERY * 3);
+    let asked = gotten(&household);
+    assert!(asked.iter().all(|path| home.contains(path)), "{asked:?}");
 
-    // On the shelf, the minute's pass asks for its items first, then the home screen's.
-    home_screen.press(0, 0);
+    // The shelf opens: its first page is asked, and still nothing of the attic.
+    household.press(0, 0);
     assert_eq!(
-        (home_screen.node)
+        (household.node)
             .screen(&Screen {
                 surface: "deck".parse().unwrap()
             })
@@ -482,10 +483,9 @@ fn the_items_in_sight_are_asked_for_first() {
             .screen,
         ScreenId::Library("shelf".parse().unwrap())
     );
-    home_screen.plugins.gotten.borrow_mut().clear();
-    advance(&mut home_screen, DESCRIBE_EVERY + TICK * 4);
-    let asked = gotten(&home_screen);
-    assert_eq!(asked.len(), 36, "{asked:?}");
-    assert_eq!(sorted(asked[..12].to_vec()), sorted(shelf));
-    assert_eq!(sorted(asked[12..24].to_vec()), sorted(home));
+    let asked = gotten(&household);
+    assert!(asked.iter().any(|path| shelf.contains(path)), "{asked:?}");
+    advance(&mut household, DESCRIBE_EVERY * 3);
+    let asked = gotten(&household);
+    assert!(!asked.iter().any(|path| attic.contains(path)), "{asked:?}");
 }

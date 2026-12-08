@@ -118,7 +118,7 @@ pub(crate) struct Queue {
 }
 
 impl Queue {
-    fn moved(&self, by: isize) -> Option<Queue> {
+    pub(crate) fn moved(&self, by: isize) -> Option<Queue> {
         let at = self
             .at
             .checked_add_signed(by)
@@ -523,30 +523,50 @@ impl Playback {
     ) -> Option<(ConfigKey, Option<Slug>)> {
         let source = self.source_of(item)?;
         let said = (self.sign_ins.iter()).find(|said| said.source == *source)?;
-        // The listener's account, if it is one that is not signed in: that is what to mend.
-        let account = (!said.unsigned.is_empty())
-            .then(|| {
-                let context = Context {
-                    profile: Some(profile),
-                    mode,
-                    item_type: self.item(item).and_then(|known| known.item_type),
-                    item: Some(item),
-                    ..Context::default()
-                };
-                let key = crate::behaviour::account_key(source.name());
-                match behaviours.value(&key, &context) {
-                    Some(Value::Text(account)) => {
-                        (said.unsigned.iter()).find(|one| one.as_str() == account)
-                    }
-                    _ => None,
-                }
-            })
-            .flatten();
-        match account {
-            Some(account) => Some((source.clone(), Some(account.clone()))),
+        match self.unsigned_account(source, item, behaviours, profile, mode) {
+            Some(account) => Some((source.clone(), Some(account))),
             // Otherwise the source refuses the item itself, or everything, whatever the account.
             None if said.refuses || said.refused.contains(&item) => Some((source.clone(), None)),
             None => None,
+        }
+    }
+
+    /// The account of `source` that `profile` hears `item` with, if the host said it is not signed in: what a refusal
+    /// for want of a sign-in names, to be mended. `mode` is the station's active mode.
+    pub(crate) fn unsigned_account(
+        &self,
+        source: &ConfigKey,
+        item: ItemId,
+        behaviours: &Behaviours,
+        profile: &ConfigKey,
+        mode: Option<&ConfigKey>,
+    ) -> Option<Slug> {
+        let said = (self.sign_ins.iter()).find(|said| said.source == *source)?;
+        let account = self.listener_account(source, item, behaviours, profile, mode)?;
+        (said.unsigned.iter()).find(|one| **one == account).cloned()
+    }
+
+    /// The account of `source` that `profile` hears `item` with (`core.account.<source>`, F-SRC-10), in the station's
+    /// active `mode`, signed in or not; none for a source the configuration gives no accounts.
+    pub(crate) fn listener_account(
+        &self,
+        source: &ConfigKey,
+        item: ItemId,
+        behaviours: &Behaviours,
+        profile: &ConfigKey,
+        mode: Option<&ConfigKey>,
+    ) -> Option<Slug> {
+        let context = Context {
+            profile: Some(profile),
+            mode,
+            item_type: self.item(item).and_then(|known| known.item_type),
+            item: Some(item),
+            ..Context::default()
+        };
+        let key = crate::behaviour::account_key(source.name());
+        match behaviours.value(&key, &context) {
+            Some(Value::Text(account)) => account.parse().ok(),
+            _ => None,
         }
     }
 
@@ -642,6 +662,54 @@ impl Playback {
         // that asked is kept: the widget takes its look only while it still stands for the item.
         self.last.retain(|output, _| stations.contains(output));
         self.transformers = transformers;
+    }
+
+    /// The next item of the queue of every session that plays from one: what plays when its item comes to its end.
+    pub(crate) fn next_items(&self) -> impl Iterator<Item = ItemId> + '_ {
+        (self.outputs.values())
+            .filter_map(|attached| attached.playing.as_ref()?.queue.as_ref())
+            .filter_map(|queue| queue.items.get(queue.at + 1).copied())
+    }
+
+    /// Puts what sources say now of `items` in place of what was known of them, and forgets those `gone`: the other
+    /// items stay as they were.
+    /// An entry still to come in a queue, taken in before it was described, that turns out to be a container, not to
+    /// play on the queue's output or not to be had of its source (`gone`) is passed over, as it would have been had it
+    /// been known when the queue was made.
+    pub(crate) fn describe(&mut self, items: Vec<Item>, gone: &[ItemId]) {
+        for id in gone {
+            self.items.remove(id);
+        }
+        let described: Vec<ItemId> = items.iter().map(|item| item.id).collect();
+        self.items
+            .extend(items.into_iter().map(|item| (item.id, item)));
+        let outputs: Vec<ConfigKey> = self.outputs.keys().cloned().collect();
+        for output in outputs {
+            // An entry its source said it does not have is passed over too, as it would not have been queued.
+            let unusable: Vec<ItemId> = (described.iter())
+                .filter(|id| {
+                    (self.items.get(id))
+                        .is_some_and(|item| item.has_children || !self.playable(&output, item))
+                })
+                .chain(gone)
+                .copied()
+                .collect();
+            if unusable.is_empty() {
+                continue;
+            }
+            let queue = (self.outputs.get_mut(&output))
+                .and_then(|attached| attached.playing.as_mut())
+                .and_then(|session| session.queue.as_mut());
+            if let Some(queue) = queue {
+                let at = queue.at;
+                let mut index = 0;
+                queue.items.retain(|entry| {
+                    let keep = index <= at || !unusable.contains(entry);
+                    index += 1;
+                    keep
+                });
+            }
+        }
     }
 
     /// Whether these are the items the core knows, as they are described.
@@ -1165,6 +1233,12 @@ impl Playback {
         (session.asked.item == item && session.owner == *owner)
             .then_some(session.position_ms)
             .flatten()
+    }
+
+    /// Puts back the entry a queue goes on to, for the core to play at the end of the step as after an item that came
+    /// to its end: once the node knows what it is.
+    pub(crate) fn follow_again(&mut self, following: Following) {
+        self.following = Some(following);
     }
 
     /// The item that follows one that came to its end, once, for the core to play.
