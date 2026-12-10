@@ -633,3 +633,38 @@ fn the_key_of_the_entries_is_refused_when_the_screen_would_show_none() {
         Output::Event(Event::SeriesRefused { series, .. }) if *series == key("sam")
     )));
 }
+
+/// An entry of the series' screen goes on where the profile left it where `core.resume` says so for the type `series`,
+/// and the entry the queue goes on to after it does too; by default both start from their start (D234; found by the
+/// review of the change).
+#[test]
+fn the_entries_of_the_series_screen_and_those_after_them_start_where_core_resume_says() {
+    let start_of = |outputs: &[Output]| {
+        outputs.iter().find_map(|output| match output {
+            Output::Effect(Effect::Play {
+                play,
+                item,
+                start_ms,
+                ..
+            }) => Some((*play, *item, *start_ms)),
+            _ => None,
+        })
+    };
+    let played = |extra: Json| {
+        let (mut core, _) = start_with(json!({}), extra, 1..=4, &[5, 6]);
+        let shown = tiles(&press(&mut core, ENTRIES)).expect("the screen of the series is shown");
+        let fifth = (shown.iter())
+            .position(|tile| tile.label == "Episode 5")
+            .expect("the fifth episode is shown");
+        let (play, item, fifth) = start_of(&press(&mut core, fifth)).expect("the fifth plays");
+        assert_eq!(item, episode(5));
+        let (_, item, sixth) = start_of(&ends(&mut core, play)).expect("the sixth follows");
+        assert_eq!(item, episode(6));
+        (fifth, sixth)
+    };
+    assert_eq!(played(json!({})), (0, 0));
+    assert_eq!(
+        played(json!({ "behaviours": { "series": { "core.resume": true } } })),
+        (MINUTE, MINUTE)
+    );
+}

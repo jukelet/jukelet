@@ -889,15 +889,18 @@ read at these places:
     The next item starts where `core.resume` says.
   - `core.resume` (D234, 2026-12-10): `false` (the default) or `true`. Where it is `true`, an entry of the container
     starts where the listener left it (row D2), when it is pressed, played by next or by the queue going on, or played
-    again by play and pause; where it is `false`, from its start. What is paused goes on from where it is whatever it
-    says: play and pause, the item that the station's output holds paused or plays pressed again by its owner, and an
-    item the output let go of by itself while it was paused, which play and pause plays again from there. It is also set
-    on the type `series`, for the entries pressed on a series' screen; "continue series" follows `core.series.mode`
-    instead. Of the containers an entry was listed through (an album in a folder), the nearest that has a value on
-    itself, its placement or its screen decides, and else the nearest, through its whole cascade. An item listed
-    through no container, as an item of the configuration placed on a screen, reads the screen's and the placement's
-    values, then the household's and the profile's: `behaviours: { core.resume: true }` makes every item resume, as
-    every item did before D234.
+    again by play and pause; where it is `false`, from its start. The press decides it for the queue it starts: next,
+    previous and the queue going on keep to it. What is paused goes on from where it is whatever it says: play and
+    pause, the item that the station's output holds paused or plays pressed again by its owner, and an item the output
+    let go of by itself while it was paused, also when someone else took the output then: play and pause plays it
+    again from there for whoever owned it, and its owner's press on it goes on too. An entry of a list reads the
+    container listed, with the placement and the screen it was entered at; where none of them nor a mode sets it, the
+    nearest of the containers that container is kept in that has a value of its own (`items.<id>`) decides, so that a
+    folder's value holds for the folders in it, and else the container's cascade. It is also set on the type `series`,
+    for the entries pressed on a series' screen and those "continue series" goes on to; the entry "continue series"
+    starts with follows `core.series.mode`. Elsewhere a container played as a whole reads its own cascade, and an item
+    of the configuration placed on a screen reads the screen's and the placement's values, then the household's and
+    the profile's: `behaviours: { core.resume: true }` makes every item resume, as every item did before D234.
 
   The keys `playback.next` and `playback.previous`, in a slot or on a placement, move through the same queue whatever
   `core.next` says, for the session's owner: next plays the following entry from where `core.resume` says, previous
@@ -1119,7 +1122,7 @@ Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got 
 - A play starts where its owner left the item where `core.resume` says so (D234), and from the start otherwise, as it
   does where the owner finished it or never began it; contract 0.4 hands the output the position (D25). What is
   paused, or plays, goes on from where it is: play and pause, the item pressed again by its owner, and an item the
-  output let go of while it was paused, which play and pause plays again from there.
+  output let go of while it was paused, which play and pause plays again from there for whoever owned it.
 - An item is finished when its playback ends or is left past the household's `finished-rule`, or when the output stops
   it by itself within 10 s of its end: it came to its end. An item that someone else's playback took over further from
   its end keeps where it was (F-PRG-6). Of an item of unknown length the core cannot tell an end from a failure or a

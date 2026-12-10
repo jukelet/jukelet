@@ -297,7 +297,7 @@ impl Playback {
                 cause: self.cause,
             });
         }
-        Self::ended(&mut self.last, output, Ending::Stopped, false);
+        Self::ended(&mut self.last, output, Ending::Stopped, None);
         vec![Output::Event(Event::PlaybackChanged {
             output: output.clone(),
             item,

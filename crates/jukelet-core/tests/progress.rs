@@ -530,6 +530,39 @@ fn by_default_an_item_left_midway_starts_from_its_start() {
     );
 }
 
+/// The paused item pressed again goes on from where it was paused also after the speaker let go of it, as play and
+/// pause does (D234; found by the review of the change).
+#[test]
+fn the_paused_item_pressed_again_goes_on_also_after_the_speaker_let_go_of_it() {
+    let mut core = start_by_default();
+    let story = playing(&mut core);
+    at(&mut core, story, 3 * MINUTE, None);
+    report(&mut core, story, Transport::Paused);
+    report(&mut core, story, Transport::Stopped);
+    assert_eq!(play(&mut core, 0).1, 3 * MINUTE);
+}
+
+/// An output that leaves while it holds the item paused let go of it paused: when it is back, play and pause goes on
+/// from where it was (D234; found by the review of the change).
+#[test]
+fn play_and_pause_goes_on_with_what_an_output_that_left_held_paused() {
+    let mut core = start_by_default();
+    let story = playing(&mut core);
+    at(&mut core, story, 3 * MINUTE, None);
+    report(&mut core, story, Transport::Paused);
+    core.step(Input::OutputDetached {
+        output: key("speaker"),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    assert_eq!(play(&mut core, 2).1, 3 * MINUTE);
+}
+
 /// What the speaker let go of while it was paused, as a speaker that drops a paused queue after a while, goes on from
 /// where it was paused when play and pause is pressed; what was stopped starts from its start (D234).
 #[test]
