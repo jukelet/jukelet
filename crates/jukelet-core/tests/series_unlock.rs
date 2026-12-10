@@ -668,3 +668,39 @@ fn the_entries_of_the_series_screen_and_those_after_them_start_where_core_resume
         (MINUTE, MINUTE)
     );
 }
+
+/// "Continue series" goes on with the entry the speaker let go of while it was paused, from where it was paused, as
+/// the entry's own key does, whatever `core.series.mode` says (found by the review of D234).
+#[test]
+fn continue_series_goes_on_with_what_the_speaker_let_go_of_while_paused() {
+    let (mut core, _) = start_with(
+        json!({}),
+        json!({ "behaviours": { "core.series.mode": "next" } }),
+        1..=4,
+        &[],
+    );
+    let (play, item) = asked(&press(&mut core, CONTINUE)).expect("the fifth episode plays");
+    assert_eq!(item, episode(5));
+    let report = |core: &mut Core, state| {
+        core.step(Input::TransportChanged {
+            output: key("speaker"),
+            play,
+            state,
+        })
+    };
+    report(&mut core, Transport::Playing);
+    core.step(Input::PositionChanged {
+        output: key("speaker"),
+        play,
+        elapsed_ms: 5 * MINUTE,
+        duration_ms: Some(10 * MINUTE),
+    });
+    report(&mut core, Transport::Paused);
+    report(&mut core, Transport::Stopped);
+    let again = press(&mut core, CONTINUE);
+    let start = again.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { item, start_ms, .. }) => Some((*item, *start_ms)),
+        _ => None,
+    });
+    assert_eq!(start, Some((episode(5), 5 * MINUTE)));
+}

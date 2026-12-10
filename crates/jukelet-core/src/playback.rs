@@ -216,9 +216,10 @@ struct LeftPaused {
 }
 
 impl LeftPaused {
-    /// Where `session` was left, if it was paused.
+    /// Where `session` was left, if it was paused short of its end: one paused at its end, as an output may report
+    /// an item that came to its end, came to its end (found by the review of D234).
     fn of(session: &Session) -> Option<LeftPaused> {
-        (session.audible == Some(Transport::Paused)).then(|| LeftPaused {
+        (session.audible == Some(Transport::Paused) && !session.at_end()).then(|| LeftPaused {
             owner: session.owner.clone(),
             position_ms: session.position_ms.unwrap_or(session.from_ms),
         })
@@ -1451,7 +1452,7 @@ impl Playback {
             return None;
         }
         (self.last.get(output))
-            .filter(|last| replays(replay, last.ending))
+            .filter(|last| last.left.is_some() || replays(replay, last.ending))
             .map(|last| last.item)
     }
 
@@ -1617,9 +1618,10 @@ impl Playback {
             // Nothing of Jukelet's or of anyone else plays or is paused: the item last asked for plays again, as the
             // key's `replay` says (D19). An output that cannot tell what others play on it does not say so: with
             // `always`, a press may take it from them, which the owner accepted; `after-stop` does not play again what
-            // the output stopped by itself.
+            // the output stopped by itself. What the output let go of while it was paused goes on as what is paused
+            // does, whatever `replay` says (D234).
             _ => match self.last.get(&output).cloned() {
-                Some(last) if replays(replay, last.ending) => {
+                Some(last) if last.left.is_some() || replays(replay, last.ending) => {
                     let (owner, start_ms) = match &last.left {
                         Some(left) => (left.owner.clone(), left.position_ms),
                         None => (owner.clone(), start_of(last.item)),

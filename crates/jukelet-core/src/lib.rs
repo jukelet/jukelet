@@ -3704,9 +3704,12 @@ impl Core {
                     artist: false,
                     resumes,
                 });
-                // The entry that plays now, pressed again by its owner, goes on from where it is, as an item's key
-                // does. Otherwise `next` starts it from its beginning, `resume` where the profile left it.
-                let start_ms = match self.playback.here(&output, item, &active) {
+                // The entry that plays or is paused now, or that the output let go of while it was paused, pressed
+                // again by its owner, goes on from where it is, as an item's key does (D234). Otherwise `next` starts
+                // it from its beginning, `resume` where the profile left it.
+                let start_ms = match (self.playback.here(&output, item, &active))
+                    .or_else(|| self.playback.left(&output, item, &active))
+                {
                     Some(here) => here,
                     None if resume => self.progresses.start(&active, item),
                     None => 0,
@@ -4024,9 +4027,10 @@ impl Core {
         let station = &self.stations[s];
         let mode = self.modes.active(&station.key);
         let yes = |value: &Value| matches!(value, Value::Boolean(true));
-        let Some((list, known)) =
-            (station.lists.get(&container)).zip(self.playback.item(container))
-        else {
+        // The place it was entered at is known while the station has its list; the container itself after that too
+        // (found by the review of D234).
+        let from = (station.lists.get(&container)).and_then(|list| list.from.as_ref());
+        let Some(known) = self.playback.item(container) else {
             let context = Context {
                 mode,
                 profile: Some(owner),
@@ -4037,7 +4041,7 @@ impl Core {
         let key = RESUMES
             .parse()
             .expect("the core's behaviours have valid keys");
-        let context = context(mode, owner, known, list.from.as_ref());
+        let context = context(mode, owner, known, from);
         let Some(resolved) = self.behaviours.resolve(&key, &context) else {
             return false;
         };

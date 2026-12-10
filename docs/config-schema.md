@@ -892,15 +892,17 @@ read at these places:
     again by play and pause; where it is `false`, from its start. The press decides it for the queue it starts: next,
     previous and the queue going on keep to it. What is paused goes on from where it is whatever it says: play and
     pause, the item that the station's output holds paused or plays pressed again by its owner, and an item the output
-    let go of by itself while it was paused, also when someone else took the output then: play and pause plays it
-    again from there for whoever owned it, and its owner's press on it goes on too. An entry of a list reads the
-    container listed, with the placement and the screen it was entered at; where none of them nor a mode sets it, the
-    nearest of the containers that container is kept in that has a value of its own (`items.<id>`) decides, so that a
-    folder's value holds for the folders in it, and else the container's cascade. It is also set on the type `series`,
-    for the entries pressed on a series' screen and those "continue series" goes on to; the entry "continue series"
-    starts with follows `core.series.mode`. Elsewhere a container played as a whole reads its own cascade, and an item
-    of the configuration placed on a screen reads the screen's and the placement's values, then the household's and
-    the profile's: `behaviours: { core.resume: true }` makes every item resume, as every item did before D234.
+    let go of by itself short of its end while it was paused, also when someone else took the output then: play and
+    pause plays it again from there for whoever owned it, whatever its `replay` says, and its owner's press on it or on
+    "continue series" goes on too. An entry of a list reads the container listed, with the placement and the screen it
+    was entered at; where none of them nor a mode sets it, the nearest of the containers that container is kept in that
+    has a value of its own (`items.<id>`) decides, so that a folder's value holds for the folders in it, and else the
+    container's cascade. It is also set on the type `series`, for the entries pressed on a series' screen and those
+    "continue series" goes on to; the entry "continue series" starts with follows `core.series.mode`. An entry of a
+    source explored with `explore` reads the mode, the profile and the household, as `core.next` does there. Elsewhere a
+    container played as a whole reads its own cascade, and an item of the configuration placed on a screen reads the
+    screen's and the placement's values, then the household's and the profile's: `behaviours: { core.resume: true }`
+    makes every item resume, as every item did before D234.
 
   The keys `playback.next` and `playback.previous`, in a slot or on a placement, move through the same queue whatever
   `core.next` says, for the session's owner: next plays the following entry from where `core.resume` says, previous
