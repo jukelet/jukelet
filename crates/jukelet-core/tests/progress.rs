@@ -542,6 +542,58 @@ fn the_paused_item_pressed_again_goes_on_also_after_the_speaker_let_go_of_it() {
     assert_eq!(play(&mut core, 0).1, 3 * MINUTE);
 }
 
+/// An item the speaker reports paused at its end came to its end: play and pause plays it again from its start, not
+/// its last seconds (found by the review of D234).
+#[test]
+fn play_and_pause_starts_again_what_was_paused_at_its_end() {
+    let mut core = start_by_default();
+    let story = playing(&mut core);
+    at(&mut core, story, 10 * MINUTE - 1_000, Some(10 * MINUTE));
+    report(&mut core, story, Transport::Paused);
+    report(&mut core, story, Transport::Stopped);
+    assert_eq!(play(&mut core, 2).1, 0);
+}
+
+/// Play and pause that plays again only what was stopped (`after-stop`) goes on all the same with what the speaker let
+/// go of while it was paused, as with what is paused (found by the review of D234).
+#[test]
+fn play_and_pause_after_stop_goes_on_with_what_the_speaker_let_go_of_while_paused() {
+    let mut setup = setup(FinishedRule::default());
+    setup.behaviours = Default::default();
+    let home = [
+        placement("story", 0, Target::Item(id(STORY))),
+        placement("radio", 1, Target::Item(id(RADIO))),
+        placement(
+            "play-pause",
+            2,
+            Target::Action(Action::PlayPause {
+                replay: Replay::AfterStop,
+            }),
+        ),
+    ];
+    setup.screens =
+        BTreeMap::from([(key("home"), Screen::new(key("home"), "Home", home).unwrap())]);
+    let mut core = Core::new(setup);
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 2).unwrap(),
+        name: "deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let story = playing(&mut core);
+    at(&mut core, story, 3 * MINUTE, None);
+    report(&mut core, story, Transport::Paused);
+    report(&mut core, story, Transport::Stopped);
+    assert_eq!(play(&mut core, 2).1, 3 * MINUTE);
+}
+
 /// An output that leaves while it holds the item paused let go of it paused: when it is back, play and pause goes on
 /// from where it was (D234; found by the review of the change).
 #[test]
