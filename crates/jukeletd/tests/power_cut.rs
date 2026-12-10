@@ -69,6 +69,7 @@ profiles:
 screens:
   stories:
     name: Stories
+    behaviours: { core.resume: true }
     placements:
       story: { order: 10, item: { source: files, path: story.mp3 } }
 "#;

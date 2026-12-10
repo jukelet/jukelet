@@ -394,9 +394,14 @@ fn shuffle_plays_the_entry_pressed_first_and_then_every_other_once() {
     assert_eq!(sorted, all);
 }
 
+/// The folder is set to go on where its listener left each entry (D234).
+fn resuming() -> Config {
+    with_keys(json!({ "behaviours": { "folder": { "core.resume": true } } }))
+}
+
 #[test]
 fn the_next_entry_goes_on_where_its_owner_left_it() {
-    let mut core = start(&with_keys(json!({})));
+    let mut core = start(&resuming());
     let (play, list) = play_entry(&mut core, "apple");
     at(&mut core, play, 40_000);
     // Zebra is pressed while apple plays; next from Zebra goes on with apple at 40 s.
@@ -405,6 +410,50 @@ fn the_next_entry_goes_on_where_its_owner_left_it() {
     report(&mut core, play, Transport::Playing);
     let (_, item, start) = asked(&core.step(press(key_of(&list, "⏭")))).unwrap();
     assert_eq!((item, start), (id(APPLE), 40_000));
+}
+
+/// By default an entry left midway starts from its start when it is played again, by next as by a press (D234); the
+/// entry that plays, pressed again, goes on from where it is.
+#[test]
+fn by_default_an_entry_left_midway_starts_from_its_start() {
+    let mut core = start(&with_keys(json!({})));
+    let (play, list) = play_entry(&mut core, "apple");
+    at(&mut core, play, 40_000);
+    let (_, item, start) = asked(&core.step(press(key_of(&list, "apple")))).unwrap();
+    assert_eq!((item, start), (id(APPLE), 40_000));
+    let (play, _, _) = asked(&core.step(press(key_of(&list, "Zebra")))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    let (play, item, start) = asked(&core.step(press(key_of(&list, "⏭")))).unwrap();
+    assert_eq!((item, start), (id(APPLE), 0));
+    report(&mut core, play, Transport::Playing);
+    at(&mut core, play, 20_000);
+    let (_, item, start) = asked(&core.step(press(key_of(&list, "Zebra")))).unwrap();
+    assert_eq!(item, id(ZEBRA));
+    assert_eq!(start, 0);
+    let (_, item, start) = asked(&core.step(press(key_of(&list, "apple")))).unwrap();
+    assert_eq!((item, start), (id(APPLE), 0));
+}
+
+/// A value set on the folder itself, or on its placement, decides over the household's and its type's (D234).
+#[test]
+fn the_folder_s_own_value_of_core_resume_decides() {
+    let left_at_40_s = |core: &mut Core| {
+        let (play, list) = play_entry(core, "apple");
+        at(core, play, 40_000);
+        let (play, _, _) = asked(&core.step(press(key_of(&list, "Zebra")))).unwrap();
+        report(core, play, Transport::Playing);
+        asked(&core.step(press(key_of(&list, "apple")))).unwrap().2
+    };
+    let mut core = start(&with_keys(json!({
+        "behaviours": { "core.resume": false },
+        "items": { FOLDER: { "core.resume": true } }
+    })));
+    assert_eq!(left_at_40_s(&mut core), 40_000);
+    let mut core = start(&with_keys(json!({
+        "behaviours": { "folder": { "core.resume": true } },
+        "screens": { "home": { "placements": { "folder": { "behaviours": { "core.resume": false } } } } }
+    })));
+    assert_eq!(left_at_40_s(&mut core), 0);
 }
 
 /// Found by the review of D3: an entry that the speaker stopped midway, as when someone plays something else on it or
@@ -421,7 +470,7 @@ fn an_entry_stopped_on_the_speaker_midway_is_not_followed() {
 /// an item that went on from where it was left goes back to the one before within its first seconds.
 #[test]
 fn previous_soon_after_an_item_went_on_from_where_it_was_left_goes_back() {
-    let mut core = start(&with_keys(json!({})));
+    let mut core = start(&resuming());
     let (play, list) = play_entry(&mut core, "apple");
     at(&mut core, play, 40_000);
     let (play, _, _) = asked(&core.step(press(key_of(&list, "Zebra")))).unwrap();

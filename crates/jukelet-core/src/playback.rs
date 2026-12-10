@@ -199,6 +199,9 @@ struct Last {
     queue: Option<Queue>,
     /// How it ended; nothing while it is current.
     ending: Option<Ending>,
+    /// Whether it was paused when it ended, as when the output lets go of what it held paused: played again, it goes
+    /// on from where it was left, as a press on play and pause goes on with what is paused (D234).
+    paused: bool,
 }
 
 /// What led to something the core does: how many rules in a row (D100), and whether the first of them was set off by
@@ -782,7 +785,8 @@ impl Playback {
                     cause: Cause::default(),
                 });
             }
-            Self::ended(&mut self.last, output, Ending::Ended);
+            let paused = session.audible == Some(Transport::Paused);
+            Self::ended(&mut self.last, output, Ending::Ended, paused);
         }
         match self.outputs.remove(output) {
             Some(attached) => {
@@ -866,6 +870,7 @@ impl Playback {
                 origin: origin.clone(),
                 queue: queue.clone(),
                 ending: None,
+                paused: false,
             },
         );
         // The output plays this request in the place of whatever it had: an ended one is over.
@@ -954,7 +959,7 @@ impl Playback {
         }
         match attached.playing.take() {
             Some(current) if current.starting() => {
-                Self::ended(&mut self.last, &output, Ending::Stopped);
+                Self::ended(&mut self.last, &output, Ending::Stopped, false);
                 attached.ended = Some(Ended {
                     play: current.play,
                     item: current.asked.item,
@@ -1123,7 +1128,9 @@ impl Playback {
                     queue,
                 });
             }
-            Self::ended(&mut self.last, &output, ending);
+            // What the output let go of by itself while it held it paused was left there; what Jukelet stopped was not.
+            let paused = ending == Ending::Ended && current.audible == Some(Transport::Paused);
+            Self::ended(&mut self.last, &output, ending, paused);
             if current.audible.is_none() {
                 attached.failed = Some(current.asked);
                 attached.failed_for = 0;
@@ -1380,6 +1387,11 @@ impl Playback {
         }
     }
 
+    /// The placement whose press asked for the item last asked for on `output`, if a placement did.
+    pub(crate) fn last_origin(&self, output: &ConfigKey) -> Option<&Origin> {
+        self.last.get(output)?.origin.as_ref()
+    }
+
     /// The containers `item` was listed through, the nearest first; none for an item of the configuration or one the
     /// node no longer knows how it found.
     pub(crate) fn through(&self, item: ItemId) -> &[ItemId] {
@@ -1491,15 +1503,16 @@ impl Playback {
     /// A press on play and pause: the station's output is told to pause what it plays of Jukelet's, or to go on
     /// with what it paused, whoever owns the session; with neither, to pause what someone else plays there or to go
     /// on with it (D197); with nothing at all, the item last asked for plays again (D19), in a new session of `owner`,
-    /// the active profile. While a request is still starting, or nothing was asked for yet, the press changes nothing
-    /// and says so (F-RULE-5).
+    /// the active profile, from where `start_of` says: it is told whether the output let go of the item while it was
+    /// paused. While a request is still starting, or nothing was asked for yet, the press changes nothing and says so
+    /// (F-RULE-5).
     pub(crate) fn play_pause(
         &mut self,
         output: &ConfigKey,
         surface: SurfaceId,
         replay: Replay,
         owner: &ConfigKey,
-        start_of: impl FnOnce(ItemId) -> u64,
+        start_of: impl FnOnce(ItemId, bool) -> u64,
     ) -> Vec<Output> {
         let output = output.clone();
         match self
@@ -1567,7 +1580,7 @@ impl Playback {
             // the output stopped by itself.
             _ => match self.last.get(&output).cloned() {
                 Some(last) if replays(replay, last.ending) => {
-                    let start_ms = start_of(last.item);
+                    let start_ms = start_of(last.item, last.paused);
                     let Last {
                         item,
                         origin,
@@ -1634,15 +1647,21 @@ impl Playback {
             });
             attached.failed = Some(current.asked);
             attached.failed_for = 0;
-            Self::ended(&mut self.last, output, Ending::Failed);
+            Self::ended(&mut self.last, output, Ending::Failed, false);
         }
         outputs.extend(self.pass_announcements(millis));
         outputs
     }
 
-    fn ended(last: &mut BTreeMap<ConfigKey, Last>, output: &ConfigKey, ending: Ending) {
+    fn ended(
+        last: &mut BTreeMap<ConfigKey, Last>,
+        output: &ConfigKey,
+        ending: Ending,
+        paused: bool,
+    ) {
         if let Some(last) = last.get_mut(output) {
             last.ending = Some(ending);
+            last.paused = paused;
         }
     }
 
