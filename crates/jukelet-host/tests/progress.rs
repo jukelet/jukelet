@@ -1,5 +1,6 @@
 //! Listening progress through a node that keeps its state (ADR 0012, F-PRG-1): the position the output reports is
-//! kept in the store, and after a restart the item starts where it was left.
+//! kept in the store, and after a restart the item starts where it was left, in a household that sets `core.resume`
+//! (D234).
 
 mod common;
 
@@ -19,7 +20,8 @@ fn folder(test: &str) -> PathBuf {
 
 /// A node over the store in `folder`, with the simulators.
 fn node(folder: &Path, plugins: &Simulators) -> Node {
-    let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").unwrap();
+    let document = format!("{HOUSEHOLD}behaviours:\n  core.resume: true\n");
+    let config = jukelet_host::config::parse(&document, "home.yaml").unwrap();
     let store = Box::new(SqliteStore::open(folder.join("state.db")).unwrap());
     Node::start_keeping(folder, store, &config, plugins, None).expect("the node starts")
 }

@@ -158,7 +158,8 @@ pub enum Action {
     VolumeSet(u8),
     /// `volume.step`: the volume up or down by this many points, within the station's ceiling.
     VolumeStep(i8),
-    /// `play`: the item plays on the station's output, for the station's active profile, where the profile left it.
+    /// `play`: the item plays on the station's output, for the station's active profile, from where `core.resume` says
+    /// (D234), or on from where it is when it already plays.
     Play(ItemId),
     /// `profile.switch`: the profile becomes the station's active profile, if the station can have it.
     SwitchProfile(ConfigKey),

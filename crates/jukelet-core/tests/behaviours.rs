@@ -513,7 +513,7 @@ fn the_behaviours_of_this_program_are_the_overrides_of_items() {
         ),
         (
             "behaviours.core.repeat".into(),
-            "there is no behaviour 'core.repeat'; there are core.favourite.to-account, core.gesture.long-press, core.hidden, core.icon, core.label, core.letters.groups, core.next, core.on-enter, core.series.mode and core.sort".into(),
+            "there is no behaviour 'core.repeat'; there are core.favourite.to-account, core.gesture.long-press, core.hidden, core.icon, core.label, core.letters.groups, core.next, core.on-enter, core.resume, core.series.mode and core.sort".into(),
         ),
         (
             "screens.stories.behaviours.core.hidden".into(),

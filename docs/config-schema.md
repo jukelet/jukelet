@@ -886,12 +886,23 @@ read at these places:
     when the output says the last one ended by itself within 10 s of its end; an item Jukelet stopped, that failed, or
     that the speaker stopped midway, for someone else's playback or at its own stop button, is not followed. An item
     whose length the output does not say is not followed either: its end cannot be told from someone else's playback.
-    The next item starts where the session's owner left it (row D2).
+    The next item starts where `core.resume` says.
+  - `core.resume` (D234, 2026-12-10): `false` (the default) or `true`. Where it is `true`, an entry of the container
+    starts where the listener left it (row D2), when it is pressed, played by next or by the queue going on, or played
+    again by play and pause; where it is `false`, from its start. What is paused goes on from where it is whatever it
+    says: play and pause, the item that the station's output holds paused or plays pressed again by its owner, and an
+    item the output let go of by itself while it was paused, which play and pause plays again from there. It is also set
+    on the type `series`, for the entries pressed on a series' screen; "continue series" follows `core.series.mode`
+    instead. Of the containers an entry was listed through (an album in a folder), the nearest that has a value on
+    itself, its placement or its screen decides, and else the nearest, through its whole cascade. An item listed
+    through no container, as an item of the configuration placed on a screen, reads the screen's and the placement's
+    values, then the household's and the profile's: `behaviours: { core.resume: true }` makes every item resume, as
+    every item did before D234.
 
   The keys `playback.next` and `playback.previous`, in a slot or on a placement, move through the same queue whatever
-  `core.next` says, for the session's owner: next plays the following entry from where its owner left it, previous plays
-  the item from its start once it has played 5 s since it started, or when it is the first, and otherwise the entry
-  before it, from its start. A press with no queue (an item pressed on a library screen where `core.next` is not
+  `core.next` says, for the session's owner: next plays the following entry from where `core.resume` says, previous
+  plays the item from its start once it has played 5 s since it started, or when it is the first, and otherwise the
+  entry before it, from its start. A press with no queue (an item pressed on a library screen where `core.next` is not
   `group` or `artist`, or nothing playing) or past either end changes nothing and marks the key as refused. The keys
   show ⏭ and ⏮ and take no name.
 
@@ -1105,8 +1116,10 @@ Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got 
   the profile that owns the session (row D1). It is written to the node's state when the session pauses, ends, is
   replaced by another play or is taken over by someone else, when the node shuts down, and otherwise each time
   the position has moved 30 s since it was last written: a power cut loses at most that. A live stream keeps none.
-- A play starts where its owner left the item, unless the owner finished it or never began it; contract 0.4 hands
-  the output the position (D25).
+- A play starts where its owner left the item where `core.resume` says so (D234), and from the start otherwise, as it
+  does where the owner finished it or never began it; contract 0.4 hands the output the position (D25). What is
+  paused, or plays, goes on from where it is: play and pause, the item pressed again by its owner, and an item the
+  output let go of while it was paused, which play and pause plays again from there.
 - An item is finished when its playback ends or is left past the household's `finished-rule`, or when the output stops
   it by itself within 10 s of its end: it came to its end. An item that someone else's playback took over further from
   its end keeps where it was (F-PRG-6). Of an item of unknown length the core cannot tell an end from a failure or a

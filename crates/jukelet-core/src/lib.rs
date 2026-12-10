@@ -55,7 +55,7 @@ use alloc::vec::Vec;
 use behaviour::{
     ARTIST, BY_TITLE, Behaviours, CONTAINER, Context, FAVOURITE_TO_ACCOUNT, GROUP, GROUPED, HIDDEN,
     LABEL, LETTER_GROUPS, LONG_PRESS, NARROW, NEXT, NEXTS, NONE, ON_ENTER, PLAY, Place, RESUME,
-    SERIES, SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME, Value,
+    RESUMES, SERIES, SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME, Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
@@ -3359,9 +3359,19 @@ impl Core {
                         })]
                     }
                     None => {
-                        let (progresses, active) = (&self.progresses, &station.active);
-                        let start_of = |item| progresses.start(active, item);
-                        (self.playback).play_pause(&output, surface, replay, active, start_of)
+                        // What the key would play again starts where `core.resume` says, unless the output
+                        // let go of it while it held it paused: that goes on from where it was left (D234).
+                        let active = station.active.clone();
+                        let again = (self.playback.would_play(&output, replay)).map(|item| {
+                            let origin = self.playback.last_origin(&output);
+                            (item, self.resumes(Some(s), &active, item, origin))
+                        });
+                        let progresses = &self.progresses;
+                        let start_of = |item, paused| match paused || again == Some((item, true)) {
+                            true => progresses.start(&active, item),
+                            false => 0,
+                        };
+                        (self.playback).play_pause(&output, surface, replay, &active, start_of)
                     }
                 };
                 let wanted = outputs.iter().find_map(|output| match output {
@@ -3850,7 +3860,7 @@ impl Core {
 
     /// Plays `item`, pressed with `key` on `surface` of the station `s`, with the queue that follows it, for the
     /// station's active profile. The item that plays now, pressed again by its owner, goes on from where it is; another
-    /// starts where the profile left it. A press the output cannot take marks its key.
+    /// starts where `core.resume` says (D234). A press the output cannot take marks its key.
     fn start(
         &mut self,
         s: usize,
@@ -3863,7 +3873,7 @@ impl Core {
         let output = self.stations[s].output.clone();
         let active = self.stations[s].active.clone();
         let start_ms = (self.playback.here(&output, item, &active))
-            .unwrap_or_else(|| self.progresses.start(&active, item));
+            .unwrap_or_else(|| self.start_of(Some(s), &active, item, origin.as_ref()));
         let artist = queue.as_ref().is_some_and(|queue| queue.artist);
         let mut outputs = self.play(
             s,
@@ -3929,6 +3939,81 @@ impl Core {
         next_word(value)
     }
 
+    /// Where `item` starts for `owner` when nothing of Jukelet's holds it on the output (D234): where the owner left it
+    /// where `core.resume` says so, and else from its start. `s` is the station it plays for, if one does.
+    fn start_of(
+        &self,
+        s: Option<usize>,
+        owner: &ConfigKey,
+        item: ItemId,
+        origin: Option<&Origin>,
+    ) -> u64 {
+        match self.resumes(s, owner, item, origin) {
+            true => self.progresses.start(owner, item),
+            false => 0,
+        }
+    }
+
+    /// Whether `core.resume` says that `item` goes on where `owner` left it (D234): for an entry pressed on the screen
+    /// of a series, as the series says; otherwise, of the containers the item was listed through, the nearest that has
+    /// a value set on itself, its placement or its screen decides, and else the nearest, through its whole cascade. Of
+    /// an item listed through no container, the screen and placement it was pressed at decide, and else the household
+    /// and the profile.
+    fn resumes(
+        &self,
+        s: Option<usize>,
+        owner: &ConfigKey,
+        item: ItemId,
+        origin: Option<&Origin>,
+    ) -> bool {
+        let station = s.map(|s| &self.stations[s]);
+        let mode = station.and_then(|station| self.modes.active(&station.key));
+        let yes = |value: &Value| matches!(value, Value::Boolean(true));
+        if let Some(ScreenId::Series(_)) = origin.map(|origin| &origin.screen) {
+            let context = Context {
+                profile: Some(owner),
+                item_type: Some(ItemType::Series),
+                mode,
+                ..Context::default()
+            };
+            return self.behaviours.value(RESUMES, &context).is_some_and(yes);
+        }
+        let key = RESUMES
+            .parse()
+            .expect("the core's behaviours have valid keys");
+        let mut nearest = None;
+        for container in self.playback.through(item) {
+            let Some(known) = self.playback.item(*container) else {
+                continue;
+            };
+            let from = (station.and_then(|station| station.lists.get(container)))
+                .and_then(|list| list.from.as_ref());
+            let context = context(mode, owner, known, from);
+            let Some(resolved) = self.behaviours.resolve(&key, &context) else {
+                continue;
+            };
+            if matches!(
+                resolved.place,
+                Place::Item { .. } | Place::Placement { .. } | Place::Screen { .. }
+            ) {
+                return yes(resolved.value);
+            }
+            nearest.get_or_insert(yes(resolved.value));
+        }
+        if let Some(nearest) = nearest {
+            return nearest;
+        }
+        let screen = origin.and_then(|origin| origin.screen.library());
+        let context = Context {
+            mode,
+            profile: Some(owner),
+            screen,
+            placement: (origin.filter(|_| screen.is_some())).map(|origin| &origin.placement),
+            ..Context::default()
+        };
+        self.behaviours.value(RESUMES, &context).is_some_and(yes)
+    }
+
     /// A number below `below`, which is not zero, drawn from the core's sequence. The core has no source of chance:
     /// the numbers drawn after each start of the node are the same.
     fn draw(&mut self, below: usize) -> usize {
@@ -3939,8 +4024,8 @@ impl Core {
     }
 
     /// A press on next (`by` 1) or previous (-1) on the station `s`: the item next to the session of the station's
-    /// output in its queue, for the session's owner, from where the owner left it. Previous plays the item that plays
-    /// again from its start once it has played [`PREVIOUS_RESTARTS`] since it started, or when it is the first.
+    /// output in its queue, for the session's owner, from where `core.resume` says (D234). Previous plays the item that
+    /// plays again from its start once it has played [`PREVIOUS_RESTARTS`] since it started, or when it is the first.
     fn skip(&mut self, s: usize, surface: SurfaceId, key: usize, by: isize) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let restart =
@@ -3988,10 +4073,10 @@ impl Core {
             }
         };
         let item = following.queue.item();
-        // The next goes on where its owner left it; previous starts its item from the beginning, as players do.
+        // The next starts where `core.resume` says; previous starts its item from the beginning, as players do.
         let start_ms = match by < 0 {
             true => 0,
-            false => self.progresses.start(&following.owner, item),
+            false => self.start_of(Some(s), &following.owner, item, None),
         };
         // Whoever presses acts, and the session goes on for its owner (F-SES-2).
         let active = self.stations[s].active.clone();
@@ -6036,9 +6121,10 @@ impl Core {
     /// to its end: for the session's owner, as what a rule denies to them now does not start (F-RULE-1).
     fn follow(&mut self, following: &Following) -> Vec<Output> {
         let item = following.queue.item();
-        let start_ms = self.progresses.start(&following.owner, item);
-        let played = match self.stations_on(&following.output).first() {
-            Some(&s) => self.play(
+        let station = self.stations_on(&following.output).first().copied();
+        let start_ms = self.start_of(station, &following.owner, item, None);
+        let played = match station {
+            Some(s) => self.play(
                 s,
                 following.surface,
                 item,
@@ -7967,7 +8053,7 @@ impl Core {
                 // An item the output already plays goes on from where it is, as after a press.
                 let output = self.stations[s].output.clone();
                 let start_ms = (self.playback.here(&output, *item, &active))
-                    .unwrap_or_else(|| self.progresses.start(&active, *item));
+                    .unwrap_or_else(|| self.start_of(Some(s), &active, *item, None));
                 self.play(s, None, *item, None, &active, &active, start_ms, None)
             }
             rules::Action::SwitchProfile(profile) => {

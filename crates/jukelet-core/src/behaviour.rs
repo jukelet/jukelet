@@ -327,6 +327,14 @@ pub const BY_TITLE: &str = "title";
 /// the series' next entries. The keys of `playback.next` and `playback.previous` go through the same order, whatever
 /// it says.
 pub const NEXT: &str = "core.next";
+/// `core.resume`: whether an entry of a container starts where the listener left it (`true`), or from its start
+/// (`false`, the default; D234). Only what is paused, or what plays, goes on from where it is whatever this says: a
+/// press on play and pause, or on the item that the station's output holds paused or plays for its owner. Set, as
+/// [`NEXT`] is, for everyone or a profile, on a container's type, a screen, the placement of a container, a container
+/// itself or a series: of the containers an entry was listed through, the nearest that has a value set on itself, its
+/// placement or its screen decides, and else the nearest. Of an item listed through no container, the screen and the
+/// placement it was pressed at decide, and else the household and the profile.
+pub const RESUMES: &str = "core.resume";
 /// `core.series.mode`: what "continue series" plays (F-PRG-3, ADR 0012): `next`, the first entry the active profile has
 /// not finished, from its start; `resume`, the unfinished entry the profile played last, where it left it, or else as
 /// `next` does. `unlock` is no mode but a rule, `restrict: { unlock }`, under which `next` holds (D155). Set for
@@ -443,6 +451,12 @@ impl Definitions {
                 kind: Kind::OneOf(NEXTS.map(String::from).to_vec()),
                 applies_to: (CONTAINERS.into_iter()).chain([ItemType::Series]).collect(),
                 ..containers(NEXT, &[CONTAINER, NONE])
+            })
+            .with(Definition {
+                kind: Kind::Boolean,
+                default: Value::Boolean(false),
+                applies_to: (CONTAINERS.into_iter()).chain([ItemType::Series]).collect(),
+                ..containers(RESUMES, &[""])
             })
             // A series is no item: the mode is set everywhere but on items.
             .with(Definition {

@@ -112,7 +112,8 @@ impl Progresses {
         self.records.get(&(profile.clone(), item))
     }
 
-    /// Where a play of `item` for `profile` starts: where the profile left it, unless it finished it or never began.
+    /// Where `profile` left `item`, for a play that goes on from there: unless it finished it or never began, then from
+    /// its start. Whether a play goes on from there is `core.resume`'s (D234).
     pub(crate) fn start(&self, profile: &ConfigKey, item: ItemId) -> u64 {
         match self.get(profile, item) {
             Some(progress) if !progress.finished => progress.position_ms,

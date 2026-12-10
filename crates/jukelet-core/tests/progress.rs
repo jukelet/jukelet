@@ -1,7 +1,10 @@
 //! Listening progress (ADR 0012; F-PRG-1, F-PRG-4, F-PRG-6, F-PRG-7): the position is sampled from the output, kept
 //! for the session's owner when it pauses, ends, is replaced or the node shuts down, and every 30 s of playback; an
-//! item starts where its owner left it; the household's rule decides when it is finished; tiles show it.
+//! item starts where its owner left it, where the household sets `core.resume` (D234), and else from its start; the
+//! household's rule decides when it is finished; tiles show it.
 
+use jukelet_core::behaviour::Behaviours;
+use jukelet_core::config::validate;
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::progress::{FinishedRule, Progress};
 use jukelet_core::storage::{Record, Write};
@@ -12,7 +15,7 @@ use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
-use jukelet_domain::screen::{Placement, Screen, Target};
+use jukelet_domain::screen::{Action, Placement, Replay, Screen, Target};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner};
 use std::collections::BTreeMap;
 
@@ -58,10 +61,31 @@ fn item(item: &str, title: &str, live: bool) -> Item {
     }
 }
 
+/// The behaviours of a household that sets `core.resume`: every item starts where its listener left it.
+fn resuming() -> Behaviours {
+    let document = serde_json::json!({
+        "schema": 1,
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "home": { "output": "speaker/one", "default-profile": "family" } },
+        "profiles": { "family": { "name": "Family", "home": "home" } },
+        "screens": { "home": { "name": "Home" } },
+        "behaviours": { "core.resume": true }
+    });
+    let document = serde_json::from_value(document).unwrap();
+    validate(&document).expect("a valid household").behaviours
+}
+
 fn setup(rule: FinishedRule) -> Setup {
     let home = [
         placement("story", 0, Target::Item(id(STORY))),
         placement("radio", 1, Target::Item(id(RADIO))),
+        placement(
+            "play-pause",
+            2,
+            Target::Action(Action::PlayPause {
+                replay: Replay::Always,
+            }),
+        ),
     ];
     let family = Profile::new(key("family"), "Family", key("home"));
     let leo = Profile::new(key("leo"), "Leo", key("home"));
@@ -76,7 +100,7 @@ fn setup(rule: FinishedRule) -> Setup {
         screens: BTreeMap::from([(key("home"), Screen::new(key("home"), "Home", home).unwrap())]),
         items: vec![item(STORY, "story", false), item(RADIO, "radio", true)],
         transformers: Vec::new(),
-        behaviours: Default::default(),
+        behaviours: resuming(),
         household_slots: Vec::new(),
         finished_rule: rule,
         gestures: Default::default(),
@@ -464,4 +488,64 @@ fn progress_of(core: &Core, profile: &str) -> Option<Progress> {
         played: 0,
         ..progress
     })
+}
+
+/// A node of a household that leaves `core.resume` as it is: only what is paused goes on from where it was left.
+fn start_by_default() -> Core {
+    let mut setup = setup(FinishedRule::default());
+    setup.behaviours = Default::default();
+    let mut core = Core::new(setup);
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 2).unwrap(),
+        name: "deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core
+}
+
+/// By default an item left midway starts from its start when it is pressed again, once something else played or it
+/// was stopped; the item that is paused, pressed again, goes on from where it is (D234). Its progress is kept all the
+/// same.
+#[test]
+fn by_default_an_item_left_midway_starts_from_its_start() {
+    let mut core = start_by_default();
+    let story = playing(&mut core);
+    at(&mut core, story, 3 * MINUTE, None);
+    report(&mut core, story, Transport::Paused);
+    assert_eq!(play(&mut core, 0).1, 3 * MINUTE);
+    let (radio, _) = play(&mut core, 1);
+    report(&mut core, radio, Transport::Playing);
+    assert_eq!(play(&mut core, 0).1, 0);
+    assert_eq!(
+        progress_of(&core, "family"),
+        Some(progress(3 * MINUTE, Some(10 * MINUTE), false))
+    );
+}
+
+/// What the speaker let go of while it was paused, as a speaker that drops a paused queue after a while, goes on from
+/// where it was paused when play and pause is pressed; what was stopped starts from its start (D234).
+#[test]
+fn play_and_pause_goes_on_with_what_the_speaker_let_go_of_while_paused() {
+    let mut core = start_by_default();
+    let story = playing(&mut core);
+    at(&mut core, story, 3 * MINUTE, None);
+    report(&mut core, story, Transport::Paused);
+    report(&mut core, story, Transport::Stopped);
+    let (again, start) = play(&mut core, 2);
+    assert_eq!(start, 3 * MINUTE);
+    report(&mut core, again, Transport::Playing);
+    at(&mut core, again, 4 * MINUTE, None);
+    core.step(Input::StopRequested {
+        output: key("speaker"),
+    });
+    report(&mut core, again, Transport::Stopped);
+    assert_eq!(play(&mut core, 2).1, 0);
 }
