@@ -331,9 +331,10 @@ pub const NEXT: &str = "core.next";
 /// (`false`, the default; D234). Only what is paused, or what plays, goes on from where it is whatever this says: a
 /// press on play and pause, or on the item that the station's output holds paused or plays for its owner. Set, as
 /// [`NEXT`] is, for everyone or a profile, on a container's type, a screen, the placement of a container, a container
-/// itself or a series: of the containers an entry was listed through, the nearest that has a value set on itself, its
-/// placement or its screen decides, and else the nearest. Of an item listed through no container, the screen and the
-/// placement it was pressed at decide, and else the household and the profile.
+/// itself or the type `series`; the press decides it for the queue it starts. An entry of a list reads the container
+/// listed, and where nothing is set on it, its placement or its screen, the nearest container it is kept in that has a
+/// value of its own. An item of the configuration reads the screen and the placement it was pressed at, and else the
+/// household and the profile.
 pub const RESUMES: &str = "core.resume";
 /// `core.series.mode`: what "continue series" plays (F-PRG-3, ADR 0012): `next`, the first entry the active profile has
 /// not finished, from its start; `resume`, the unfinished entry the profile played last, where it left it, or else as

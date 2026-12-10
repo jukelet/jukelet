@@ -456,6 +456,59 @@ fn the_folder_s_own_value_of_core_resume_decides() {
     assert_eq!(left_at_40_s(&mut core), 0);
 }
 
+/// A value set on the screen the folder was entered from holds for next too, which keeps to what the press decided
+/// (D234; found by the review of the change).
+#[test]
+fn next_keeps_to_the_value_of_the_screen_the_folder_was_entered_from() {
+    let mut core = start(&with_keys(json!({
+        "screens": { "home": { "behaviours": { "core.resume": true } } }
+    })));
+    let (play, list) = play_entry(&mut core, "apple");
+    at(&mut core, play, 40_000);
+    let (play, _, _) = asked(&core.step(press(key_of(&list, "Zebra")))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    let (_, item, start) = asked(&core.step(press(key_of(&list, "⏭")))).unwrap();
+    assert_eq!((item, start), (id(APPLE), 40_000));
+}
+
+/// A folder's own value holds for the folders in it, where nothing nearer is set (D234; found by the review of the
+/// change).
+#[test]
+fn a_folder_s_own_value_holds_for_the_folders_in_it() {
+    const ONE: &str = "itm_00000000000000000000000006";
+    const TWO: &str = "itm_00000000000000000000000007";
+    let mut core = start(&with_keys(json!({
+        "items": { FOLDER: { "core.resume": true } }
+    })));
+    core.step(press(1));
+    let mut listed = entries();
+    listed[4].ancestors = vec![id(FOLDER)];
+    let list = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: listed,
+        released: Default::default(),
+    });
+    core.step(press(key_of(&list, "Inner")));
+    let inner = |external: &str, title: &str| Item {
+        ancestors: vec![id(INNER), id(FOLDER)],
+        ..item(external, title, Some(ItemType::File), false, stream(title))
+    };
+    let list = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(INNER),
+        entries: vec![inner(ONE, "One"), inner(TWO, "Two")],
+        released: Default::default(),
+    });
+    let (play, _, _) = asked(&core.step(press(key_of(&list, "One")))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    at(&mut core, play, 40_000);
+    let (play, _, _) = asked(&core.step(press(key_of(&list, "Two")))).unwrap();
+    report(&mut core, play, Transport::Playing);
+    let (_, item, start) = asked(&core.step(press(key_of(&list, "One")))).unwrap();
+    assert_eq!((item, start), (id(ONE), 40_000));
+}
+
 /// Found by the review of D3: an entry that the speaker stopped midway, as when someone plays something else on it or
 /// presses its stop button, is not followed; one stopped near its end is.
 #[test]

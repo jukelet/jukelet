@@ -3362,12 +3362,11 @@ impl Core {
                         // What the key would play again starts where `core.resume` says, unless the output
                         // let go of it while it held it paused: that goes on from where it was left (D234).
                         let active = station.active.clone();
-                        let again = (self.playback.would_play(&output, replay)).map(|item| {
-                            let origin = self.playback.last_origin(&output);
-                            (item, self.resumes(Some(s), &active, item, origin))
-                        });
+                        let resumes = (self.playback.last_asked(&output)).is_some_and(
+                            |(item, origin, queue)| self.resumes(s, &active, item, origin, queue),
+                        );
                         let progresses = &self.progresses;
-                        let start_of = |item, paused| match paused || again == Some((item, true)) {
+                        let start_of = |item| match resumes {
                             true => progresses.start(&active, item),
                             false => 0,
                         };
@@ -3676,6 +3675,11 @@ impl Core {
                     .any(|(locked, _)| *locked == series);
                 let resume = word(SERIES_MODE) == RESUME && !unlocks;
                 let goes_on = word(NEXT) != NONE;
+                // The entries after it start where `core.resume` says for a series there (D234).
+                let resumes = matches!(
+                    self.behaviours.value(RESUMES, &context),
+                    Some(Value::Boolean(true))
+                );
                 // An entry the output cannot play, or that the profile does not see, is passed over: by the choice of
                 // what plays as by the queue.
                 // Under `unlock`, an entry another rule denies is passed over too, as `unlock` passes it over: it would
@@ -3698,6 +3702,7 @@ impl Core {
                     at,
                     goes_on,
                     artist: false,
+                    resumes,
                 });
                 // The entry that plays now, pressed again by its owner, goes on from where it is, as an item's key
                 // does. Otherwise `next` starts it from its beginning, `resume` where the profile left it.
@@ -3859,8 +3864,9 @@ impl Core {
     }
 
     /// Plays `item`, pressed with `key` on `surface` of the station `s`, with the queue that follows it, for the
-    /// station's active profile. The item that plays now, pressed again by its owner, goes on from where it is; another
-    /// starts where `core.resume` says (D234). A press the output cannot take marks its key.
+    /// station's active profile. The item that plays or is paused now, or that the output let go of while it was
+    /// paused, pressed again by its owner, goes on from where it is; another starts where `core.resume` says (D234). A
+    /// press the output cannot take marks its key.
     fn start(
         &mut self,
         s: usize,
@@ -3873,7 +3879,8 @@ impl Core {
         let output = self.stations[s].output.clone();
         let active = self.stations[s].active.clone();
         let start_ms = (self.playback.here(&output, item, &active))
-            .unwrap_or_else(|| self.start_of(Some(s), &active, item, origin.as_ref()));
+            .or_else(|| self.playback.left(&output, item, &active))
+            .unwrap_or_else(|| self.start_of(s, &active, item, origin.as_ref(), queue.as_ref()));
         let artist = queue.as_ref().is_some_and(|queue| queue.artist);
         let mut outputs = self.play(
             s,
@@ -3939,79 +3946,125 @@ impl Core {
         next_word(value)
     }
 
-    /// Where `item` starts for `owner` when nothing of Jukelet's holds it on the output (D234): where the owner left it
-    /// where `core.resume` says so, and else from its start. `s` is the station it plays for, if one does.
+    /// Where `item` starts for `owner` on the station `s` when nothing of Jukelet's holds it on the output (D234):
+    /// where the owner left it where `core.resume` says so, and else from its start.
     fn start_of(
         &self,
-        s: Option<usize>,
+        s: usize,
         owner: &ConfigKey,
         item: ItemId,
         origin: Option<&Origin>,
+        queue: Option<&Queue>,
     ) -> u64 {
-        match self.resumes(s, owner, item, origin) {
+        match self.resumes(s, owner, item, origin, queue) {
             true => self.progresses.start(owner, item),
             false => 0,
         }
     }
 
-    /// Whether `core.resume` says that `item` goes on where `owner` left it (D234): for an entry pressed on the screen
-    /// of a series, as the series says; otherwise, of the containers the item was listed through, the nearest that has
-    /// a value set on itself, its placement or its screen decides, and else the nearest, through its whole cascade. Of
-    /// an item listed through no container, the screen and placement it was pressed at decide, and else the household
-    /// and the profile.
+    /// Whether `item`, asked for at `origin` with `queue` on the station `s`, goes on where `owner` left it: as the
+    /// queue says, which the press that made it decided, and else as the place it was pressed at says (D234).
     fn resumes(
         &self,
-        s: Option<usize>,
+        s: usize,
         owner: &ConfigKey,
         item: ItemId,
         origin: Option<&Origin>,
+        queue: Option<&Queue>,
     ) -> bool {
-        let station = s.map(|s| &self.stations[s]);
-        let mode = station.and_then(|station| self.modes.active(&station.key));
+        match queue {
+            Some(queue) => queue.resumes,
+            None => self.resumes_at(s, owner, item, origin),
+        }
+    }
+
+    /// Whether `core.resume` says that `item`, pressed at `from` on the station `s`, goes on where `owner` left it
+    /// (D234). An entry of a list goes as the container listed says ([`Self::resumes_in`]); an entry of a series'
+    /// screen as the type `series` says. Elsewhere the item itself, if it is a container, the screen
+    /// and the placement it was pressed at decide, and else the household and the profile.
+    fn resumes_at(&self, s: usize, owner: &ConfigKey, item: ItemId, from: Option<&Origin>) -> bool {
+        let mode = self.modes.active(&self.stations[s].key);
         let yes = |value: &Value| matches!(value, Value::Boolean(true));
-        if let Some(ScreenId::Series(_)) = origin.map(|origin| &origin.screen) {
+        match from.map(|from| &from.screen) {
+            Some(ScreenId::Children(container)) => self.resumes_in(s, owner, *container),
+            Some(ScreenId::Series(_)) => {
+                let context = Context {
+                    mode,
+                    profile: Some(owner),
+                    item_type: Some(ItemType::Series),
+                    ..Context::default()
+                };
+                self.behaviours.value(RESUMES, &context).is_some_and(yes)
+            }
+            _ => {
+                let screen = from.and_then(|from| from.screen.library());
+                let placement = from
+                    .filter(|_| screen.is_some())
+                    .map(|from| &from.placement);
+                let context = match self.playback.item(item) {
+                    Some(known) if known.has_children => context(mode, owner, known, from),
+                    _ => Context {
+                        mode,
+                        profile: Some(owner),
+                        screen,
+                        placement,
+                        ..Context::default()
+                    },
+                };
+                self.behaviours.value(RESUMES, &context).is_some_and(yes)
+            }
+        }
+    }
+
+    /// Whether `core.resume` says that the entries of `container`, whose list the station `s` has, go on where `owner`
+    /// left them (D234): as the container says, from the place it was entered at, and where nothing is set on the
+    /// container itself, its placement or its screen, as the nearest of the containers it is kept in that has a value
+    /// of its own, so that a folder's value holds for the folders in it.
+    fn resumes_in(&self, s: usize, owner: &ConfigKey, container: ItemId) -> bool {
+        let station = &self.stations[s];
+        let mode = self.modes.active(&station.key);
+        let yes = |value: &Value| matches!(value, Value::Boolean(true));
+        let Some((list, known)) =
+            (station.lists.get(&container)).zip(self.playback.item(container))
+        else {
             let context = Context {
-                profile: Some(owner),
-                item_type: Some(ItemType::Series),
                 mode,
+                profile: Some(owner),
                 ..Context::default()
             };
             return self.behaviours.value(RESUMES, &context).is_some_and(yes);
-        }
+        };
         let key = RESUMES
             .parse()
             .expect("the core's behaviours have valid keys");
-        let mut nearest = None;
-        for container in self.playback.through(item) {
-            let Some(known) = self.playback.item(*container) else {
-                continue;
-            };
-            let from = (station.and_then(|station| station.lists.get(container)))
-                .and_then(|list| list.from.as_ref());
-            let context = context(mode, owner, known, from);
-            let Some(resolved) = self.behaviours.resolve(&key, &context) else {
-                continue;
-            };
-            if matches!(
-                resolved.place,
-                Place::Item { .. } | Place::Placement { .. } | Place::Screen { .. }
-            ) {
-                return yes(resolved.value);
-            }
-            nearest.get_or_insert(yes(resolved.value));
-        }
-        if let Some(nearest) = nearest {
-            return nearest;
-        }
-        let screen = origin.and_then(|origin| origin.screen.library());
-        let context = Context {
-            mode,
-            profile: Some(owner),
-            screen,
-            placement: (origin.filter(|_| screen.is_some())).map(|origin| &origin.placement),
-            ..Context::default()
+        let context = context(mode, owner, known, list.from.as_ref());
+        let Some(resolved) = self.behaviours.resolve(&key, &context) else {
+            return false;
         };
-        self.behaviours.value(RESUMES, &context).is_some_and(yes)
+        let near = matches!(
+            resolved.place,
+            Place::Mode { .. }
+                | Place::Item { .. }
+                | Place::Placement { .. }
+                | Place::Screen { .. }
+        );
+        let kept_in = || {
+            (known.ancestors.iter()).find_map(|ancestor| {
+                let context = Context {
+                    mode,
+                    profile: Some(owner),
+                    item: Some(*ancestor),
+                    ..Context::default()
+                };
+                (self.behaviours.explain(&key, &context)?.into_iter())
+                    .find(|resolved| matches!(resolved.place, Place::Item { .. }))
+                    .map(|resolved| yes(resolved.value))
+            })
+        };
+        match near {
+            true => yes(resolved.value),
+            false => kept_in().unwrap_or_else(|| yes(resolved.value)),
+        }
     }
 
     /// A number below `below`, which is not zero, drawn from the core's sequence. The core has no source of chance:
@@ -4073,10 +4126,11 @@ impl Core {
             }
         };
         let item = following.queue.item();
-        // The next starts where `core.resume` says; previous starts its item from the beginning, as players do.
-        let start_ms = match by < 0 {
+        // The next starts where `core.resume` said for the queue; previous starts its item from the beginning, as
+        // players do.
+        let start_ms = match by < 0 || !following.queue.resumes {
             true => 0,
-            false => self.start_of(Some(s), &following.owner, item, None),
+            false => self.progresses.start(&following.owner, item),
         };
         // Whoever presses acts, and the session goes on for its owner (F-SES-2).
         let active = self.stations[s].active.clone();
@@ -4098,8 +4152,15 @@ impl Core {
 
     /// What plays after `item` pressed at `from` on the station `s`: the entries of the list it is an entry of that
     /// the station's output plays, in the order the list shows them, or as `core.next` draws them (D24, D32). None for
-    /// a press elsewhere.
+    /// a press elsewhere. Its entries start where `core.resume` says for the press (D234).
     fn queue(&mut self, s: usize, item: ItemId, from: Option<&Origin>) -> Option<Queue> {
+        let active = self.stations[s].active.clone();
+        let resumes = self.resumes_at(s, &active, item, from);
+        let queue = self.queue_from(s, item, from)?;
+        Some(Queue { resumes, ..queue })
+    }
+
+    fn queue_from(&mut self, s: usize, item: ItemId, from: Option<&Origin>) -> Option<Queue> {
         match &from?.screen {
             ScreenId::Children(container) => self.queue_in(s, *container, item),
             ScreenId::Tree(node) => {
@@ -4187,14 +4248,18 @@ impl Core {
     }
 
     /// What plays after `item` of the list of `container` that the station `s` has: the entries the station's output
-    /// plays, in the order the list shows them, or as `core.next` draws them (D24, D32).
+    /// plays, in the order the list shows them, or as `core.next` draws them (D24, D32), each starting where
+    /// `core.resume` says for the container (D234).
     fn queue_in(&mut self, s: usize, container: ItemId, item: ItemId) -> Option<Queue> {
         self.stations[s].lists.get(&container)?;
         let next = self.next_of(s, container);
+        let active = self.stations[s].active.clone();
+        let resumes = self.resumes_in(s, &active, container);
         let listed = (self.list_order(s, container)?.into_iter())
             .map(|(_, entry)| entry.id)
             .collect();
-        self.queue_among(s, item, next, listed)
+        let queue = self.queue_among(s, item, next, listed)?;
+        Some(Queue { resumes, ..queue })
     }
 
     /// What plays after `item` of the entries `listed` on the station `s`, in their order, as `next` says (D24, D32):
@@ -4259,6 +4324,7 @@ impl Core {
             at,
             goes_on: next != NONE,
             artist: next == ARTIST && inside,
+            resumes: false,
         })
     }
 
@@ -6122,7 +6188,11 @@ impl Core {
     fn follow(&mut self, following: &Following) -> Vec<Output> {
         let item = following.queue.item();
         let station = self.stations_on(&following.output).first().copied();
-        let start_ms = self.start_of(station, &following.owner, item, None);
+        // It starts where `core.resume` said for the queue (D234).
+        let start_ms = match following.queue.resumes {
+            true => self.progresses.start(&following.owner, item),
+            false => 0,
+        };
         let played = match station {
             Some(s) => self.play(
                 s,
@@ -8053,7 +8123,7 @@ impl Core {
                 // An item the output already plays goes on from where it is, as after a press.
                 let output = self.stations[s].output.clone();
                 let start_ms = (self.playback.here(&output, *item, &active))
-                    .unwrap_or_else(|| self.start_of(Some(s), &active, *item, None));
+                    .unwrap_or_else(|| self.start_of(s, &active, *item, None, None));
                 self.play(s, None, *item, None, &active, &active, start_ms, None)
             }
             rules::Action::SwitchProfile(profile) => {
