@@ -263,6 +263,10 @@ The model MUST separate: *what* (item), *how it looks* (tile), *what it does* (a
   **[1.0]**.
 - **F-PRG-9** Interruptions caused by Jukelet itself (an announcement, a block message) are not takeovers: they do not
   stop progress tracking and are not recorded in history or limits **[1.0]**.
+- **F-PRG-10** Only what was paused goes on from where it was left: play/pause, or the paused item pressed again,
+  also after the output let go of it while it was paused. Any other play starts from the beginning, unless the
+  container it was listed through (a folder, an album, a playlist, a podcast, a collection or a series), or the screen
+  it was pressed on, is set to resume where the listener left it. Progress is kept either way **[1.0]**.
 
 ### 5.8 Actions, widgets and services
 - **F-ACT-1** Navigation: enter an item, back, home, paging, jump to a screen **[1.0]**.
