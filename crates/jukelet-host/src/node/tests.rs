@@ -5,6 +5,7 @@ use super::*;
 use crate::caller::Caller;
 use crate::config::parse;
 use jukelet_api::Kind;
+use jukelet_api::error::ErrorKind;
 use jukelet_api::surface::Screen;
 use jukelet_domain::tile::Live;
 use jukelet_plugin_api::output::Device as Speaker;
@@ -1531,39 +1532,214 @@ fn an_integration_follows_the_node_and_is_answered() {
     assert_eq!(Rc::strong_count(&bridge), 2, "the node let its instance go");
 }
 
-/// Every operation the API documents is performed by its name, and none of another kind; those of users and of the
-/// setup are refused to an integration.
+/// Every operation the API documents is performed by its name, and none of another kind. An integration may ask only
+/// the operations it is allowed, and is refused every other with `permission`, also one the API adds later.
 #[test]
 fn every_operation_of_the_api_is_performed_by_its_name() {
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
     let plugins = Simulated::default();
     let mut node = Node::start(&config, &plugins, None).unwrap();
+    let bridge: ConfigKey = "bridge".parse().unwrap();
+    let reason = |answer: Result<serde_json::Value, jukelet_api::error::Error>| {
+        answer.err().and_then(|error| error.reason)
+    };
+    let mut allowed = Vec::new();
     for (name, kind) in jukelet_api::document::names() {
-        if name.starts_with("user.") || name.starts_with("setup.") {
-            let answer = node.operate_for_integration(kind, name, "{}");
-            let reason = answer.err().and_then(|error| error.reason);
-            assert_eq!(reason.as_deref(), Some("not-for-integrations"), "'{name}'");
-            continue;
-        }
         let other = match kind {
             Kind::Command => Kind::Query,
             Kind::Query => Kind::Command,
         };
+        let asked = reason(node.operate_for_integration(&bridge, kind, name, r#""a text""#));
+        match asked.as_deref() {
+            Some("malformed") => allowed.push(name),
+            Some("not-for-integrations") => {}
+            _ => panic!("'{name}' is either read for an integration or refused to it: {asked:?}"),
+        }
+        let asked = reason(node.operate_for_integration(&bridge, other, name, "{}"));
+        assert_eq!(asked.as_deref(), Some("no-such-operation"), "'{name}'");
+        // The operations of users and of the setup are the server's.
+        if name.starts_with("user.") || name.starts_with("setup.") {
+            continue;
+        }
         let answer = node.operate(&Caller::local(), kind, name, r#""a text""#);
-        let reason = answer.err().and_then(|error| error.reason);
         assert_eq!(
-            reason.as_deref(),
+            reason(answer).as_deref(),
             Some("malformed"),
             "'{name}' reads its input"
         );
         let answer = node.operate(&Caller::local(), other, name, "{}");
-        let reason = answer.err().and_then(|error| error.reason);
         assert_eq!(
-            reason.as_deref(),
+            reason(answer).as_deref(),
             Some("no-such-operation"),
             "'{name}' is no operation of the other kind"
         );
     }
+    allowed.sort_unstable();
+    assert_eq!(
+        allowed,
+        [
+            "node.overview",
+            "playback.now-playing",
+            "playback.stop",
+            "station.mode",
+            "station.profile",
+            "station.switch-profile",
+            "surface.press",
+        ]
+    );
+}
+
+/// The household with a profile that asks for its PIN and one that is a user's private profile, on a node whose
+/// users are kept in `folder`.
+fn with_private_profiles(folder: &std::path::Path) -> (Node, Simulated) {
+    let household = HOUSEHOLD
+        .replace(
+            "    default-profile: everyone\n",
+            "    default-profile: everyone\n    selectable-profiles: [everyone, kids, mum]\n",
+        )
+        .replace(
+            "profiles: { everyone: { name: Everyone, home: music } }",
+            "profiles:\n  everyone: { name: Everyone, home: music }\n  kids: { name: Kids, home: music, switch: \
+             { pin: required } }\n  mum: { name: Mum, home: music }",
+        );
+    let config = parse(&household, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let users = crate::users::Users::in_folder(folder);
+    (users.create_first("ada", "a password of ada's")).unwrap();
+    // Nothing of the program makes a profile private yet: the users' record says so.
+    let file = folder.join(crate::identity::IDENTITY);
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    kept["users"]["ada"]["own_profiles"] = serde_json::json!(["mum"]);
+    std::fs::write(&file, kept.to_string()).unwrap();
+    node.use_users(crate::users::Users::in_folder(folder));
+    (node, plugins)
+}
+
+/// An integration may not switch to a private profile or one that asks for a PIN, nor ask what is not playback
+/// control or a station's state; what it may ask shows nothing of a private profile (NF-PRIV-1).
+#[test]
+fn an_integration_is_refused_what_a_household_keeps_to_itself() {
+    let folder = scratch("integration-refused");
+    let (mut node, _plugins) = with_private_profiles(&folder.0);
+    let bridge: ConfigKey = "bridge".parse().unwrap();
+    let mut ask = |kind: Kind, name: &str, input: &str| {
+        node.operate_for_integration(&bridge, kind, name, input)
+            .map_err(|error| (error.kind, error.reason.unwrap_or_default(), error.message))
+    };
+    let refused = |answer: Result<serde_json::Value, (ErrorKind, String, String)>| match answer {
+        Err((ErrorKind::Permission, reason, message)) if reason == "not-for-integrations" => {
+            message
+        }
+        other => panic!("refused with permission: {other:?}"),
+    };
+    let switch = |profile: &str| format!(r#"{{"station":"home","profile":"{profile}"}}"#);
+    let said = refused(ask(
+        Kind::Command,
+        "station.switch-profile",
+        &switch("kids"),
+    ));
+    assert!(said.contains("asks for its PIN"), "{said}");
+    let said = refused(ask(Kind::Command, "station.switch-profile", &switch("mum")));
+    assert!(said.contains("is private"), "{said}");
+    for (kind, name, input) in [
+        (Kind::Command, "counters.reset", r#"{"counter":"a"}"#),
+        (
+            Kind::Command,
+            "station.start-mode",
+            r#"{"station":"home","mode":"a"}"#,
+        ),
+        (Kind::Command, "station.stop-mode", r#"{"station":"home"}"#),
+        (Kind::Query, "rules.log", "{}"),
+        (Kind::Query, "station.blocked", r#"{"station":"home"}"#),
+        (Kind::Query, "profile.favourites", r#"{"profile":"mum"}"#),
+    ] {
+        refused(ask(kind, name, input));
+    }
+    assert_eq!(
+        ask(Kind::Command, "station.switch-profile", &switch("everyone")),
+        Ok(serde_json::Value::Null)
+    );
+    // The private profile is not among those an integration is told it can choose.
+    let profiles = ask(Kind::Query, "station.profile", r#"{"station":"home"}"#).unwrap();
+    let selectable: Vec<&str> = (profiles["selectable"].as_array().unwrap().iter())
+        .map(|profile| profile["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(selectable, ["everyone", "kids"]);
+    // While it is active, the station's profile and what its output plays are not said.
+    let mum = jukelet_api::station::SwitchProfile {
+        station: "home".parse().unwrap(),
+        profile: "mum".parse().unwrap(),
+    };
+    node.switch_profile(&Caller::local(), &mum).unwrap();
+    let mut ask = |kind: Kind, name: &str, input: &str| {
+        node.operate_for_integration(&bridge, kind, name, input)
+            .map_err(|error| (error.kind, error.reason.unwrap_or_default(), error.message))
+    };
+    refused(ask(Kind::Query, "station.profile", r#"{"station":"home"}"#));
+    refused(ask(
+        Kind::Query,
+        "playback.now-playing",
+        r#"{"output":"room/speaker"}"#,
+    ));
+    assert!(ask(Kind::Query, "station.mode", r#"{"station":"home"}"#).is_ok());
+}
+
+/// The audit trail names an integration by its key, apart from whoever uses the node's own machine.
+#[test]
+fn the_audit_trail_names_an_integration() {
+    let bridge: ConfigKey = "bridge".parse().unwrap();
+    assert_eq!(
+        crate::audit::who(&Caller::integration(bridge.clone())),
+        jukelet_api::audit::Who::Integration { key: bridge }
+    );
+    assert_eq!(
+        crate::audit::who(&Caller::local()),
+        jukelet_api::audit::Who::Local
+    );
+}
+
+/// An integration that asks much has some of its requests performed at each step, and those asked while too many wait
+/// are refused, so that it holds the node no longer than one that asks a little.
+#[test]
+fn an_integration_that_asks_too_much_is_refused_the_rest() {
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    let bridge = plugins.bridge();
+    let asked = integrations::WAITING_AT_MOST + 36;
+    for _ in 0..asked {
+        (bridge.borrow_mut()).send(Kind::Query, "station.mode", r#"{"station":"home"}"#);
+    }
+    node.pump();
+    let answers = bridge.borrow_mut().take_answers();
+    let too_many = |answer: &Result<String, String>| {
+        answer
+            .as_ref()
+            .is_err_and(|error| error.contains("too-many-requests"))
+    };
+    let refused = answers
+        .iter()
+        .filter(|(_, _, answer)| too_many(answer))
+        .count();
+    let performed = answers
+        .iter()
+        .filter(|(_, _, answer)| answer.is_ok())
+        .count();
+    assert_eq!((performed, refused), (integrations::PERFORMED_A_STEP, 36));
+    let mut performed = performed;
+    while bridge.borrow().waiting() > 0 {
+        node.pump();
+        let answers = bridge.borrow_mut().take_answers();
+        assert!(answers.len() <= integrations::PERFORMED_A_STEP);
+        performed += answers
+            .iter()
+            .filter(|(_, _, answer)| answer.is_ok())
+            .count();
+    }
+    assert_eq!(performed, integrations::WAITING_AT_MOST);
 }
 
 /// The settings of an integration have the secrets they name filled in from the identity data: the integration waits

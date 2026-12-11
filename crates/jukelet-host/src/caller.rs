@@ -168,6 +168,8 @@ impl Grants {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     user: Option<String>,
+    /// The integration of the configuration that asks, by its key; none for a person.
+    integration: Option<ConfigKey>,
     acting_profile: Option<ConfigKey>,
     grants: Grants,
 }
@@ -180,18 +182,21 @@ impl Caller {
     pub fn local() -> Self {
         Self {
             user: None,
+            integration: None,
             acting_profile: None,
             grants: Grants::of(Role::Administrator, &Access::none(), &Access::Every),
         }
     }
 
-    /// An integration of the configuration, which asks the node through the plugin contract (contract 0.17): no user,
-    /// acting as the household's profile, granted only to control playback. It may not make a private profile active,
-    /// lift a restriction or view history: whoever reaches the integration's service, as anyone with access to a
-    /// home automation system's broker, would otherwise have them.
-    pub fn integration() -> Self {
+    /// The integration of the configuration with the key `key`, which asks the node through the plugin contract
+    /// (contract 0.17): no user, acting as the household's profile, granted only to control playback. It may not make
+    /// a private profile active, lift a restriction or view history: whoever reaches the integration's service, as
+    /// anyone with access to a home automation system's broker, would otherwise have them. The operations an
+    /// integration may ask at all are fewer still: the node allows it only some.
+    pub fn integration(key: ConfigKey) -> Self {
         Self {
             user: None,
+            integration: Some(key),
             acting_profile: None,
             grants: Grants {
                 control_playback: true,
@@ -221,6 +226,7 @@ impl Caller {
         }
         Ok(Self {
             user: Some(name.into()),
+            integration: None,
             acting_profile,
             grants,
         })
@@ -241,6 +247,11 @@ impl Caller {
     /// The user who asks; none for whoever uses the API on this machine.
     pub fn user_name(&self) -> Option<&str> {
         self.user.as_deref()
+    }
+
+    /// The key of the integration that asks; none for a person.
+    pub fn integration_key(&self) -> Option<&ConfigKey> {
+        self.integration.as_ref()
     }
 
     /// The profile the caller acts as, which owns what it plays; none for the household's profile.
