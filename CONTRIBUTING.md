@@ -95,7 +95,8 @@ each device is sent for a key one pixel right and down (from -8 to 8 each, negat
 image is off-centre against its key windows; it applies after the hidden edge, what moves out of the key is cut and the
 strip that opens is the tile's background, so a shift larger than the hidden edge cuts the tile on the side it moves
 towards. The browser's copy of a surface is not moved. Close the vendor's Stream Deck program first: it holds the
-device. On Linux the program needs the right to open the device's `hidraw` node.
+device. On Linux the program needs the right to open the device's `hidraw` node, which the rule
+`packaging/linux/60-jukelet-streamdeck.rules` gives to the group `plugdev` (`docs/install.md`).
 An output with `plugin: local-output` plays on this machine's default sound device: one device, `speaker`, so a
 station plays on it with `output: <output>/speaker`; `settings: { volume: 25 }` sets the volume it starts at (30
 without it). It plays local files and plain HTTP streams, and says what a radio station names in its stream. On Linux
