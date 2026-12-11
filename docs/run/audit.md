@@ -8,7 +8,7 @@ does, the trail says who asked for a change and what it changed.
 | An entry | When |
 |---|---|
 | The configuration was changed | Something was changed in the WebUI or through the API. The entry names each setting changed, not the value it was given. |
-| The change was not made after all | A change written to the trail could then not be put into effect; the configuration stayed as it was. |
+| The change was not made after all | A change of the configuration or of the users was written to the trail and could then not be put into effect; it stayed as it was. |
 | An account was signed in or out | An account of a source, such as a music service, was signed in or signed out. |
 | The node was set up | Its first administrator was made with the setup code. |
 | A user was made, given a role, given a new password or taken away | Someone changed the node's users. |
@@ -17,7 +17,8 @@ Each entry says when, and who asked: *this machine* while nobody signs in, as th
 machine it runs on only, and the user once people sign in.
 
 It never holds a password, the setup code, a value of the configuration or anything a person brought back from a
-music service's sign-in. It does name settings by their keys, and a profile's key is often a child's name.
+music service's sign-in. It does name settings by their keys, and a profile's key is often a child's name, and it
+names users. These names stay in the trail as long as their entries do, also after the profile or the user is gone.
 
 It does not record what is done outside the node: an edit of the configuration's files, or the commands of `jukeletd`
 such as `jukeletd user password`.
@@ -35,7 +36,7 @@ earlier one by its number.
 
 ```text
 41  2027-03-02T18:04:11Z  this machine: changed the configuration: set screens.stories.name
-42  2027-03-02T18:06:40Z  this machine: made the user bob, a member
+42  2027-03-02T18:06:40Z  this machine: created the user bob as a member
 ```
 
 `(time uncertain)` after the time says that the node's clock was not synchronised then. `--node <address>:<port>`
@@ -52,5 +53,5 @@ folder keeps it only while it runs.
 ## When it cannot be written
 
 If the trail cannot be written, as when the state folder's disk is full, the log says why. A change of the
-configuration is then not made. A sign-in, a sign-out or a change of users has already happened by then: it stays,
-and the answer says that the trail lacks it.
+configuration or of the users is then not made. A sign-in or a sign-out has already happened at its service by
+then: it stays, and the answer says that the trail lacks it.
