@@ -45,8 +45,8 @@ section 4. No test in CI reaches Spotify; CI runs the scenarios against the simu
 
 Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names
 one decision in the whole project: a new one takes the number after the highest in all of `docs/plan-*.md` (the
-highest is D310, in `plan-0.6.md`; D247 to D252 are kept for row F3, D253 to D310 are those of `plan-0.5.md` and
-`plan-0.6.md`; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
+highest is D310, in `plan-0.6.md`; D253 to D310 are those of `plan-0.5.md` and `plan-0.6.md`; D198 to D203 are
+`plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
 
 Every decision below was taken as recommended unless its State says otherwise, so the Decision column gives what
 holds. "Built first" means it was built before the owner decided and confirmed as built.
@@ -167,6 +167,12 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 | D241 | Where the relay page's source lives | A public repository of its own, `jukelet/auth.jukelet.org` (MIT OR Apache-2.0), deployed to Cloudflare from there; ADR 0039 (proposed) changes the row of ADR 0019 that put it in the website's repository | B3 | owner, 2026-12-11: "the project should be open source too" |
 | D242 | How a household signs in without a terminal (the owner: "I do not want sign-in over SSH; most users do not know what SSH is") | In the WebUI. The node begins the sign-in with the origin the browser reached the WebUI at in `state`; the relay page sends the browser back to the WebUI's page that finishes it, and to no address outside a local network; the WebUI finishes the sign-in. A `state` without an address gets the view that shows the whole address to copy, which `jukelet accounts` keeps for makers. Registering the household's app moves to the WebUI too. Changes D87 | B3, B6 | owner, 2026-12-11 |
 | D246 | Whether the WebUI serves the local network before 0.5 | Yes: users, roles, sessions and the setup code of ADR 0023 move from 0.5 to 0.4 (the owner: "the full scope now"), so that D242's sign-in works from a phone. Recommended: API tokens, confirmations outside a conversation (F-MCP-7), surface credentials, the first-run wizard (F-WEB-3) and the admin panel stay in 0.5 | B4, B5 | owner, 2026-12-11; the part that stays in 0.5 is recommended and not confirmed |
+| D247 | How a node is installed on Linux | A system account `jukelet` in `plugdev` and `audio`; the programs in `/usr/local/bin`; the configuration in `/etc/jukelet`, the household's, which the account only reads (ADR 0005); the state in `/var/lib/jukelet`, 0700 (ADR 0028); the media in `/srv/jukelet/media`; `packaging/linux/jukelet.service`, which starts the node at boot and after an error; the log in the journal, kept on the card (`docs/install.md`) | F3 | owner, 2026-12-11; built |
+| D248 | How the programs for such a machine are built | `packaging/linux/build.sh`: a container of Debian 12, aarch64 and x86_64, the toolchain of `rust-toolchain.toml`; no build in CI before 0.8, whose minutes are paid | F3 | owner, 2026-12-11; built |
+| D249 | The address speakers fetch files by, with `--media 0.0.0.0:<port>` | Found each time a file is handed out, so that a node starts without a network and follows a new address; with none, the file is refused and the log says why | F3 | owner, 2026-12-11; built |
+| D250 | The way back to the PoC | The PoC stays installed on its machine, stopped and without its autostart; going back is the node disabled, the deck's cable moved and the PoC started (section 4, F3) | F3, F4 | owner, 2026-12-11; written, not tried |
+| D251 | When F4's two weeks start | From the day the node first runs as a service, 2026-12-11, not from its days by hand since 2026-12-09: the start at boot and the service are part of what F4 tries | F4 | owner, 2026-12-11 |
+| D252 | Whether the Raspberry Pi 4 is measured in 0.4 | Once, in F3: the node at rest, a start at boot, the press benchmark and NF-PERF-2's catalogue (section 4); the nightly measurement stays in 0.5 | F3 | owner, 2026-12-11; measured |
 
 ## 3. Stages
 
@@ -178,8 +184,8 @@ B2; D1 needs C1; D2 and D3 need D1 and A2; D4 needs D2 or D3; D5 needs D4 and B1
 needs E1; F1 and F2 at any time; F3 needs D93; F4 needs everything the owner marks "before the switch" (D94); F5 comes
 before the runs that look for F4's defects. G is last.
 
-**State on 2026-12-11.** Done: A1, A2, B1, B2, C1, C2, D1 to D4, D6, E1 to E3, F1, F2, F5. Partly: A3, G1. Not done:
-B3 to B6, D5, F3, F4, G2, G3.
+**State on 2026-12-11.** Done: A1, A2, B1, B2, C1, C2, D1 to D4, D6, E1 to E3, F1, F2, F5. Partly: A3, F3, G1. Not done:
+B3 to B6, D5, F4, G2, G3.
 
 ### A. What is true today
 
@@ -339,7 +345,7 @@ B3 to B6, D5, F3, F4, G2, G3.
 |---|---|---|---|
 | F1 | The migration (D92), as section 9 of `config-schema.md` describes it; `jukelet config check` accepts what it writes | no | yes: `tools/poc-migration`; Spotify's items wait in `migration-pending.yaml.txt` unless `--spotify write` (D165); run once on the household's configuration outside the repository, and `jukelet config check` accepted the result either way |
 | F2 | The parity list of section 5, for D94 | no | yes (2026-12-04): 61 rows from the PoC's code and configuration, not run |
-| F3 | The node in the household (D93): the deck on Linux (D3 of `plan-0.1.md`), a build for the machine, start at boot, the state folder, the written way back to the PoC | yes | |
+| F3 | The node in the household (D93): the deck on Linux (D3 of `plan-0.1.md`), a build for the machine, start at boot, the state folder, the written way back to the PoC | yes | partly (2026-12-11): `packaging/linux/`, `docs/install.md`; the household's node runs as a service; section 4 |
 | F4 | Two weeks with the PoC switched off: the dates, the defects and what became of each, in section 4; it ends after two weeks without an open blocker | yes | |
 | F5 | The node's log for F4's defects (NF-OBS-2, D227 to D229) | no | yes (2026-12-08): `crates/jukeletd/src/log.rs`, `crates/jukelet-host/src/node/trace.rs` (each press a step a line, `Core::acts`), the detailed level for the media listener, Sonos (`plugins/sonos/src/logged.rs`) and Connect (`log_in_detail`) |
 
@@ -350,6 +356,10 @@ B3 to B6, D5, F3, F4, G2, G3.
   `continue: album` and the PoC's default continuation (P41, D94), the account's lists and favourites, pictures at an
   address.
 - **F2**: the household's habits were read from its configuration, not asked of it; "done" was not tried against it.
+- **F3** also lists the decks on Linux from `/sys/class/hidraw` rather than through hidapi, whose listing alone took
+  eight times the budget of a node at rest (section 4). Left: the PoC stopped and its autostart off (D250), which
+  waits for the owner; the way back tried once; a power cut while a story plays (NF-REL-2), by the owner's hand. Not
+  verified: the build on an ARM machine, the page on another machine than the household's, a Raspberry Pi 5.
 - **F5**: a key of a PIN's screen is named by its surface only (`Core::keeps_secret`), and every address passes
   through `log::text`. Limits: a token the address rule does not recognise, or a secret written as plain text outside
   an address, stays in its line; commands run by hand write to the terminal without a time; the detailed level writes
@@ -558,6 +568,91 @@ exploration keep and have not used; token requests count with all but in no urge
 requests at most (29 and a play's 9, `limits::HIGHEST`); over that go only requests no acceptance promised: the pause
 of a stop and of autoplay's tail, a token's renewal, a request sent again after a 401 or a 429. The owner's open
 questions (a) and (b) are in section 2.
+
+### F3: the node as a service on the household's Raspberry Pi 4 (2026-12-11)
+
+The household's Raspberry Pi 4 (4 GB, Raspberry Pi OS on Debian 13, its system on the SD card, Wi-Fi), its Stream
+Deck XL and the reference speaker. The node had run there by hand since 2026-12-09; it was moved to the service by
+following `docs/install.md` as written, its state folder copied into place with the old node stopped. The programs
+were built by `packaging/linux/build.sh aarch64` on an x86_64 machine in 1 min 27 s.
+
+What following the page found, each mended in the page or the unit:
+
+- The owner of `/etc/jukelet` must be in the group `jukelet`; otherwise files copied in lose the folders' group and
+  the node cannot read them.
+- The journal stays in memory until `journalctl --flush`.
+- `ProtectClock=yes` refuses the `adjtimex` call that asks whether the clock is synchronised, and the node took the
+  clock for one it cannot trust; the unit leaves it out.
+
+What was seen under the service:
+
+- The journal's lines carry no time of the node's own, `/etc/default/jukelet`'s options are split, and the account
+  `jukelet` opens the deck through the rule.
+- The reference speaker played a local file, fetched from the node, a radio station and a Spotify track; the daily
+  limit's count stayed 0 after a play of a few seconds.
+- The deck's USB device unbound and bound again in sysfs: "is gone", then "is in use" and the deck on its screen
+  2.2 s after the bind (S-26 asks for 3 s).
+- Started with Wi-Fi down: "the node has no network", the deck in use, the speaker not found. Wi-Fi back 45 s later:
+  "has a network again", the speaker found, a local file played by the address found then.
+- After a restart of the service, the deck could not be used at first ("its serial number cannot be read") and was
+  taken a moment later.
+- A reboot: `network-online.target` at 24.0 s, the node started then, said where it runs at 24.8 s and found the
+  speaker at 26.2 s. The clock came from the last time kept on the card: "not synchronised" at 24.8 s, "synchronised
+  again" at 39.9 s, 2.6 s after a time server first answered. The journal of the boot before was kept.
+- A defect for F4, not of the installation: "source 'spotify' did not list the entries of '<an artist>': it did not
+  answer within 10 s", again and again, also with the unit's hardening switched off.
+
+| The node at rest: one deck, one speaker, nothing playing | |
+|---|---|
+| Resident memory | 28 MiB |
+| Processor, the decks listed by hidapi | 16 % of a core: about 5300 `statx` a second, `/sys/devices` walked four times a second |
+| Processor, the decks listed from `/sys/class/hidraw` | 0.8 % of a core (the budget is 2 %) |
+| The journal with `--detailed-log` | 9 lines, 542 bytes in 7 minutes |
+
+The press benchmark, `cargo bench -p jukelet-host --bench press_feedback` built for aarch64, beside the node at rest,
+the processor's governor `ondemand`. The 95th percentile in ms for 32 keys of 96 px, the largest case; every case is
+within the budgets of the Full variant (100 ms feedback, 50 ms accept, 300 ms transition, 500 ms apply):
+
+| | Warm | Cold |
+|---|---|---|
+| Press feedback; with two steps | 0.93; 1.28 | 3.12 |
+| Command accept | 1.02 | 3.19 |
+| Screen transition | 0.92 | 25.5 |
+| To a node of a tree | 3.43 | 45.0 |
+| To a screen of pictures | 0.97 | 70.9 |
+| Configuration apply | 1.68 | 2.98 |
+| The now-playing widget; the busy key of an awaited list | 0.94; 2.59 | |
+
+Reading the 31 photographs of 640 × 480 that such a screen shows takes 597 ms after a start, which no budget covers.
+
+NF-PERF-2's catalogue, `cargo test --release -p jukelet-host --test catalogue -- --ignored --nocapture` built for
+aarch64, with the cache in `/tmp`, which is memory there, so that its times are not the card's:
+
+| 200 000 items | Raspberry Pi 4 | The Mac of 2026-12-08 |
+|---|---|---|
+| Reading and checking the configuration | 20.6 s | 1.7 to 1.8 s |
+| A start with nothing kept | 0.85 s | 0.18 to 0.19 s |
+| A press that plays | 1.5 ms | 0.3 to 0.4 ms |
+| A screen change to a page never seen | median 39 ms, slowest 56 ms | median 62 ms |
+| A minute | 43.5 ms | 2.5 to 2.9 ms |
+| A change of the configuration | 1.09 s | 135 to 177 ms |
+| A restart | 0.98 s | 82 to 97 ms |
+| The process's memory | 1.28 GiB; 1.83 GiB over the full cache | 1.6 to 1.7 GiB |
+| A start over the full cache | 2.5 s | 0.9 to 1.9 s |
+
+To repeat the measurements: the benchmark and the test are built for aarch64 with `--no-run` in the container of
+`build.sh` and copied to the machine. The benchmark writes its pictures under the build's target folder, a path
+compiled into it, which must be made on the machine.
+
+The way back to the PoC (D250), for the owner:
+
+1. On the Pi, `sudo systemctl disable --now jukelet`.
+2. The deck's cable to the PoC's machine.
+3. On the PoC's machine, its autostart entry back on (`Hidden=false`), and the PoC started by its own restart
+   (`scripts/deploy.sh --restart-only` in its repository) or by restarting that machine.
+
+Forward again: the PoC stopped and its autostart entry `Hidden=true`, the cable to the Pi, `sudo systemctl enable
+--now jukelet`. On 2026-12-11 the PoC still runs on its machine, without the deck, its autostart on.
 
 ## 5. What the PoC does and Jukelet does not
 
