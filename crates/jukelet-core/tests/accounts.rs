@@ -17,6 +17,7 @@ use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Live, Tile};
 use serde_json::{Value as Json, json};
+use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
 const LULLABY: &str = "itm_0000000000000000000000001a";
@@ -814,6 +815,55 @@ fn next_and_oops_ask_for_the_account_of_the_session_s_owner() {
         Some(id(ONE)),
         "{oops:?}"
     );
+}
+
+/// The item a step asked to play, and the account its request names.
+fn requested(outputs: &[Output]) -> Option<(ItemId, Option<Slug>)> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { item, account, .. }) => Some((*item, account.clone())),
+        _ => None,
+    })
+}
+
+/// A session streams with the account it started with (ADR 0014): a mode that names another account once the session
+/// plays changes neither the account its next entries are asked for with nor the sign-in they wait for.
+#[test]
+fn a_session_keeps_its_account_when_a_mode_names_another() {
+    let mut document = with_folder();
+    document["modes"] = json!({ "evening": {
+        "name": "Evening",
+        "behaviours": { "core.account.service": "family" }
+    } });
+    let evening = Input::StartMode {
+        station: key("hall"),
+        mode: key("evening"),
+        end: jukelet_core::rules::ModeEnd::Never,
+    };
+    // Mia's queue starts with her account, and the session says so.
+    let (mut core, home) = start_with_folder(document.clone());
+    core.step(signed_out(&[]));
+    let (one, _) = play_entry(&mut core, &home, "One");
+    assert_eq!(
+        core.session(&output()).expect("the entry plays").accounts,
+        BTreeMap::from([(key("service"), slug("kids"))])
+    );
+    core.step(evening.clone());
+    let ended = ends(&mut core, one);
+    assert_eq!(
+        requested(&ended),
+        Some((id(TWO), Some(slug("kids")))),
+        "{ended:?}"
+    );
+
+    // Its entries wait for the sign-in of that account, not of the one the mode names.
+    let (mut core, home) = start_with_folder(document);
+    core.step(signed_out(&[]));
+    let (one, _) = play_entry(&mut core, &home, "One");
+    core.step(evening);
+    core.step(signed_out(&["kids"]));
+    let ended = ends(&mut core, one);
+    assert_eq!(refused(&ended), Some(&needs("kids")), "{ended:?}");
+    assert!(!played(&ended), "{ended:?}");
 }
 
 /// The favourite records of a step.

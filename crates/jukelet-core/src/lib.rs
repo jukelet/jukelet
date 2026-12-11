@@ -69,7 +69,7 @@ use jukelet_domain::tile::{Icon, Tile};
 use jukelet_domain::tree::{Node, NodeAt};
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
-use playback::{Following, Origin, PREVIOUS_RESTARTS, Playback, Queue};
+use playback::{Following, Origin, PREVIOUS_RESTARTS, Playback, Queue, Whose};
 use profile::{Profile, Profiles};
 use volume::Volumes;
 
@@ -175,8 +175,32 @@ pub struct SessionInfo {
     pub owner: ConfigKey,
     pub item: ItemId,
     pub state: SessionState,
-    /// The surface whose press started it; none when a rule's action started it (D101).
+    /// The surface whose press asked for what it plays now, as "next" does, which a queue that goes on by itself keeps;
+    /// none when a rule's action asked for it (D101). Who or what started the session is its `origin`.
     pub surface: Option<SurfaceId>,
+    /// Who or what started the session (ADR 0014). It stays while the session goes on through its queue, "next",
+    /// "previous", "oops" and going on with what was paused.
+    pub origin: SessionOrigin,
+    /// The account of each source, by the source, that the session streams the source's items with: the one its owner
+    /// heard the first of them with when the session played it, which every later request of the session for the
+    /// source's items names, whatever a mode or the profile's values say by then (ADR 0014, F-SRC-10). A source without
+    /// accounts is not here.
+    pub accounts: BTreeMap<ConfigKey, Slug>,
+}
+
+/// Who or what started a session (ADR 0014, F-SES-9): the origin of its first request, which the restrictions of that
+/// request were checked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionOrigin {
+    /// A press on a surface of the station.
+    Station {
+        station: ConfigKey,
+        surface: SurfaceId,
+    },
+    /// A user of the remote, by the name the node knows the user by.
+    User { user: String },
+    /// The action of a rule.
+    Rule { rule: ConfigKey },
 }
 
 /// A gesture on a key, as the core took it: what the host's log says of a press (NF-OBS-2).
@@ -2048,7 +2072,7 @@ impl Core {
                 counter::Seen {
                     output,
                     session: session.started,
-                    owner: &session.owner,
+                    owner: &session.whose.owner,
                     played: rules::Played {
                         item,
                         item_type: self.playback.item(item).and_then(|known| known.item_type),
@@ -2295,10 +2319,10 @@ impl Core {
         )
     }
 
-    /// The command gate of playback (ADR 0009): `item` plays on the output of the station `s`, as
-    /// [`Playback::play`] says, unless a rule denies it to `actor`, the profile that acts, and then the press is refused
-    /// with the rule and its feedback. `owner` owns the session that plays it: the actor, or for "oops" and for a
-    /// queue's next item the profile whose session goes on.
+    /// The command gate of playback (ADR 0009): `item` plays on the output of the station `s`, as [`Playback::play`]
+    /// says, unless a rule denies it to `actor`, the profile that acts, and then the press is refused with the rule and
+    /// its feedback. `whose` is the session that plays it: a new one of the actor, or for "oops", "next", "previous"
+    /// and a queue's next item the session that goes on, with its owner and the accounts it took.
     #[allow(clippy::too_many_arguments)]
     fn play(
         &mut self,
@@ -2307,7 +2331,7 @@ impl Core {
         item: ItemId,
         origin: Option<Origin>,
         actor: &ConfigKey,
-        owner: &ConfigKey,
+        whose: Whose,
         start_ms: u64,
         queue: Option<Queue>,
     ) -> Vec<Output> {
@@ -2322,24 +2346,31 @@ impl Core {
             })];
         }
         let output = self.stations[s].output.clone();
-        if let Some(refused) = self.not_now(&output, surface, item, owner) {
+        if let Some(refused) = self.not_now(&output, surface, item, &whose) {
             return refused;
         }
-        (self.playback).play(&output, surface, item, origin, owner, start_ms, queue)
+        (self.playback).play(&output, surface, item, origin, whose, start_ms, queue)
     }
 
-    /// The refusal of a play of `item` on `output` for `owner`, when the account the owner hears it with at its source
-    /// is not signed in (F-SRC-9): the session would be the owner's, so the account is theirs, whoever pressed, as the
-    /// mode says that is active on the station of the surface pressed, or on the output's first station without one.
-    /// An item that is offline is refused for that instead, as its tile says ([`Playback::play`]). Everything that
-    /// plays an item passes here first, through [`Core::not_now`]: [`Core::play`], the key of play and pause, and a
-    /// queue that goes on on an output without a station.
+    /// A new session of `owner` that a press on `surface` of the station `s` starts.
+    fn press_session(&self, s: usize, surface: SurfaceId, owner: ConfigKey) -> Whose {
+        let station = self.stations[s].key.clone();
+        Whose::new(owner, SessionOrigin::Station { station, surface })
+    }
+
+    /// The refusal of a play of `item` on `output` in the session `whose`, when the account it would stream the item
+    /// with is not signed in (F-SRC-9): the one the session took for the item's source, or, for a source it took none
+    /// for, the one its owner hears the item with, whoever pressed, as the mode says that is active on the station of
+    /// the surface pressed, or on the output's first station without one ([`Core::account_for`]). An item that is
+    /// offline is refused for that instead, as its tile says ([`Playback::play`]). Everything that plays an item passes
+    /// here first, through [`Core::not_now`]: [`Core::play`], the key of play and pause, and a queue that goes on on an
+    /// output without a station.
     fn unauthorised(
         &self,
         output: &ConfigKey,
         surface: Option<SurfaceId>,
         item: ItemId,
-        owner: &ConfigKey,
+        whose: &Whose,
     ) -> Option<Vec<Output>> {
         if self.playback.offline(output, item) {
             return None;
@@ -2347,8 +2378,8 @@ impl Core {
         // The mode is that of the station whose surface was pressed, as its tiles are drawn and as the host asks the
         // source ([`Core::account`]); of the first station on the output for what no surface asked.
         let mode = self.mode_for(output, surface);
-        let (source, account) =
-            (self.playback).unauthorised(item, &self.behaviours, owner, mode)?;
+        let (source, account) = (self.playback)
+            .unauthorised_with(item, |source| self.account_for(whose, source, item, mode))?;
         Some(vec![Output::Event(Event::PlayRefused {
             surface,
             item,
@@ -2365,20 +2396,35 @@ impl Core {
             .and_then(|s| self.modes.active(&self.stations[s].key))
     }
 
-    /// The account of `source` to sign in that a refusal of `item` names, for `owner` on `output`, when the source
-    /// said it needs one to say what the item is: the one the listener hears the source with, as [`Core::unauthorised`]
-    /// names it for an item the node knows, also while the host has not said yet that it is not signed in; none for a
-    /// source the configuration gives no accounts.
+    /// The account of `source` to sign in that a refusal of `item` names, for the session `whose` on `output`, when the
+    /// source said it needs one to say what the item is: the one the session streams the source with, as
+    /// [`Core::unauthorised`] names it for an item the node knows, also while the host has not said yet that it is not
+    /// signed in; none for a source the configuration gives no accounts.
     fn account_to_sign_in(
         &self,
         output: &ConfigKey,
         surface: Option<SurfaceId>,
         source: &ConfigKey,
         item: ItemId,
-        owner: &ConfigKey,
+        whose: &Whose,
     ) -> Option<Slug> {
         let mode = self.mode_for(output, surface);
-        (self.playback).listener_account(source, item, &self.behaviours, owner, mode)
+        self.account_for(whose, source, item, mode)
+    }
+
+    /// The account of `source` that the session `whose` streams `item` with: the one it took for the source when it
+    /// first played an item of it, or, for a source it took none for, the one its owner hears the item with under the
+    /// station's mode `mode` (`core.account.<source>`, F-SRC-10). None for a source without accounts.
+    fn account_for(
+        &self,
+        whose: &Whose,
+        source: &ConfigKey,
+        item: ItemId,
+        mode: Option<&ConfigKey>,
+    ) -> Option<Slug> {
+        (whose.accounts.get(source).cloned()).or_else(|| {
+            (self.playback).listener_account(source, item, &self.behaviours, &whose.owner, mode)
+        })
     }
 
     /// Tells the playback the sources of the items that the node's own state keeps: the entries of the lists of
@@ -2773,13 +2819,19 @@ impl Core {
         }
     }
 
-    /// The account that the owner of the session on `output` hears `item` with, under the mode of the first station
-    /// whose output it is: what a request names (contract 0.14, D210). None for an item of a source without
-    /// accounts, and for an output that plays nothing of Jukelet's.
-    fn account_of_play(&self, output: &ConfigKey, item: ItemId) -> Option<Slug> {
-        let owner = &self.playback.session(output)?.owner;
+    /// The account that the request `play` of `item` on `output` names (contract 0.14, D210): for the request of the
+    /// output's session, the one the session took for the item's source, or, for a source it took none for yet, the one
+    /// its owner hears the item with under the mode of the first station whose output it is ([`Core::account_for`]);
+    /// for a request that a later one in the step replaced, the one the owner of the output's session hears it with.
+    /// None for an item of a source without accounts, and for an output that plays nothing of Jukelet's.
+    fn account_of_play(&self, output: &ConfigKey, play: PlayId, item: ItemId) -> Option<Slug> {
+        let session = self.playback.session(output)?;
         let source = self.playback.source_of(item)?;
-        self.account_of_profile(source, owner, self.output_mode(output), item)
+        let mode = self.output_mode(output);
+        match self.playback.current_play(output) == Some(play) {
+            true => self.account_for(&session.whose, source, item, mode),
+            false => self.account_of_profile(source, &session.whose.owner, mode, item),
+        }
     }
 
     /// The active mode of the first station whose output `output` is, which the account of a request is chosen in.
@@ -2790,15 +2842,15 @@ impl Core {
     }
 
     /// The account of `item`'s source that `output` streams the item with when it plays it with the client of
-    /// `service` for `owner` (F-OUT-6): the one the output's configuration names for the source where the device plays
-    /// the service with an account of its own (contract 0.15), else the source's account for nobody in particular;
-    /// otherwise the one the request names, which the owner hears the item with ([`Core::account_of_play`]). None for
-    /// an item of a source without accounts.
+    /// `service` in the session `whose` (F-OUT-6): the one the output's configuration names for the source where the
+    /// device plays the service with an account of its own (contract 0.15), else the source's account for nobody in
+    /// particular; otherwise the one the request names, which the session took for the source or its owner hears the
+    /// item with ([`Core::account_for`]). None for an item of a source without accounts.
     fn held_with(
         &self,
         output: &ConfigKey,
         item: ItemId,
-        owner: &ConfigKey,
+        whose: &Whose,
         service: &Slug,
     ) -> Option<playback::Held> {
         let source = self.playback.source_of(item)?.clone();
@@ -2820,7 +2872,7 @@ impl Core {
                     _ => None,
                 })?
             }
-            false => self.account_of_profile(&source, owner, self.output_mode(output), item)?,
+            false => self.account_for(whose, &source, item, self.output_mode(output))?,
         };
         Some(playback::Held { source, account })
     }
@@ -2832,26 +2884,27 @@ impl Core {
             playback::Holds::Nothing => None,
             playback::Holds::Unnoted => {
                 let service = self.playback.service_of(output, session.item())?;
-                self.held_with(output, session.item(), &session.owner, &service)
+                self.held_with(output, session.item(), &session.whose, &service)
             }
         }
     }
 
-    /// The refusal of a play of `item` on `output` for `owner` while the account it would stream with streams on
-    /// another output in a session of Jukelet's that holds it ([`Playback::holding`]): one account of a service
-    /// streams in one place at a time, and a second stream would stop the first (F-OUT-6). The session on
-    /// `output` itself is replaced by the play, so it holds nothing against it. What someone else plays, and a stream
-    /// of the account outside Jukelet, are not known. Every start that [`Core::unauthorised`] lets through passes here
-    /// next, as does going on with a paused session.
+    /// The refusal of a play of `item` on `output` in the session `whose` while the account it would stream with
+    /// streams on another output in a session of Jukelet's that holds it ([`Playback::holding`]): one account of a
+    /// service streams in one place at a time, and a second stream would stop the first (F-OUT-6). The account is the
+    /// one the session took for the item's source, if it took one, and each other session holds the one it took. The
+    /// session on `output` itself is replaced by the play, so it holds nothing against it. What someone else plays, and
+    /// a stream of the account outside Jukelet, are not known. Every start that [`Core::unauthorised`] lets through
+    /// passes here next, as does going on with a paused session.
     fn busy(
         &self,
         output: &ConfigKey,
         surface: Option<SurfaceId>,
         item: ItemId,
-        owner: &ConfigKey,
+        whose: &Whose,
     ) -> Option<Vec<Output>> {
         let service = self.playback.service_of(output, item)?;
-        let held = self.held_with(output, item, owner, &service)?;
+        let held = self.held_with(output, item, whose, &service)?;
         let (other, _) = (self.playback.holding(output))
             .find(|(other, session)| self.held_by(other, session).as_ref() == Some(&held))?;
         Some(vec![Output::Event(Event::PlayRefused {
@@ -2872,13 +2925,13 @@ impl Core {
         output: &ConfigKey,
         surface: Option<SurfaceId>,
         item: ItemId,
-        owner: &ConfigKey,
+        whose: &Whose,
     ) -> Option<Vec<Output>> {
         if self.playback.offline(output, item) {
             return None;
         }
-        (self.unauthorised(output, surface, item, owner))
-            .or_else(|| self.busy(output, surface, item, owner))
+        (self.unauthorised(output, surface, item, whose))
+            .or_else(|| self.busy(output, surface, item, whose))
     }
 
     /// The key of `surface` marked as refused and why its play was refused, while the mark stays. Nothing for a
@@ -3255,19 +3308,21 @@ impl Core {
                 .playback
                 .session(&station.output)
                 .is_some_and(|session| {
-                    session.owner == station.active && session.state() != SessionState::Paused
+                    session.whose.owner == station.active && session.state() != SessionState::Paused
                 })
     }
 
-    /// The session of an output: its owner, what it plays and its state (ADR 0014, F-SES-1); nothing when the output
-    /// plays nothing of Jukelet's.
+    /// The session of an output: its owner, what it plays, its state, its origin and the accounts it streams with
+    /// (ADR 0014, F-SES-1); nothing when the output plays nothing of Jukelet's.
     pub fn session(&self, output: &ConfigKey) -> Option<SessionInfo> {
         let session = self.playback.session(output)?;
         Some(SessionInfo {
-            owner: session.owner.clone(),
+            owner: session.whose.owner.clone(),
             item: session.item(),
             state: session.state(),
             surface: session.surface,
+            origin: session.whose.origin.clone(),
+            accounts: session.whose.accounts.clone(),
         })
     }
 
@@ -3422,7 +3477,7 @@ impl Core {
         if latest && (started.is_some() || (steps && !refused && volume_moved)) {
             before.started = started.and_then(|item| {
                 let session = self.playback.session(&output)?;
-                let owner = session.owner.clone();
+                let owner = session.whose.owner.clone();
                 let records = (core::iter::once(item).chain(session.following().iter().copied()))
                     .map(|entry| (entry, self.progresses.get(&owner, entry).copied()))
                     .collect();
@@ -3458,7 +3513,7 @@ impl Core {
         let still = !kept
             && (before.started.as_ref()).is_some_and(|started| {
                 session.is_some_and(|session| {
-                    session.owner == started.owner
+                    session.whose.owner == started.owner
                         && (session.item() == started.item() || session.queued(started.item()))
                 })
             });
@@ -3483,7 +3538,7 @@ impl Core {
                 left.item,
                 left.origin,
                 &active,
-                &left.owner,
+                left.whose,
                 left.position_ms,
                 left.queue,
             ),
@@ -3582,17 +3637,18 @@ impl Core {
                 let unsigned = would.and_then(|item| {
                     let paused = (self.playback.session(&output))
                         .filter(|session| session.item() == item)
-                        .map(|session| &session.owner);
+                        .map(|session| &session.whose);
                     // Going on with the paused session asks the output to go on, not to play the item again, so
                     // that an item that is offline is not refused for it: it would stream with the account again.
-                    if let Some(owner) = paused
+                    if let Some(whose) = paused
                         && self.playback.offline(&output, item)
                     {
-                        return self.busy(&output, Some(surface), item, owner);
+                        return self.busy(&output, Some(surface), item, whose);
                     }
-                    let owner = (paused.or_else(|| self.playback.left_owner(&output, item)))
-                        .unwrap_or(&station.active);
-                    self.not_now(&output, Some(surface), item, owner)
+                    let pressed = self.press_session(s, surface, station.active.clone());
+                    let whose = (paused.or_else(|| self.playback.left_whose(&output, item)))
+                        .unwrap_or(&pressed);
+                    self.not_now(&output, Some(surface), item, whose)
                 });
                 let outputs = match station.toggled {
                     Some(_) => vec![Output::Event(Event::PlayPauseRefused {
@@ -3625,12 +3681,13 @@ impl Core {
                         let resumes = (self.playback.last_asked(&output)).is_some_and(
                             |(item, origin, queue)| self.resumes(s, &active, item, origin, queue),
                         );
+                        let whose = self.press_session(s, surface, active.clone());
                         let progresses = &self.progresses;
                         let start_of = |item| match resumes {
                             true => progresses.start(&active, item),
                             false => 0,
                         };
-                        (self.playback).play_pause(&output, surface, replay, &active, start_of)
+                        (self.playback).play_pause(&output, surface, replay, whose, start_of)
                     }
                 };
                 let wanted = outputs.iter().find_map(|output| match output {
@@ -3764,8 +3821,8 @@ impl Core {
                 // What the account the listener hears the source with is not signed in for is refused at once, as
                 // for an item the node knows (F-SRC-9): the source could not say what it is.
                 let output = self.stations[s].output.clone();
-                let active = self.stations[s].active.clone();
-                if let Some(refused) = self.unauthorised(&output, Some(surface), item, &active) {
+                let whose = self.press_session(s, surface, self.stations[s].active.clone());
+                if let Some(refused) = self.unauthorised(&output, Some(surface), item, &whose) {
                     self.stations[s].navigation.refuse(surface, key);
                     return refused;
                 }
@@ -3807,9 +3864,8 @@ impl Core {
                     // account is not signed in there is nothing to ask for, and the press is refused as one that
                     // plays is (F-SRC-9).
                     let output = self.stations[s].output.clone();
-                    let active = self.stations[s].active.clone();
-                    if let Some(refused) = self.unauthorised(&output, Some(surface), item, &active)
-                    {
+                    let whose = self.press_session(s, surface, self.stations[s].active.clone());
+                    if let Some(refused) = self.unauthorised(&output, Some(surface), item, &whose) {
                         self.stations[s].navigation.refuse(surface, key);
                         return refused;
                     }
@@ -3974,13 +4030,14 @@ impl Core {
                     None if resume => self.progresses.start(&active, item),
                     None => 0,
                 };
+                let whose = self.press_session(s, surface, active.clone());
                 let outputs = self.play(
                     s,
                     Some(surface),
                     item,
                     origin,
                     &active,
-                    &active,
+                    whose,
                     start_ms,
                     queue,
                 );
@@ -4145,13 +4202,14 @@ impl Core {
             .or_else(|| self.playback.left(&output, item, &active))
             .unwrap_or_else(|| self.start_of(s, &active, item, origin.as_ref(), queue.as_ref()));
         let artist = queue.as_ref().is_some_and(|queue| queue.artist);
+        let whose = self.press_session(s, surface, active.clone());
         let mut outputs = self.play(
             s,
             Some(surface),
             item,
             origin,
             &active,
-            &active,
+            whose,
             start_ms,
             queue,
         );
@@ -4394,9 +4452,10 @@ impl Core {
         // players do.
         let start_ms = match by < 0 || !following.queue.resumes {
             true => 0,
-            false => self.progresses.start(&following.owner, item),
+            false => self.progresses.start(&following.whose.owner, item),
         };
-        // Whoever presses acts, and the session goes on for its owner (F-SES-2).
+        // Whoever presses acts, and the session goes on for its owner, from its origin and with the accounts it took
+        // (F-SES-2, ADR 0014).
         let active = self.stations[s].active.clone();
         let outputs = self.play(
             s,
@@ -4404,7 +4463,7 @@ impl Core {
             item,
             None,
             &active,
-            &following.owner,
+            following.whose,
             start_ms,
             Some(following.queue),
         );
@@ -6371,9 +6430,9 @@ impl Core {
             let reason = match refused {
                 Some(Refusal::AuthorisationNeeded { source, .. }) => {
                     let output = self.stations[s].output.clone();
-                    let active = self.stations[s].active.clone();
+                    let whose = self.press_session(s, surface, self.stations[s].active.clone());
                     let account =
-                        self.account_to_sign_in(&output, Some(surface), &source, item, &active);
+                        self.account_to_sign_in(&output, Some(surface), &source, item, &whose);
                     Refusal::AuthorisationNeeded { source, account }
                 }
                 refused => refused.unwrap_or(Refusal::UnknownItem),
@@ -6448,13 +6507,15 @@ impl Core {
     }
 
     /// Plays the entry of a queue that `following` stands at, as the queue goes on by itself after an item that came
-    /// to its end: for the session's owner, as what a rule denies to them now does not start (F-RULE-1).
+    /// to its end: in the session that goes on, with the accounts it took, for its owner, as what a rule denies to them
+    /// now does not start (F-RULE-1).
     fn follow(&mut self, following: &Following) -> Vec<Output> {
         let item = following.queue.item();
         let station = self.stations_on(&following.output).first().copied();
+        let owner = &following.whose.owner;
         // It starts where `core.resume` said for the queue (D234).
         let start_ms = match following.queue.resumes {
-            true => self.progresses.start(&following.owner, item),
+            true => self.progresses.start(owner, item),
             false => 0,
         };
         let played = match station {
@@ -6463,14 +6524,14 @@ impl Core {
                 following.surface,
                 item,
                 None,
-                &following.owner,
-                &following.owner,
+                owner,
+                following.whose.clone(),
                 start_ms,
                 Some(following.queue.clone()),
             ),
             None => {
                 let refused =
-                    self.not_now(&following.output, following.surface, item, &following.owner);
+                    self.not_now(&following.output, following.surface, item, &following.whose);
                 // On an output that no station plays on any more, the sign-in and an account that streams elsewhere
                 // are all there is to ask.
                 refused.unwrap_or_else(|| {
@@ -6479,7 +6540,7 @@ impl Core {
                         following.surface,
                         item,
                         None,
-                        &following.owner,
+                        following.whose.clone(),
                         start_ms,
                         Some(following.queue.clone()),
                     )
@@ -6553,8 +6614,8 @@ impl Core {
                         GoingOn::Skip { surface, .. } => Some(*surface),
                         GoingOn::ByItself => awaited.following.surface,
                     };
-                    let owner = &awaited.following.owner;
-                    let account = self.account_to_sign_in(&output, surface, &source, item, owner);
+                    let whose = &awaited.following.whose;
+                    let account = self.account_to_sign_in(&output, surface, &source, item, whose);
                     Refusal::AuthorisationNeeded { source, account }
                 }
                 (refused, _) => refused,
@@ -8015,34 +8076,42 @@ impl Core {
                 &locked[s],
             ));
         }
-        // A request names the account its owner hears the item with (contract 0.14), whichever part of the core
-        // asked for it.
+        // A request names the account its session streams the item's source with (contract 0.14), whichever part of
+        // the core asked for it.
         for effect in &mut effects {
             if let Output::Effect(Effect::Play {
                 output,
+                play,
                 item,
                 account,
                 ..
             }) = effect
             {
-                *account = self.account_of_play(output, *item);
+                *account = self.account_of_play(output, *play, *item);
             }
         }
-        // The session notes the account it streams with, as its request was made (F-OUT-6).
-        // Of two plays on one output in a step, only the one its session asked for is noted.
+        // The session takes the account of a source at its first request for an item of the source, and keeps it while
+        // it goes on, whatever a mode or the profile's values say by then (ADR 0014); it notes the account it streams
+        // with, as its request was made (F-OUT-6). Of two plays on one output in a step, only the one its session asked
+        // for is noted.
         for effect in &effects {
             if let Output::Effect(Effect::Play {
                 output,
                 play,
                 item,
                 plan,
+                account,
                 ..
             }) = effect
                 && self.playback.current_play(output) == Some(*play)
             {
+                if let (Some(source), Some(account)) = (self.playback.source_of(*item), account) {
+                    let source = source.clone();
+                    self.playback.take_account(output, &source, account.clone());
+                }
                 let held = match (&plan.form, self.playback.session(output)) {
                     (Form::ServiceUri { service, .. }, Some(session)) => {
-                        self.held_with(output, *item, &session.owner.clone(), service)
+                        self.held_with(output, *item, &session.whose.clone(), service)
                     }
                     _ => None,
                 };
@@ -8433,7 +8502,10 @@ impl Core {
                 let output = self.stations[s].output.clone();
                 let start_ms = (self.playback.here(&output, *item, &active))
                     .unwrap_or_else(|| self.start_of(s, &active, *item, None, None));
-                self.play(s, None, *item, None, &active, &active, start_ms, None)
+                // The session is the rule's; it belongs to the profile active on the station.
+                let origin = SessionOrigin::Rule { rule: rule.clone() };
+                let whose = Whose::new(active.clone(), origin);
+                self.play(s, None, *item, None, &active, whose, start_ms, None)
             }
             rules::Action::SwitchProfile(profile) => {
                 self.switch_profile(s, profile.clone(), Switch::Rule)
