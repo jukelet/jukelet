@@ -2427,12 +2427,14 @@ read: a pack is a folder.
   household's sources (row B3, D304).
 - A rule template of a pack is checked as a template, whether it is used or not, and its rule is checked as the pack's
   other content is: made into a rule with a value in every hole (the parameter's default, or a made-up value of its
-  kind) and validated with the pack, so that what the template names itself is the pack's own. What a hole stands for
-  is the household's to give, and is checked in the rule the household makes. A pack's template may not send an HTTP
-  request (`http.request`), as a pack sends nothing over the network, nor switch the profile (`profile.switch`), as
-  the profiles are the household's, whatever values are given. Anywhere in a pack, `mode.stop` names the mode it stops,
-  one of the pack's: without it, it stops whatever mode is on. Changes of the volume and rules with times are allowed;
-  the import lists them for review (threat model 4.6, row B4).
+  kind) and validated with the pack, so that what the template names itself is the pack's own. What a hole stands for is
+  the household's to give, and is checked in the rule the household makes. A template whose rule does not fit the model
+  with those values is refused, with the values said: a pack that cannot be read whole into the model is never valid.
+  What does not fit is left out and the rest read again, so that what else is wrong is said too. A pack's template may
+  not send an HTTP request (`http.request`), as a pack sends nothing over the network, nor switch the profile
+  (`profile.switch`), as the profiles are the household's, whatever values are given. Anywhere in a pack, `mode.stop`
+  names the mode it stops, one of the pack's: without it, it stops whatever mode is on. Changes of the volume and rules
+  with times are allowed; the import lists them for review (threat model 4.6, row B4).
 - The pictures and recordings that a pack's documents name are not looked for in its folder.
 
 Where the draft of section 7 met the code:

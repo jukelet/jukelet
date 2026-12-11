@@ -9,10 +9,9 @@
 //! that is neither a file nor a folder, as a named pipe or a device, are refused, wherever they are in the folder, and
 //! nothing is read through one. Documents and the pack as a whole have a largest size.
 
-use super::{Diagnostic, Place, data, keys, places, shown};
+use super::{Diagnostic, Place, data, keys, places, segments, shown};
 use crate::pictures::open_below;
-use jukelet_core::config::pack::{self, ManifestDocument, Written};
-use jukelet_core::config::templates;
+use jukelet_core::config::pack::{self, ManifestDocument, Misfit, Written};
 use jukelet_core::config::{Document, Problem};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -214,21 +213,12 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
     // What the documents define, as a configuration is checked: with the rules that the pack's templates make in
     // place, and a rule of each template with its holes filled, read into the model and validated.
     let as_written = gathered.document.clone();
-    let sampled = pack::sample_templates(&mut gathered.document);
-    let expanded = templates::expand(&mut gathered.document);
-    let mut problems: Vec<(String, String)> = (expanded.problems.into_iter())
-        .map(|problem| (problem.path, problem.message))
-        .collect();
-    let document = Value::Object(std::mem::take(&mut gathered.document));
-    match serde_path_to_error::deserialize::<_, Document>(document) {
-        Ok(document) => problems.extend(
-            (pack::validate(&document).into_iter()).map(|problem| (problem.path, problem.message)),
-        ),
-        Err(error) => problems.push((keys(error.path()), error.inner().to_string())),
-    }
-    let problems = (problems.into_iter())
-        .map(|(path, message)| Problem { path, message })
-        .filter_map(|problem| pack::placed(&sampled, problem));
+    let problems = pack::defined(std::mem::take(&mut gathered.document), |document| {
+        serde_path_to_error::deserialize::<_, Document>(document).map_err(|error| Misfit {
+            keys: segments(error.path()),
+            message: error.inner().to_string(),
+        })
+    });
     for Problem { path, message } in problems {
         let diagnostic = match gathered.document_of(&path) {
             Some(number) => files[contents[number].0].diagnostic(path, message),

@@ -698,6 +698,39 @@ modes
 "
     );
 
+    // A template that cannot be made into a rule, whatever its hole holds: the pack cannot be read whole into the
+    // model, and what else is wrong with it is still said.
+    let cover = "\
+schema: 1
+rule-templates:
+  cover:
+    parameters: { n: { type: number, min: 1 } }
+    rule: { if: { at-least: { count: $n } }, then: [{ restrict: { play: deny } }] }
+scenes:
+  bad:
+    steps:
+      - { do: http.request, with: { request: front-door } }
+      - { do: profile.switch, with: { profile: parent } }
+screens:
+  extra:
+    name: Extra
+    placements:
+      home: { order: 10, screen: home }
+      music: { order: 20, explore: files/Music }
+";
+    assert_eq!(
+        check("cover", &[("cover.yaml", cover)]),
+        "\
+classic-tales/cover.yaml:5:19: rule-templates.cover.rule.if.at-least: invalid type: map, expected i64 (checked with 1, \
+a number, in `$n`)
+classic-tales/cover.yaml:7:3: scenes.bad.steps[0].with.request: there is no request 'front-door' in http-requests
+classic-tales/cover.yaml:7:3: scenes.bad.steps[1].with.profile: there is no profile 'parent'
+classic-tales/cover.yaml:15:34: screens.extra.placements.home.screen: there is no screen 'home'
+classic-tales/cover.yaml:16:36: screens.extra.placements.music.explore: there is no source or tree 'files'
+5 problems; the pack cannot be imported
+"
+    );
+
     // A key that the schema does not know, in the manifest and in a document.
     let folder = pack(
         "unknown",
