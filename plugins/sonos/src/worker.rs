@@ -1480,8 +1480,12 @@ impl Worker {
             // it only said that it transitions, is handed over once more, unless it was handed over twice already: a
             // speaker may take the commands of a start and stay stopped, or stop a start that came as what it played
             // before came to its end. One that does not begin then either has ended.
+            // One that said it transitions and stops later than a stream takes to open may have played to its end
+            // unheard by the plugin, between two answers: that is its end, not a start to repeat.
+            let early = now.saturating_duration_since(active.since) < OPENING;
             if settled
                 && !active.begun
+                && (!active.moved || early)
                 && !active.again
                 && own
                 && matches!(active.handed, Handed::Spotify { .. })

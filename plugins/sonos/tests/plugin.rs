@@ -2773,6 +2773,37 @@ fn a_start_of_an_item_of_the_service_that_stops_before_it_plays_is_tried_once_mo
         ["the speaker 'speaker-a' stopped before it began and was handed the request once more"]
     );
 
+    // One that stops later than a stream takes to open may have played unheard: it has ended, and is not started
+    // again.
+    let mut late = crate::room(&[]);
+    late.host.take();
+    late.plugin
+        .play(
+            "speaker-a".into(),
+            request(9, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..6 {
+        late.speakers.with("192.0.2.38", |speaker| {
+            speaker.pending = Some("TRANSITIONING".into());
+        });
+        late.tick();
+    }
+    late.speakers.with("192.0.2.38", |speaker| {
+        speaker.pending = Some("STOPPED".into());
+    });
+    for _ in 0..3 {
+        late.tick();
+    }
+    late.speakers
+        .with("192.0.2.38", |speaker| assert_eq!(speaker.emptied, 1));
+    let reported = late.host.take();
+    assert_eq!(
+        transports(&reported),
+        [Transport::Transitioning, Transport::Stopped],
+        "{reported:?}"
+    );
+
     // One that stops before it plays after the second start too has ended, and is not handed over a third time.
     let mut stubborn = crate::room(&[]);
     stubborn.host.take();
