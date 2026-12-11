@@ -1281,7 +1281,8 @@ impl Node {
         let mut sources = BTreeMap::new();
         for (key, instance) in &config.sources {
             let requests = crate::http::Requests::default();
-            match contain::made(Fuse::default(), |_| {
+            let what = format!("source '{key}' (plugin '{}')", instance.plugin);
+            match contain::made(Fuse::default(), what, |_| {
                 plugins.source_of(key, instance, &requests)
             }) {
                 Ok(plugin) => {
@@ -2176,7 +2177,8 @@ impl Node {
                 continue;
             }
             let requests = crate::http::Requests::default();
-            match contain::made(Fuse::default(), |_| {
+            let what = format!("source '{key}' (plugin '{}')", instance.plugin);
+            match contain::made(Fuse::default(), what, |_| {
                 plugins.source_of(key, instance, &requests)
             }) {
                 Ok(plugin) => {
@@ -7299,7 +7301,8 @@ fn new_output(
         origin: Origin::Output(number),
     });
     let made = |fuse: &Fuse| plugins.fused_output(&instance.plugin, &instance.settings, sink, fuse);
-    contain::made(Fuse::default(), made).map(|plugin| {
+    let what = format!("output '{key}' (plugin '{}')", instance.plugin);
+    contain::made(Fuse::default(), what, made).map(|plugin| {
         let output = OutputInstance {
             key: key.clone(),
             instance: instance.clone(),
@@ -7328,7 +7331,11 @@ fn new_surface(
     });
     let made =
         |fuse: &Fuse| plugins.fused_surface(&instance.plugin, &instance.settings, sink, fuse);
-    contain::made(Fuse::default(), made).map(|plugin| {
+    let what = format!(
+        "surface '{place}' of station '{station}' (plugin '{}')",
+        instance.plugin
+    );
+    contain::made(Fuse::default(), what, made).map(|plugin| {
         let surface = SurfaceInstance {
             station: station.clone(),
             instance: instance.clone(),

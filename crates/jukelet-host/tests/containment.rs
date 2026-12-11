@@ -1115,3 +1115,80 @@ fn the_api_still_answers_after_a_plugin_panicked() {
     let overview = get(at, "/api/v1/queries/node.overview").json();
     assert_eq!(overview["surfaces"], json!(["hall"]));
 }
+
+/// What the watchdog said, for the test that has a plugin call hold the node.
+static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn note(line: &str) {
+    SAID.lock().unwrap().push(line.to_owned());
+}
+
+/// A plugin call that holds the node's thread is named: the API answers within its patience which call the node waits
+/// for, the log says it while it holds the node and once it returns, and the node goes on after it.
+#[test]
+fn a_plugin_call_that_holds_the_node_is_named_and_the_api_still_answers() {
+    jukelet_host::watch::say_with(note);
+    let deck = Faults::new();
+    let handed = deck.clone();
+    let server = Server::start("127.0.0.1:0".parse().unwrap(), move |_media| {
+        let config = parse(HOUSE, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let plugins = Faulted::default();
+        plugins.faults.borrow_mut().insert("deck".into(), handed);
+        let node = Node::start(&config, &plugins, None)?;
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts");
+    let at = server.address();
+    let held = Duration::from_secs(6);
+    deck.arm("surface.set-key-image", Fault::Stall(held));
+
+    // The press on the hall shows on the deck too, whose call holds the node longer than a request waits.
+    let began = std::time::Instant::now();
+    let pressed = post(
+        at,
+        "/api/v1/commands/surface.press",
+        json!({ "surface": "hall", "key": 0 }),
+    );
+    let answered = began.elapsed();
+    assert_eq!(pressed.status, 503);
+    assert!(
+        answered < Duration::from_secs(6),
+        "answered after {answered:?}"
+    );
+    let error = pressed.json();
+    assert_eq!(error["reason"], "node-unavailable");
+    let named = "for surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') in surface.set-key-image";
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(
+        message.starts_with("the node did not answer in time: the node has waited ")
+            && message.ends_with(named),
+        "{message}"
+    );
+
+    // Once the call returns, the node answers again.
+    while began.elapsed() < held {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let overview = get(at, "/api/v1/queries/node.overview");
+    assert_eq!(overview.status, 200);
+    let returned =
+        |said: &[String]| (said.iter()).any(|line| line.contains("it returned after about"));
+    while !returned(&SAID.lock().unwrap()) && began.elapsed() < held + Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let said = SAID.lock().unwrap().clone();
+    let holding = format!(
+        "the node has waited 1 s {named}: until it returns, the node takes no press, tells its devices nothing and \
+         answers no request of the API"
+    );
+    assert_eq!(said.first(), Some(&holding), "{said:#?}");
+    assert!(
+        (said.iter()).any(|line| line.starts_with("the node has waited 6 s ")
+            && line.ends_with(&format!(
+                "{named}; it returned after about 6 s, and the node goes on"
+            ))),
+        "{said:#?}"
+    );
+    assert_eq!(said.len(), 2, "{said:#?}");
+}

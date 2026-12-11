@@ -33,6 +33,7 @@
 //! hangs is not contained here: it holds the node's thread until it returns.
 
 use super::{Node, Plugins, SourceInstance, new_output, new_surface};
+use crate::watch;
 use jukelet_api::node::{FailedInstance, InstanceKind};
 use jukelet_core::Input;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -49,6 +50,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// What a call of an instance that failed is answered, now and later, without the plugin.
@@ -97,9 +99,10 @@ impl Failure {
 }
 
 /// Whether an instance failed, which the node and the program that made it share: a panic in a call of either blows
-/// it, and the instance is asked nothing more by either.
+/// it, and the instance is asked nothing more by either. It also names the instance, for the watchdog that names a
+/// call that holds the node ([`crate::watch`]).
 #[derive(Clone, Default)]
-pub struct Fuse(Rc<RefCell<Blown>>);
+pub struct Fuse(Rc<RefCell<Blown>>, Rc<RefCell<Arc<str>>>);
 
 #[derive(Default)]
 enum Blown {
@@ -119,7 +122,8 @@ impl Fuse {
             return None;
         }
         // Not called again after a panic, here or by the node (see the module).
-        match catch_unwind(AssertUnwindSafe(make)) {
+        let what = self.what();
+        match watch::during(&what, call, || catch_unwind(AssertUnwindSafe(make))) {
             Ok(answer) => Some(answer),
             Err(payload) => {
                 self.blow(call, &*payload);
@@ -127,6 +131,11 @@ impl Fuse {
                 None
             }
         }
+    }
+
+    /// The instance, as the log names it.
+    fn what(&self) -> Arc<str> {
+        self.1.borrow().clone()
     }
 
     /// Whether the instance failed: it is asked nothing until the node makes it anew, with a new fuse.
@@ -207,7 +216,10 @@ impl<P: ?Sized> Contained<P> {
         }
         let plugin = self.plugin.as_deref_mut()?;
         // The instance is never called again after a panic, so nothing of it is seen half changed (see the module).
-        match catch_unwind(AssertUnwindSafe(|| make(plugin))) {
+        let what = self.fuse.what();
+        match watch::during(&what, call, || {
+            catch_unwind(AssertUnwindSafe(|| make(plugin)))
+        }) {
             Ok(answer) => Some(answer),
             Err(payload) => {
                 self.fuse.blow(call, &*payload);
@@ -237,15 +249,19 @@ impl<P: ?Sized> Drop for Contained<P> {
 }
 
 /// Makes an instance with `make`, which asks the program's plugins for it and hands the program `fuse` if it calls
-/// the instance itself. A reason the program gives why there is none, as a plugin it does not have or settings the
-/// plugin refuses, is a mistake of the configuration and is answered. A panic is the plugin's fault, which the
-/// household cannot mend in its configuration: the instance is made as one that failed, which the node says at its
-/// next step and makes anew after a wait, and the node runs without it meanwhile.
+/// the instance itself, and names it `what`, as the log names it. A reason the program gives why there is none, as a
+/// plugin it does not have or settings the plugin refuses, is a mistake of the configuration and is answered. A panic
+/// is the plugin's fault, which the household cannot mend in its configuration: the instance is made as one that
+/// failed, which the node says at its next step and makes anew after a wait, and the node runs without it meanwhile.
 pub(super) fn made<P: ?Sized>(
     fuse: Fuse,
+    what: String,
     make: impl FnOnce(&Fuse) -> Result<Box<P>, String>,
 ) -> Result<Contained<P>, String> {
-    match catch_unwind(AssertUnwindSafe(|| make(&fuse))) {
+    let what: Arc<str> = what.into();
+    *fuse.1.borrow_mut() = what.clone();
+    let making = || catch_unwind(AssertUnwindSafe(|| make(&fuse)));
+    match watch::during(&what, "making", making) {
         Ok(made) => made.map(|plugin| Contained::new(plugin, fuse)),
         Err(payload) => {
             let said = said(&*payload);
@@ -843,7 +859,7 @@ impl Node {
         let instance = before.instance.clone();
         let what = format!("source '{key}' (plugin '{}')", instance.plugin);
         let requests = crate::http::Requests::default();
-        match made(Fuse::default(), |_| {
+        match made(Fuse::default(), what.clone(), |_| {
             plugins.source_of(&key, &instance, &requests)
         }) {
             Ok(plugin) => {
@@ -1219,7 +1235,8 @@ mod tests {
     #[test]
     fn a_panic_while_an_instance_is_made_makes_one_that_failed() {
         let fuse = Fuse::default();
-        let panicked = made::<dyn Surface>(fuse.clone(), |_| panic!("no such deck"));
+        let named = "surface 'deck'".to_owned();
+        let panicked = made::<dyn Surface>(fuse.clone(), named.clone(), |_| panic!("no such deck"));
         let Ok(mut surface) = panicked else {
             panic!("an instance that failed is made");
         };
@@ -1231,7 +1248,7 @@ mod tests {
             "panicked while it was made: no such deck"
         );
         // A reason that the program gives why there is none is answered.
-        let refused = made::<dyn Surface>(Fuse::default(), |_| Err("not here".into()));
+        let refused = made::<dyn Surface>(Fuse::default(), named, |_| Err("not here".into()));
         assert_eq!(refused.err().as_deref(), Some("not here"));
     }
 

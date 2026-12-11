@@ -13,7 +13,8 @@
 //!
 //! The node runs on a thread of its own, because it is single-threaded by design, and takes requests through
 //! a channel; the server is a thin layer in front of it. A request that the node does not answer in time is
-//! an error for the client, so a plugin that hangs does not hang the server with it.
+//! an error for the client, so a plugin that hangs does not hang the server with it. A watchdog on a thread of its
+//! own names a plugin call that holds the node ([`crate::watch`]), in the log and in that error.
 //!
 //! **Who may call.** Nobody can sign in yet (ADR 0023), so the API serves the machine it runs on and nobody else: it
 //! listens on a loopback address only, and it refuses requests from another address, requests a proxy passed on
@@ -32,6 +33,7 @@
 
 use crate::caller::Caller;
 use crate::node::{Media, Node};
+use crate::watch::{self, Watch};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
@@ -65,7 +67,8 @@ use serde::de::DeserializeOwned;
 use std::io::SeekFrom;
 use std::net::SocketAddr;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -194,6 +197,8 @@ type Reply = oneshot::Sender<Result<serde_json::Value, Error>>;
 struct Api {
     node: mpsc::Sender<Ask>,
     changes: broadcast::Sender<Message>,
+    /// The plugin call the node is in, to name one that holds it.
+    watch: Watch,
 }
 
 /// A running server with its node.
@@ -316,7 +321,14 @@ impl Server {
         let (changes, _) = broadcast::channel::<Message>(256);
         let (started, starting) = mpsc::channel::<Result<(), Vec<String>>>();
         let outbox = changes.clone();
+        let watch = Watch::default();
+        let ended = Arc::new(AtomicBool::new(false));
+        let watchdog = watch::watchdog(watch.clone(), ended.clone());
+        let watched = watch.clone();
         let node = std::thread::spawn(move || {
+            // The watchdog ends with the node, also with one that panicked.
+            let _ending = Ending(ended);
+            watched.watch_this_thread();
             match start(&media_base) {
                 Ok((node, tick)) => {
                     let _ = started.send(Ok(()));
@@ -333,6 +345,7 @@ impl Server {
         let api = Api {
             node: asks,
             changes,
+            watch,
         };
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -406,7 +419,7 @@ impl Server {
             media: media_address,
             hooks: hooks_address,
             stop: Some(stop),
-            threads: vec![server, node],
+            threads: vec![server, node, watchdog],
         })
     }
 
@@ -447,6 +460,15 @@ impl Server {
 impl Drop for Server {
     fn drop(&mut self) {
         self.shut_down();
+    }
+}
+
+/// Says, as it is dropped, that the node's thread ended.
+struct Ending(Arc<AtomicBool>);
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
@@ -1653,7 +1675,14 @@ async fn ask<T>(api: &Api, request: impl FnOnce(oneshot::Sender<T>) -> Ask) -> R
     match tokio::time::timeout(PATIENCE, answer).await {
         Ok(Ok(answer)) => Ok(answer),
         Ok(Err(_)) => Err(unavailable("the node has stopped")),
-        Err(_) => Err(unavailable("the node did not answer in time")),
+        // A plugin call that holds the node is named, so that whoever asked knows which plugin to look at.
+        Err(_) => Err(unavailable(&match api.watch.under_way() {
+            Some(under_way) => format!(
+                "the node did not answer in time: {}",
+                watch::holding(&under_way, under_way.since.elapsed())
+            ),
+            None => "the node did not answer in time".into(),
+        })),
     }
 }
 
@@ -1713,7 +1742,11 @@ mod local {
     fn the_media_router_refuses_a_sender_from_far_away() {
         let (node, _) = std::sync::mpsc::channel();
         let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
-        let router = media_router(Api { node, changes });
+        let router = media_router(Api {
+            node,
+            changes,
+            watch: crate::watch::Watch::default(),
+        });
         let from: SocketAddr = "8.8.8.8:4000".parse().unwrap();
         let mut request = Request::get("/media/anything.mp3")
             .body(axum::body::Body::empty())
@@ -1768,7 +1801,15 @@ mod callers {
         let (node, inbox) = std::sync::mpsc::channel();
         let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
         let address: SocketAddr = "127.0.0.1:4000".parse().unwrap();
-        let router = router(Api { node, changes }, address, Pages::None);
+        let router = router(
+            Api {
+                node,
+                changes,
+                watch: crate::watch::Watch::default(),
+            },
+            address,
+            Pages::None,
+        );
         // Dropping what was asked drops the place for its answer, so the request fails at once.
         let taker = std::thread::spawn(move || match inbox.recv() {
             Ok(Ask::By(caller, _)) => Some(caller),
@@ -1885,8 +1926,16 @@ mod callers {
         let address = listener.local_addr().unwrap();
         let (node, inbox) = std::sync::mpsc::channel();
         let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
-        let router = router(Api { node, changes }, address, Pages::None)
-            .into_make_service_with_connect_info::<SocketAddr>();
+        let router = router(
+            Api {
+                node,
+                changes,
+                watch: crate::watch::Watch::default(),
+            },
+            address,
+            Pages::None,
+        )
+        .into_make_service_with_connect_info::<SocketAddr>();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
