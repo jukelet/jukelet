@@ -146,6 +146,8 @@ pub enum Refused {
     LastAdministrator,
     /// The first administrator was to be made, and the node has a user already.
     NotFirst,
+    /// A user was to be made, and the node has none yet: its first, an administrator, is made with the setup code.
+    NoUsers,
     /// The identity data cannot be read or written; the text says why.
     NotKept(String),
 }
@@ -160,6 +162,9 @@ impl fmt::Display for Refused {
                 "this is the node's last administrator: make another user an administrator first",
             ),
             Refused::NotFirst => f.write_str("the node has a user already"),
+            Refused::NoUsers => f.write_str(
+                "the node has no user yet: its first, an administrator, is made with the setup code",
+            ),
         }
     }
 }
@@ -307,7 +312,8 @@ impl Users {
         self.read(|users| users.get(name).map(|record| record.user(name)))
     }
 
-    /// Makes a user, with no acting profile and no profiles of its own or permitted.
+    /// Makes a user, with no acting profile and no profiles of its own or permitted; refused while the node has no user,
+    /// as its first is an administrator, made with [`create_first`](Self::create_first).
     pub fn create(&self, name: &str, role: Role, password: &str) -> Result<User, Refused> {
         self.make(name, role, password, false)
     }
@@ -324,6 +330,8 @@ impl Users {
         let refused = |users: &BTreeMap<String, Record>| {
             if first && !users.is_empty() {
                 Err(Refused::NotFirst)
+            } else if !first && users.is_empty() {
+                Err(Refused::NoUsers)
             } else if users.contains_key(name) {
                 Err(Refused::Exists)
             } else {
@@ -430,6 +438,10 @@ mod tests {
         assert_eq!(users.any(), Ok(false));
         assert_eq!(users.list(), Ok(Vec::new()));
         assert_eq!(users.check("ada", "made-up password"), Ok(None));
+        assert_eq!(
+            users.create("ada", Role::Administrator, "made-up password"),
+            Err(Refused::NoUsers)
+        );
 
         let ada = users.create_first("ada", "made-up password").unwrap();
         assert_eq!(ada.role, Role::Administrator);

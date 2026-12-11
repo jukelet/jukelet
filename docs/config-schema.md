@@ -1180,14 +1180,16 @@ configuration document, an export or a log (F-CFG-10, D340):
   log, never returned by the API, and nothing the node prints shows it or its hash.
 - A node always keeps one administrator at least: removing the last one, or giving it another role, is refused
   (`last-administrator`, D345).
-- A node that starts with no user makes a setup code (D343): 8 characters of Crockford's base32 (40 random bits), shown
-  as two groups of four, as `7KQM-2XRB`, kept in memory only, and made anew each time a node starts without a user. It
-  is said in the node's log and on its console, on standard output after what the program says when it runs, as "No one
-  is set up yet. Open Jukelet's web page and enter the setup code 7KQM-2XRB." (D344), and nowhere else; `jukeletd demo`
-  says one too, since its users are in memory. It is entered without regard to case, spaces or the hyphen, with `I` and
-  `L` read as `1` and `O` as `0`, and compared in constant time. After 5 wrong entries the node makes a new code and
-  says it again, and the control surfaces that show the code show the new one. Once the first administrator is made,
-  the node makes no code until it starts again without a user.
+- A node that has no user makes a setup code (D343): when it starts, or, if its users were all taken out of the identity
+  data while it runs, at the next call that asks whether it waits. The code is 8 characters of Crockford's base32 (40
+  random bits), shown as two groups of four, as `7KQM-2XRB`, kept in memory only, and made anew each time the node is
+  without a user. It is said in the node's log and on its console, on standard output after what the program says when
+  it runs, as "No one is set up yet. Open Jukelet's web page and enter the setup code 7KQM-2XRB." (D344), and nowhere
+  else; `jukeletd demo` says one too, since its users are in memory. It is entered without regard to case, spaces or the
+  hyphen, with `I` and `L` read as `1` and `O` as `0`, and compared in constant time. After 5 wrong entries the node
+  makes a new code and says it again, and the control surfaces that show the code show the new one. Once the first
+  administrator is made, the node makes no code while it has a user. While it has none, `user.create` is refused
+  (`setup-needed`), so that its first user is always an administrator made with the code.
 - The control surfaces show the code only when the page of the setup asks for it (`setup.show-code`, D344): every
   surface attached then shows, in place of what it shows, a screen of its own (`@notice`) with the words "Setup code"
   on its first key and each group of the code on a row of its own, one character a key, as large as an icon, where

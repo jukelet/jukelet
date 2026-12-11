@@ -2,8 +2,12 @@
 //!
 //! A node that has no user waits for its first administrator: it makes a setup code ([`SetupCode`]), says it in its
 //! log and on its console, and shows it on its control surfaces when the page of the setup asks for it. Whoever enters
-//! the code with a name and a password makes the first administrator, and from then on the node makes no code until
-//! it starts again without a user. After [`WRONG_ENTRIES`] wrong codes it makes a new one and says it again.
+//! the code with a name and a password makes the first administrator, and from then on the node makes no code while it
+//! has a user. After [`WRONG_ENTRIES`] wrong codes it makes a new one and says it again.
+//!
+//! Whether the node waits is worked out from its users at each call, as they are read at each call: they may change
+//! outside the node, by another program or by hand. A node whose users are all gone waits again: the next call that
+//! asks makes a new code and says it, and until the node has a user, only the setup code makes one.
 //!
 //! Who may do what with users is not decided here yet: every caller may do everything, as with every operation so far.
 
@@ -26,8 +30,6 @@ pub(super) struct Setup {
     code: Option<SetupCode>,
     /// How many wrong codes were entered since the code was made.
     wrong: u32,
-    /// Whether the node has had a user since it started: it then makes no code until it starts again.
-    done: bool,
 }
 
 impl Node {
@@ -37,16 +39,14 @@ impl Node {
     pub fn use_users(&mut self, users: Users) {
         self.users = users;
         self.setup = Setup::default();
-        match self.users.any() {
-            Ok(true) => self.setup.done = true,
-            Ok(false) => {
-                if let Err(error) = self.setup_code() {
-                    self.log.push(error.message);
-                }
-            }
-            Err(refused) => self.log.push(format!(
-                "the users of the node cannot be read: {refused}; until they can, no one can be set up or sign in"
-            )),
+        if let Err(error) = self.needs_setup() {
+            self.log.push(match error.reason.as_deref() {
+                Some("users-not-kept") => format!(
+                    "{}; until they can, no one can be set up or sign in",
+                    error.message
+                ),
+                _ => error.message,
+            });
         }
     }
 
@@ -56,13 +56,19 @@ impl Node {
         std::mem::take(&mut self.console)
     }
 
-    /// Whether the node has a user: it has had one since it started, or has one now.
-    fn set_up(&mut self) -> Result<bool, Error> {
-        if !self.setup.done && self.users.any().map_err(not_kept)? {
-            self.setup.done = true;
-            self.setup.code = None;
+    /// Whether the node waits for its first administrator: it has no user now. A node that waits has its setup code,
+    /// made and said if it had none; a node that has a user has none, and its surfaces no longer show one.
+    fn needs_setup(&mut self) -> Result<bool, Error> {
+        if self.users.any().map_err(not_kept)? {
+            if self.setup.code.take().is_some() {
+                self.setup.wrong = 0;
+                self.step(Input::EndNotice);
+                self.pump();
+            }
+            return Ok(false);
         }
-        Ok(self.setup.done)
+        self.setup_code()?;
+        Ok(true)
     }
 
     /// The setup code, made and said if there is none yet.
@@ -90,14 +96,14 @@ impl Node {
     /// `setup.status`: whether the node waits for its first administrator.
     pub fn setup_status(&mut self, _caller: &Caller) -> Result<SetupNeeded, Error> {
         Ok(SetupNeeded {
-            needed: !self.set_up()?,
+            needed: self.needs_setup()?,
         })
     }
 
     /// `setup.show-code`: shows the setup code on every control surface attached now, for two minutes or until a key of
     /// it is pressed.
     pub fn show_setup_code(&mut self, _caller: &Caller) -> Result<(), Error> {
-        if self.set_up()? {
+        if !self.needs_setup()? {
             return Err(setup_done());
         }
         let code = self.setup_code()?;
@@ -115,7 +121,7 @@ impl Node {
         _caller: &Caller,
         finish: &FinishSetup,
     ) -> Result<jukelet_api::user::User, Error> {
-        if self.set_up()? {
+        if !self.needs_setup()? {
             return Err(setup_done());
         }
         crate::users::valid_name(&finish.name).map_err(|why| refused(Refused::Name(why)))?;
@@ -151,11 +157,7 @@ impl Node {
             });
         }
         let user = (self.users.create_first(&finish.name, &finish.password)).map_err(refused)?;
-        self.setup = Setup {
-            code: None,
-            wrong: 0,
-            done: true,
-        };
+        self.setup = Setup::default();
         self.step(Input::EndNotice);
         self.pump();
         self.log.push(format!(
@@ -173,19 +175,15 @@ impl Node {
         })
     }
 
-    /// `user.create`: makes a user, once the node has its first administrator.
+    /// `user.create`: makes a user, once the node has its first administrator. While the node has no user it is
+    /// refused, also when its users were taken away while it runs: its first is made with the setup code.
     pub fn create_user(
         &mut self,
         _caller: &Caller,
         create: &CreateUser,
     ) -> Result<jukelet_api::user::User, Error> {
-        if !self.set_up()? {
-            return Err(Error {
-                kind: ErrorKind::Conflict,
-                message: "the node has no user yet: its first, an administrator, is made with the setup code"
-                    .into(),
-                reason: Some("setup-needed".into()),
-            });
+        if self.needs_setup()? {
+            return Err(refused(Refused::NoUsers));
         }
         let user = (self
             .users
@@ -256,6 +254,7 @@ fn refused(refused: Refused) -> Error {
         Refused::Exists => (ErrorKind::Conflict, "user-exists"),
         Refused::LastAdministrator => (ErrorKind::Conflict, "last-administrator"),
         Refused::NotFirst => (ErrorKind::Conflict, "setup-done"),
+        Refused::NoUsers => (ErrorKind::Conflict, "setup-needed"),
         Refused::NotKept(_) => return not_kept(refused),
     };
     Error {

@@ -296,6 +296,52 @@ fn users_are_made_changed_and_taken_away_and_the_last_administrator_stays() {
     assert!(!log.contains("made-up"), "{log}");
 }
 
+/// Users are read at each call, so a node whose users were all taken out of its identity data while it runs waits for
+/// its first administrator again, with a new code, and makes no other user meanwhile.
+#[test]
+fn a_node_whose_users_are_gone_waits_for_its_first_administrator_again() {
+    let folder = state("gone");
+    let caller = Caller::local();
+    let mut home = household(HOUSEHOLD);
+    let node = &mut home.node;
+    node.use_users(Users::in_folder(&folder));
+    let code = said_code(node);
+    node.finish_setup(&caller, &finish(&code, "ada", "made-up password"))
+        .unwrap();
+    assert!(!node.setup_status(&caller).unwrap().needed);
+    assert!(node.take_console().is_empty());
+
+    // The users taken out of the file by hand, the rest of it kept.
+    let file = folder.join("identity.json");
+    let mut identity: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    identity.as_object_mut().unwrap().remove("users").unwrap();
+    std::fs::write(&file, identity.to_string()).unwrap();
+
+    let create = CreateUser {
+        name: "eve".into(),
+        role: Role::Administrator,
+        password: "made-up password".into(),
+    };
+    assert_eq!(
+        refused(node.create_user(&caller, &create)),
+        (ErrorKind::Conflict, "setup-needed".into())
+    );
+    let new = said_code(node);
+    assert_ne!(new, code);
+    assert!(node.setup_status(&caller).unwrap().needed);
+    assert!(node.take_console().is_empty(), "the code is said once");
+    assert!(node.list_users(&caller).unwrap().users.is_empty());
+    node.show_setup_code(&caller).unwrap();
+    assert_eq!(deck(node)[0], "Setup code");
+    let bea = node
+        .finish_setup(&caller, &finish(&new, "bea", "made-up password"))
+        .unwrap();
+    assert_eq!(bea.role, Role::Administrator);
+    assert_ne!(deck(node)[0], "Setup code");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[test]
 fn a_node_that_keeps_its_users_in_its_state_folder_makes_a_code_only_without_one() {
     let folder = state("node");
