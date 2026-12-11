@@ -27,7 +27,7 @@ use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::message::{self, Language};
 use crate::mode::Mode;
-use crate::profile::{HOUSEHOLD, Lockout, Profile, ProfileScreens, Profiles};
+use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
 use crate::request::{self, Request, RequestDocument};
 use crate::rules::{
@@ -585,7 +585,8 @@ pub struct HouseholdDocument {
     #[serde(default)]
     pub voice: Option<ConfigKey>,
     /// The household's profile, by its key in `profiles`: the owner of what plays when nobody names a profile for it
-    /// (F-SES-9). Without it the node makes one ([`Profile::household`]).
+    /// (F-SES-9). Without it the profile keyed `household` is the household's, and without that the node makes one
+    /// ([`Profile::household`]).
     #[serde(default)]
     pub profile: Option<ConfigKey>,
 }
@@ -1674,8 +1675,9 @@ pub struct Config {
     pub stations: Vec<Station>,
     /// Every profile of the household, offered on a station or not, by key (F-SES-1).
     pub profiles: BTreeMap<ConfigKey, Profile>,
-    /// The household's profile that `household.profile` names, one of `profiles`; nothing for the one the node makes
-    /// (F-SES-9).
+    /// The household's profile that `household.profile` names, one of `profiles` (F-SES-9); nothing where it names
+    /// none, and then the profile keyed `household`, or the one the node makes ([`Profile::household`]), is the
+    /// household's.
     pub household_profile: Option<ConfigKey>,
     /// The screens, with every item reference resolved to an identifier.
     pub screens: BTreeMap<ConfigKey, Screen>,
@@ -3552,16 +3554,6 @@ pub fn validate_with(
         .filter(|key| voice("household.voice", key, &mut problem));
     let mut profiles = BTreeMap::new();
     for (key, profile) in &document.profiles {
-        // The household's profile that the node makes has its key, so that no profile is taken for it by mistake.
-        if key.namespace().is_none() && key.name().as_str() == HOUSEHOLD {
-            problem(
-                format!("profiles.{key}"),
-                format!(
-                    "'{HOUSEHOLD}' is the key of the household's profile that the node makes; give the profile \
-                     another key, and name it in household.profile to make it the household's"
-                ),
-            );
-        }
         let icon = (profile.icon.as_ref())
             .and_then(|written| self::icon(&format!("profiles.{key}.icon"), written, &mut problem));
         let volume_ceiling = match &profile.volume {

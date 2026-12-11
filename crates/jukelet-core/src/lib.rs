@@ -97,7 +97,8 @@ pub struct Setup {
     /// is not here is taken as one of the household's too, so that a setup made in code need not name it twice.
     pub profiles: BTreeMap<ConfigKey, Profile>,
     /// The household's profile, which owns what plays when nobody names a profile for it (F-SES-9, ADR 0014): the one
-    /// of `profiles` that the household names, or, with none, the one the core makes ([`Profile::household`]). A key
+    /// of `profiles` that the household names; with none, the profile keyed [`profile::HOUSEHOLD`] if there is one,
+    /// of `profiles` or offered on a station, and otherwise the one the core makes ([`Profile::household`]). A key
     /// that is no profile of the household's counts as none.
     pub household_profile: Option<ConfigKey>,
     /// The items that placements may refer to.
@@ -9047,9 +9048,10 @@ const PIN: &str = "pin";
 const LOCKOUT: &str = "lockout";
 
 /// Every profile of the household, by key, and the key of the household's profile: `profiles`, with the profiles the
-/// stations offer that are not among them, and the household's profile, which is the one `named` if it is among them
-/// and otherwise the one the core makes ([`Profile::household`]). A profile of `profiles` keeps its place over one a
-/// station offers with the same key.
+/// stations offer that are not among them, and the household's profile. That is the one `named` if it is among them;
+/// otherwise the profile keyed [`profile::HOUSEHOLD`], as its key says, whether `profiles` has it or a station offers
+/// it, and without one the one the core makes ([`Profile::household`]). A profile of `profiles` keeps its place over
+/// one a station offers with the same key.
 fn household_profiles(
     mut profiles: BTreeMap<ConfigKey, Profile>,
     named: Option<ConfigKey>,
