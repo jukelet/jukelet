@@ -456,7 +456,7 @@ impl Screen {
 /// `classic-tales/stories`). Screens that the core makes are written so that they can be no configuration key: a
 /// list as the item's identifier (`itm_…`), the switcher as `@profiles`, the PIN of a profile as `@pin/<key>`, and a
 /// node of a tree as `@tree/<source>/<node key>`, or `@tree/<source>` for the top of the tree, a search as
-/// `@letters/…` and `@found/…`, and the entries of a series as `@series/<key>`.
+/// `@letters/…` and `@found/…`, the entries of a series as `@series/<key>`, and a notice as `@notice`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ScreenId {
     Library(ConfigKey),
@@ -484,6 +484,9 @@ pub enum ScreenId {
     /// The screens of the library an item may be pinned to, each a key that places it there, where the profile has
     /// more than one (F-EXP-6). A dialogue.
     PinTo(ItemId),
+    /// What the host shows on every surface for a while, such as the setup code of a node without users (ADR 0023). A
+    /// dialogue, which a press on any key leaves.
+    Notice,
 }
 
 /// A search of a node of a tree by letters: the node, and the keys typed so far, each as its key is labelled: a letter,
@@ -529,7 +532,8 @@ impl ScreenId {
             | ScreenId::Found(_)
             | ScreenId::Series(_)
             | ScreenId::Menu(_)
-            | ScreenId::PinTo(_) => None,
+            | ScreenId::PinTo(_)
+            | ScreenId::Notice => None,
         }
     }
 
@@ -537,7 +541,7 @@ impl ScreenId {
     /// its history, and does not come back to when it attaches again.
     pub fn dialogue(&self) -> bool {
         match self {
-            ScreenId::Pin(_) | ScreenId::Menu(_) | ScreenId::PinTo(_) => true,
+            ScreenId::Pin(_) | ScreenId::Menu(_) | ScreenId::PinTo(_) | ScreenId::Notice => true,
             ScreenId::Library(_)
             | ScreenId::Children(_)
             | ScreenId::Profiles
@@ -551,6 +555,8 @@ impl ScreenId {
 
 /// How the switcher is written.
 const PROFILES: &str = "@profiles";
+/// How a notice is written.
+const NOTICE: &str = "@notice";
 /// How the PIN screen of a profile begins.
 const PIN: &str = "@pin/";
 /// How a screen of a tree begins.
@@ -597,6 +603,7 @@ impl fmt::Display for ScreenId {
             ScreenId::Series(series) => write!(f, "{SERIES}{series}"),
             ScreenId::Menu(item) => write!(f, "{MENU}{item}"),
             ScreenId::PinTo(item) => write!(f, "{PIN_TO}{item}"),
+            ScreenId::Notice => f.write_str(NOTICE),
         }
     }
 }
@@ -637,6 +644,9 @@ impl core::str::FromStr for ScreenId {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         if text == PROFILES {
             return Ok(ScreenId::Profiles);
+        }
+        if text == NOTICE {
+            return Ok(ScreenId::Notice);
         }
         if let Some(profile) = text.strip_prefix(PIN) {
             return profile.parse().map(ScreenId::Pin);
