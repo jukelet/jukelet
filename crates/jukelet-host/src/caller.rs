@@ -81,6 +81,9 @@ pub struct Grants {
     /// The profiles whose history and statistics the caller may view (F-STAT-4). A query of history covers these
     /// profiles and no other.
     pub see_profiles: Access,
+    /// May manage users, tokens, plugins, sources, secrets and updates, and read the audit trail, which says who did
+    /// what on the node.
+    pub administer: bool,
 }
 
 impl Grants {
@@ -93,6 +96,7 @@ impl Grants {
     /// | activate private profiles | own and permitted | own | none |
     /// | override standing restrictions | yes | yes | no |
     /// | see profiles (view history and statistics) | every | permitted | none |
+    /// | administer (manage users, tokens, plugins, sources, secrets, updates; read the audit trail) | yes | no | no |
     ///
     /// The other rows of ADR 0013's table become grants when an operation checks them.
     pub fn of(role: Role, own: &Access, permitted: &Access) -> Self {
@@ -102,12 +106,14 @@ impl Grants {
                 activate_private: own.or(permitted),
                 override_restrictions: true,
                 see_profiles: Access::Every,
+                administer: true,
             },
             Role::Member => Self {
                 control_playback: true,
                 activate_private: own.clone(),
                 override_restrictions: true,
                 see_profiles: permitted.clone(),
+                administer: false,
             },
             Role::Guest => Self::none(),
         }
@@ -120,6 +126,7 @@ impl Grants {
             activate_private: Access::none(),
             override_restrictions: false,
             see_profiles: Access::none(),
+            administer: false,
         }
     }
 
@@ -130,6 +137,7 @@ impl Grants {
             activate_private: Access::Every,
             override_restrictions: true,
             see_profiles: Access::Every,
+            administer: true,
         }
     }
 
@@ -146,6 +154,7 @@ impl Grants {
             activate_private: self.activate_private.and(&limit.activate_private),
             override_restrictions: self.override_restrictions && limit.override_restrictions,
             see_profiles: self.see_profiles.and(&limit.see_profiles),
+            administer: self.administer && limit.administer,
         }
     }
 }
