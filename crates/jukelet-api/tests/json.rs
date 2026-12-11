@@ -1014,7 +1014,9 @@ fn the_audit_trail() {
                     position: 10,
                     at: "2026-12-11T19:00:02Z".into(),
                     confidence: Some(Confidence::Uncertain),
-                    who: Who::Local,
+                    who: Who::Integration {
+                        key: "home-assistant".parse().unwrap(),
+                    },
                     what: Audited::SignedOut {
                         source: "spotify".parse().unwrap(),
                         account: "family".into(),
@@ -1101,7 +1103,8 @@ fn the_audit_trail() {
                   ] } },
                 { "position": 9, "at": "2026-12-11T19:00:01Z", "who": { "kind": "user", "name": "mum" },
                   "what": { "kind": "signed-in", "source": "spotify", "account": "family" } },
-                { "position": 10, "at": "2026-12-11T19:00:02Z", "confidence": "uncertain", "who": { "kind": "local" },
+                { "position": 10, "at": "2026-12-11T19:00:02Z", "confidence": "uncertain",
+                  "who": { "kind": "integration", "key": "home-assistant" },
                   "what": { "kind": "signed-out", "source": "spotify", "account": "family" } },
                 { "position": 11, "at": "2026-12-11T19:00:03Z", "confidence": "trusted", "who": { "kind": "local" },
                   "what": { "kind": "config-not-changed", "entry": 8 } },

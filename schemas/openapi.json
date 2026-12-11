@@ -467,6 +467,24 @@
               "name"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An integration of the configuration (F-ACT-12), by its key.",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "integration",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "key"
+            ],
+            "type": "object"
           }
         ]
       },

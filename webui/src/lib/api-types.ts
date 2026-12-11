@@ -863,6 +863,10 @@ export interface components {
             /** @constant */
             kind: "user";
             name: string;
+        } | {
+            key: string;
+            /** @constant */
+            kind: "integration";
         };
         /**
          * @description `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before
