@@ -12,6 +12,7 @@
 
 use jukelet_domain::id::ConfigKey;
 use std::collections::BTreeSet;
+use std::fmt;
 
 /// The role of a user (ADR 0013; ADR 0036 names the role Member).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +130,12 @@ impl Grants {
         }
     }
 
+    /// Whether a caller with these grants may act as a profile: one whose history it may view, or a private one it
+    /// may activate. What a caller plays goes into its acting profile's history.
+    fn may_act_as(&self, profile: &ConfigKey) -> bool {
+        self.see_profiles.allows(profile) || self.activate_private.allows(profile)
+    }
+
     /// What these grants and `limit` both give.
     fn and(&self, limit: &Self) -> Self {
         Self {
@@ -167,19 +174,29 @@ impl Caller {
 
     /// A signed-in user, by the name the node knows the user by, with the role, the profile the user acts as (none
     /// for the household's profile), the user's own private profiles and the profiles the user is permitted.
+    ///
+    /// A user may act only as a profile whose history it may view or a private profile it may activate: what it
+    /// plays would otherwise go into the history of a listener it may not see, such as another user's private
+    /// profile.
     pub fn user(
         name: impl Into<String>,
         role: Role,
         acting_profile: Option<ConfigKey>,
         own: BTreeSet<ConfigKey>,
         permitted: BTreeSet<ConfigKey>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, NotPermittedToAct> {
+        let grants = Grants::of(role, &Access::Only(own), &Access::Only(permitted));
+        if let Some(profile) = acting_profile.as_ref()
+            && !grants.may_act_as(profile)
+        {
+            return Err(NotPermittedToAct(profile.clone()));
+        }
+        Ok(Self {
             user: Some(name.into()),
             role,
             acting_profile,
-            grants: Grants::of(role, &Access::Only(own), &Access::Only(permitted)),
-        }
+            grants,
+        })
     }
 
     /// The same caller with only what both its grants and `limit` give, as for a request made with a token whose
@@ -210,3 +227,19 @@ impl Caller {
         &self.grants
     }
 }
+
+/// A user's acting profile that the user may neither view nor activate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotPermittedToAct(pub ConfigKey);
+
+impl fmt::Display for NotPermittedToAct {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the user may neither view nor activate the profile '{}', so it cannot act as it",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for NotPermittedToAct {}
