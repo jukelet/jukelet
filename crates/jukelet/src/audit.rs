@@ -98,6 +98,9 @@ fn what(what: &Audited) -> String {
             format!("made the user {user} {}", role_name(*role))
         }
         Audited::UserPasswordSet { user } => format!("gave the user {user} a new password"),
+        Audited::UsersNotChanged { entry } => {
+            format!("the change of the users of entry {entry} was not made after all")
+        }
     }
 }
 
@@ -179,6 +182,7 @@ mod tests {
             },
             Audited::UserPasswordSet { user: "bob".into() },
             Audited::UserRemoved { user: "bob".into() },
+            Audited::UsersNotChanged { entry: 7 },
         ]
         .iter()
         .map(what)
@@ -191,6 +195,7 @@ mod tests {
                 "made the user bob a guest",
                 "gave the user bob a new password",
                 "took the user bob away",
+                "the change of the users of entry 7 was not made after all",
             ]
         );
     }

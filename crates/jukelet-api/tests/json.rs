@@ -1068,8 +1068,15 @@ fn the_audit_trail() {
                     who: Who::User { name: "ada".into() },
                     what: Audited::UserRemoved { user: "bob".into() },
                 },
+                Entry {
+                    position: 17,
+                    at: "2026-12-11T19:00:09Z".into(),
+                    confidence: Some(Confidence::Trusted),
+                    who: Who::User { name: "ada".into() },
+                    what: Audited::UsersNotChanged { entry: 16 },
+                },
             ],
-            more_after: Some(16),
+            more_after: Some(17),
         },
         json!({
             "entries": [
@@ -1098,8 +1105,11 @@ fn the_audit_trail() {
                 { "position": 16, "at": "2026-12-11T19:00:08Z", "confidence": "trusted",
                   "who": { "kind": "user", "name": "ada" },
                   "what": { "kind": "user-removed", "user": "bob" } },
+                { "position": 17, "at": "2026-12-11T19:00:09Z", "confidence": "trusted",
+                  "who": { "kind": "user", "name": "ada" },
+                  "what": { "kind": "users-not-changed", "entry": 16 } },
             ],
-            "more-after": 16,
+            "more-after": 17,
         }),
     );
 }
