@@ -41,6 +41,10 @@ pub enum Write {
     Truncate { journal: String, before: u64 },
     /// Drops the entries of the journal at or after `from` and before `before`, wherever they are in it; nothing
     /// happens if `from` is not before `before`. Positions are not reused.
+    ///
+    /// Erasure carries out a person's deletion (F-STAT-5, NF-PRIV-1), so a store leaves no copy of what a batch
+    /// with an erasure removed where its medium lets it: not in free space and not in a log of earlier writes.
+    /// Truncation, which keeps a journal within its retention, does not promise that.
     Erase {
         journal: String,
         from: u64,

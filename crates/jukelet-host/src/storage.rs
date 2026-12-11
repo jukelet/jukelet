@@ -2,12 +2,18 @@
 //!
 //! The database runs in write-ahead mode with synchronous commits, so a batch that `apply` has returned for
 //! survives a loss of power, and one that was cut off half-way is not there at all (NF-REL-2).
+//!
+//! What is deleted is overwritten with zeros (`secure_delete`), so that it cannot be read back from the database
+//! file. The write-ahead log still holds copies of the pages as they were before, until a checkpoint truncates it
+//! or later writes overwrite them; so after a batch with an erasure the store also checkpoints the log and
+//! truncates it (NF-PRIV-1).
 
 use jukelet_core::storage::{Entry, Record, StoreError, Write, validate};
 /// The port and the store of tests and of a node that keeps nothing, for programs that start a node.
 pub use jukelet_core::storage::{MemoryStore, Store};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
+use std::time::Duration;
 
 /// The version of the tables below, kept in the database's `user_version`. A change to the tables raises it
 /// and adds a migration.
@@ -34,6 +40,9 @@ const TABLES: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// How long a statement waits for a lock that another connection to the file holds before it fails.
+const BUSY: Duration = Duration::from_secs(5);
+
 /// A store in a SQLite database file.
 ///
 /// Keys are stored as bytes, so that they order as the port says, by their bytes, whatever they contain.
@@ -41,6 +50,9 @@ const TABLES: &str = "
 /// truncation or erasure does not start counting again.
 pub struct SqliteStore {
     connection: Connection,
+    /// The write-ahead log may still hold copies of erased entries: a reader kept it from being truncated after
+    /// the erasure. Every later batch tries again.
+    erased_in_log: bool,
 }
 
 impl SqliteStore {
@@ -60,6 +72,11 @@ impl SqliteStore {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(failed)?;
+        // Like `synchronous`, these are settings of the connection, not of the file.
+        connection
+            .pragma_update(None, "secure_delete", true)
+            .map_err(failed)?;
+        connection.busy_timeout(BUSY).map_err(failed)?;
 
         let version: i64 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -83,7 +100,32 @@ impl SqliteStore {
                 )));
             }
         }
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            erased_in_log: false,
+        })
+    }
+
+    /// Copies the write-ahead log into the database and truncates it, so that the copies of pages it held from
+    /// before an erasure are gone; the database's own pages were already overwritten with zeros. Answers whether
+    /// that was done.
+    ///
+    /// It does not wait: a reader that still reads from the log, such as a backup being taken, keeps it from
+    /// being truncated, and then every later batch tries again until it is. A failure here does not fail the
+    /// batch, which is already kept, and is tried again the same way. Closing the last connection to the file
+    /// also empties the log.
+    fn truncate_log(&mut self) -> bool {
+        let truncated = (self.connection.busy_timeout(Duration::ZERO))
+            .and_then(|()| {
+                self.connection
+                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+            })
+            .is_ok_and(|busy| busy == 0);
+        // The statements of later batches wait for locks again.
+        let waits = self.connection.busy_timeout(BUSY).is_ok();
+        truncated && waits
     }
 }
 
@@ -270,6 +312,10 @@ impl Store for SqliteStore {
             }
         }
         transaction.commit().map_err(failed)?;
+        self.erased_in_log |= (batch.iter()).any(|write| matches!(write, Write::Erase { .. }));
+        if self.erased_in_log {
+            self.erased_in_log = !self.truncate_log();
+        }
         Ok(positions)
     }
 }
