@@ -1070,10 +1070,8 @@ fn what_the_program_keeps_of_sign_ins_is_read_behind_the_boundary() {
     let line = "what is kept of sign-ins cannot be read, so the notices do not list a kept sign-in that nothing \
                 uses: it panicked: the store is broken";
     assert_eq!(node.take_log(), [line]);
-    assert_eq!(
-        node.account_notices(&Caller::local()),
-        node.account_notices(&Caller::local())
-    );
+    // The notices are still answered, without what is kept of sign-ins.
+    assert_eq!(node.account_notices(&Caller::local()).notices, []);
     let out = SignOut {
         source: key("gone"),
         account: "home".into(),
