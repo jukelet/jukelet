@@ -202,3 +202,28 @@ fn an_artist_with_nothing_to_play_refuses_the_press() {
         );
     }
 }
+
+/// `core.resume` on the artist's key holds for the tracks a press on it plays, as it does for an album's.
+#[test]
+fn an_artist_entered_to_play_resumes_where_its_key_says_so() {
+    let (mut node, plugins) = start(
+        ", behaviours: { core.on-enter: play, core.resume: true }",
+        "",
+    );
+    press(&mut node, &plugins, 0);
+    let output = plugins.output.borrow().clone().unwrap();
+    for _ in 0..2 {
+        output.borrow_mut().tick();
+        node.pump();
+    }
+    output
+        .borrow_mut()
+        .report_position("tab", 40_000, Some(600_000));
+    node.pump();
+    output.borrow_mut().report_position("tab", 52_000, None);
+    node.pump();
+    assert!(next(&mut node, &plugins).is_some());
+    press(&mut node, &plugins, 0);
+    let taken = (output.borrow().taken("tab").cloned()).expect("the artist was asked to play");
+    assert_eq!(taken.start_ms, 52_000);
+}

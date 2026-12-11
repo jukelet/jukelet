@@ -4437,12 +4437,22 @@ impl Core {
     /// container itself, its placement or its screen, as the nearest of the containers it is kept in that has a value
     /// of its own, so that a folder's value holds for the folders in it.
     fn resumes_in(&self, s: usize, owner: &ConfigKey, container: ItemId) -> bool {
+        // The place it was entered at is known while the station has its list; the container itself after that too.
+        let from = (self.stations[s].lists.get(&container)).and_then(|list| list.from.as_ref());
+        self.resumes_from(s, owner, container, from)
+    }
+
+    /// [`Core::resumes_in`] for a container entered at the place `from`, which the station need not have a list of.
+    fn resumes_from(
+        &self,
+        s: usize,
+        owner: &ConfigKey,
+        container: ItemId,
+        from: Option<&Origin>,
+    ) -> bool {
         let station = &self.stations[s];
         let mode = self.modes.active(&station.key);
         let yes = |value: &Value| matches!(value, Value::Boolean(true));
-        // The place it was entered at is known while the station has its list; the container itself after that too
-        // (found by the review of D234).
-        let from = (station.lists.get(&container)).and_then(|list| list.from.as_ref());
         let Some(known) = self.playback.item(container) else {
             let context = Context {
                 mode,
@@ -6390,7 +6400,8 @@ impl Core {
         and_list: bool,
         entries: Vec<Item>,
     ) -> Vec<Output> {
-        self.playback.learn(&entries);
+        // Listed through the artist, so that a rule that names the artist reaches each of them.
+        self.playback.learn_in(&entries, artist);
         let station = &self.stations[s];
         let tracks: Vec<ItemId> = (entries.iter())
             .filter(|entry| !entry.has_children && self.playback.playable(&station.output, entry))
@@ -6412,7 +6423,7 @@ impl Core {
             })];
         };
         let active = self.stations[s].active.clone();
-        let resumes = self.resumes_in(s, &active, artist);
+        let resumes = self.resumes_from(s, &active, artist, from.as_ref());
         let queue =
             (self.queue_among(s, first, next, tracks)).map(|queue| Queue { resumes, ..queue });
         let mut outputs = self.start(s, surface, key, first, from.clone(), queue);
