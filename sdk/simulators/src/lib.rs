@@ -9,11 +9,16 @@
 //! latency, errors and rate limits in the source, stalls and dropped events in the output, and dials, long presses
 //! and card readers on the surface; each is added with the scenario that needs it. A takeover of an output by someone else exists, as
 //! the output suite needs it.
+//!
+//! Beside them, [`Faulty`] wraps any plugin so that a call a test names panics or stalls, for the tests of how a host
+//! contains a plugin that fails (F-PLG-4).
 
+mod faulty;
 mod output;
 mod source;
 mod surface;
 
+pub use faulty::{Fault, Faults, Faulty};
 pub use output::{START_VOLUME, SimulatedOutput};
 pub use source::{Accounts, Favourites, Node, SimulatedSource, Throttle};
 pub use surface::VirtualSurface;
