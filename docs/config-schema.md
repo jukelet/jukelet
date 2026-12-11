@@ -1124,6 +1124,14 @@ profiles:
   a problem at `outputs.<output>.accounts.<source>`. It applies to every device of the output. Without it, such a device
   plays the source's items with the account the configuration gives the source for nobody in particular: the household's
   `core.account.<source>`, else `default-account`.
+- One account of a service streams in one place at a time (F-OUT-6). A start of a source's item on an output is refused
+  while another output plays an item of the same source, by the service, with the same account in a session of Jukelet's
+  that is starting, playing or interrupted; a paused session does not hold the account, and going on with it passes the
+  same check. The account of a session is the one whoever listens hears the item with, where the device plays with the
+  request's account, and the output's, as above, where it holds its own. The refusal is `account-busy`, with the source,
+  the account and the output that plays: the key is marked as refused, the node's log says why, and the rule log says it
+  of a rule's action (D235). What someone else plays on a device, and a stream of the account outside Jukelet, are not
+  known: the service may still stop one stream for another.
 
 ### Progress as built
 
