@@ -15,7 +15,7 @@ use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use jukelet_domain::id::{ConfigKey, Slug};
+use jukelet_domain::id::ConfigKey;
 use serde::{Deserialize, Serialize};
 
 use crate::storage::{Record, Write};
@@ -78,7 +78,7 @@ impl Running {
 /// The timers that run, by station and name, and the overruns, by station and rule.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Timers {
-    deadlines: BTreeMap<(ConfigKey, Slug), Running>,
+    deadlines: BTreeMap<(ConfigKey, ConfigKey), Running>,
     overruns: BTreeMap<(ConfigKey, ConfigKey), u64>,
 }
 
@@ -88,7 +88,7 @@ impl Timers {
     pub(crate) fn start(
         &mut self,
         station: &ConfigKey,
-        timer: &Slug,
+        timer: &ConfigKey,
         deadline_ms: u64,
         stop: Option<Stopping>,
     ) -> Write {
@@ -99,7 +99,11 @@ impl Timers {
 
     /// Someone pressed a key of the station at `now_ms`: the timers that a press starts again run out that long after
     /// it (D134). Returns each with its new deadline and the write that keeps it.
-    pub(crate) fn pressed(&mut self, station: &ConfigKey, now_ms: u64) -> Vec<(Slug, u64, Write)> {
+    pub(crate) fn pressed(
+        &mut self,
+        station: &ConfigKey,
+        now_ms: u64,
+    ) -> Vec<(ConfigKey, u64, Write)> {
         let mut moved = Vec::new();
         for ((at, timer), running) in &mut self.deadlines {
             let again_ms = running.stop.map_or(0, |stop| stop.again_ms);
@@ -113,7 +117,7 @@ impl Timers {
     }
 
     /// Stops the timer without its running out; nothing if it does not run.
-    pub(crate) fn cancel(&mut self, station: &ConfigKey, timer: &Slug) -> Option<Write> {
+    pub(crate) fn cancel(&mut self, station: &ConfigKey, timer: &ConfigKey) -> Option<Write> {
         (self.deadlines.remove(&(station.clone(), timer.clone()))).map(|_| delete(station, timer))
     }
 
@@ -123,8 +127,8 @@ impl Timers {
     pub(crate) fn run_out(
         &mut self,
         now_ms: u64,
-    ) -> (Vec<(ConfigKey, Slug, Option<Stopping>)>, Vec<Write>) {
-        let mut due: Vec<((ConfigKey, Slug), Running)> = (self.deadlines.iter())
+    ) -> (Vec<(ConfigKey, ConfigKey, Option<Stopping>)>, Vec<Write>) {
+        let mut due: Vec<((ConfigKey, ConfigKey), Running)> = (self.deadlines.iter())
             .filter(|(_, running)| running.deadline_ms <= now_ms)
             .map(|(at, running)| (at.clone(), *running))
             .collect();
@@ -142,32 +146,46 @@ impl Timers {
 
     /// When the station's timer runs out, if it runs.
     #[cfg(test)]
-    pub(crate) fn deadline(&self, station: &ConfigKey, timer: &Slug) -> Option<u64> {
+    pub(crate) fn deadline(&self, station: &ConfigKey, timer: &ConfigKey) -> Option<u64> {
         self.deadlines
             .get(&(station.clone(), timer.clone()))
             .map(|running| running.deadline_ms)
     }
 
-    /// The timers as the store has them; returns the keys of the records it could not read, which are passed over.
-    pub(crate) fn restore(&mut self, records: Vec<Record>) -> Vec<String> {
-        let mut unread = Vec::new();
+    /// The timers as the store has them. Returns the keys of the records it could not read, which are passed over,
+    /// and the writes that keep a record kept under the key of before under the key of now, so that the timer's
+    /// later writes, which name the key of now, replace and delete it.
+    pub(crate) fn restore(&mut self, records: Vec<Record>) -> (Vec<String>, Vec<Write>) {
+        let (mut unread, mut writes) = (Vec::new(), Vec::new());
         for record in records {
-            let at = (record.key.rsplit_once('/'))
+            let before = !record.key.contains(BETWEEN);
+            let at = (record.key.split_once(BETWEEN))
+                .or_else(|| record.key.rsplit_once('/'))
                 .and_then(|(station, timer)| Some((station.parse().ok()?, timer.parse().ok()?)));
             let kept = serde_json::from_slice::<Kept>(&record.value).ok();
             match at.zip(kept) {
-                Some((at, kept)) => {
+                Some(((station, timer), kept)) => {
                     let stop = kept.stops.then_some(Stopping {
                         fade_ms: kept.fade_ms,
                         again_ms: kept.again_ms,
                     });
-                    let deadline_ms = kept.deadline_ms;
-                    self.deadlines.insert(at, Running { deadline_ms, stop });
+                    let running = Running {
+                        deadline_ms: kept.deadline_ms,
+                        stop,
+                    };
+                    if before {
+                        writes.push(Write::Delete {
+                            collection: COLLECTION.into(),
+                            key: record.key,
+                        });
+                        writes.push(put(&station, &timer, running));
+                    }
+                    self.deadlines.insert((station, timer), running);
                 }
                 None => unread.push(record.key),
             }
         }
-        unread
+        (unread, writes)
     }
 
     /// When what plays on the station, which the rule started to deny, is to fade out and stop, if it has an overrun
@@ -224,7 +242,7 @@ impl Timers {
     }
 }
 
-fn put(station: &ConfigKey, timer: &Slug, running: Running) -> Write {
+fn put(station: &ConfigKey, timer: &ConfigKey, running: Running) -> Write {
     Write::Put {
         collection: COLLECTION.into(),
         key: key(station, timer),
@@ -232,11 +250,15 @@ fn put(station: &ConfigKey, timer: &Slug, running: Running) -> Write {
     }
 }
 
-fn key(station: &ConfigKey, timer: &Slug) -> String {
-    format!("{station}/{timer}")
+/// What stands between the station and the timer in the key of a record. Not `/`, which a pack's timer has after its
+/// namespace; a record kept before a timer could have a namespace has `/` and is read as well.
+const BETWEEN: char = ' ';
+
+fn key(station: &ConfigKey, timer: &ConfigKey) -> String {
+    format!("{station}{BETWEEN}{timer}")
 }
 
-fn delete(station: &ConfigKey, timer: &Slug) -> Write {
+fn delete(station: &ConfigKey, timer: &ConfigKey) -> Write {
     Write::Delete {
         collection: COLLECTION.into(),
         key: key(station, timer),
@@ -252,7 +274,7 @@ mod tests {
         "hall".parse().unwrap()
     }
 
-    fn timer(name: &str) -> Slug {
+    fn timer(name: &str) -> ConfigKey {
         name.parse().unwrap()
     }
 
@@ -269,13 +291,13 @@ mod tests {
         assert_eq!(timers.run_out(999), (vec![], vec![]));
         let (due, writes) = timers.run_out(1_000);
         assert_eq!(due, [(station(), timer("early"), None)]);
-        assert!(matches!(&writes[..], [Write::Delete { key, .. }] if key == "hall/early"));
+        assert!(matches!(&writes[..], [Write::Delete { key, .. }] if key == "hall early"));
 
         let Write::Put { key, value, .. } = write else {
             unreachable!()
         };
         let mut restored = Timers::default();
-        let unread = restored.restore(vec![
+        let (unread, writes) = restored.restore(vec![
             Record { key, value },
             Record {
                 key: "nothing".into(),
@@ -283,6 +305,7 @@ mod tests {
             },
         ]);
         assert_eq!(unread, ["nothing"]);
+        assert_eq!(writes, []);
         assert_eq!(restored.deadline(&station(), &timer("sleep")), Some(5_000));
         // It still stops what plays when it runs out (D127).
         assert_eq!(
@@ -290,6 +313,40 @@ mod tests {
             [(station(), timer("sleep"), Some(Stopping::default()))]
         );
         assert_eq!(restored.run_out(9_000).0, []);
+    }
+
+    #[test]
+    fn a_pack_s_timer_is_kept_and_restored_by_its_namespaced_name() {
+        let mut timers = Timers::default();
+        let Write::Put { key, value, .. } =
+            timers.start(&station(), &timer("classic-tales/sleep"), 5_000, None)
+        else {
+            unreachable!()
+        };
+        // Kept before a timer could have a namespace.
+        let older = Record {
+            key: "hall/early".into(),
+            value: value.clone(),
+        };
+        let mut restored = Timers::default();
+        let (unread, writes) = restored.restore(vec![Record { key, value }, older]);
+        assert_eq!(unread, Vec::<String>::new());
+        let sleep = timer("classic-tales/sleep");
+        assert_eq!(restored.deadline(&station(), &sleep), Some(5_000));
+        assert_eq!(restored.deadline(&station(), &timer("early")), Some(5_000));
+        // The older record is kept under the key of now, which the timer's later writes name.
+        assert!(
+            matches!(&writes[..], [Write::Delete { key: gone, .. }, Write::Put { key: kept, .. }]
+                if gone == "hall/early" && kept == "hall early"),
+            "{writes:?}"
+        );
+        let (_, writes) = restored.run_out(5_000);
+        assert!(
+            writes
+                .iter()
+                .any(|write| matches!(write, Write::Delete { key, .. } if key == "hall early")),
+            "{writes:?}"
+        );
     }
 
     #[test]
@@ -326,7 +383,7 @@ mod tests {
             key: "hall/sleep".into(),
             value: br#"{"deadline-ms":5000}"#.to_vec(),
         };
-        assert_eq!(restored.restore(vec![record]), Vec::<String>::new());
+        assert_eq!(restored.restore(vec![record]).0, Vec::<String>::new());
         assert_eq!(
             restored.run_out(5_000).0,
             [(station(), timer("sleep"), None)]
@@ -362,7 +419,7 @@ mod tests {
             key: key.clone(),
             value: value.clone(),
         };
-        assert_eq!(restored.restore(vec![record]), Vec::<String>::new());
+        assert_eq!(restored.restore(vec![record]).0, Vec::<String>::new());
         assert_eq!(
             restored.run_out(700_000).0,
             [(station(), timer("sleep"), Some(stop))]

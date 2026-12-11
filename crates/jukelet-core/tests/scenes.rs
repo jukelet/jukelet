@@ -8,7 +8,7 @@ use jukelet_core::rule_log;
 use jukelet_core::storage::Write;
 use jukelet_core::time::Reading;
 use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
-use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
@@ -29,10 +29,6 @@ fn id(text: &str) -> ItemId {
 }
 
 fn key(text: &str) -> ConfigKey {
-    text.parse().unwrap()
-}
-
-fn slug(text: &str) -> Slug {
     text.parse().unwrap()
 }
 
@@ -393,7 +389,7 @@ fn a_scene_stops_playback_when_its_timer_runs_out() {
     assert_eq!(done(&outputs), ["stop", "volume 30"]);
     assert!(outputs.contains(&Output::Event(Event::TimerRanOut {
         station: key("hall"),
-        timer: slug("sleep"),
+        timer: key("sleep"),
     })));
 
     // Cancelled, the timer stops nothing.
@@ -512,7 +508,7 @@ fn a_press_that_starts_a_timer_waits_for_a_clock() {
     let outputs = press(&mut unclocked, NIGHT_KEY);
     assert!(outputs.contains(&Output::Event(Event::TimerNotStarted {
         station: key("hall"),
-        timer: slug("sleep"),
+        timer: key("sleep"),
     })));
 }
 

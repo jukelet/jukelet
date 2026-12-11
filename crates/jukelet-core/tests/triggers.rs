@@ -13,7 +13,7 @@ use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, Refusal, SessionOrigin, Setup, StationSetup,
     SurfaceId, Switch, Transport,
 };
-use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
@@ -41,10 +41,6 @@ fn id(text: &str) -> ItemId {
 }
 
 fn key(text: &str) -> ConfigKey {
-    text.parse().unwrap()
-}
-
-fn slug(text: &str) -> Slug {
     text.parse().unwrap()
 }
 
@@ -829,7 +825,7 @@ fn a_timer_runs_out_in_the_time_services_time_and_survives_a_restart() {
     let deadline_ms = NOON + 20 * MINUTE;
     assert!(outputs.contains(&Output::Event(Event::TimerStarted {
         station: key("hall"),
-        timer: slug("sleep"),
+        timer: key("sleep"),
         deadline_ms,
     })));
     let records: Vec<Record> = (writes(&outputs).into_iter())
@@ -849,14 +845,14 @@ fn a_timer_runs_out_in_the_time_services_time_and_survives_a_restart() {
     let outputs = clock(&mut core, NOON + 20 * MINUTE + 1_000, true);
     assert!(outputs.contains(&Output::Event(Event::TimerRanOut {
         station: key("hall"),
-        timer: slug("sleep"),
+        timer: key("sleep"),
     })));
     assert_eq!(fired(&outputs), ["b-stop"]);
     assert_eq!(
         logged(&outputs)[0].what,
         rule_log::What::TimerRanOut {
             station: key("hall"),
-            timer: slug("sleep"),
+            timer: key("sleep"),
         }
     );
 
@@ -879,7 +875,7 @@ fn a_timer_runs_out_in_the_time_services_time_and_survives_a_restart() {
     let outputs = press(&mut core, UP_KEY);
     assert!(outputs.contains(&Output::Event(Event::TimerCancelled {
         station: key("hall"),
-        timer: slug("sleep"),
+        timer: key("sleep"),
     })));
     assert_eq!(
         fired(&clock(&mut core, NOON + 30 * MINUTE, true)),
@@ -1656,4 +1652,28 @@ fn a_rule_of_inactivity_plays_an_item_flagged_no_alarm() {
     });
     assert_eq!(fired(&outputs), ["song-when-quiet"]);
     assert_eq!(played(&outputs).map(|(_, item)| item), Some(id(SONG)));
+}
+
+#[test]
+fn a_timer_is_named_by_a_word_or_by_a_pack_s_namespace_and_a_word() {
+    let rules = |timer: &str| {
+        json!({
+            "start": { "scope": "household", "when": { "time": "20:00" }, "then": [ { "do": "timer.start", "with": { "timer": timer, "after": "20m" } } ] },
+            "end": { "scope": "household", "when": { "timer": timer }, "then": [ { "do": "playback.stop" } ] },
+        })
+    };
+    assert_eq!(problems(rules("sleep")), []);
+    assert_eq!(problems(rules("classic-tales/sleep")), []);
+    let named = "a timer is named by one lower-case word, or a pack's by its namespace and one, as \
+                 `classic-tales/sleep`; found 'Nap Time'";
+    assert_eq!(
+        problems(rules("Nap Time")),
+        [
+            ("rules.end.when.timer".to_string(), named.to_string()),
+            (
+                "rules.start.then.0.with.timer".to_string(),
+                named.to_string()
+            ),
+        ]
+    );
 }

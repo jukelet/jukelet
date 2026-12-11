@@ -11,7 +11,7 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::id::{ConfigKey, ItemId};
 use serde::{Deserialize, Serialize};
 
 use crate::schedule::Skipped;
@@ -61,7 +61,10 @@ pub enum What {
     /// A rule set off by too many rules in a row was not fired (D100).
     ChainCut { rule: ConfigKey, station: ConfigKey },
     /// A timer of the station ran out (D102).
-    TimerRanOut { station: ConfigKey, timer: Slug },
+    TimerRanOut {
+        station: ConfigKey,
+        timer: ConfigKey,
+    },
     /// The overrun of the rule's `play: deny` on the station was over: what it denies that played there faded out and
     /// stopped (D132).
     OverrunOver { rule: ConfigKey, station: ConfigKey },

@@ -5094,12 +5094,12 @@ fn rule_trigger(
         };
     }
     let timer = timer.as_deref().unwrap_or_default();
-    match timer.parse::<Slug>() {
+    match timer.parse::<ConfigKey>() {
         Ok(timer) => Some(Trigger::Timer(timer)),
         Err(_) => {
             problem(
                 format!("{at}.timer"),
-                format!("a timer is named by one lower-case word; found '{timer}'"),
+                format!("{TIMER_NAME}; found '{timer}'"),
             );
             None
         }
@@ -5123,6 +5123,9 @@ const RULE_ACTIONS: [(&str, &[&str], &[&str]); 11] = [
 
 /// The timer that `playback.stop` with `after` starts unless it names one (D127).
 const SLEEP: &str = "sleep";
+
+/// How a timer is named: by a word of the household's, or of a pack's in the pack's namespace, as its keys are.
+const TIMER_NAME: &str = "a timer is named by one lower-case word, or a pack's by its namespace and one, as `classic-tales/sleep`";
 
 /// The shortest and the longest fade, in seconds (D133).
 const FADE_SHORTEST_S: u32 = 5;
@@ -5411,11 +5414,11 @@ fn rule_action(
     };
     let timer = |problem: &mut dyn FnMut(String, String)| {
         let written = with.timer.as_deref().unwrap_or_default();
-        let parsed = written.parse::<Slug>().ok();
+        let parsed = written.parse::<ConfigKey>().ok();
         if parsed.is_none() {
             problem(
                 format!("{at}.with.timer"),
-                format!("a timer is named by one lower-case word; found '{written}'"),
+                format!("{TIMER_NAME}; found '{written}'"),
             );
         }
         parsed
