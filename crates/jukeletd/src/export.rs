@@ -4,9 +4,10 @@
 //!
 //! The export only reads. It runs beside a node that writes the database, and reads it in one read transaction
 //! ([`Snapshot`]), so it holds every batch committed before it began and none committed after; it takes no lock of the
-//! state folder, which would keep it from running while a node does. A restore that starts meanwhile waits for it up to
-//! SQLite's busy timeout and then stops with nothing changed. The records and the entries are written one at a time as
-//! SQLite reads them, so a journal of any length is exported in little memory.
+//! state folder, which would keep it from running while a node does. As long as it reads, a purge of the database,
+//! which follows a deletion a person asked for, is held, as it is while a backup is taken. A restore that starts
+//! meanwhile waits for it up to SQLite's busy timeout and then stops with nothing changed. The records and the entries
+//! are written one at a time as SQLite reads them, so a journal of any length is exported in little memory.
 //!
 //! It gives every collection and journal the database holds, without naming them. It holds no identity data: the PINs,
 //! secrets, tokens of webhooks and sign-ins are in `identity.json`, which the export does not open, and the state
@@ -14,7 +15,8 @@
 //! and an import needs it to be the same node. Every address in the entries of the rule log is shown as the log shows
 //! it, without what grants access to it (NF-OBS-2), and an entry of the rule log that is not JSON is left out. The rest
 //! is what the household did: progress, favourites, counters, history, the rule log, the interactions stations blocked.
-//! The file is readable by its owner only, as a backup is.
+//! The file is readable by its owner only, as a backup is. It is a copy: what a person deletes from the state
+//! afterwards, such as a period of a profile's history (F-STAT-5), stays in it, so old exports are deleted too.
 
 use crate::backup;
 use crate::run::STATE_DATABASE;

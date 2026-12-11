@@ -346,8 +346,8 @@ impl Store for SqliteStore {
     /// write-ahead log; the copy it builds is kept in memory. It needs free space on the medium for a second copy of
     /// the database, in the log, and takes time in proportion to the database's size.
     ///
-    /// It does not wait: a reader that is still reading, such as a backup being taken, keeps the log from being
-    /// truncated, and another writer keeps the database from being written again; either is [`Purge::Held`]. A
+    /// It does not wait: a reader that is still reading, such as a backup or an export being taken, keeps the log from
+    /// being truncated, and another writer keeps the database from being written again; either is [`Purge::Held`]. A
     /// purge held by a reader that began while the database was written again leaves a log as large as the
     /// database, which holds nothing that was deleted, while the database file still holds what it held before.
     fn purge(&mut self) -> Result<Purge, StoreError> {

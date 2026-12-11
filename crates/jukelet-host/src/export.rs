@@ -43,6 +43,11 @@
 //! bytes back exactly, except for a text of an entry of the rule log in which an address was shown without what grants
 //! access to it. An entry of the rule log that is not JSON is given as `left-out`, with the reason, and not its bytes:
 //! whether it names such an address cannot be told.
+//!
+//! The export is a copy: what is deleted from the state afterwards, such as a period of a profile's history a person
+//! asked to have deleted (F-STAT-5), stays in an export made before. Its reader holds one read transaction for as long
+//! as it reads, as a backup does, so a purge ([`jukelet_core::storage::Store::purge`]) meanwhile answers
+//! [`jukelet_core::storage::Purge::Held`].
 
 use crate::storage::Snapshot;
 use jukelet_core::rule_log;
