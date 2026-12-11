@@ -374,6 +374,39 @@ fn a_purge_that_a_reader_holds_is_done_when_asked_again() {
 }
 
 #[test]
+fn a_purge_that_a_reader_holds_who_began_at_an_empty_log_does_not_write_the_database_again() {
+    let database = folder("idle-reader").join("state.db");
+    let log = database.with_extension("db-wal");
+    let mut store = SqliteStore::open(&database).unwrap();
+    twenty_listenings(&mut store, &database);
+    store.apply(vec![erase(5, 10)]).unwrap();
+    checkpoint(&database);
+    assert_eq!(fs::metadata(&log).unwrap().len(), 0);
+
+    // A reader that begins while the log is empty, as a backup taken while the node is idle does: it reads the
+    // database file alone.
+    let reader = rusqlite::Connection::open(&database).unwrap();
+    reader.execute_batch("BEGIN").unwrap();
+    let seen: i64 = reader
+        .query_row("SELECT count(*) FROM entries", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(seen, 15);
+
+    assert_eq!(store.purge(), Ok(Purge::Held));
+    let logged = fs::metadata(&log).unwrap().len();
+    assert!(
+        logged < fs::metadata(&database).unwrap().len(),
+        "a held purge does not write the database again into the log: {logged} bytes"
+    );
+
+    reader.execute_batch("COMMIT").unwrap();
+    assert_eq!(store.purge(), Ok(Purge::Done));
+    assert!(!holds(&database, "erased listening 05"));
+    assert_eq!(fs::metadata(&log).unwrap().len(), 0);
+    assert_eq!(store.read("history/mia", 0, 100).unwrap().len(), 15);
+}
+
+#[test]
 fn a_purge_that_another_writer_holds_says_so_at_once() {
     let database = folder("writer").join("state.db");
     let mut store = SqliteStore::open(&database).unwrap();

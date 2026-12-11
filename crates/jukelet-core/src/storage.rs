@@ -57,8 +57,11 @@ pub enum Write {
 pub enum Purge {
     /// The store removed what it can reach of what was deleted before.
     Done,
-    /// Another user of the medium, such as a reader taking a backup, kept the purge from finishing. Nothing is lost;
-    /// purge again later.
+    /// Another user of the medium, such as a reader taking a backup, kept the purge from finishing. Nothing the store
+    /// holds is lost, but what was deleted may still be on the medium, and the store may have grown by as much as a
+    /// copy of what it holds until a purge is done. A purge may be held after it wrote the whole store again, when
+    /// another user began meanwhile, which a store cannot always tell beforehand: so purge again after a while, not
+    /// at once and not in a loop.
     Held,
 }
 
