@@ -117,9 +117,11 @@ session is shown on the now-playing tile by decision (F-SES-6).
 ### 4.9 Secrets at rest and in exports
 *Threat*: service tokens leak through backups, exports, packs, logs or a stolen SD card.
 *Mitigation*: secrets are stored apart from configuration and referred to by name; exports, packs, logs and
-diagnostics never contain them (a test checks the log and export paths with planted secrets); the secret store
-uses the operating system's facilities where they exist. *Residual*: on a Raspberry Pi without a hardware-backed
-store, someone with the SD card can read the tokens; disk encryption is the user's choice and is documented.
+diagnostics never contain them (a test checks the log and export paths with planted secrets); a backup of the
+state never contains them either, and the identity data are backed up only on request, from the command line, into a
+file readable by its owner only (F-CFG-10); the secret store uses the operating system's facilities where they exist.
+*Residual*: on a Raspberry Pi without a hardware-backed store, someone with the SD card can read the tokens, and
+someone with the identity data's backup can too; disk encryption is the user's choice and is documented.
 
 ### 4.10 Exposure to the internet
 *Threat*: the node becomes reachable from the internet – a forwarded port, a tunnel set up for a cloud-hosted
