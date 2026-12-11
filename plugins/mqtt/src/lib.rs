@@ -36,7 +36,8 @@ pub trait Link {
     /// one it kept. An empty payload takes the kept message away.
     fn publish_retained(&self, topic: &str, payload: &[u8]) -> Result<(), Refused>;
     /// Subscribes to the topics a filter matches (`+` one level, `#` every level below): now when connected, and on
-    /// every later connection. A filter subscribed to twice is one subscription.
+    /// every later connection. A filter subscribed to twice is one subscription; one refused is not kept, and is
+    /// subscribed to when asked again.
     fn subscribe(&self, filter: &str) -> Result<(), Refused>;
     /// What happened since the last call, in order, without waiting.
     fn events(&mut self) -> Vec<Event>;

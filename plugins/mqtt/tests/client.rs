@@ -440,3 +440,32 @@ fn a_client_dropped_while_it_connects_ends_at_once() {
         dropped.elapsed()
     );
 }
+
+#[test]
+fn a_subscription_it_could_not_take_is_asked_for_again() {
+    let broker = Broker::start();
+    let mut client = start(&settings(&broker));
+    until(&mut client, connected);
+    broker.wait_for(|seen| {
+        seen.iter()
+            .any(|seen| published(seen, "jukelet/status", b"online"))
+    });
+    // A broker that reads nothing more: what the client sends fills the connection, then the client's own channel.
+    broker.stall(true);
+    let large = vec![b'x'; 64 * 1024];
+    let full = (0..10_000).find(|_| client.publish("jukelet/large", &large) == Err(Refused::Full));
+    assert!(full.is_some(), "the client took every message");
+    assert_eq!(client.subscribe("jukelet/command/#"), Err(Refused::Full));
+    broker.stall(false);
+    // Taken again once there is room.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while client.subscribe("jukelet/command/#") == Err(Refused::Full) {
+        assert!(Instant::now() < deadline, "the client stayed full");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    broker.wait_for(|seen| {
+        seen.iter().any(
+            |seen| matches!(seen, Seen::Subscribed { filter, .. } if filter == "jukelet/command/#"),
+        )
+    });
+}

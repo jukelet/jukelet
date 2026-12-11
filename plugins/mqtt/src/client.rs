@@ -206,7 +206,8 @@ impl Link for Client {
                 .try_subscribe(filter, QoS::AtMostOnce)
                 .is_err()
         {
-            // The filter stays: it is subscribed to on the next connection.
+            // Not kept either, so that asking again subscribes.
+            filters.remove(filter);
             return Err(self.not_taken());
         }
         Ok(())
