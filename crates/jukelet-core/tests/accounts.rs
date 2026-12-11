@@ -3,6 +3,7 @@
 //! while that account is not signed in the tiles of the source's items show the badge and a press on one is refused at
 //! once. Everything else plays as before, and the badge goes when the account is signed in again.
 
+use jukelet_core::announce::{Clip, Request, Strategies};
 use jukelet_core::behaviour::{BehaviourKey, Context, Place, Value};
 use jukelet_core::config::{Config, validate};
 use jukelet_core::rule_log::Reason;
@@ -864,6 +865,164 @@ fn a_session_keeps_its_account_when_a_mode_names_another() {
     let ended = ends(&mut core, one);
     assert_eq!(refused(&ended), Some(&needs("kids")), "{ended:?}");
     assert!(!played(&ended), "{ended:?}");
+}
+
+/// The household of [`with_folder`] with a key of "previous" too, and a mode in which everyone hears the service with
+/// the family's account.
+fn with_evening() -> Json {
+    let mut document = with_folder();
+    document["templates"]["player"]["slots"]["previous"] =
+        json!({ "anchor": "row -1, column 4", "action": "playback.previous" });
+    document["modes"] = json!({ "evening": {
+        "name": "Evening",
+        "behaviours": { "core.account.service": "family" }
+    } });
+    document
+}
+
+fn evening() -> Input {
+    Input::StartMode {
+        station: key("hall"),
+        mode: key("evening"),
+        end: jukelet_core::rules::ModeEnd::Never,
+    }
+}
+
+/// What goes on in a session names the account the session took, whatever the mode says by then: "next",
+/// "previous", "oops", and going on with what the output let go of while it was paused. Mia's queue takes her account
+/// `kids` before the mode starts.
+#[test]
+fn what_goes_on_in_a_session_names_the_account_it_took() {
+    // The key of play and pause is the first of the last of the three rows.
+    const TOGGLE: usize = 10;
+    type Act = fn(&mut Core, &[Output], PlayId) -> Vec<Output>;
+    let cases: [(&str, &str, Act); 4] = [
+        ("next", TWO, |core, list, _| press(core, key_of(list, "⏭"))),
+        ("previous", ONE, |core, list, _| {
+            press(core, key_of(list, "⏮"))
+        }),
+        ("oops", ONE, |core, _, _| {
+            let dad = switch(core, "dad");
+            let (jazz, _) = asked(&press(core, key_of(&dad, "Jazz"))).expect("Dad plays the album");
+            report(core, jazz, Transport::Playing);
+            press(core, key_of(&dad, "⏪"))
+        }),
+        ("let go of while paused", ONE, |core, _, one| {
+            press(core, TOGGLE);
+            report(core, one, Transport::Paused);
+            report(core, one, Transport::Stopped);
+            press(core, TOGGLE)
+        }),
+    ];
+    for (case, item, act) in cases {
+        let (mut core, home) = start_with_folder(with_evening());
+        core.step(signed_out(&[]));
+        let (one, list) = play_entry(&mut core, &home, "One");
+        core.step(evening());
+        let outputs = act(&mut core, &list, one);
+        assert_eq!(
+            requested(&outputs),
+            Some((id(item), Some(slug("kids")))),
+            "{case}: {outputs:?}"
+        );
+    }
+
+    // Going on with what is paused waits for the sign-in of the account the session took.
+    let (mut core, home) = start_with_folder(with_evening());
+    core.step(signed_out(&[]));
+    let (one, _) = play_entry(&mut core, &home, "One");
+    press(&mut core, TOGGLE);
+    report(&mut core, one, Transport::Paused);
+    core.step(evening());
+    core.step(signed_out(&["kids"]));
+    let on = press(&mut core, TOGGLE);
+    assert_eq!(refused(&on), Some(&needs("kids")), "{on:?}");
+}
+
+/// What an announcement interrupted plays again with the account its session took, whatever the mode says by then.
+#[test]
+fn what_an_announcement_interrupted_plays_again_with_the_account_it_took() {
+    let mut setup = setup(&config(with_evening()));
+    // The lullaby is heard with nothing over it, so that the announcement stops it and plays it again after.
+    setup.items[0].policy.no_overlap = true;
+    let (mut core, home) = start_on(setup, 3);
+    core.step(Input::OutputAnnounces {
+        output: output(),
+        strategies: Strategies {
+            native_overlay: false,
+            duck: true,
+            pause_resume: true,
+            when_silent: true,
+        },
+    });
+    core.step(signed_out(&[]));
+    let (lullaby, _) =
+        asked(&press(&mut core, key_of(&home, "Lullaby"))).expect("the lullaby plays");
+    report(&mut core, lullaby, Transport::Playing);
+    core.step(evening());
+    let said = core.step(Input::Announce {
+        request: Request {
+            output: output(),
+            clip: Clip {
+                forms: vec![Form::HttpStream {
+                    scheme: Scheme::Http,
+                    url: "//node.example/now-playing.wav".into(),
+                    encoding: Encoding::default(),
+                    live: false,
+                }],
+                title: "now-playing".into(),
+            },
+            kind: "now-playing".into(),
+            priority: 1,
+            within_ms: 10_000,
+            surface: Some(DECK),
+        },
+    });
+    let clip = (said.iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::PlayClip { play, .. }) => Some(*play),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the clip is played alone: {said:?}"));
+    report(&mut core, lullaby, Transport::Stopped);
+    report(&mut core, clip, Transport::Playing);
+    let again = report(&mut core, clip, Transport::Stopped);
+    assert_eq!(
+        requested(&again),
+        Some((id(LULLABY), Some(slug("kids")))),
+        "{again:?}"
+    );
+}
+
+/// A session takes a source's account at its first request for an item of the source, not before: a queue whose
+/// first entry is of a source without accounts, as a radio station is, takes the service's account at its first entry
+/// of the service, in the mode active then, and keeps it.
+#[test]
+fn a_queue_of_two_sources_takes_each_account_at_its_first_entry() {
+    let (mut core, home) = start_with_folder(with_evening());
+    // The host names the second entry as the service's, and not the first.
+    core.step(Input::Authorisation {
+        sources: vec![SourceSignIns {
+            source: key("service"),
+            unsigned: Vec::new(),
+            refuses: false,
+            refused: Vec::new(),
+            items: vec![id(TWO)],
+        }],
+    });
+    let (one, _) = play_entry(&mut core, &home, "One");
+    assert_eq!(core.session(&output()).unwrap().accounts, BTreeMap::new());
+    core.step(evening());
+    let ended = ends(&mut core, one);
+    assert_eq!(
+        requested(&ended),
+        Some((id(TWO), Some(slug("family")))),
+        "{ended:?}"
+    );
+    assert_eq!(
+        core.session(&output()).unwrap().accounts,
+        BTreeMap::from([(key("service"), slug("family"))])
+    );
 }
 
 /// The setup of `document` with the folder of the service, as [`start_with_folder`] has it.
