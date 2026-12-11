@@ -8,6 +8,7 @@ use common::*;
 use jukelet_api::error::ErrorKind;
 use jukelet_api::rules::{CounterCount, Explain, Reset};
 use jukelet_core::Event;
+use jukelet_host::caller::Caller;
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::node::{Node, READ_CLOCK_EVERY};
 use jukelet_host::storage::SqliteStore;
@@ -94,7 +95,9 @@ fn counters(node: &Node) -> Vec<CounterCount> {
         profile: None,
         item: None,
     };
-    node.explain_rules(&explain).unwrap().counters
+    node.explain_rules(&Caller::local(), &explain)
+        .unwrap()
+        .counters
 }
 
 fn sam_today(count: u32) -> Vec<CounterCount> {
@@ -126,10 +129,13 @@ fn the_count_is_explained_kept_over_a_restart_and_reset() {
     assert_eq!(counters(&node), sam_today(1), "a restart keeps the count");
     assert!(refused(&play_sam(&mut node, &plugins)));
 
-    node.reset_counter(&Reset {
-        counter: "sam-today".into(),
-        profile: "family".parse().unwrap(),
-    })
+    node.reset_counter(
+        &Caller::local(),
+        &Reset {
+            counter: "sam-today".into(),
+            profile: "family".parse().unwrap(),
+        },
+    )
     .unwrap();
     assert_eq!(counters(&node), sam_today(0));
     assert!(!refused(&play_sam(&mut node, &plugins)));
@@ -140,10 +146,13 @@ fn a_reset_of_what_the_household_does_not_have_is_refused() {
     let (mut node, _plugins) = start(&folder("unknown"));
     let reason = |node: &mut Node, counter: &str, profile: &str| {
         let error = node
-            .reset_counter(&Reset {
-                counter: counter.into(),
-                profile: profile.parse().unwrap(),
-            })
+            .reset_counter(
+                &Caller::local(),
+                &Reset {
+                    counter: counter.into(),
+                    profile: profile.parse().unwrap(),
+                },
+            )
             .unwrap_err();
         (error.kind, error.reason)
     };

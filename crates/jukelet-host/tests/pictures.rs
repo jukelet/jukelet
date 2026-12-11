@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use jukelet_api::surface::Screen;
 use jukelet_domain::tile::{Icon, ImageRef, Live, Tile};
+use jukelet_host::caller::Caller;
 use jukelet_host::config::{Layer, Layers, parse};
 use jukelet_host::node::Node;
 use jukelet_plugin_api::surface::Image;
@@ -138,9 +139,12 @@ fn received(plugins: &Simulators) -> usize {
 /// What the API says the deck shows, as label and image hash per key.
 fn api_keys(node: &Node) -> Vec<(String, String)> {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     shown
         .keys
@@ -190,7 +194,9 @@ fn a_png_and_a_jpeg_file_are_shown_on_their_tiles() {
     let keys = api_keys(&node);
     assert_eq!(keys[0].0, "Słońce");
     let hash = &keys[0].1;
-    let png = node.tile(hash).expect("the drawn tile is served");
+    let png = node
+        .tile(&Caller::local(), hash)
+        .expect("the drawn tile is served");
     assert!(png.starts_with(b"\x89PNG"));
     assert_eq!(node.take_log(), Vec::<String>::new());
 }

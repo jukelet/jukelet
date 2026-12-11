@@ -4,6 +4,7 @@
 mod common;
 
 use common::*;
+use jukelet_host::caller::Caller;
 use jukelet_host::node::Node;
 use jukelet_host::server::{Pages, Server, Tick};
 use serde_json::{Value, json};
@@ -1040,14 +1041,17 @@ screens:
         let mut node = Node::start(&config, &plugins, None)?;
         // A mark the source asks to wait for is kept to send.
         plugins.throttle.wait(3600);
-        node.set_favourite(&jukelet_api::favourite::SetFavourite {
-            profile: "family".parse().unwrap(),
-            item: jukelet_domain::id::ItemId::derive(
-                &"simulated-source".parse().unwrap(),
-                "songs/1",
-            ),
-            favourite: true,
-        })
+        node.set_favourite(
+            &Caller::local(),
+            &jukelet_api::favourite::SetFavourite {
+                profile: "family".parse().unwrap(),
+                item: jukelet_domain::id::ItemId::derive(
+                    &"simulated-source".parse().unwrap(),
+                    "songs/1",
+                ),
+                favourite: true,
+            },
+        )
         .expect("the favourite is set");
         // The program's tick prints the node's log; this one keeps it.
         Ok((

@@ -7,6 +7,7 @@ use common::*;
 use jukelet_core::Event;
 use jukelet_core::storage::Store;
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
 use jukelet_host::node::Node;
 use jukelet_host::storage::SqliteStore;
 use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
@@ -192,10 +193,13 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
     let sam: ConfigKey = "sam".parse().unwrap();
     let family: ConfigKey = "family".parse().unwrap();
     let entries = |node: &Node| {
-        node.series_entries(&Entries {
-            series: sam.clone(),
-            profile: Some(family.clone()),
-        })
+        node.series_entries(
+            &Caller::local(),
+            &Entries {
+                series: sam.clone(),
+                profile: Some(family.clone()),
+            },
+        )
         .expect("the series is there")
     };
     let listed = entries(&node);
@@ -210,10 +214,13 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
     let item = listed.entries[0].item;
     assert_eq!(listed.entries[0].progress, None);
 
-    node.finish_progress(&Finish {
-        profile: family.clone(),
-        item,
-    })
+    node.finish_progress(
+        &Caller::local(),
+        &Finish {
+            profile: family.clone(),
+            item,
+        },
+    )
     .expect("it is marked finished");
     assert_eq!(
         entries(&node).entries[0].progress,
@@ -222,10 +229,13 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
             finished: true
         })
     );
-    node.step_back_series(&StepBack {
-        series: sam.clone(),
-        profile: family.clone(),
-    })
+    node.step_back_series(
+        &Caller::local(),
+        &StepBack {
+            series: sam.clone(),
+            profile: family.clone(),
+        },
+    )
     .expect("it steps back");
     assert_eq!(
         entries(&node).entries[0]
@@ -233,16 +243,22 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
             .map(|progress| progress.finished),
         Some(false)
     );
-    node.restart_series(&Restart {
-        series: sam.clone(),
-        profile: family.clone(),
-    })
+    node.restart_series(
+        &Caller::local(),
+        &Restart {
+            series: sam.clone(),
+            profile: family.clone(),
+        },
+    )
     .expect("it restarts");
     // The source lists other episodes now: the first is lost, and a user may still mark it finished (ADR 0012).
     plugins.changed.set(Some(seasons));
-    node.refresh_series(&Refresh {
-        series: sam.clone(),
-    })
+    node.refresh_series(
+        &Caller::local(),
+        &Refresh {
+            series: sam.clone(),
+        },
+    )
     .expect("it is listed again");
     node.advance(Duration::from_millis(100));
     let lost = |node: &Node| {
@@ -255,58 +271,73 @@ fn a_parent_reads_and_corrects_a_series_through_the_api() {
     node.shut_down();
     drop(node);
     let mut node = node_at(&folder, &plugins);
-    node.finish_progress(&Finish {
-        profile: family.clone(),
-        item,
-    })
+    node.finish_progress(
+        &Caller::local(),
+        &Finish {
+            profile: family.clone(),
+            item,
+        },
+    )
     .expect("a lost entry is marked finished");
     assert_eq!(
         lost(&node).progress.map(|progress| progress.finished),
         Some(true)
     );
     // An entry of a series is marked as a favourite as it is marked finished, though no key shows it (D68).
-    node.set_favourite(&jukelet_api::favourite::SetFavourite {
-        profile: family.clone(),
-        item,
-        favourite: true,
-    })
+    node.set_favourite(
+        &Caller::local(),
+        &jukelet_api::favourite::SetFavourite {
+            profile: family.clone(),
+            item,
+            favourite: true,
+        },
+    )
     .expect("an entry of a series is marked as a favourite");
 
     let reason = |error: jukelet_api::error::Error| error.reason.unwrap_or_default();
     let nowhere: ConfigKey = "nowhere".parse().unwrap();
     assert_eq!(
         reason(
-            node.series_entries(&Entries {
-                series: nowhere.clone(),
-                profile: None
-            })
+            node.series_entries(
+                &Caller::local(),
+                &Entries {
+                    series: nowhere.clone(),
+                    profile: None
+                }
+            )
             .unwrap_err()
         ),
         "no-such-series"
     );
     assert_eq!(
         reason(
-            node.refresh_series(&Refresh { series: nowhere })
+            node.refresh_series(&Caller::local(), &Refresh { series: nowhere })
                 .unwrap_err()
         ),
         "no-such-series"
     );
     assert_eq!(
         reason(
-            node.finish_progress(&Finish {
-                profile: "grandma".parse().unwrap(),
-                item
-            })
+            node.finish_progress(
+                &Caller::local(),
+                &Finish {
+                    profile: "grandma".parse().unwrap(),
+                    item
+                }
+            )
             .unwrap_err()
         ),
         "no-such-profile"
     );
     assert_eq!(
         reason(
-            node.finish_progress(&Finish {
-                profile: family,
-                item: "itm_0000000000000000000000000z".parse().unwrap()
-            })
+            node.finish_progress(
+                &Caller::local(),
+                &Finish {
+                    profile: family,
+                    item: "itm_0000000000000000000000000z".parse().unwrap()
+                }
+            )
             .unwrap_err()
         ),
         "unknown-item"

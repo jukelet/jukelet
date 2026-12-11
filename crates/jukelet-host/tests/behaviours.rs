@@ -14,6 +14,7 @@ use jukelet_core::config::{Document, validate_with};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::ItemType;
 use jukelet_domain::tile::ImageRef;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::{Diagnostic, parse};
 use serde_json::json;
 
@@ -81,7 +82,7 @@ fn explain_gives_the_value_and_every_place_that_sets_one() {
         ..explain("test.on-enter")
     };
     assert_eq!(
-        home.node.explain(&query),
+        home.node.explain(&Caller::local(), &query),
         Ok(Explained {
             behaviour: "test.on-enter".into(),
             profile: Some(key("family")),
@@ -104,7 +105,7 @@ fn explain_gives_the_value_and_every_place_that_sets_one() {
         profile: Some(key("kid")),
         ..query
     };
-    let explained = home.node.explain(&query).unwrap();
+    let explained = home.node.explain(&Caller::local(), &query).unwrap();
     assert_eq!(explained.value, json!("play"));
     assert_eq!(
         explained.found,
@@ -120,16 +121,19 @@ fn explain_gives_the_value_and_every_place_that_sets_one() {
         station: key("demo"),
         profile: key("kid"),
     };
-    home.node.switch_profile(&switch).unwrap();
+    home.node.switch_profile(&Caller::local(), &switch).unwrap();
     let query = Explain {
         profile: None,
         ..query
     };
-    let explained = home.node.explain(&query).unwrap();
+    let explained = home.node.explain(&Caller::local(), &query).unwrap();
     assert_eq!(explained.profile, Some(key("kid")));
     assert_eq!(explained.value, json!("play"));
     // Without anything else, the active profile's value over the default.
-    let explained = home.node.explain(&explain("test.on-enter")).unwrap();
+    let explained = home
+        .node
+        .explain(&Caller::local(), &explain("test.on-enter"))
+        .unwrap();
     assert_eq!(
         explained.found,
         [
@@ -142,7 +146,7 @@ fn explain_gives_the_value_and_every_place_that_sets_one() {
         item_type: Some("track".into()),
         ..query
     };
-    let explained = home.node.explain(&query).unwrap();
+    let explained = home.node.explain(&Caller::local(), &query).unwrap();
     assert_eq!(explained.found, [found(1, "list", None)]);
 }
 
@@ -150,7 +154,10 @@ fn explain_gives_the_value_and_every_place_that_sets_one() {
 fn explain_refuses_what_is_not_there() {
     let home = household_with_values();
     let refused = |query: Explain| {
-        let error = home.node.explain(&query).expect_err("the query is refused");
+        let error = home
+            .node
+            .explain(&Caller::local(), &query)
+            .expect_err("the query is refused");
         assert_eq!(error.kind, ErrorKind::Validation);
         (error.reason.unwrap(), error.message)
     };
@@ -246,9 +253,12 @@ fn a_node_shows_items_with_their_overrides_and_reads_their_pictures() {
     let home = household_of(&config);
     let shown = home
         .node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .expect("the deck shows a screen");
     let labels: Vec<&str> = (shown.keys.iter())
         .map(|key| key.label.as_str())

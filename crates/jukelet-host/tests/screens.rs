@@ -10,6 +10,7 @@ use jukelet_core::config::Config;
 use jukelet_core::{Event, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::tile::Live;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 
@@ -59,9 +60,12 @@ fn screens_with(old: &str, new: &str) -> String {
 /// What the deck shows, as the API says it.
 fn shown(home: &Household) -> Shown {
     home.node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .expect("the deck shows a screen")
 }
 
@@ -242,9 +246,12 @@ fn a_surface_that_the_change_replaces_keeps_its_screen() {
     );
     let shown = home
         .node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .unwrap();
     assert_eq!((shown.screen.to_string(), shown.rows), ("music".into(), 3));
 }
@@ -258,9 +265,12 @@ fn a_node_starts_on_the_home_screen_of_the_station() {
     let plugins = Simulators::default();
     let node = Node::start(&config, &plugins, None).unwrap();
     let shown = node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .unwrap();
     assert_eq!(shown.screen.to_string(), "music");
     // "back" at the start leads nowhere and is dark.
@@ -437,9 +447,12 @@ fn a_variant_changed_under_a_running_node_redraws_only_the_decks_of_its_grid() {
 /// The labels of the keys of the first deck, which the API reaches by the device name both decks share.
 fn shown_on_the_small_deck(node: &Node) -> Vec<String> {
     let shown = node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .unwrap();
     assert_eq!((shown.rows, shown.columns), (2, 3));
     shown.keys.into_iter().map(|key| key.label).collect()

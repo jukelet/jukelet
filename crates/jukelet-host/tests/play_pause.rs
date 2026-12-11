@@ -4,6 +4,7 @@
 mod common;
 
 use common::Simulators;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_plugin_simulators::VirtualSurface;
@@ -55,7 +56,7 @@ fn the_key_pauses_the_output_and_goes_on() {
         let query = jukelet_api::playback::NowPlaying {
             output: "browser/tab".parse().unwrap(),
         };
-        (node.now_playing(&query).unwrap().now).map(|now| now.state)
+        (node.now_playing(&Caller::local(), &query).unwrap().now).map(|now| now.state)
     };
 
     press(&mut node, &surface, 0);
@@ -176,9 +177,12 @@ fn a_pause_the_output_refuses_marks_the_key() {
     node.pump();
     press(&mut node, &surface, 1);
     let shown = node
-        .screen(&jukelet_api::surface::Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &jukelet_api::surface::Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     assert_eq!(shown.keys[1].live, jukelet_api::surface::Live::Refused);
     let log = node.take_log();

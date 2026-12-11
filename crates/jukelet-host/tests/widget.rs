@@ -8,6 +8,7 @@ use common::*;
 use jukelet_api::surface::Screen;
 use jukelet_core::config::Config;
 use jukelet_domain::tile::{Icon, Live, Tile, Widget};
+use jukelet_host::caller::Caller;
 use jukelet_host::config::{Layer, Layers, parse};
 use jukelet_host::node::Node;
 use jukelet_plugin_api::surface::Image;
@@ -117,9 +118,12 @@ fn received(deck: &Deck) -> usize {
 /// What the first deck's keys say, as the API says it; the API reaches the first of two decks named alike.
 fn words(node: &Node) -> Vec<String> {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     shown.keys.into_iter().map(|key| key.text).collect()
 }
@@ -301,19 +305,25 @@ fn the_widget_and_the_api_say_whose_session_plays() {
     tick(&mut node, &plugins);
     tick(&mut node, &plugins);
     // The family's session, whoever is active now.
-    node.switch_profile(&jukelet_api::station::SwitchProfile {
-        station: "demo".parse().unwrap(),
-        profile: "mia".parse().unwrap(),
-    })
+    node.switch_profile(
+        &Caller::local(),
+        &jukelet_api::station::SwitchProfile {
+            station: "demo".parse().unwrap(),
+            profile: "mia".parse().unwrap(),
+        },
+    )
     .unwrap();
     assert_eq!(
         words(&node)[5],
         "now playing, Wielki pożar, playing, for Rodzina"
     );
     let playing = node
-        .now_playing(&jukelet_api::playback::NowPlaying {
-            output: "browser/tab".parse().unwrap(),
-        })
+        .now_playing(
+            &Caller::local(),
+            &jukelet_api::playback::NowPlaying {
+                output: "browser/tab".parse().unwrap(),
+            },
+        )
         .unwrap();
     assert_eq!(
         playing.now.and_then(|now| now.owner),

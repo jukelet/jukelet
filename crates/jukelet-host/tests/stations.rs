@@ -8,6 +8,7 @@ use jukelet_api::playback::NowPlaying;
 use jukelet_api::station::{Profile, SwitchProfile};
 use jukelet_core::Event;
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 
@@ -47,9 +48,12 @@ screens:
 "#;
 
 fn active(node: &Node, station: &str) -> ConfigKey {
-    let profiles = node.station_profile(&Profile {
-        station: key(station),
-    });
+    let profiles = node.station_profile(
+        &Caller::local(),
+        &Profile {
+            station: key(station),
+        },
+    );
     profiles.unwrap().active.key
 }
 
@@ -60,7 +64,7 @@ fn each_station_plays_on_its_own_output_for_its_own_profile() {
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
     let decks = plugins.surfaces.borrow().clone();
     assert_eq!(decks.len(), 2, "a deck for each station");
-    let overview = node.overview();
+    let overview = node.overview(&Caller::local());
     assert_eq!(overview.stations, [key("kitchen"), key("living-room")]);
     // Each station with its output and its deck. Both decks report the name `deck`, which the API lists once and
     // resolves to the kitchen's: the living room gives no name of its deck until surfaces have names of their own.
@@ -78,10 +82,13 @@ fn each_station_plays_on_its_own_output_for_its_own_profile() {
     assert_eq!(overview.surfaces, [key("deck")]);
     node.take_events();
 
-    node.switch_profile(&SwitchProfile {
-        station: key("kitchen"),
-        profile: key("mia"),
-    })
+    node.switch_profile(
+        &Caller::local(),
+        &SwitchProfile {
+            station: key("kitchen"),
+            profile: key("mia"),
+        },
+    )
     .unwrap();
     assert_eq!(active(&node, "kitchen"), key("mia"));
     assert_eq!(active(&node, "living-room"), key("family"));
@@ -98,9 +105,12 @@ fn each_station_plays_on_its_own_output_for_its_own_profile() {
         );
     }
     let owner = |output: &str| {
-        let playing = node.now_playing(&NowPlaying {
-            output: key(output),
-        });
+        let playing = node.now_playing(
+            &Caller::local(),
+            &NowPlaying {
+                output: key(output),
+            },
+        );
         playing.unwrap().now.and_then(|now| now.owner)
     };
     assert_eq!(owner("kitchen/tab"), Some(key("mia")));
@@ -202,7 +212,7 @@ fn a_station_that_comes_leaves_the_others_their_surfaces() {
     let decks = plugins.surfaces.borrow().clone();
     assert_eq!(decks.len(), 3, "one new deck, for the attic");
     // The attic's deck is named `deck` too, which the API resolves to the kitchen's: the attic gives no name of it.
-    let details = node.overview().station_details;
+    let details = node.overview(&Caller::local()).station_details;
     let attic = details
         .iter()
         .find(|details| details.station == key("attic"));
@@ -270,7 +280,7 @@ fn decks_named_alike_are_said_and_decks_named_apart_are_each_reached() {
     let plugins = Simulators::default();
     let mut node = Node::start(&parse(&apart, "home.yaml").unwrap(), &plugins, None).unwrap();
     assert_eq!(clash(&node.take_log()), 0);
-    let overview = node.overview();
+    let overview = node.overview(&Caller::local());
     assert_eq!(overview.surfaces, [key("deck"), key("kitchen-deck")]);
     let names: Vec<(ConfigKey, Vec<ConfigKey>)> = (overview.station_details.into_iter())
         .map(|details| (details.station, details.surfaces))
@@ -290,7 +300,7 @@ fn decks_named_alike_are_said_and_decks_named_apart_are_each_reached() {
             key: 0,
             gesture: Default::default(),
         };
-        node.press(&press).unwrap();
+        node.press(&Caller::local(), &press).unwrap();
         node.pump();
         let events = node.take_events();
         assert!(

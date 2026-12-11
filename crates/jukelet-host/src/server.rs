@@ -15,10 +15,11 @@
 //! a channel; the server is a thin layer in front of it. A request that the node does not answer in time is
 //! an error for the client, so a plugin that hangs does not hang the server with it.
 //!
-//! **Who may call.** There are no users and no permissions yet (ADR 0023), so the API serves the machine it runs on
-//! and nobody else: it listens on a loopback address only, and it refuses requests that a web page of another site
-//! makes a browser send (NF-SEC-3). Serving the API to the local network (NF-SEC-8) waits for sign-in; the one thing
-//! the server can serve there is media, as the next paragraph says.
+//! **Who may call.** Nobody can sign in yet (ADR 0023), so the API serves the machine it runs on and nobody else: it
+//! listens on a loopback address only, and it refuses requests that a web page of another site makes a browser send
+//! (NF-SEC-3). Every request it lets through is asked as [`Caller::local`], whoever uses this machine; the node's
+//! operations decide from the caller what it may do. Serving the API to the local network (NF-SEC-8) waits for
+//! sign-in; the one thing the server can serve there is media, as the next paragraph says.
 //!
 //! **Media on the local network** (decision D1 of `plan-0.1.md`): a network speaker cannot fetch from the machine's
 //! loopback address, so the server can listen on a second address, on the local network, that serves
@@ -28,11 +29,12 @@
 //! only a file or a stream the node handed to an output can be fetched, and only by name. A stream's name makes the
 //! node fetch from the internet, so the names are as much a secret as the files'.
 
+use crate::caller::Caller;
 use crate::node::{Media, Node};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
     CONTENT_TYPE, HOST, ORIGIN, RANGE,
@@ -92,6 +94,20 @@ pub enum Pages {
 
 /// A request to the node, with the place for its answer.
 enum Ask {
+    /// An operation of the API, and who asks for it.
+    By(Caller, Box<Call>),
+    /// The local file or the stream served under a name; an output fetches it, and no caller asks.
+    Media(String, oneshot::Sender<Option<Media>>),
+    /// An incoming webhook was called with this token; the answer says whether it is a webhook's.
+    Webhook(String, oneshot::Sender<bool>),
+    /// A line for the node's log, from the server's side.
+    Note(String),
+    /// A line of the log's detailed level, which the node leaves out unless asked for it (NF-OBS-2).
+    Detail(String),
+}
+
+/// An operation of the API, with the place for its answer.
+enum Call {
     Press(Press, oneshot::Sender<Result<(), Error>>),
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
     Finish(Finish, oneshot::Sender<Result<(), Error>>),
@@ -144,14 +160,8 @@ enum Ask {
         NowPlaying,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
+    /// The image of a tile, by its hash.
     Tile(String, oneshot::Sender<Option<Vec<u8>>>),
-    Media(String, oneshot::Sender<Option<Media>>),
-    /// An incoming webhook was called with this token; the answer says whether it is a webhook's.
-    Webhook(String, oneshot::Sender<bool>),
-    /// A line for the node's log, from the server's side.
-    Note(String),
-    /// A line of the log's detailed level, which the node leaves out unless asked for it (NF-OBS-2).
-    Detail(String),
     /// The current state of topics, and the position it is the state at.
     Snapshot(Vec<Topic>, oneshot::Sender<(u64, Vec<Event>)>),
 }
@@ -427,94 +437,11 @@ fn run(
     let mut before = Instant::now();
     loop {
         match inbox.recv_timeout(TICK) {
-            Ok(Ask::Press(press, answer)) => drop(answer.send(node.press(&press))),
-            Ok(Ask::Stop(stop, answer)) => drop(answer.send(node.stop(&stop))),
-            Ok(Ask::Finish(finish, answer)) => drop(answer.send(node.finish_progress(&finish))),
-            Ok(Ask::SetFavourite(set, answer)) => drop(answer.send(node.set_favourite(&set))),
-            Ok(Ask::ResetCounter(reset, answer)) => drop(answer.send(node.reset_counter(&reset))),
-            Ok(Ask::Favourites(query, answer)) => {
-                drop(answer.send(node.favourites(&query).map(json)))
-            }
-            Ok(Ask::Search(query, answer)) => drop(answer.send(node.search(&query).map(json))),
-            Ok(Ask::StepBack(step, answer)) => drop(answer.send(node.step_back_series(&step))),
-            Ok(Ask::Restart(restart, answer)) => drop(answer.send(node.restart_series(&restart))),
-            Ok(Ask::Refresh(refresh, answer)) => drop(answer.send(node.refresh_series(&refresh))),
-            Ok(Ask::Entries(query, answer)) => {
-                drop(answer.send(node.series_entries(&query).map(json)))
-            }
-            Ok(Ask::SwitchProfile(switch, answer)) => {
-                drop(answer.send(node.switch_profile(&switch)))
-            }
-            Ok(Ask::Profile(query, answer)) => {
-                drop(answer.send(node.station_profile(&query).map(json)))
-            }
-            Ok(Ask::Mode(query, answer)) => drop(answer.send(node.station_mode(&query).map(json))),
-            Ok(Ask::StartMode(start, answer)) => drop(answer.send(node.start_mode(&start))),
-            Ok(Ask::StopMode(stop, answer)) => drop(answer.send(node.stop_mode(&stop))),
-            Ok(Ask::Blocked(query, answer)) => {
-                drop(answer.send(node.station_blocked(&query).map(json)))
-            }
-            Ok(Ask::Users(query, answer)) => drop(answer.send(node.screen_users(&query).map(json))),
-            Ok(Ask::Overview(answer)) => drop(answer.send(Ok(json(node.overview())))),
-            Ok(Ask::Compatibility(answer)) => drop(answer.send(Ok(json(node.compatibility())))),
-            Ok(Ask::BeginSignIn(begin, answer)) => {
-                drop(answer.send(node.begin_sign_in(&begin).map(json)))
-            }
-            Ok(Ask::SignOut(out, answer)) => drop(answer.send(node.sign_out(&out).map(json))),
-            Ok(Ask::FinishSignIn(finish, answer)) => {
-                drop(answer.send(node.finish_sign_in(&finish).map(json)))
-            }
-            Ok(Ask::AccountNotices(answer)) => drop(answer.send(Ok(json(node.account_notices())))),
-            Ok(Ask::ConfigChange(change, answer)) => {
-                drop(answer.send(node.change_configuration(&change)))
-            }
-            Ok(Ask::ConfigOverrides(answer)) => drop(answer.send(node.overrides().map(json))),
-            Ok(Ask::Explain(query, answer)) => drop(answer.send(node.explain(&query).map(json))),
-            Ok(Ask::ExplainRules(query, answer)) => {
-                drop(answer.send(node.explain_rules(&query).map(json)))
-            }
-            Ok(Ask::RulesLog(query, answer)) => drop(answer.send(node.rules_log(&query).map(json))),
-            Ok(Ask::Screen(query, answer)) => drop(answer.send(node.screen(&query).map(json))),
-            Ok(Ask::NowPlaying(query, answer)) => {
-                drop(answer.send(node.now_playing(&query).map(json)))
-            }
-            Ok(Ask::Tile(hash, answer)) => drop(answer.send(node.tile(&hash))),
+            Ok(Ask::By(caller, call)) => perform(&mut node, &caller, *call, position),
             Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).cloned())),
             Ok(Ask::Webhook(token, answer)) => drop(answer.send(node.call_webhook(&token))),
             Ok(Ask::Note(line)) => node.note(line),
             Ok(Ask::Detail(line)) => node.note_detail(line),
-            Ok(Ask::Snapshot(topics, answer)) => {
-                let state = topics.iter().filter_map(|topic| match topic {
-                    Topic::Surface { surface } => {
-                        let screen = node
-                            .screen(&Screen {
-                                surface: surface.clone(),
-                            })
-                            .ok()?;
-                        Some(Event::SurfaceChanged {
-                            surface: surface.clone(),
-                            screen,
-                        })
-                    }
-                    Topic::Playback { output } => {
-                        let playing = node
-                            .now_playing(&NowPlaying {
-                                output: output.clone(),
-                            })
-                            .ok()?;
-                        Some(Event::PlaybackChanged { playing })
-                    }
-                    Topic::Station { station } => {
-                        let profiles = node
-                            .station_profile(&Profile {
-                                station: station.clone(),
-                            })
-                            .ok()?;
-                        Some(Event::ProfileChanged { profiles })
-                    }
-                });
-                drop(answer.send((position, state.collect())));
-            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             // The server stopped: where every session is in its item is kept before the node ends (ADR 0012). The
             // tick runs once more, so that what the stop logged is printed as every other line of the node is.
@@ -537,6 +464,109 @@ fn run(
             position += 1;
             // Nobody listening is not an error.
             let _ = outbox.send(Message { position, event });
+        }
+    }
+}
+
+/// Answers an operation of the API as `caller` asked for it. `position` is that of the last change published.
+fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
+    match call {
+        Call::Press(press, answer) => drop(answer.send(node.press(caller, &press))),
+        Call::Stop(stop, answer) => drop(answer.send(node.stop(caller, &stop))),
+        Call::Finish(finish, answer) => drop(answer.send(node.finish_progress(caller, &finish))),
+        Call::SetFavourite(set, answer) => drop(answer.send(node.set_favourite(caller, &set))),
+        Call::ResetCounter(reset, answer) => drop(answer.send(node.reset_counter(caller, &reset))),
+        Call::Favourites(query, answer) => {
+            drop(answer.send(node.favourites(caller, &query).map(json)))
+        }
+        Call::Search(query, answer) => drop(answer.send(node.search(caller, &query).map(json))),
+        Call::StepBack(step, answer) => drop(answer.send(node.step_back_series(caller, &step))),
+        Call::Restart(restart, answer) => drop(answer.send(node.restart_series(caller, &restart))),
+        Call::Refresh(refresh, answer) => drop(answer.send(node.refresh_series(caller, &refresh))),
+        Call::Entries(query, answer) => {
+            drop(answer.send(node.series_entries(caller, &query).map(json)))
+        }
+        Call::SwitchProfile(switch, answer) => {
+            drop(answer.send(node.switch_profile(caller, &switch)))
+        }
+        Call::Profile(query, answer) => {
+            drop(answer.send(node.station_profile(caller, &query).map(json)))
+        }
+        Call::Mode(query, answer) => drop(answer.send(node.station_mode(caller, &query).map(json))),
+        Call::StartMode(start, answer) => drop(answer.send(node.start_mode(caller, &start))),
+        Call::StopMode(stop, answer) => drop(answer.send(node.stop_mode(caller, &stop))),
+        Call::Blocked(query, answer) => {
+            drop(answer.send(node.station_blocked(caller, &query).map(json)))
+        }
+        Call::Users(query, answer) => {
+            drop(answer.send(node.screen_users(caller, &query).map(json)))
+        }
+        Call::Overview(answer) => drop(answer.send(Ok(json(node.overview(caller))))),
+        Call::Compatibility(answer) => drop(answer.send(Ok(json(node.compatibility(caller))))),
+        Call::BeginSignIn(begin, answer) => {
+            drop(answer.send(node.begin_sign_in(caller, &begin).map(json)))
+        }
+        Call::SignOut(out, answer) => drop(answer.send(node.sign_out(caller, &out).map(json))),
+        Call::FinishSignIn(finish, answer) => {
+            drop(answer.send(node.finish_sign_in(caller, &finish).map(json)))
+        }
+        Call::AccountNotices(answer) => drop(answer.send(Ok(json(node.account_notices(caller))))),
+        Call::ConfigChange(change, answer) => {
+            drop(answer.send(node.change_configuration(caller, &change)))
+        }
+        Call::ConfigOverrides(answer) => drop(answer.send(node.overrides(caller).map(json))),
+        Call::Explain(query, answer) => drop(answer.send(node.explain(caller, &query).map(json))),
+        Call::ExplainRules(query, answer) => {
+            drop(answer.send(node.explain_rules(caller, &query).map(json)))
+        }
+        Call::RulesLog(query, answer) => {
+            drop(answer.send(node.rules_log(caller, &query).map(json)))
+        }
+        Call::Screen(query, answer) => drop(answer.send(node.screen(caller, &query).map(json))),
+        Call::NowPlaying(query, answer) => {
+            drop(answer.send(node.now_playing(caller, &query).map(json)))
+        }
+        Call::Tile(hash, answer) => drop(answer.send(node.tile(caller, &hash))),
+        Call::Snapshot(topics, answer) => {
+            let state = topics.iter().filter_map(|topic| match topic {
+                Topic::Surface { surface } => {
+                    let screen = node
+                        .screen(
+                            caller,
+                            &Screen {
+                                surface: surface.clone(),
+                            },
+                        )
+                        .ok()?;
+                    Some(Event::SurfaceChanged {
+                        surface: surface.clone(),
+                        screen,
+                    })
+                }
+                Topic::Playback { output } => {
+                    let playing = node
+                        .now_playing(
+                            caller,
+                            &NowPlaying {
+                                output: output.clone(),
+                            },
+                        )
+                        .ok()?;
+                    Some(Event::PlaybackChanged { playing })
+                }
+                Topic::Station { station } => {
+                    let profiles = node
+                        .station_profile(
+                            caller,
+                            &Profile {
+                                station: station.clone(),
+                            },
+                        )
+                        .ok()?;
+                    Some(Event::ProfileChanged { profiles })
+                }
+            });
+            drop(answer.send((position, state.collect())));
         }
     }
 }
@@ -666,14 +696,17 @@ pub(crate) fn address_on_the_network() -> Option<std::net::IpAddr> {
     (is_local(address) && !address.is_loopback()).then_some(address)
 }
 
-/// Refuses what a page of another site makes a browser send (NF-SEC-3).
+/// Refuses what a page of another site makes a browser send (NF-SEC-3), and says who asks for what it lets through:
+/// whoever uses this machine, [`Caller::local`], as the server listens on a loopback address only. Whether the caller
+/// may do what it asks is decided by the node's operation, not here.
 ///
 /// A browser may be tricked into calling this server in two ways. A page of another site can address
 /// `localhost` directly; the browser then names that site in `Origin`. Or the site's own name can be made to
 /// resolve to this machine (DNS rebinding); the browser then names the site in `Host`. So `Host` must be this
 /// server, and `Origin`, where a browser sends one, must be this server too.
-async fn guard(port: u16, request: Request, next: Next) -> Response {
+async fn guard(port: u16, mut request: Request, next: Next) -> Response {
     if from_this_machine(port, request.headers()) {
+        request.extensions_mut().insert(Caller::local());
         next.run(request).await
     } else {
         failure(
@@ -697,24 +730,29 @@ fn from_this_machine(port: u16, headers: &HeaderMap) -> bool {
     host && origin
 }
 
-async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) -> Response {
+async fn command(
+    State(api): State<Api>,
+    Extension(caller): Extension<Caller>,
+    Path(name): Path<String>,
+    body: Bytes,
+) -> Response {
     match name.as_str() {
         Press::NAME => match serde_json::from_slice::<Press>(&body) {
-            Ok(press) => answer(&api, |reply| Ask::Press(press, reply))
+            Ok(press) => answer(&api, caller, |reply| Call::Press(press, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         Change::NAME => match serde_json::from_slice::<Change>(&body) {
-            Ok(change) => answer(&api, |reply| Ask::ConfigChange(change, reply))
+            Ok(change) => answer(&api, caller, |reply| Call::ConfigChange(change, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         Stop::NAME => match serde_json::from_slice::<Stop>(&body) {
-            Ok(stop) => answer(&api, |reply| Ask::Stop(stop, reply))
+            Ok(stop) => answer(&api, caller, |reply| Call::Stop(stop, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
@@ -722,7 +760,7 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
         },
         jukelet_api::rules::Reset::NAME => {
             match serde_json::from_slice::<jukelet_api::rules::Reset>(&body) {
-                Ok(reset) => answer(&api, |reply| Ask::ResetCounter(reset, reply))
+                Ok(reset) => answer(&api, caller, |reply| Call::ResetCounter(reset, reply))
                     .await
                     .map(json)
                     .into_response_or_error(),
@@ -730,76 +768,76 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
             }
         }
         SetFavourite::NAME => match serde_json::from_slice::<SetFavourite>(&body) {
-            Ok(set) => answer(&api, |reply| Ask::SetFavourite(set, reply))
+            Ok(set) => answer(&api, caller, |reply| Call::SetFavourite(set, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         Finish::NAME => match serde_json::from_slice::<Finish>(&body) {
-            Ok(finish) => answer(&api, |reply| Ask::Finish(finish, reply))
+            Ok(finish) => answer(&api, caller, |reply| Call::Finish(finish, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         StepBack::NAME => match serde_json::from_slice::<StepBack>(&body) {
-            Ok(step) => answer(&api, |reply| Ask::StepBack(step, reply))
+            Ok(step) => answer(&api, caller, |reply| Call::StepBack(step, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         Restart::NAME => match serde_json::from_slice::<Restart>(&body) {
-            Ok(restart) => answer(&api, |reply| Ask::Restart(restart, reply))
+            Ok(restart) => answer(&api, caller, |reply| Call::Restart(restart, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         Refresh::NAME => match serde_json::from_slice::<Refresh>(&body) {
-            Ok(refresh) => answer(&api, |reply| Ask::Refresh(refresh, reply))
+            Ok(refresh) => answer(&api, caller, |reply| Call::Refresh(refresh, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         SwitchProfile::NAME => match serde_json::from_slice::<SwitchProfile>(&body) {
-            Ok(switch) => answer(&api, |reply| Ask::SwitchProfile(switch, reply))
+            Ok(switch) => answer(&api, caller, |reply| Call::SwitchProfile(switch, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         StartMode::NAME => match serde_json::from_slice::<StartMode>(&body) {
-            Ok(start) => answer(&api, |reply| Ask::StartMode(start, reply))
+            Ok(start) => answer(&api, caller, |reply| Call::StartMode(start, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         StopMode::NAME => match serde_json::from_slice::<StopMode>(&body) {
-            Ok(stop) => answer(&api, |reply| Ask::StopMode(stop, reply))
+            Ok(stop) => answer(&api, caller, |reply| Call::StopMode(stop, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         BeginSignIn::NAME => match serde_json::from_slice::<BeginSignIn>(&body) {
-            Ok(begin) => answer(&api, |reply| Ask::BeginSignIn(begin, reply))
+            Ok(begin) => answer(&api, caller, |reply| Call::BeginSignIn(begin, reply))
                 .await
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         SignOut::NAME => match serde_json::from_slice::<SignOut>(&body) {
-            Ok(out) => answer(&api, |reply| Ask::SignOut(out, reply))
+            Ok(out) => answer(&api, caller, |reply| Call::SignOut(out, reply))
                 .await
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         // What a body that cannot be read says is not passed on: it may hold what a person brought back.
         FinishSignIn::NAME => match serde_json::from_slice::<FinishSignIn>(&body) {
-            Ok(finish) => answer(&api, |reply| Ask::FinishSignIn(finish, reply))
+            Ok(finish) => answer(&api, caller, |reply| Call::FinishSignIn(finish, reply))
                 .await
                 .into_response_or_error(),
             Err(_) => failure(
@@ -816,7 +854,12 @@ async fn command(State(api): State<Api>, Path(name): Path<String>, body: Bytes) 
     }
 }
 
-async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Response {
+async fn query(
+    State(api): State<Api>,
+    Extension(caller): Extension<Caller>,
+    Path(name): Path<String>,
+    uri: Uri,
+) -> Response {
     fn read<T: DeserializeOwned>(uri: &Uri) -> Result<T, Error> {
         Query::<T>::try_from_uri(uri)
             .map(|Query(query)| query)
@@ -828,67 +871,67 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
     }
     let answer = match name.as_str() {
         Screen::NAME => match read::<Screen>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Screen(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Screen(query, reply)).await,
             Err(error) => Err(error),
         },
         NowPlaying::NAME => match read::<NowPlaying>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::NowPlaying(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::NowPlaying(query, reply)).await,
             Err(error) => Err(error),
         },
         Profile::NAME => match read::<Profile>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Profile(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Profile(query, reply)).await,
             Err(error) => Err(error),
         },
         Mode::NAME => match read::<Mode>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Mode(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Mode(query, reply)).await,
             Err(error) => Err(error),
         },
         Blocked::NAME => match read::<Blocked>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Blocked(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Blocked(query, reply)).await,
             Err(error) => Err(error),
         },
         Favourites::NAME => match read::<Favourites>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Favourites(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Favourites(query, reply)).await,
             Err(error) => Err(error),
         },
         Search::NAME => match read::<Search>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Search(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Search(query, reply)).await,
             Err(error) => Err(error),
         },
         Entries::NAME => match read::<Entries>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Entries(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Entries(query, reply)).await,
             Err(error) => Err(error),
         },
         Users::NAME => match read::<Users>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Users(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Users(query, reply)).await,
             Err(error) => Err(error),
         },
         Overrides::NAME => match read::<Overrides>(&uri) {
-            Ok(Overrides {}) => answer(&api, Ask::ConfigOverrides).await,
+            Ok(Overrides {}) => answer(&api, caller, Call::ConfigOverrides).await,
             Err(error) => Err(error),
         },
         Explain::NAME => match read::<Explain>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::Explain(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::Explain(query, reply)).await,
             Err(error) => Err(error),
         },
         jukelet_api::rules::Explain::NAME => match read::<jukelet_api::rules::Explain>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::ExplainRules(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::ExplainRules(query, reply)).await,
             Err(error) => Err(error),
         },
         jukelet_api::rules::Log::NAME => match read::<jukelet_api::rules::Log>(&uri) {
-            Ok(query) => answer(&api, |reply| Ask::RulesLog(query, reply)).await,
+            Ok(query) => answer(&api, caller, |reply| Call::RulesLog(query, reply)).await,
             Err(error) => Err(error),
         },
         Compatibility::NAME => match read::<Compatibility>(&uri) {
-            Ok(Compatibility {}) => answer(&api, Ask::Compatibility).await,
+            Ok(Compatibility {}) => answer(&api, caller, Call::Compatibility).await,
             Err(error) => Err(error),
         },
         Overview::NAME => match read::<Overview>(&uri) {
-            Ok(Overview {}) => answer(&api, Ask::Overview).await,
+            Ok(Overview {}) => answer(&api, caller, Call::Overview).await,
             Err(error) => Err(error),
         },
         Notices::NAME => match read::<Notices>(&uri) {
-            Ok(Notices {}) => answer(&api, Ask::AccountNotices).await,
+            Ok(Notices {}) => answer(&api, caller, Call::AccountNotices).await,
             Err(error) => Err(error),
         },
         _ => Err(Error {
@@ -900,8 +943,16 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
     answer.into_response_or_error()
 }
 
-async fn tile(State(api): State<Api>, Path(hash): Path<String>) -> Response {
-    match ask(&api, |reply| Ask::Tile(hash, reply)).await {
+async fn tile(
+    State(api): State<Api>,
+    Extension(caller): Extension<Caller>,
+    Path(hash): Path<String>,
+) -> Response {
+    match ask(&api, |reply| {
+        Ask::By(caller, Box::new(Call::Tile(hash, reply)))
+    })
+    .await
+    {
         Ok(Some(png)) => {
             // The hash names the pixels, so the image at this address never changes.
             let headers = [
@@ -1322,12 +1373,16 @@ fn media_type(extension: &str) -> &'static str {
     }
 }
 
-async fn stream(State(api): State<Api>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| follow(api, socket))
+async fn stream(
+    State(api): State<Api>,
+    Extension(caller): Extension<Caller>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    upgrade.on_upgrade(move |socket| follow(api, caller, socket))
 }
 
-/// One client of the stream: its subscription decides which changes it is sent.
-async fn follow(api: Api, mut socket: WebSocket) {
+/// One client of the stream, asking as `caller`: its subscription decides which changes it is sent.
+async fn follow(api: Api, caller: Caller, mut socket: WebSocket) {
     let mut changes = api.changes.subscribe();
     let mut topics: Vec<Topic> = Vec::new();
     // Changes up to this position are already in the snapshot the client got.
@@ -1338,7 +1393,7 @@ async fn follow(api: Api, mut socket: WebSocket) {
                 Some(Ok(Frame::Text(text))) => match serde_json::from_str::<Subscribe>(&text) {
                     Ok(subscribe) => {
                         topics = subscribe.topics;
-                        if snapshot(&api, &topics, &mut seen, &mut socket).await.is_err() {
+                        if snapshot(&api, &caller, &topics, &mut seen, &mut socket).await.is_err() {
                             return;
                         }
                     }
@@ -1364,7 +1419,7 @@ async fn follow(api: Api, mut socket: WebSocket) {
                 }
                 // The client fell behind and changes were dropped: it gets the current state instead.
                 Err(broadcast::error::RecvError::Lagged(_)) => {
-                    if snapshot(&api, &topics, &mut seen, &mut socket).await.is_err() {
+                    if snapshot(&api, &caller, &topics, &mut seen, &mut socket).await.is_err() {
                         return;
                     }
                 }
@@ -1374,16 +1429,22 @@ async fn follow(api: Api, mut socket: WebSocket) {
     }
 }
 
-/// Sends the current state of the topics, as messages at the position the state was read at.
+/// Sends the current state of the topics as `caller` may see it, as messages at the position the state was read at.
 async fn snapshot(
     api: &Api,
+    caller: &Caller,
     topics: &[Topic],
     seen: &mut u64,
     socket: &mut WebSocket,
 ) -> Result<(), ()> {
-    let (position, events) = ask(api, |reply| Ask::Snapshot(topics.to_vec(), reply))
-        .await
-        .map_err(drop)?;
+    let (position, events) = ask(api, |reply| {
+        Ask::By(
+            caller.clone(),
+            Box::new(Call::Snapshot(topics.to_vec(), reply)),
+        )
+    })
+    .await
+    .map_err(drop)?;
     *seen = position;
     for event in events {
         send(socket, &Message { position, event }).await?;
@@ -1432,12 +1493,13 @@ async fn ask<T>(api: &Api, request: impl FnOnce(oneshot::Sender<T>) -> Ask) -> R
     }
 }
 
-/// Asks the node for something that can itself fail.
+/// Asks the node, as `caller`, for an operation that can itself fail.
 async fn answer<T>(
     api: &Api,
-    request: impl FnOnce(oneshot::Sender<Result<T, Error>>) -> Ask,
+    caller: Caller,
+    request: impl FnOnce(oneshot::Sender<Result<T, Error>>) -> Call,
 ) -> Result<T, Error> {
-    ask(api, request).await?
+    ask(api, |reply| Ask::By(caller, Box::new(request(reply)))).await?
 }
 
 trait IntoResponseOrError {
@@ -1517,5 +1579,123 @@ mod local {
         for far in ["8.8.8.8", "203.0.113.1", "2001:db8::1", "172.32.0.1"] {
             assert!(!is_local(far.parse().unwrap()), "{far}");
         }
+    }
+}
+
+#[cfg(test)]
+mod callers {
+    use super::{Api, Ask, Call, Message, Pages, router};
+    use crate::caller::Caller;
+    use axum::body::Body;
+    use axum::http::Request;
+    use std::net::SocketAddr;
+    use std::time::Duration;
+    use tower::ServiceExt;
+
+    /// Sends a request through the API's router to a node that takes what it is asked and answers nothing, and says
+    /// as whom the request reached the node; none if it did not reach it.
+    fn asked_as(request: Request<Body>) -> Option<Caller> {
+        let (node, inbox) = std::sync::mpsc::channel();
+        let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
+        let address: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        let router = router(Api { node, changes }, address, Pages::None);
+        // Dropping what was asked drops the place for its answer, so the request fails at once.
+        let taker = std::thread::spawn(move || match inbox.recv() {
+            Ok(Ask::By(caller, _)) => Some(caller),
+            _ => None,
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(router.oneshot(request)).unwrap();
+        taker.join().unwrap()
+    }
+
+    fn request(method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Request<Body> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "127.0.0.1:4000");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        request.body(Body::from(body.to_owned())).unwrap()
+    }
+
+    #[test]
+    fn commands_queries_and_tiles_from_this_machine_are_asked_as_its_local_caller() {
+        let press = request(
+            "POST",
+            "/api/v1/commands/surface.press",
+            &[],
+            r#"{"surface": "deck", "key": 1}"#,
+        );
+        assert_eq!(asked_as(press), Some(Caller::local()));
+        let screen = request(
+            "GET",
+            "/api/v1/queries/surface.screen?surface=deck",
+            &[],
+            "",
+        );
+        assert_eq!(asked_as(screen), Some(Caller::local()));
+        let overview = request("GET", "/api/v1/queries/node.overview", &[], "");
+        assert_eq!(asked_as(overview), Some(Caller::local()));
+        let tile = request("GET", "/api/v1/tiles/0123abcd", &[], "");
+        assert_eq!(asked_as(tile), Some(Caller::local()));
+
+        // What another site makes a browser send reaches the node as nobody.
+        let foreign = request(
+            "POST",
+            "/api/v1/commands/surface.press",
+            &[("origin", "http://evil.example")],
+            r#"{"surface": "deck", "key": 1}"#,
+        );
+        assert_eq!(asked_as(foreign), None);
+    }
+
+    #[test]
+    fn a_subscriber_of_the_stream_is_asked_as_the_local_caller() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (node, inbox) = std::sync::mpsc::channel();
+        let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
+        let router = router(Api { node, changes }, address, Pages::None);
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                let serving = std::future::IntoFuture::into_future(axum::serve(listener, router));
+                // Ending the runtime ends the open stream with it.
+                tokio::select! {
+                    _ = serving => {}
+                    _ = stopped => {}
+                }
+            });
+        });
+
+        let stream = std::net::TcpStream::connect(address).unwrap();
+        let (mut socket, _) =
+            tungstenite::client(format!("ws://{address}/api/v1/stream"), stream).unwrap();
+        socket
+            .send(tungstenite::Message::Text(r#"{"topics": []}"#.into()))
+            .unwrap();
+        let Ok(Ask::By(caller, call)) = inbox.recv_timeout(Duration::from_secs(5)) else {
+            panic!("the subscription asked the node for nothing");
+        };
+        let Call::Snapshot(_, answer) = *call else {
+            panic!("the subscription did not ask for the state of its topics");
+        };
+        let _ = answer.send((0, Vec::new()));
+        assert_eq!(caller, Caller::local());
+
+        drop(socket);
+        let _ = stop.send(());
+        server.join().unwrap();
     }
 }

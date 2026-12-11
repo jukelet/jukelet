@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use jukelet_core::config::Config;
 use jukelet_domain::tile::{Icon, Live, Tile};
+use jukelet_host::caller::Caller;
 use jukelet_host::config::{Layer, Layers, parse};
 use jukelet_host::node::Node;
 use jukelet_plugin_api::surface::Image;
@@ -126,11 +127,16 @@ fn a_hidden_edge_set_on_a_running_node_draws_every_key_again_inside_it() {
     // The API serves the images the deck has, by their hashes, so the browser's copy of a surface shows the hidden
     // edge too (ADR 0022: "The WebUI shows the same rendered image, fetched by hash").
     let shown = node
-        .screen(&jukelet_api::surface::Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &jukelet_api::surface::Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
-    let file = node.tile(&shown.keys[0].tile).expect("the image is served");
+    let file = node
+        .tile(&Caller::local(), &shown.keys[0].tile)
+        .expect("the image is served");
     let mut reader = png::Decoder::new(std::io::Cursor::new(file))
         .read_info()
         .unwrap();

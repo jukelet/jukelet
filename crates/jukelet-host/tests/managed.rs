@@ -7,6 +7,7 @@ use common::*;
 use jukelet_api::config::{Edit, Effect};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_domain::tile::Live;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::Layers;
 use jukelet_host::config::managed::Managed;
 use jukelet_host::node::Node;
@@ -431,9 +432,12 @@ screens:
 /// The screen the deck shows, and the labels of its keys that have one.
 fn deck(node: &Node) -> (String, Vec<String>) {
     let shown = node
-        .screen(&jukelet_api::surface::Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &jukelet_api::surface::Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .expect("the deck shows a screen");
     let labels = (shown.keys.iter())
         .map(|key| key.label.clone())

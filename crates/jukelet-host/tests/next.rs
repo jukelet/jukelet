@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use jukelet_core::Event;
 use jukelet_domain::id::ItemId;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::{ARTIST_WAIT, Node};
 use jukelet_plugin_api::types::ItemKind;
@@ -204,12 +205,15 @@ modes:
         plugins.accounts.sign_in("kids");
         let mut node = Node::start(&parse(document, "home.yaml").unwrap(), &plugins, None).unwrap();
         if mode {
-            node.start_mode(&jukelet_api::station::StartMode {
-                station: "demo".parse().unwrap(),
-                mode: "guests".parse().unwrap(),
-                until: None,
-                lasting: None,
-            })
+            node.start_mode(
+                &Caller::local(),
+                &jukelet_api::station::StartMode {
+                    station: "demo".parse().unwrap(),
+                    mode: "guests".parse().unwrap(),
+                    until: None,
+                    lasting: None,
+                },
+            )
             .expect("the mode starts");
         }
         press(&mut node, &plugins, 0);

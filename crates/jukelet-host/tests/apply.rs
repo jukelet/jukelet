@@ -10,6 +10,7 @@ use jukelet_core::config::layers::Layer;
 use jukelet_core::{Event, SurfaceId};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::tile::Live;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::{Layers, parse};
 use jukelet_host::node::Node;
 use jukelet_plugin_simulators::{Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface};
@@ -71,9 +72,12 @@ impl Running {
     }
 
     fn state(&self, output: &str) -> Option<State> {
-        let playing = self.node.now_playing(&NowPlaying {
-            output: key(output),
-        });
+        let playing = self.node.now_playing(
+            &Caller::local(),
+            &NowPlaying {
+                output: key(output),
+            },
+        );
         playing.unwrap().now.map(|now| now.state)
     }
 }
@@ -157,7 +161,10 @@ fn a_change_that_cannot_be_applied_leaves_the_node_as_it_was() {
         drawn(None, "Radio", Live::Idle)
     );
     assert_eq!(home.node.take_events(), []);
-    assert_eq!(home.node.overview().outputs, [key("browser/tab")]);
+    assert_eq!(
+        home.node.overview(&Caller::local()).outputs,
+        [key("browser/tab")]
+    );
 
     // The surface that was in order was created for the change and dropped with it: it was sent nothing, and
     // a press on it reaches nothing.
@@ -291,12 +298,18 @@ fn an_output_that_leaves_the_configuration_stops_and_the_new_one_plays() {
     );
     assert!(
         home.node
-            .now_playing(&NowPlaying {
-                output: key("browser/tab")
-            })
+            .now_playing(
+                &Caller::local(),
+                &NowPlaying {
+                    output: key("browser/tab")
+                }
+            )
             .is_err()
     );
-    assert_eq!(home.node.overview().default_output, key("kitchen/tab"));
+    assert_eq!(
+        home.node.overview(&Caller::local()).default_output,
+        key("kitchen/tab")
+    );
     assert_eq!(home.state("kitchen/tab"), None);
 
     let events = home.press(0, 1);

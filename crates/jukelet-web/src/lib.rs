@@ -3,13 +3,15 @@
 //!
 //! The page calls the node through [`WebNode`] instead of HTTP: a command or a query by its name, with the same
 //! JSON the API takes, and gets back what the API would answer, with its HTTP status. Time passes when the page
-//! calls [`WebNode::tick`], which also gives the changes a stream subscriber would receive.
+//! calls [`WebNode::tick`], which also gives the changes a stream subscriber would receive. The page asks as
+//! [`Caller::local`]: the node runs in the page, so whoever has the page has the machine the node runs on.
 
 use jukelet_api::Operation;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::surface::{Press, Screen};
 use jukelet_domain::id::{ItemId, Slug};
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::{LARGEST_KEY, Node, Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
@@ -475,29 +477,36 @@ impl WebNode {
 
     /// A command by its name, with its body as JSON: `{"status": …, "body": …}` as JSON.
     pub fn command(&mut self, name: &str, json: &str) -> String {
+        let caller = Caller::local();
         match name {
-            Press::NAME => answer(body::<Press>(json).and_then(|press| self.node.press(&press))),
-            Stop::NAME => answer(body::<Stop>(json).and_then(|stop| self.node.stop(&stop))),
+            Press::NAME => {
+                answer(body::<Press>(json).and_then(|press| self.node.press(&caller, &press)))
+            }
+            Stop::NAME => {
+                answer(body::<Stop>(json).and_then(|stop| self.node.stop(&caller, &stop)))
+            }
             _ => answer::<()>(Err(unknown(name))),
         }
     }
 
     /// A query by its name, with its parameters as a URL's query string.
     pub fn query(&mut self, name: &str, search: &str) -> String {
+        let caller = Caller::local();
         match name {
             Screen::NAME => {
-                answer(query::<Screen>(search).and_then(|query| self.node.screen(&query)))
+                answer(query::<Screen>(search).and_then(|query| self.node.screen(&caller, &query)))
             }
-            NowPlaying::NAME => {
-                answer(query::<NowPlaying>(search).and_then(|query| self.node.now_playing(&query)))
-            }
+            NowPlaying::NAME => answer(
+                query::<NowPlaying>(search)
+                    .and_then(|query| self.node.now_playing(&caller, &query)),
+            ),
             _ => answer::<()>(Err(unknown(name))),
         }
     }
 
     /// The PNG of a tile's image by its hash.
     pub fn tile(&self, hash: &str) -> Option<Vec<u8>> {
-        self.node.tile(hash)
+        self.node.tile(&Caller::local(), hash)
     }
 
     /// Lets `elapsed` milliseconds pass and gives the stream's messages since the last call, as JSON.

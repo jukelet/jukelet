@@ -8,6 +8,7 @@ use jukelet_api::surface::{Live, Screen};
 use jukelet_core::{Event, Refusal};
 use jukelet_domain::id::Slug;
 use jukelet_domain::playback::NotPlayable;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
@@ -111,9 +112,12 @@ fn a_station_of_hls_found_in_the_directory_is_refused_with_the_reason() {
 
     press(&mut node, &plugins, 0, 0);
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .expect("the deck shows a screen");
     assert_eq!(shown.screen.to_string(), "@tree/radio/country/PL");
     assert_eq!(shown.name, "Polska", "named as the key that opened it");
@@ -135,9 +139,12 @@ fn a_station_of_hls_found_in_the_directory_is_refused_with_the_reason() {
         "{events:?}"
     );
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     assert_eq!(shown.keys[2].live, Live::Refused);
 

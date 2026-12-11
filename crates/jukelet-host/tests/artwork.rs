@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, ImageRef, Live, Tile};
 use jukelet_host::cache::Cache;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_plugin_api::surface::Image;
@@ -235,9 +236,12 @@ fn the_tile_of_an_item_says_that_its_artwork_is_shown_as_given() {
     let surface: jukelet_domain::id::ConfigKey = "deck".parse().unwrap();
     // Until the node has the picture the image has none, and the key does not say that it shows one as given.
     let before = node
-        .screen(&jukelet_api::surface::Screen {
-            surface: surface.clone(),
-        })
+        .screen(
+            &Caller::local(),
+            &jukelet_api::surface::Screen {
+                surface: surface.clone(),
+            },
+        )
         .unwrap();
     assert!(
         before.keys.iter().all(|key| !key.artwork_as_given),
@@ -246,7 +250,7 @@ fn the_tile_of_an_item_says_that_its_artwork_is_shown_as_given() {
     );
     node.wait_for_pictures(PATIENCE);
     let shown = node
-        .screen(&jukelet_api::surface::Screen { surface })
+        .screen(&Caller::local(), &jukelet_api::surface::Screen { surface })
         .unwrap();
     let given: Vec<(&str, bool)> = (shown.keys.iter())
         .filter(|key| !key.label.is_empty())

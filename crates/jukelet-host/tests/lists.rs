@@ -7,6 +7,7 @@ use common::*;
 use jukelet_api::surface::Screen;
 use jukelet_core::Event;
 use jukelet_domain::screen::ScreenId;
+use jukelet_host::caller::Caller;
 use std::time::Duration;
 
 /// A home screen with the folder "Strażak Sam" of the simulated catalogue, which holds one track.
@@ -36,9 +37,12 @@ fn a_folder_is_listed_from_its_source_and_its_entry_plays() {
     let mut home = household(DOCUMENT);
     home.press(0, 0);
     let shown = (home.node)
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .expect("the deck shows a screen");
     assert_eq!(shown.screen, ScreenId::Children(item("sam")));
     assert_eq!(shown.name, "Strażak Sam");
@@ -58,9 +62,12 @@ fn a_folder_is_listed_from_its_source_and_its_entry_plays() {
 
 fn shown(home: &Household) -> jukelet_api::surface::Shown {
     (home.node)
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .expect("the deck shows a screen")
 }
 

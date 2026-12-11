@@ -7,6 +7,7 @@ use common::*;
 use jukelet_api::surface::{Live, Screen, Shown};
 use jukelet_core::Event;
 use jukelet_domain::screen::ScreenId;
+use jukelet_host::caller::Caller;
 use std::time::Duration;
 
 /// A home screen with a way into the tree of the simulated catalogue, whose only node is the folder "Strażak Sam".
@@ -34,9 +35,12 @@ screens:
 
 fn shown(home: &Household) -> Shown {
     (home.node)
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .expect("the deck shows a screen")
 }
 

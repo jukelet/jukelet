@@ -14,6 +14,7 @@ use jukelet_core::{Event, Refusal};
 use jukelet_domain::id::Slug;
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::cache::Cache;
+use jukelet_host::caller::Caller;
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::parse;
 use jukelet_host::connectivity::{Host, Probe, Reach};
@@ -171,9 +172,12 @@ fn key(plugins: &Simulators, column: u8) -> Option<Image> {
 /// The key of the first row in words, as the API gives it to assistive technology.
 fn said(node: &Node, column: usize) -> String {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     shown.keys[column].text.clone()
 }
@@ -184,7 +188,10 @@ fn stories_today(node: &Node) -> u32 {
         profile: None,
         item: None,
     };
-    let counters: Vec<CounterCount> = node.explain_rules(&explain).unwrap().counters;
+    let counters: Vec<CounterCount> = node
+        .explain_rules(&Caller::local(), &explain)
+        .unwrap()
+        .counters;
     (counters.iter())
         .find(|count| count.rule.to_string() == "stories-a-day")
         .expect("the limit's counter is explained")
@@ -515,9 +522,12 @@ rules:
 /// The words of the keys the deck shows, without the empty ones.
 fn shown_keys(node: &Node) -> (String, Vec<String>) {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     let texts = (shown.keys.into_iter())
         .map(|key| key.text)
@@ -529,9 +539,12 @@ fn shown_keys(node: &Node) -> (String, Vec<String>) {
 /// Presses the key whose words are `text` and lets the node take the answers of the sources.
 fn press_text(node: &mut Node, plugins: &Explorer, text: &str) -> Vec<Event> {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     let at = (shown.keys.iter())
         .position(|key| key.text == text || key.label == text)
@@ -755,9 +768,12 @@ fn sounds(plugins: &Simulators) -> bool {
 
 fn active_mode(node: &Node) -> Option<String> {
     let modes = node
-        .station_mode(&jukelet_api::station::Mode {
-            station: "demo".parse().unwrap(),
-        })
+        .station_mode(
+            &Caller::local(),
+            &jukelet_api::station::Mode {
+                station: "demo".parse().unwrap(),
+            },
+        )
         .unwrap();
     modes.active.map(|active| active.key.to_string())
 }
@@ -800,9 +816,12 @@ fn s_04_evening() {
         said(&node, 0)
     );
     let profiles = node
-        .station_profile(&jukelet_api::station::Profile {
-            station: "demo".parse().unwrap(),
-        })
+        .station_profile(
+            &Caller::local(),
+            &jukelet_api::station::Profile {
+                station: "demo".parse().unwrap(),
+            },
+        )
         .unwrap();
     assert_eq!(profiles.active.key.to_string(), "family");
     assert_eq!(stories_today(&node), stories);
@@ -879,9 +898,12 @@ fn s_23_a_mode_does_not_reset_a_limit() {
 
     // The mode ends before midnight, by the API: the count is still the same.
     (node)
-        .stop_mode(&jukelet_api::station::StopMode {
-            station: "demo".parse().unwrap(),
-        })
+        .stop_mode(
+            &Caller::local(),
+            &jukelet_api::station::StopMode {
+                station: "demo".parse().unwrap(),
+            },
+        )
         .unwrap();
     assert_eq!(active_mode(&node), None);
     assert_eq!(stories_today(&node), 3);
@@ -994,7 +1016,10 @@ fn radio_today(node: &Node) -> u32 {
         profile: None,
         item: None,
     };
-    let counters: Vec<CounterCount> = node.explain_rules(&explain).unwrap().counters;
+    let counters: Vec<CounterCount> = node
+        .explain_rules(&Caller::local(), &explain)
+        .unwrap()
+        .counters;
     (counters.iter())
         .find(|count| count.rule.to_string() == "radio-a-day")
         .expect("the limit's counter is explained")

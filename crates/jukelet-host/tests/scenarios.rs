@@ -12,6 +12,7 @@ use jukelet_api::series::{Entries, Finish};
 use jukelet_api::station::{Blocked, Blocking};
 use jukelet_api::surface::{Gesture, Press, Screen};
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_plugin_api::output::Output;
@@ -127,9 +128,11 @@ fn room(document: &str, volume: u8) -> Room {
 
 impl Room {
     fn keys(&self) -> Vec<jukelet_api::surface::Key> {
-        (self.node.screen(&Screen { surface: key("xl") }))
-            .expect("the XL is there")
-            .keys
+        (self
+            .node
+            .screen(&Caller::local(), &Screen { surface: key("xl") }))
+        .expect("the XL is there")
+        .keys
     }
 
     /// Presses the key whose label is `label`.
@@ -142,11 +145,14 @@ impl Room {
 
     fn press_at(&mut self, at: usize) {
         (self.node)
-            .press(&Press {
-                surface: key("xl"),
-                key: at as u32,
-                gesture: Gesture::Press,
-            })
+            .press(
+                &Caller::local(),
+                &Press {
+                    surface: key("xl"),
+                    key: at as u32,
+                    gesture: Gesture::Press,
+                },
+            )
             .unwrap();
         self.node.pump();
     }
@@ -214,19 +220,25 @@ fn s_01_continue_a_series() {
     let mut room = room(HOUSEHOLD, 30);
     let sam = key("sam");
     let entries = (room.node)
-        .series_entries(&Entries {
-            series: sam.clone(),
-            profile: None,
-        })
+        .series_entries(
+            &Caller::local(),
+            &Entries {
+                series: sam.clone(),
+                profile: None,
+            },
+        )
         .expect("the series is listed");
     assert_eq!(entries.entries.len(), 70);
     // A series of 70 episodes in mode next with 11 finished for Mia, as a user sets them through the API.
     for n in 1..=11 {
         (room.node)
-            .finish_progress(&Finish {
-                profile: key("mia"),
-                item: item(&format!("sam/{n}")),
-            })
+            .finish_progress(
+                &Caller::local(),
+                &Finish {
+                    profile: key("mia"),
+                    item: item(&format!("sam/{n}")),
+                },
+            )
             .unwrap();
     }
     room.node.pump();
@@ -252,10 +264,13 @@ fn s_01_continue_a_series() {
     let mut room = self::room(&resume, 30);
     for n in 1..=11 {
         (room.node)
-            .finish_progress(&Finish {
-                profile: key("mia"),
-                item: item(&format!("sam/{n}")),
-            })
+            .finish_progress(
+                &Caller::local(),
+                &Finish {
+                    profile: key("mia"),
+                    item: item(&format!("sam/{n}")),
+                },
+            )
             .unwrap();
     }
     room.press("Strażak Sam");
@@ -270,10 +285,13 @@ fn s_01_continue_a_series() {
 
     // Leo's progress in the same series is unaffected.
     let leo = (room.node)
-        .series_entries(&Entries {
-            series: sam,
-            profile: Some(key("leo")),
-        })
+        .series_entries(
+            &Caller::local(),
+            &Entries {
+                series: sam,
+                profile: Some(key("leo")),
+            },
+        )
         .unwrap();
     assert!(leo.entries.iter().all(|entry| entry.progress.is_none()));
 }
@@ -291,7 +309,10 @@ fn s_09_pin_protected_profile() {
 
     // Selecting "Leo" opens a screen of digits laid out for the device's keys: all ten on one page of the XL.
     room.press("Leo");
-    let screen = room.node.screen(&Screen { surface: key("xl") }).unwrap();
+    let screen = room
+        .node
+        .screen(&Caller::local(), &Screen { surface: key("xl") })
+        .unwrap();
     assert_eq!(screen.screen.to_string(), "@pin/leo");
     assert_eq!(screen.pages, 1);
     let labels = room.labels();
@@ -315,15 +336,21 @@ fn s_09_pin_protected_profile() {
     }
     room.press("Leo");
     room.press("Leo, cannot be played");
-    let screen = room.node.screen(&Screen { surface: key("xl") }).unwrap();
+    let screen = room
+        .node
+        .screen(&Caller::local(), &Screen { surface: key("xl") })
+        .unwrap();
     assert_eq!(screen.screen.to_string(), "home", "the switcher is locked");
 
     // The attempts are recorded as blocked interactions.
     let blocked = (room.node)
-        .station_blocked(&Blocked {
-            station: key("mia-room"),
-            after: None,
-        })
+        .station_blocked(
+            &Caller::local(),
+            &Blocked {
+                station: key("mia-room"),
+                after: None,
+            },
+        )
         .unwrap()
         .blocked;
     let what: Vec<Blocking> = blocked
@@ -444,10 +471,13 @@ fn s_01_an_automatic_start_counts_as_the_limit_says() {
         room.node.advance(jukelet_host::node::READ_CLOCK_EVERY);
         for n in 1..=11 {
             (room.node)
-                .finish_progress(&Finish {
-                    profile: key("mia"),
-                    item: item(&format!("sam/{n}")),
-                })
+                .finish_progress(
+                    &Caller::local(),
+                    &Finish {
+                        profile: key("mia"),
+                        item: item(&format!("sam/{n}")),
+                    },
+                )
                 .unwrap();
         }
         room.press("Strażak Sam");
@@ -461,7 +491,11 @@ fn s_01_an_automatic_start_counts_as_the_limit_says() {
             profile: None,
             item: None,
         };
-        let counters = room.node.explain_rules(&explain).unwrap().counters;
+        let counters = room
+            .node
+            .explain_rules(&Caller::local(), &explain)
+            .unwrap()
+            .counters;
         assert_eq!(
             counters
                 .iter()
@@ -522,10 +556,13 @@ fn s_28_unlock_mode_holds_on_every_path() {
     let mut room = room(&document, 30);
     for n in 1..=4 {
         (room.node)
-            .finish_progress(&Finish {
-                profile: key("mia"),
-                item: item(&format!("sam/{n}")),
-            })
+            .finish_progress(
+                &Caller::local(),
+                &Finish {
+                    profile: key("mia"),
+                    item: item(&format!("sam/{n}")),
+                },
+            )
             .unwrap();
     }
     room.node.pump();
@@ -581,15 +618,18 @@ fn s_28_unlock_mode_holds_on_every_path() {
     // Through the API's search of the source, for Mia and for Leo on her station.
     let mut found = |profile: &str, query: &str| {
         let page = (room.node)
-            .search(&Search {
-                source: key("catalogue"),
-                query: query.into(),
-                types: None,
-                station: Some(key("mia-room")),
-                profile: Some(key(profile)),
-                cursor: None,
-                limit: None,
-            })
+            .search(
+                &Caller::local(),
+                &Search {
+                    source: key("catalogue"),
+                    query: query.into(),
+                    types: None,
+                    station: Some(key("mia-room")),
+                    profile: Some(key(profile)),
+                    cursor: None,
+                    limit: None,
+                },
+            )
             .expect("the search is answered");
         (page.items.iter())
             .map(|item| {

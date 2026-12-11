@@ -26,17 +26,23 @@ fn press(number: u32) -> Press {
 
 fn screen(home: &Household) -> Shown {
     home.node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .expect("the deck shows a screen")
 }
 
 fn playing(home: &Household) -> Playing {
     home.node
-        .now_playing(&NowPlaying {
-            output: key("browser/tab"),
-        })
+        .now_playing(
+            &Caller::local(),
+            &NowPlaying {
+                output: key("browser/tab"),
+            },
+        )
         .expect("the output is attached")
 }
 
@@ -106,7 +112,7 @@ fn a_tile_image_is_the_png_of_what_the_device_got() {
     let shown = screen(&home);
     let file = home
         .node
-        .tile(&shown.keys[0].tile)
+        .tile(&Caller::local(), &shown.keys[0].tile)
         .expect("the image of a shown tile exists");
     assert_eq!(&file[..8], b"\x89PNG\r\n\x1a\n");
     let on_device = home.key(0, 0).unwrap();
@@ -116,9 +122,13 @@ fn a_tile_image_is_the_png_of_what_the_device_got() {
         "the browser shows the pixels the device shows"
     );
 
-    assert_eq!(home.node.tile("00000000000000000000000000000000"), None);
     assert_eq!(
-        home.node.tile("../../etc/passwd"),
+        home.node
+            .tile(&Caller::local(), "00000000000000000000000000000000"),
+        None
+    );
+    assert_eq!(
+        home.node.tile(&Caller::local(), "../../etc/passwd"),
         None,
         "a hash is looked up, never used as a path"
     );
@@ -130,7 +140,7 @@ fn a_press_through_the_api_is_a_press_on_the_device() {
     home.node.take_changes();
     assert_eq!(playing(&home).now, None);
 
-    assert_eq!(home.node.press(&press(1)), Ok(()));
+    assert_eq!(home.node.press(&Caller::local(), &press(1)), Ok(()));
     assert_eq!(
         home.key(0, 1),
         drawn(None, "Radio", Live::Starting.into_domain()),
@@ -187,7 +197,7 @@ fn a_refusal_shows_on_the_screen_and_changes_no_playback() {
     let mut home = household(HOUSEHOLD);
     home.node.take_changes();
     assert_eq!(
-        home.node.press(&press(2)),
+        home.node.press(&Caller::local(), &press(2)),
         Ok(()),
         "the press was taken; the refusal is what it led to"
     );
@@ -210,10 +220,13 @@ fn what_does_not_exist_is_an_error_with_a_kind() {
 
     let error = home
         .node
-        .press(&Press {
-            surface: key("kitchen"),
-            ..press(0)
-        })
+        .press(
+            &Caller::local(),
+            &Press {
+                surface: key("kitchen"),
+                ..press(0)
+            },
+        )
         .unwrap_err();
     assert_eq!(
         (error.kind, error.reason.as_deref()),
@@ -222,13 +235,16 @@ fn what_does_not_exist_is_an_error_with_a_kind() {
     assert_eq!(error.message, "there is no surface 'kitchen'");
     assert!(
         home.node
-            .screen(&Screen {
-                surface: key("kitchen")
-            })
+            .screen(
+                &Caller::local(),
+                &Screen {
+                    surface: key("kitchen")
+                }
+            )
             .is_err()
     );
 
-    let error = home.node.press(&press(6)).unwrap_err();
+    let error = home.node.press(&Caller::local(), &press(6)).unwrap_err();
     assert_eq!(
         (error.kind, error.reason.as_deref()),
         (ErrorKind::Validation, Some("no-such-key"))
@@ -240,9 +256,12 @@ fn what_does_not_exist_is_an_error_with_a_kind() {
 
     let error = home
         .node
-        .now_playing(&NowPlaying {
-            output: key("browser/kitchen"),
-        })
+        .now_playing(
+            &Caller::local(),
+            &NowPlaying {
+                output: key("browser/kitchen"),
+            },
+        )
         .unwrap_err();
     assert_eq!(
         (error.kind, error.reason.as_deref()),
@@ -261,7 +280,7 @@ fn paging_shows_in_the_screen() {
     assert_eq!((first.page, first.pages), (0, 2));
     assert_eq!(first.keys[5].text, "➡", "a paging key has no words yet");
 
-    home.node.press(&press(5)).unwrap();
+    home.node.press(&Caller::local(), &press(5)).unwrap();
     let second = screen(&home);
     assert_eq!((second.page, second.pages), (1, 2));
     assert_eq!(second.keys[0].label, "Extra 5");
@@ -276,17 +295,17 @@ fn a_client_can_stop_what_plays() {
 
     // Stopping a silent output succeeds and changes nothing.
     home.node.take_changes();
-    assert_eq!(home.node.stop(&stop), Ok(()));
+    assert_eq!(home.node.stop(&Caller::local(), &stop), Ok(()));
     assert_eq!(home.node.take_changes(), []);
 
-    home.node.press(&press(1)).unwrap();
+    home.node.press(&Caller::local(), &press(1)).unwrap();
     home.tick();
     home.tick();
     assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Playing));
     home.node.take_changes();
 
     // The output is told to stop and says that it did; that report is what clears the tile.
-    assert_eq!(home.node.stop(&stop), Ok(()));
+    assert_eq!(home.node.stop(&Caller::local(), &stop), Ok(()));
     assert_eq!(playing(&home).now, None);
     assert_eq!(screen(&home).keys[1].live, Live::Idle);
     assert_eq!(
@@ -297,9 +316,12 @@ fn a_client_can_stop_what_plays() {
 
     let error = home
         .node
-        .stop(&Stop {
-            output: key("browser/kitchen"),
-        })
+        .stop(
+            &Caller::local(),
+            &Stop {
+                output: key("browser/kitchen"),
+            },
+        )
         .unwrap_err();
     assert_eq!(
         (error.kind, error.reason.as_deref()),
@@ -311,7 +333,7 @@ fn a_client_can_stop_what_plays() {
 fn a_client_learns_what_the_node_has() {
     let home = household(HOUSEHOLD);
     assert_eq!(
-        home.node.overview(),
+        home.node.overview(&Caller::local()),
         Described {
             surfaces: vec![key("deck")],
             stations: vec![key("demo")],
@@ -334,8 +356,14 @@ fn a_client_learns_what_the_node_has() {
 
     // The default output is named also when its device is not there.
     let other = household(&HOUSEHOLD.replacen("output: browser/tab", "output: browser/kitchen", 1));
-    assert_eq!(other.node.overview().default_output, key("browser/kitchen"));
-    assert_eq!(other.node.overview().outputs, [key("browser/tab")]);
+    assert_eq!(
+        other.node.overview(&Caller::local()).default_output,
+        key("browser/kitchen")
+    );
+    assert_eq!(
+        other.node.overview(&Caller::local()).outputs,
+        [key("browser/tab")]
+    );
 }
 
 fn profiles(keys: &[&str]) -> BTreeSet<ConfigKey> {

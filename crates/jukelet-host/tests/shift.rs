@@ -8,6 +8,7 @@ mod common;
 use common::*;
 use jukelet_core::config::{Config, Shift};
 use jukelet_domain::tile::{Icon, Live, Tile};
+use jukelet_host::caller::Caller;
 use jukelet_host::config::{Layer, Layers, parse};
 use jukelet_host::node::Node;
 use jukelet_plugin_api::surface::Image;
@@ -93,12 +94,15 @@ fn placed(image: &Image, side: u16, right: i32, down: i32) -> Image {
 /// The image the API serves for the key at `index` of what the surface `deck` shows, decoded.
 fn served(node: &Node, index: usize) -> Image {
     let shown = node
-        .screen(&jukelet_api::surface::Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &jukelet_api::surface::Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     let file = node
-        .tile(&shown.keys[index].tile)
+        .tile(&Caller::local(), &shown.keys[index].tile)
         .expect("the image is served");
     let mut reader = png::Decoder::new(std::io::Cursor::new(file))
         .read_info()
@@ -115,9 +119,12 @@ fn served(node: &Node, index: usize) -> Image {
 /// The hashes of the images that the API says the surface `deck` shows.
 fn hashes(node: &Node) -> Vec<String> {
     let shown = node
-        .screen(&jukelet_api::surface::Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &jukelet_api::surface::Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     shown.keys.into_iter().map(|key| key.tile).collect()
 }
