@@ -7,7 +7,7 @@
 use crate::settings::{Password, Settings};
 use crate::{Event, Link, Refused};
 use rumqttc::{ConnectReturnCode, ConnectionError, LastWill, MqttOptions, Outgoing, Packet, QoS};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -28,6 +28,11 @@ pub const WAITING: usize = 256;
 /// The largest packet the client sends or takes, 256 KiB: much more than the discovery of a household needs, and
 /// less than any broker's own limit.
 pub const LARGEST: usize = 256 * 1024;
+
+/// How many events wait at most for [`Link::events`], and how many bytes of messages among them. Past either, the
+/// oldest message is dropped, or the oldest event where no message waits, and that is said ([`Event::Overflow`]).
+pub const KEPT_EVENTS: usize = 1024;
+pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
 
 /// How long a client that is dropped waits at most for its thread to say `offline` and disconnect, well within the
 /// time a press may take: the thread finishes on its own after it.
@@ -63,6 +68,8 @@ impl Default for Timing {
 struct Shared {
     /// Whether the broker has taken the connection and it has not broken since.
     connected: AtomicBool,
+    /// What the thread said, waiting for [`Link::events`].
+    said: Mutex<Said>,
     /// The filters subscribed to, made again on every connection. Changed together with `connected`, so that a
     /// filter added while a connection begins is subscribed to once at least.
     filters: Mutex<BTreeSet<String>>,
@@ -77,13 +84,60 @@ impl Shared {
     fn filters(&self) -> MutexGuard<'_, BTreeSet<String>> {
         self.filters.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn said(&self) -> MutexGuard<'_, Said> {
+        self.said.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The events that wait for [`Link::events`], within [`KEPT_EVENTS`] and [`KEPT_BYTES`].
+#[derive(Default)]
+struct Said {
+    events: VecDeque<Event>,
+    /// The bytes of the messages among them.
+    bytes: usize,
+    /// How many were dropped since the last call.
+    dropped: usize,
+}
+
+impl Said {
+    fn push(&mut self, event: Event) {
+        self.bytes += payload(&event);
+        self.events.push_back(event);
+        while self.events.len() > KEPT_EVENTS || self.bytes > KEPT_BYTES {
+            let oldest = (self.events.iter())
+                .position(|event| matches!(event, Event::Message { .. }))
+                .unwrap_or(0);
+            let Some(dropped) = self.events.remove(oldest) else {
+                break;
+            };
+            self.bytes -= payload(&dropped);
+            self.dropped += 1;
+        }
+    }
+
+    fn take(&mut self) -> Vec<Event> {
+        let overflow = (self.dropped > 0).then_some(Event::Overflow {
+            dropped: self.dropped,
+        });
+        self.dropped = 0;
+        self.bytes = 0;
+        overflow.into_iter().chain(self.events.drain(..)).collect()
+    }
+}
+
+/// The bytes of a message's payload; none for another event.
+fn payload(event: &Event) -> usize {
+    match event {
+        Event::Message { payload, .. } => payload.len(),
+        _ => 0,
+    }
 }
 
 /// A connection to a broker, made and made again on a thread of its own until the client is dropped.
 pub struct Client {
     requests: rumqttc::Client,
     shared: Arc<Shared>,
-    events: Receiver<Event>,
     wake: Sender<()>,
     status: String,
     working: Option<JoinHandle<()>>,
@@ -121,16 +175,15 @@ impl Client {
         }
         let shared = Arc::new(Shared {
             connected: AtomicBool::new(false),
+            said: Mutex::default(),
             filters: Mutex::new(BTreeSet::new()),
             ending: AtomicBool::new(false),
             parting: AtomicBool::new(false),
         });
-        let (said, events) = mpsc::channel();
         let (wake, woken) = mpsc::channel();
         let (hand, handed) = mpsc::channel();
         let worker = Worker {
             shared: Arc::clone(&shared),
-            said,
             woken,
             status: status.clone(),
             timing,
@@ -148,7 +201,6 @@ impl Client {
         Ok(Client {
             requests,
             shared,
-            events,
             wake,
             status,
             working: Some(working),
@@ -214,7 +266,7 @@ impl Link for Client {
     }
 
     fn events(&mut self) -> Vec<Event> {
-        self.events.try_iter().collect()
+        self.shared.said().take()
     }
 }
 
@@ -249,7 +301,6 @@ impl Drop for Client {
 /// The client's thread.
 struct Worker {
     shared: Arc<Shared>,
-    said: Sender<Event>,
     woken: Receiver<()>,
     status: String,
     timing: Timing,
@@ -278,7 +329,7 @@ impl Worker {
                         pause = self.timing.first_retry;
                     }
                     let reason = reason(&error);
-                    let _ = self.said.send(Event::Disconnected {
+                    self.say(Event::Disconnected {
                         reason,
                         again_in: pause,
                     });
@@ -304,10 +355,10 @@ impl Worker {
                     }
                     self.shared.connected.store(true, Ordering::SeqCst);
                     drop(filters);
-                    let _ = self.said.send(Event::Connected);
+                    self.say(Event::Connected);
                 }
                 Ok(Ok(rumqttc::Event::Incoming(Packet::Publish(publish)))) => {
-                    let _ = self.said.send(Event::Message {
+                    self.say(Event::Message {
                         topic: publish.topic,
                         payload: publish.payload.to_vec(),
                         retained: publish.retain,
@@ -321,6 +372,10 @@ impl Worker {
     fn lost(&self) {
         let _filters = self.shared.filters();
         self.shared.connected.store(false, Ordering::SeqCst);
+    }
+
+    fn say(&self, event: Event) {
+        self.shared.said().push(event);
     }
 }
 
