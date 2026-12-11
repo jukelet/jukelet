@@ -30,9 +30,9 @@ pub struct Held {
 pub enum NotHeld {
     /// Another program holds it: a node that runs on it, or a restore.
     Taken,
-    /// The system cannot lock files.
-    Unsupported,
-    /// The lock cannot be made or taken.
+    /// The file cannot be locked here: the system has no such locks, or the file system refuses them.
+    CannotLock(std::io::Error),
+    /// The folder or the file cannot be made or opened.
     Failed(String),
 }
 
@@ -54,11 +54,16 @@ pub fn hold(folder: &Path) -> Result<Held, NotHeld> {
     let file = options.open(folder.join(STATE_LOCK)).map_err(failed)?;
     match file.try_lock() {
         Ok(()) => Ok(Held { _locked: file }),
-        Err(TryLockError::WouldBlock) => Err(NotHeld::Taken),
-        Err(TryLockError::Error(error)) if error.kind() == std::io::ErrorKind::Unsupported => {
-            Err(NotHeld::Unsupported)
-        }
-        Err(TryLockError::Error(error)) => Err(failed(error)),
+        Err(refused) => Err(not_held(refused)),
+    }
+}
+
+/// Why the lock was refused: another program holds it, or the file cannot be locked here at all, whatever the system
+/// says of why.
+fn not_held(refused: TryLockError) -> NotHeld {
+    match refused {
+        TryLockError::WouldBlock => NotHeld::Taken,
+        TryLockError::Error(error) => NotHeld::CannotLock(error),
     }
 }
 
@@ -66,17 +71,22 @@ pub fn hold(folder: &Path) -> Result<Held, NotHeld> {
 /// keeps the node from starting, since two programs would write one database. Where the system cannot lock files the
 /// node runs without the lock, as before there was one, and says so.
 pub fn hold_for_a_node(folder: &Path) -> Result<Option<Held>, String> {
-    match hold(folder) {
+    for_a_node(folder, hold(folder))
+}
+
+/// What a node does with what came of holding its state folder `folder`.
+fn for_a_node(folder: &Path, held: Result<Held, NotHeld>) -> Result<Option<Held>, String> {
+    match held {
         Ok(held) => Ok(Some(held)),
         Err(NotHeld::Taken) => Err(format!(
             "the state folder '{}' is held by another program: a node that runs on it, or a restore of it; a node \
              keeps its state folder to itself while it runs",
             folder.display()
         )),
-        Err(NotHeld::Unsupported) => {
+        Err(NotHeld::CannotLock(error)) => {
             crate::say(&format!(
-                "this system cannot lock the state folder '{}'; nothing keeps another node or a restore from it \
-                 while this node runs",
+                "the state folder '{}' cannot be locked here ({error}); nothing keeps another node or a restore \
+                 from it while this node runs",
                 folder.display()
             ));
             Ok(None)
@@ -198,9 +208,9 @@ pub fn restore(
                 state.display()
             ));
         }
-        Err(NotHeld::Unsupported) => {
+        Err(NotHeld::CannotLock(error)) => {
             return Err(format!(
-                "this system cannot lock the state folder '{}', so whether a node runs on it cannot be told; \
+                "the state folder '{}' cannot be locked here ({error}), so whether a node runs on it cannot be told; \
                  nothing is put back",
                 state.display()
             ));
@@ -354,4 +364,26 @@ fn sync_folder(path: &Path) -> std::io::Result<()> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file system that refuses locks, as NFS without its lock manager does, does not keep a node from running where
+    /// it ran before there was a lock; it is said.
+    #[test]
+    fn a_node_runs_where_the_state_folder_cannot_be_locked() {
+        // ENOLCK, "No locks available".
+        let no_locks = if cfg!(target_os = "linux") { 37 } else { 77 };
+        let refused = not_held(TryLockError::Error(std::io::Error::from_raw_os_error(
+            no_locks,
+        )));
+        assert!(matches!(
+            for_a_node(Path::new("state"), Err(refused)),
+            Ok(None)
+        ));
+        let taken = for_a_node(Path::new("state"), Err(not_held(TryLockError::WouldBlock)));
+        assert!(matches!(taken, Err(reason) if reason.contains("is held by another program")));
+    }
 }
