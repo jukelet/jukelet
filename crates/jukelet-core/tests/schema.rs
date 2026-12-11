@@ -70,6 +70,7 @@ fn the_sections_are_those_the_program_reads_and_no_others() {
             "collections",
             "household",
             "http-requests",
+            "integrations",
             "items",
             "modes",
             "outputs",

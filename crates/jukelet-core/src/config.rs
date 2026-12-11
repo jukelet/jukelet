@@ -79,6 +79,10 @@ pub struct Document {
     pub sources: BTreeMap<ConfigKey, SourceInstance>,
     #[serde(default)]
     pub outputs: BTreeMap<ConfigKey, OutputDocument>,
+    /// The integrations: an instance of an integration plugin each, which follows the node and asks it to act through
+    /// the application API (F-ACT-12, contract 0.17).
+    #[serde(default)]
+    pub integrations: BTreeMap<ConfigKey, PluginInstance>,
     #[serde(default)]
     pub stations: BTreeMap<ConfigKey, StationDocument>,
     #[serde(default)]
@@ -1352,7 +1356,7 @@ pub struct OutputDocument {
     pub accounts: BTreeMap<ConfigKey, Slug>,
 }
 
-/// An instance of an output plugin.
+/// An instance of an output or an integration plugin.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -1847,6 +1851,8 @@ pub struct Config {
     /// For each output that names any, the account its devices play a source's items with where they play the
     /// source's service with an account of their own (F-OUT-6): by the output, then by the source.
     pub output_accounts: BTreeMap<ConfigKey, BTreeMap<ConfigKey, Slug>>,
+    /// The integrations, by their keys (F-ACT-12).
+    pub integrations: BTreeMap<ConfigKey, PluginInstance>,
     /// The stations, in the order of their keys; there is at least one (ADR 0013).
     pub stations: Vec<Station>,
     /// Every profile of the household, offered on a station or not, by key (F-SES-1).
@@ -4297,6 +4303,7 @@ pub fn validate_with(
                 })
                 .collect(),
             output_accounts,
+            integrations: document.integrations.clone(),
             stations,
             profiles,
             household_profile,

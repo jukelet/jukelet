@@ -1227,7 +1227,7 @@
     },
     "PluginInstance": {
       "additionalProperties": false,
-      "description": "An instance of an output plugin.",
+      "description": "An instance of an output or an integration plugin.",
       "properties": {
         "plugin": {
           "$ref": "#/$defs/Slug"
@@ -2842,6 +2842,16 @@
       "patternProperties": {
         "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
           "$ref": "#/$defs/RequestDocument"
+        }
+      },
+      "type": "object"
+    },
+    "integrations": {
+      "additionalProperties": false,
+      "description": "The integrations: an instance of an integration plugin each, which follows the node and asks it to act through\nthe application API (F-ACT-12, contract 0.17).",
+      "patternProperties": {
+        "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/PluginInstance"
         }
       },
       "type": "object"
