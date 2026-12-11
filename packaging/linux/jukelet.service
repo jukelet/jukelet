@@ -1,0 +1,52 @@
+# A Jukelet node started by systemd at boot, under an account of its own (docs/install.md).
+#
+# The configuration is read from /etc/jukelet and never written; what the node writes itself is in its state
+# folder, /var/lib/jukelet, which systemd makes for the account and keeps readable by it only (ADR 0028). The
+# node's log is its standard error, which goes to the journal: `journalctl -u jukelet`. Options of the program
+# beyond these are set in /etc/default/jukelet, as JUKELET_OPTIONS (the default is the line `Environment=`).
+
+[Unit]
+Description=Jukelet node
+Documentation=https://github.com/jukelet/jukelet/blob/main/docs/install.md
+# Speakers are looked for on the network as the node starts; the node also starts without one, and finds them,
+# and its own address for them, when the network comes.
+Wants=network-online.target
+After=network-online.target sound.target
+
+[Service]
+Type=simple
+User=jukelet
+Group=jukelet
+# plugdev: the Stream Deck's hidraw device, given to that group by 60-jukelet-streamdeck.rules; audio: the sound
+# device of this machine, for an output with `plugin: local-output`.
+SupplementaryGroups=plugdev audio
+Environment="JUKELET_OPTIONS=--media 0.0.0.0:7879"
+EnvironmentFile=-/etc/default/jukelet
+ExecStart=/usr/local/bin/jukeletd run /etc/jukelet --state /var/lib/jukelet $JUKELET_OPTIONS
+StateDirectory=jukelet
+StateDirectoryMode=0700
+UMask=0077
+# The node stops on SIGTERM, writing what it keeps; a node that ends with an error is started again.
+Restart=on-failure
+RestartSec=5
+
+# What the node does not need: it reads its configuration and media, writes its state folder, and talks to the
+# local network and the services its sources name.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Not ProtectClock: the node asks the kernel with adjtimex whether the clock is synchronised, which that filter
+# refuses even when nothing is set, and a node that is refused takes the clock for one it cannot trust.
+
+[Install]
+WantedBy=multi-user.target

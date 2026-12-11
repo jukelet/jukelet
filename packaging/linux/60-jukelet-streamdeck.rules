@@ -1,0 +1,9 @@
+# Lets a Jukelet node open an Elgato Stream Deck on Linux (docs/install.md).
+#
+# The node talks to a deck through the kernel's hidraw device, which is root's alone unless a rule gives it out.
+# This rule gives the hidraw device of every Elgato device (USB vendor 0fd9) to the group plugdev, of which the
+# service's account is a member, and to the person at the machine's own seat (uaccess), for a node started by hand
+# in a desktop session. Install it in /etc/udev/rules.d/ and plug the deck in again, or run
+# `udevadm control --reload && udevadm trigger --subsystem-match=hidraw`.
+
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", GROUP="plugdev", MODE="0660", TAG+="uaccess"
