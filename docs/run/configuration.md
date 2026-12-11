@@ -74,6 +74,8 @@ The node writes only into its state folder, named with `--state` (`/var/lib/juke
 | `cache/` | What the sources said of their items, and their pictures. Safe to delete. |
 | `speech/` | Spoken messages made by the voice engine. Made again when missing. |
 | `state.lock` | Keeps two nodes from running on one folder. |
+| `backups/` | The node's own snapshots of `state.db`, one a day, the newest seven kept. See [backups](backups.md). |
+| `state-damaged-….db` | A `state.db` that the node found damaged when it started, kept for a closer look. |
 
 Without `--state` the node keeps its state in memory only, and refuses changes from the WebUI.
 

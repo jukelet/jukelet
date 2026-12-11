@@ -108,7 +108,10 @@ node runs without the lock and says so. `jukeletd export --state <folder> --to <
 journal of `state.db` as JSON, also while a node runs, as they were at one moment, with the version of the schema and
 of the format, into a file readable by its owner only; it holds no identity data and no secret. The format is
 described in `crates/jukelet-host/src/export.rs`. A backup and an export are copies: what a person deletes from the
-state afterwards stays in them, so whoever deletes a history deletes the older backups and exports too.
+state afterwards stays in them, so whoever deletes a history deletes the older backups and exports too. A node with
+`--state` takes its own snapshots of `state.db` into `backups/` there, one a day and the newest seven kept, replaces
+them after a deletion that owes it, and replaces a database that it finds damaged when it starts with the newest whole
+one; `crates/jukeletd/src/snapshots.rs` says how.
 `jukeletd query <name> [<key>=<value> …] [--node <address>:<port>]` asks a running node's API one of its queries and
 prints the answer as JSON, as `jukeletd query station.blocked station=living-room` or
 `jukeletd query screen.users screen=stories`. While the node runs, an edit to

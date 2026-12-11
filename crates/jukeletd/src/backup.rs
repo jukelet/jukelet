@@ -378,7 +378,7 @@ pub(crate) fn free(target: &Path, what: &str, again: &str) -> Result<(), String>
 }
 
 /// What is put after the name of a copy while it is written.
-const PARTIAL: &str = ".partial";
+pub(crate) const PARTIAL: &str = ".partial";
 
 /// The path `path` names, with its folder as the system finds it, following links: two paths that name one file in one
 /// folder become the same. The folder must be there.
@@ -398,14 +398,14 @@ fn resolved(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// The path of a file beside `path`, named as it is with `suffix` after.
-fn beside(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn beside(path: &Path, suffix: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(suffix);
     PathBuf::from(name)
 }
 
 /// Takes away the file at `path`, if it is there.
-fn remove(path: &Path) -> std::io::Result<()> {
+pub(crate) fn remove(path: &Path) -> std::io::Result<()> {
     match std::fs::remove_file(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         removed => removed,
@@ -413,7 +413,7 @@ fn remove(path: &Path) -> std::io::Result<()> {
 }
 
 /// Makes durable that the folder of `path` now names it, where the system does that by syncing the folder.
-fn sync_folder(path: &Path) -> std::io::Result<()> {
+pub(crate) fn sync_folder(path: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         let folder = match path.parent() {
