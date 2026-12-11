@@ -55,6 +55,14 @@ pub struct Profile {
     /// The voice the profile is spoken to in, by its key in the configuration's voices, or the household's where the
     /// profile has none of its own; none where neither has one, and the node does not speak to it (F-ACT-11).
     pub voice: Option<ConfigKey>,
+    /// Whether the node keeps the profile's history (F-STAT-1, F-STAT-6): where the household's switch and the
+    /// profile's are both on. Without it nothing of the profile's listening is recorded; its progress and the counters
+    /// of its limits are kept all the same (C-06).
+    pub history: bool,
+    /// Whether the node also records the profile's interactions for its statistics (F-STAT-2): never without
+    /// [`history`](Self::history), and otherwise where the household's switch of statistics and the profile's are
+    /// both on.
+    pub statistics: bool,
 }
 
 /// What of the library of screens a profile sees (F-SCR-1, F-SCR-3): the screens attached to it, the placements it
@@ -128,6 +136,8 @@ impl Profile {
             screens: ProfileScreens::default(),
             language: None,
             voice: None,
+            history: false,
+            statistics: false,
         }
     }
 
@@ -166,6 +176,13 @@ impl Profile {
     }
 
     /// A profile that sees the library as `screens` says.
+    /// Keeps the profile's history, and with `statistics` its interactions as well.
+    pub fn keeping_history(mut self, statistics: bool) -> Self {
+        self.history = true;
+        self.statistics = statistics;
+        self
+    }
+
     pub fn with_screens(mut self, screens: ProfileScreens) -> Self {
         self.screens = screens;
         self

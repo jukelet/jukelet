@@ -591,6 +591,29 @@ pub struct HouseholdDocument {
     /// ([`Profile::household`]).
     #[serde(default)]
     pub profile: Option<ConfigKey>,
+    /// Whether the node keeps history at all (F-STAT-1, NF-PRIV-1): off without it. Profiles keep theirs once it is on,
+    /// unless they switch it off.
+    #[serde(default)]
+    pub history: Option<bool>,
+    /// Whether the node also records interactions for statistics (F-STAT-2): off without it, and off without history
+    /// whatever it says.
+    #[serde(default)]
+    pub statistics: Option<bool>,
+    /// How long the node keeps history (F-STAT-5).
+    #[serde(default)]
+    pub retention: Option<RetentionDocument>,
+}
+
+/// How long the node keeps history, as written: `90d`, `3y`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RetentionDocument {
+    /// How long the records of what was listened to, and of interactions, are kept; 90 days without it.
+    #[serde(default)]
+    pub detail: Option<String>,
+    /// How long the totals made of them are kept; 3 years without it.
+    #[serde(default)]
+    pub totals: Option<String>,
 }
 
 /// The household's times of the gestures, as written: `600ms`, `1s`.
@@ -1348,6 +1371,13 @@ pub struct ProfileDocument {
     /// What the profile may do in exploration (F-EXP-6). Of the schema draft's keys only `pin-items` is read.
     #[serde(default)]
     pub exploration: Option<ExplorationDocument>,
+    /// Whether the node keeps the profile's history (F-STAT-6), where the household keeps history: on without it.
+    #[serde(default)]
+    pub history: Option<bool>,
+    /// Whether the node records the profile's interactions for statistics, where the household records them and the
+    /// profile's history is kept: on without it.
+    #[serde(default)]
+    pub statistics: Option<bool>,
 }
 
 /// What a profile may do in exploration, as written.
@@ -1712,6 +1742,115 @@ pub struct Config {
     pub recordings: BTreeMap<(Language, String), Recording>,
     /// The modes, in the order of their keys (F-PRF-13, D157).
     pub modes: Vec<Mode>,
+    /// The household's switches of history and statistics and how long history is kept (F-STAT-1, F-STAT-5). Each
+    /// profile has the switches that apply to it ([`Profile::history`], [`Profile::statistics`]).
+    pub history: HistorySettings,
+}
+
+/// The household's switches of history and statistics, and how long history is kept (F-STAT-1, F-STAT-5, ADR 0017).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HistorySettings {
+    /// Whether the node keeps history at all; off unless the configuration turns it on (NF-PRIV-1).
+    pub history: bool,
+    /// Whether the node records interactions for statistics; never without `history`.
+    pub statistics: bool,
+    /// How long the records of what was listened to, and of interactions, are kept.
+    pub detail: Period,
+    /// How long the totals made of them are kept.
+    pub totals: Period,
+}
+
+impl Default for HistorySettings {
+    /// No history, and the periods the household has when it sets none: 90 days of detail and 3 years of totals.
+    fn default() -> Self {
+        Self {
+            history: false,
+            statistics: false,
+            detail: Period::Days(90),
+            totals: Period::Years(3),
+        }
+    }
+}
+
+/// How long the node keeps a kind of history, counted in household dates (ADR 0018), written `90d` or `3y`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Period {
+    /// The present household date and the dates before it, this many in all.
+    Days(u16),
+    /// The household dates since the same date this many years before, the present one among them; for the 29th of
+    /// February in a year without one, since the 1st of March.
+    Years(u8),
+}
+
+impl Period {
+    /// The most days a period written in days has: a hundred years of them.
+    pub const MOST_DAYS: u16 = 36_525;
+    /// The most years a period written in years has.
+    pub const MOST_YEARS: u8 = 100;
+}
+
+/// The household's switches of history and statistics and its periods, as `household` writes them, or the defaults
+/// where it does not ([`HistorySettings::default`]). Statistics are off without history, whatever they say, so that
+/// one layer can switch history off without touching the statistics another one switched on (ADR 0005).
+fn history_settings(
+    household: Option<&HouseholdDocument>,
+    problem: &mut impl FnMut(String, String),
+) -> HistorySettings {
+    let mut settings = HistorySettings::default();
+    let Some(household) = household else {
+        return settings;
+    };
+    settings.history = household.history == Some(true);
+    settings.statistics = settings.history && household.statistics == Some(true);
+    let retention = household.retention.as_ref();
+    for (name, written, kept) in [
+        (
+            "detail",
+            retention.and_then(|retention| retention.detail.as_ref()),
+            &mut settings.detail,
+        ),
+        (
+            "totals",
+            retention.and_then(|retention| retention.totals.as_ref()),
+            &mut settings.totals,
+        ),
+    ] {
+        let Some(written) = written else { continue };
+        match period(written) {
+            Some(period) => *kept = period,
+            None => problem(
+                format!("household.retention.{name}"),
+                format!(
+                    "a period is a whole number above 0 and 'd' for days or 'y' for years, up to 100 years, as \
+                     in '90d' or '3y'; found '{written}'"
+                ),
+            ),
+        }
+    }
+    settings
+}
+
+/// Reads a period as `90d` or `3y`: a whole number above 0, and `d` for days or `y` for years, up to a hundred
+/// years.
+fn period(written: &str) -> Option<Period> {
+    let unit = written.chars().last()?;
+    let digits = written.strip_suffix(unit)?;
+    // Digits only: the number parser would also take a sign.
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let number: u32 = digits.parse().ok()?;
+    match unit {
+        'd' => u16::try_from(number)
+            .ok()
+            .filter(|days| (1..=Period::MOST_DAYS).contains(days))
+            .map(Period::Days),
+        'y' => u8::try_from(number)
+            .ok()
+            .filter(|years| (1..=Period::MOST_YEARS).contains(years))
+            .map(Period::Years),
+        _ => None,
+    }
 }
 
 /// A station of the node: a place with its surfaces, its output and the profiles that listen there (ADR 0013).
@@ -3554,6 +3693,7 @@ pub fn validate_with(
     let household_voice = (document.household.as_ref())
         .and_then(|household| household.voice.as_ref())
         .filter(|key| voice("household.voice", key, &mut problem));
+    let history = history_settings(document.household.as_ref(), &mut problem);
     let mut profiles = BTreeMap::new();
     for (key, profile) in &document.profiles {
         let icon = (profile.icon.as_ref())
@@ -3612,6 +3752,10 @@ pub fn validate_with(
             (household, &templates),
             &mut problem,
         ));
+        // A profile keeps what the household keeps, unless it switches it off.
+        if history.history && profile.history != Some(false) {
+            known = known.keeping_history(history.statistics && profile.statistics != Some(false));
+        }
         profiles.insert(key.clone(), known);
         if !document.screens.contains_key(&profile.home) {
             let home = &profile.home;
@@ -3925,6 +4069,7 @@ pub fn validate_with(
             voices,
             recordings,
             modes,
+            history,
         }),
         false => Err(problems),
     }

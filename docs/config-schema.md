@@ -1252,6 +1252,41 @@ Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got 
 - Not built: the draft's `progress: false` on a profile, the settable interval, and editing progress (F-PRG-5, with
   series in row D4).
 
+### History as built
+
+Since milestone 0.5 the configuration says whether the node keeps history and statistics, and for how long (F-STAT-1,
+F-STAT-5, F-STAT-6, ADR 0017). Nothing records history yet; recording, reading and trimming it come later in 0.5.
+
+```yaml
+household:
+  history: true              # off without it
+  statistics: true           # interactions as well; off without it, and off without history
+  retention:
+    detail: 90d              # what was listened to, and interactions; 90 days without it
+    totals: 3y               # the totals made of them; 3 years without it
+profiles:
+  dad:
+    name: Dad
+    home: music
+    history: false           # nothing of Dad's listening is recorded
+  leo:
+    name: Leo
+    home: stories
+    statistics: false        # his listening is recorded, his presses are not
+```
+
+- `household.history` switches history on for the whole household; without it nothing is recorded for anyone
+  (NF-PRIV-1). Once it is on, every profile's history is kept unless the profile says `history: false`.
+- `household.statistics` switches on the records of interactions as well (presses, blocked attempts and the like,
+  F-STAT-2), for the profiles whose history is kept and that do not say `statistics: false`. Without history there are
+  no statistics, whatever `statistics` says; it is not refused, so that one layer can switch history off without
+  touching the statistics another one switched on.
+- A profile without history keeps its progress and the counters of its limits all the same (C-06).
+- `retention.detail` and `retention.totals` are periods: a whole number above 0 and `d` for days or `y` for years, up
+  to 100 years. A period of days keeps that many household dates, today among them; a period of years keeps the dates
+  since the same date that many years before (the 1st of March for the 29th of February of a year without one).
+- The household's profile that the node makes, where `household.profile` names none, keeps no history yet.
+
 ### Favourites as built
 
 Since milestone 0.2, row G1 (2026-12-03), a profile has favourites (F-ACT-14, decisions D66 to D68 of `plan-0.2.md`):
