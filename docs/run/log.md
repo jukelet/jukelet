@@ -17,6 +17,20 @@ Each press is followed step by step, a line each:
 
 A problem with the configuration, a source or a device is logged with its reason.
 
+## When a plugin fails
+
+A plugin that fails, by a fault in its code, is set aside, and the log says which one, in which call, and what it
+said. The node goes on without it: the items of a source show as unavailable, and the devices of an output or a
+surface count as gone.
+
+The node starts the plugin again after a second, and waits twice as long after each failure that follows within ten
+minutes, up to five minutes. After five failures within ten minutes it gives up until the node is restarted or the
+plugin's configuration changes. Once an output is back, it is asked to stop what Jukelet was playing on its speakers
+when it failed; whether it can depends on the plugin. The API's `node.overview` lists each plugin that is set aside
+under `failed`, with what happened and when it is tried again.
+
+A plugin that hangs is not set aside: the node waits until it answers.
+
 ## Options
 
 They are added to the node's command line. After the [installation](../install.md), they go into
