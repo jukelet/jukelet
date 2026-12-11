@@ -1287,6 +1287,10 @@ profiles:
 - `retention.detail` and `retention.totals` are periods: a whole number above 0 and `d` for days or `y` for years, up
   to 100 years. A period of days keeps that many household dates, today among them; a period of years keeps the dates
   since the same date that many years before (the 1st of March for the 29th of February of a year without one).
+- `retention.detail: none` keeps the records only until the totals are made of them. Totals are kept at least as
+  long as detail; a year counts as 365¼ days where one period is in days and the other in years.
+- Without `retention.detail`, detail is kept for 90 days on every device: the node does not know whether it runs as
+  a full, a lite or an embedded node, for which ADR 0017 gives 90 days, 30 days and none.
 - The household's profile that the node makes, where `household.profile` names none, keeps no history yet.
 
 ### Favourites as built

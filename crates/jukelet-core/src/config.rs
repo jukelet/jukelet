@@ -608,10 +608,11 @@ pub struct HouseholdDocument {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RetentionDocument {
-    /// How long the records of what was listened to, and of interactions, are kept; 90 days without it.
+    /// How long the records of what was listened to, and of interactions, are kept, or `none` to keep them only until
+    /// the totals are made of them; 90 days without it.
     #[serde(default)]
     pub detail: Option<String>,
-    /// How long the totals made of them are kept; 3 years without it.
+    /// How long the totals made of them are kept, at least as long as `detail`; 3 years without it.
     #[serde(default)]
     pub totals: Option<String>,
 }
@@ -1754,19 +1755,22 @@ pub struct HistorySettings {
     pub history: bool,
     /// Whether the node records interactions for statistics; never without `history`.
     pub statistics: bool,
-    /// How long the records of what was listened to, and of interactions, are kept.
-    pub detail: Period,
-    /// How long the totals made of them are kept.
+    /// How long the records of what was listened to, and of interactions, are kept; none to keep them only until the
+    /// totals are made of them (ADR 0017).
+    pub detail: Option<Period>,
+    /// How long the totals made of them are kept: never shorter than `detail`.
     pub totals: Period,
 }
 
 impl Default for HistorySettings {
-    /// No history, and the periods the household has when it sets none: 90 days of detail and 3 years of totals.
+    /// No history, and the periods the household has when it sets none: 90 days of detail and 3 years of totals. The
+    /// node does not know the edition of the device it runs on, so detail has the period of the full edition on every
+    /// device.
     fn default() -> Self {
         Self {
             history: false,
             statistics: false,
-            detail: Period::Days(90),
+            detail: Some(Period::Days(90)),
             totals: Period::Years(3),
         }
     }
@@ -1787,6 +1791,25 @@ impl Period {
     pub const MOST_DAYS: u16 = 36_525;
     /// The most years a period written in years has.
     pub const MOST_YEARS: u8 = 100;
+
+    /// How long the period is in quarters of a day, a year counted as 365¼ days, to compare periods written in days
+    /// and in years.
+    fn quarter_days(self) -> u32 {
+        match self {
+            Self::Days(days) => u32::from(days) * 4,
+            Self::Years(years) => u32::from(years) * 1461,
+        }
+    }
+
+    /// Whether the period is shorter than `other`. Periods of one unit compare by their numbers; a year counts as 365¼
+    /// days against a period of days.
+    pub fn is_shorter_than(self, other: Period) -> bool {
+        match (self, other) {
+            (Self::Days(one), Self::Days(other)) => one < other,
+            (Self::Years(one), Self::Years(other)) => one < other,
+            _ => self.quarter_days() < other.quarter_days(),
+        }
+    }
 }
 
 /// The household's switches of history and statistics and its periods, as `household` writes them, or the defaults
@@ -1803,31 +1826,66 @@ fn history_settings(
     settings.history = household.history == Some(true);
     settings.statistics = settings.history && household.statistics == Some(true);
     let retention = household.retention.as_ref();
-    for (name, written, kept) in [
-        (
-            "detail",
-            retention.and_then(|retention| retention.detail.as_ref()),
-            &mut settings.detail,
-        ),
-        (
-            "totals",
-            retention.and_then(|retention| retention.totals.as_ref()),
-            &mut settings.totals,
-        ),
-    ] {
-        let Some(written) = written else { continue };
-        match period(written) {
-            Some(period) => *kept = period,
-            None => problem(
-                format!("household.retention.{name}"),
-                format!(
-                    "a period is a whole number above 0 and 'd' for days or 'y' for years, up to 100 years, as \
-                     in '90d' or '3y'; found '{written}'"
-                ),
+    let not_a_period = |name: &str, written: &str, problem: &mut dyn FnMut(String, String)| {
+        let none = match name {
+            "detail" => ", or 'none'",
+            _ => "",
+        };
+        problem(
+            format!("household.retention.{name}"),
+            format!(
+                "a period is a whole number above 0 and 'd' for days or 'y' for years, up to 100 years, as in '90d' \
+                 or '3y'{none}; found '{written}'"
             ),
+        );
+    };
+    let mut detail_written = false;
+    if let Some(written) = retention.and_then(|retention| retention.detail.as_ref()) {
+        detail_written = true;
+        match (written.as_str(), period(written)) {
+            ("none", _) => settings.detail = None,
+            (_, Some(period)) => settings.detail = Some(period),
+            (_, None) => {
+                not_a_period("detail", written, problem);
+                detail_written = false;
+            }
         }
     }
+    let mut totals_written = false;
+    if let Some(written) = retention.and_then(|retention| retention.totals.as_ref()) {
+        match period(written) {
+            Some(period) => {
+                settings.totals = period;
+                totals_written = true;
+            }
+            None => not_a_period("totals", written, problem),
+        }
+    }
+    // Totals are kept at least as long as the detail they are made of (ADR 0017). Said where a period was written, of
+    // those that were read.
+    if let Some(detail) = settings.detail
+        && settings.totals.is_shorter_than(detail)
+        && (detail_written || totals_written)
+    {
+        let at = if totals_written { "totals" } else { "detail" };
+        problem(
+            format!("household.retention.{at}"),
+            format!(
+                "totals are kept at least as long as detail; detail is kept for {}, totals for {}",
+                period_text(detail),
+                period_text(settings.totals)
+            ),
+        );
+    }
     settings
+}
+
+/// A period as it is written: `90d`, `3y`.
+fn period_text(period: Period) -> String {
+    match period {
+        Period::Days(days) => format!("{days}d"),
+        Period::Years(years) => format!("{years}y"),
+    }
 }
 
 /// Reads a period as `90d` or `3y`: a whole number above 0, and `d` for days or `y` for years, up to a hundred
