@@ -60,6 +60,16 @@ What leaves with a pack that was running:
 A file of the household that names something of a pack that was left out, such as a profile's home screen, is an
 error like any name of something that is not there: the node does not start with it, or goes on as it was.
 
+## Integrations
+
+`integrations` connects the node to other systems of the house. Each entry has a name of the household's choice,
+the `plugin` it runs and that plugin's `settings`. A setting written `{ secret: <name> }` is a secret kept in the
+state folder, set with `jukeletd secret <name> --state <folder>` and read when the node starts, so no password is
+written in the files. An integration that cannot start, because its plugin is missing, a setting is wrong or a
+secret is not set, does not stop the node: the log says why.
+
+This version has no integration plugin for a household yet.
+
 ## The state folder
 
 The node writes only into its state folder, named with `--state` (`/var/lib/jukelet` after the
