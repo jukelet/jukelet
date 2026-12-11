@@ -65,18 +65,19 @@ impl Identifiers {
         self.node = node;
     }
 
-    /// Takes the record the store kept. A record that cannot be read is passed over and named in the result.
+    /// Takes the record the store kept. A record that cannot be read is passed over and named in the result, and so is
+    /// a time at the last one an identifier holds, after which no identifier could follow.
     pub(crate) fn restore(&mut self, records: Vec<Record>) -> Vec<String> {
         let mut unread = Vec::new();
         for record in records {
             let reserved = (record.key == KEY)
                 .then(|| serde_json::from_slice::<Reserved>(&record.value).ok())
-                .flatten();
+                .flatten()
+                .filter(|reserved| reserved.until_ms < RecordId::LAST_MS);
             let Some(Reserved { until_ms }) = reserved else {
                 unread.push(record.key);
                 continue;
             };
-            let until_ms = until_ms.min(RecordId::LAST_MS);
             self.reserved_ms = Some(self.reserved_ms.map_or(until_ms, |kept| kept.max(until_ms)));
             // The next identifier is after every one that may have the kept time.
             let kept = until_ms << 16 | u64::from(u16::MAX);
@@ -108,7 +109,9 @@ impl Identifiers {
         let time_ms = stamp >> 16;
         let id = RecordId::new(kind, time_ms, stamp as u16, self.node);
         let write = (self.reserved_ms.is_none_or(|kept| time_ms > kept)).then(|| {
-            let until_ms = time_ms.saturating_add(RESERVE_MS);
+            let until_ms = time_ms
+                .saturating_add(RESERVE_MS)
+                .min(RecordId::LAST_MS - 1);
             self.reserved_ms = Some(until_ms);
             let reserved = Reserved { until_ms };
             Write::Put {
