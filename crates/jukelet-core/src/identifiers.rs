@@ -16,6 +16,10 @@
 //!   with the batch of the record that carries that identifier. On start, identifiers begin after the kept time, so
 //!   they may be up to [`RESERVE_MS`] ahead of the time service's time until it catches up. When a batch is not kept,
 //!   the time it may have carried is not known to be kept, and the next identifier keeps a new one.
+//! - After a restore of a copy of the state ([`mark_restored`]), the node that the copy came from may have made
+//!   identifiers after the copy was taken, which the kept time does not cover. The first identifier made with a time
+//!   then begins [`RESERVE_MS`] after the time service's time, as that node's identifiers were at most that far ahead
+//!   of its clock unless its clock was ahead of this one.
 //!
 //! Until the host tells the core the node's identifier, identifiers carry node 0.
 
@@ -24,7 +28,7 @@ use alloc::vec::Vec;
 use jukelet_domain::id::{NodeId, RecordId, RecordKind};
 use serde::{Deserialize, Serialize};
 
-use crate::storage::{Record, Write};
+use crate::storage::{Record, Store, StoreError, Write};
 
 /// The collection that keeps how far identifiers may have gone, in the one record [`KEY`].
 pub const COLLECTION: &str = "identifiers";
@@ -42,6 +46,28 @@ pub const RESERVE_MS: u64 = 60_000;
 struct Reserved {
     /// No identifier of this node has a later time, in milliseconds since 1970.
     until_ms: u64,
+    /// The state was put back from a copy, and no identifier with a time was made since ([`mark_restored`]).
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    restored: bool,
+}
+
+/// Marks the state in `store`, a copy just put back in place of a node's state, as restored: the first identifier the
+/// node makes with a time begins after the time service's time and [`RESERVE_MS`] more (see the module's
+/// documentation). A kept time that cannot be read is replaced by none.
+pub fn mark_restored(store: &mut dyn Store) -> Result<(), StoreError> {
+    let until_ms = (store.get(COLLECTION, KEY)?)
+        .and_then(|value| serde_json::from_slice::<Reserved>(&value).ok())
+        .map_or(0, |kept| kept.until_ms);
+    let marked = Reserved {
+        until_ms,
+        restored: true,
+    };
+    store.apply(alloc::vec![Write::Put {
+        collection: COLLECTION.into(),
+        key: KEY.into(),
+        value: serde_json::to_vec(&marked).expect("a reservation is written as JSON"),
+    }])?;
+    Ok(())
 }
 
 /// The identifiers' clock.
@@ -54,6 +80,8 @@ pub(crate) struct Identifiers {
     /// The time up to which identifiers may have been made, as the store keeps it; nothing while no such time is
     /// known to be kept, so that the next identifier keeps one.
     reserved_ms: Option<u64>,
+    /// The state was put back from a copy, and no identifier was made with a time since.
+    restored: bool,
 }
 
 impl Identifiers {
@@ -74,11 +102,12 @@ impl Identifiers {
                 .then(|| serde_json::from_slice::<Reserved>(&record.value).ok())
                 .flatten()
                 .filter(|reserved| reserved.until_ms < RecordId::LAST_MS);
-            let Some(Reserved { until_ms }) = reserved else {
+            let Some(Reserved { until_ms, restored }) = reserved else {
                 unread.push(record.key);
                 continue;
             };
             self.reserved_ms = Some(self.reserved_ms.map_or(until_ms, |kept| kept.max(until_ms)));
+            self.restored |= restored;
             // The next identifier is after every one that may have the kept time.
             let kept = until_ms << 16 | u64::from(u16::MAX);
             self.last = Some(self.last.map_or(kept, |last| last.max(kept)));
@@ -99,6 +128,14 @@ impl Identifiers {
         now_ms: Option<u64>,
     ) -> (RecordId, Option<Write>) {
         let now_ms = now_ms.map(|now| now.min(RecordId::LAST_MS));
+        if let Some(now) = now_ms.filter(|_| self.restored) {
+            // Past what the node the copy came from may have made after the copy.
+            let past = now.saturating_add(RESERVE_MS).min(RecordId::LAST_MS - 1);
+            let after = past << 16 | u64::from(u16::MAX);
+            self.last = Some(self.last.map_or(after, |last| last.max(after)));
+            self.restored = false;
+            self.reserved_ms = None;
+        }
         let at = now_ms.map_or(0, |now| now << 16);
         let stamp = match self.last {
             // At the last time there is, the counter stays full.
@@ -113,7 +150,11 @@ impl Identifiers {
                 .saturating_add(RESERVE_MS)
                 .min(RecordId::LAST_MS - 1);
             self.reserved_ms = Some(until_ms);
-            let reserved = Reserved { until_ms };
+            // A restore that no identifier with a time has followed yet stays marked.
+            let reserved = Reserved {
+                until_ms,
+                restored: self.restored,
+            };
             Write::Put {
                 collection: COLLECTION.into(),
                 key: KEY.into(),

@@ -17,6 +17,15 @@
 //! lock, as it did before there was one, and says so; a restore is refused there, since it cannot tell whether a node
 //! runs.
 //!
+//! The state database holds the node's identifier (F-NODE-3) and how far the record identifiers the node made may have
+//! gone (ADR 0020), so a restore puts back the node the copy was taken of, with its identifier. That node may have made
+//! record identifiers after the copy was taken, which the copy does not know of: the restore marks the copy, and the
+//! first record identifier the node makes after its clock is read begins a minute past that time, as a node's
+//! identifiers are at most a minute ahead of its clock while its clock does not go back. A copy put back on a second
+//! machine while the node it was taken of still runs gives two nodes one identifier, which F-NODE-3 does not allow:
+//! records of both may then have the same identifier. Neither the restore nor the node can tell; giving a restored node
+//! a new identifier is not built.
+//!
 //! A backup takes no lock, so it may run while a restore does. The restore first moves every commit of the old
 //! database's log into its file ([`storage::checkpoint`]), which waits for a copy that reads the log, so a backup
 //! copies the old database or the restored one, whole either way. On Windows a file that a backup holds open cannot be
@@ -291,6 +300,8 @@ fn put_back_database(
     remove(&copy).map_err(|error| cannot(error.to_string()))?;
     let replaced = (|| {
         storage::copy(from, &copy).map_err(|error| error.to_string())?;
+        storage::mark_restored(&copy)
+            .map_err(|error| format!("the copy cannot be marked as restored: {error}"))?;
         if database.exists() {
             storage::checkpoint(&database).map_err(|error| {
                 format!(
@@ -470,6 +481,45 @@ mod tests {
         })
         .unwrap();
         assert_eq!(marker(&old), "copy");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The database put back says it was restored, in its file, and the copy it came from is as it was.
+    #[test]
+    fn a_restored_database_is_marked_as_restored() {
+        let folder = folder("marked");
+        let state = folder.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let copy = folder.join("copy.db");
+        database(&copy, "copy");
+        put_back_database(&state, &copy, |copy, database| {
+            std::fs::rename(copy, database)
+        })
+        .unwrap();
+
+        let restored = state.join(STATE_DATABASE);
+        assert!(!beside(&restored, "-wal").exists());
+        let kept = |path: &Path| -> Option<serde_json::Value> {
+            let connection = rusqlite::Connection::open(path).unwrap();
+            connection
+                .query_row(
+                    // Keys are kept as bytes.
+                    "SELECT value FROM records WHERE collection = ?1 AND key = CAST(?2 AS BLOB)",
+                    [
+                        jukelet_core::identifiers::COLLECTION,
+                        jukelet_core::identifiers::KEY,
+                    ],
+                    |row| row.get::<_, Vec<u8>>(0),
+                )
+                .ok()
+                .map(|value| serde_json::from_slice(&value).unwrap())
+        };
+        assert_eq!(
+            kept(&restored),
+            Some(serde_json::json!({ "until-ms": 0, "restored": true }))
+        );
+        assert_eq!(kept(&copy), None);
+        assert_eq!(marker(&restored), "copy");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

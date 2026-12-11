@@ -429,6 +429,16 @@ pub fn check(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Marks the state database at `path`, a copy that is to replace a node's, as put back from a copy, so that the node's
+/// record identifiers begin past those its node may have made after the copy was taken
+/// ([`jukelet_core::identifiers::mark_restored`]), and leaves the mark in the file itself, with no log beside it.
+pub fn mark_restored(path: &Path) -> Result<(), StoreError> {
+    let mut store = SqliteStore::open(path)?;
+    jukelet_core::identifiers::mark_restored(&mut store)?;
+    drop(store);
+    checkpoint(path)
+}
+
 /// Moves every commit kept in the write-ahead log of the database at `path` into the database file and empties the
 /// log, so that the file alone holds the database and the files beside it can be taken away without losing anything.
 /// A hot rollback journal is rolled back first, as SQLite does when it reads. The database must be there; while
