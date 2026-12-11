@@ -1,0 +1,507 @@
+//! Content packs (F-COL-2, threat model 4.6): the manifest, the sections a pack may have, its namespace, and that it
+//! refers only to what it defines itself.
+
+use jukelet_core::config::pack::{
+    self, Gathered, Manifest, ManifestDocument, PluginRequirement, Written, gather, provided,
+};
+use jukelet_core::config::{Document, templates};
+use serde_json::{Map, Value, json};
+
+/// A manifest read from JSON, as a host reads it from YAML.
+fn manifest(written: Value) -> Result<Manifest, Vec<String>> {
+    let written: ManifestDocument =
+        serde_json::from_value(written).expect("the manifest has the shape");
+    pack::manifest(&written).map_err(|problems| {
+        (problems.into_iter())
+            .map(|problem| format!("{}: {}", problem.path, problem.message))
+            .collect()
+    })
+}
+
+/// The documents of a pack, each named by its number.
+fn gathered(documents: &[Value]) -> Gathered {
+    let names: Vec<String> = (0..documents.len())
+        .map(|number| format!("{number}.yaml"))
+        .collect();
+    let written: Vec<Written<'_>> = (documents.iter().zip(&names))
+        .map(|(content, name)| Written {
+            name,
+            content: content.as_object().expect("a document is a map"),
+        })
+        .collect();
+    gather(&written)
+}
+
+/// What a pack may not say, as `<document>: <path>: <message>`.
+fn refused(gathered: &Gathered) -> Vec<String> {
+    (gathered.problems.iter())
+        .map(|problem| {
+            format!(
+                "{}: {}: {}",
+                problem.document, problem.path, problem.message
+            )
+        })
+        .collect()
+}
+
+/// What is wrong with what the documents define, as a host finds it: the rules of templates made, the model read and
+/// validated.
+fn validated(documents: &[Value]) -> Vec<String> {
+    let mut gathered = gathered(documents);
+    assert_eq!(refused(&gathered), Vec::<String>::new());
+    let expanded = templates::expand(&mut gathered.document);
+    let document: Document =
+        serde_json::from_value(Value::Object(gathered.document)).expect("the pack has the shape");
+    (expanded
+        .problems
+        .into_iter()
+        .chain(pack::validate(&document)))
+    .map(|problem| format!("{}: {}", problem.path, problem.message))
+    .collect()
+}
+
+fn the_manifest() -> Value {
+    json!({
+        "schema": 1,
+        "id": "classic-tales",
+        "name": { "en": " Classic fairy tales ", "pl": "Klasyczne bajki" },
+        "version": "1.2.0",
+        "licence": "CC0-1.0",
+        "authors": ["A. Teller"],
+        "requires": {
+            "plugins": [{ "id": "podcasts", "version": ">=0.4" }, { "id": "radio" }],
+            "capabilities": ["render.colour-emoji"],
+        },
+        "provides": { "screens": ["stories"], "trees": ["tales"] },
+    })
+}
+
+/// A pack that uses every section it may have, and refers within itself only.
+fn the_pack() -> Vec<Value> {
+    vec![
+        json!({
+            "schema": 1,
+            "screens": {
+                "stories": {
+                    "name": "Stories",
+                    "placements": {
+                        "grimm": { "order": 10, "label": "Grimm", "screen": "grimm" },
+                        "tales": { "order": 20, "label": "All tales", "explore": "tales/grimm" },
+                        "ours": { "order": 30, "label": "Ours", "collection": "ours" },
+                    },
+                },
+                "grimm": {
+                    "name": "Grimm",
+                    "template": "tales",
+                    "placements": {
+                        "wolf": { "order": 10, "label": "The wolf", "item": "itm_0000000000000000000000000a" },
+                    },
+                },
+            },
+            "templates": { "tales": { "slots": { "back": { "anchor": "bottom-left", "action": "nav.back" } } } },
+        }),
+        json!({
+            "schema": 1,
+            "collections": {
+                "ours": {
+                    "name": "Ours",
+                    "static": ["itm_0000000000000000000000000a", "itm_0000000000000000000000000b"],
+                },
+            },
+            "trees": {
+                "tales": {
+                    "roots": [{ "key": "grimm", "name": "Grimm", "items": ["itm_0000000000000000000000000a"] }],
+                },
+            },
+            "modes": {
+                "bedtime": {
+                    "name": "Bedtime",
+                    "screens": ["stories"],
+                    "rules": {
+                        "late": {
+                            "scope": "household",
+                            "template": "after",
+                            "with": { "from": "19:00", "until": "07:00" },
+                        },
+                    },
+                },
+            },
+            "rule-templates": {
+                "after": {
+                    "parameters": { "from": { "type": "time" }, "until": { "type": "time" } },
+                    "rule": {
+                        "if": { "time-between": ["$from", "$until"] },
+                        "then": [{ "restrict": { "play": "deny" } }],
+                    },
+                },
+            },
+            "scenes": { "lights-down": { "steps": [{ "do": "playback.stop" }] } },
+            "items": { "itm_0000000000000000000000000a": { "core.on-enter": "play" } },
+            "speech": { "recorded": [{ "language": "pl", "text": "Dobranoc", "file": "dobranoc.ogg" }] },
+        }),
+    ]
+}
+
+#[test]
+fn a_manifest_says_what_the_pack_is() {
+    let manifest = manifest(the_manifest()).unwrap();
+    assert_eq!(manifest.namespace.as_str(), "classic-tales");
+    assert_eq!(
+        manifest.name["en"], "Classic fairy tales",
+        "without the spaces around it"
+    );
+    assert_eq!(manifest.name["pl"], "Klasyczne bajki");
+    assert_eq!(manifest.version, semver_version("1.2.0"));
+    assert_eq!(manifest.licence.as_deref(), Some("CC0-1.0"));
+    assert_eq!(manifest.authors, ["A. Teller"]);
+    let plugins: Vec<(&str, String)> = (manifest.plugins.iter())
+        .map(|PluginRequirement { plugin, versions }| (plugin.as_str(), versions.to_string()))
+        .collect();
+    assert_eq!(
+        plugins,
+        [("podcasts", ">=0.4".into()), ("radio", "*".into())]
+    );
+    assert_eq!(manifest.capabilities, ["render.colour-emoji"]);
+    assert_eq!(manifest.provides["screens"][0].as_str(), "stories");
+
+    // Only the namespace, a name and a version are needed.
+    let least = json!({ "schema": 1, "id": "radio-pl", "name": { "pl": "Polskie radio" }, "version": "0.1.0" });
+    let least = self::manifest(least).unwrap();
+    assert_eq!(least.licence, None);
+    assert!(least.plugins.is_empty() && least.provides.is_empty());
+}
+
+fn semver_version(text: &str) -> semver::Version {
+    text.parse().unwrap()
+}
+
+#[test]
+fn a_manifest_is_refused_with_every_reason() {
+    let written = json!({
+        "schema": 2,
+        "id": "classic-tales",
+        "name": { "english": "Tales", "pl": "  " },
+        "version": "1.2",
+        "licence": " ",
+        "authors": ["", "B. Teller"],
+        "requires": {
+            "plugins": [
+                { "id": "podcasts", "version": "at least 0.4" },
+                { "id": "radio" },
+                { "id": "radio", "version": "^1" },
+            ],
+            "capabilities": ["colour-emoji", "render.Colour", "usb.hid", "usb.hid"],
+        },
+        "provides": { "profiles": ["kids"], "items": [], "screens": ["stories", "stories"] },
+    });
+    let problems = manifest(written).unwrap_err();
+    assert_eq!(
+        problems,
+        [
+            "schema: this program reads schema 1, the manifest says 2",
+            "name.english: a language is a language tag, as 'pl' or 'en-GB'; found 'english'",
+            "name.pl: a name is not empty",
+            "version: a version is three numbers, as '1.2.0'; found '1.2': unexpected end of input while parsing \
+             minor version number",
+            "licence: a licence is named, as 'CC0-1.0'; without one, leave it out",
+            "authors.0: an author is named",
+            "requires.plugins.0.version: the versions are written as Cargo writes them, as '>=0.4' or '^1.2'; found \
+             'at least 0.4': unexpected character 'a' while parsing major version number",
+            "requires.plugins.2.id: the plugin 'radio' is required once",
+            "requires.capabilities.0: a capability is lower-case words with dots between them, as \
+             'render.colour-emoji'; found 'colour-emoji'",
+            "requires.capabilities.1: a capability is lower-case words with dots between them, as \
+             'render.colour-emoji'; found 'render.Colour'",
+            "requires.capabilities.3: the capability 'usb.hid' is required once",
+            "provides.items: a pack provides entities of screens, templates, series, collections, trees, modes, \
+             rule-templates, scenes; found 'items'",
+            "provides.profiles: a pack provides entities of screens, templates, series, collections, trees, modes, \
+             rule-templates, scenes; found 'profiles'",
+            "provides.screens.1: 'stories' is listed once",
+        ]
+    );
+    // A name is needed in some language.
+    let nameless = json!({ "schema": 1, "id": "x", "name": {}, "version": "1.0.0" });
+    assert_eq!(
+        manifest(nameless).unwrap_err(),
+        [
+            "name: a pack has a name in at least one language, as 'name: { en: Classic fairy tales }'"
+        ]
+    );
+}
+
+#[test]
+fn a_manifest_knows_no_more_than_it_reads() {
+    // The draft's keys that this version does not read are refused rather than passed over.
+    for (key, value) in [
+        ("attach-suggestion", json!({ "profile-template": "child" })),
+        ("content-check", json!({ "availability": true })),
+    ] {
+        let mut written = the_manifest();
+        written[key] = value;
+        let error = serde_json::from_value::<ManifestDocument>(written).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("unknown field `{key}`")),
+            "{error}"
+        );
+    }
+    let mut written = the_manifest();
+    written["requires"]["schema"] = json!(">=1");
+    let error = serde_json::from_value::<ManifestDocument>(written).unwrap_err();
+    assert!(
+        error.to_string().starts_with("unknown field `schema`"),
+        "{error}"
+    );
+    // The namespace is one lower-case word.
+    let mut written = the_manifest();
+    written["id"] = json!("classic/tales");
+    assert!(serde_json::from_value::<ManifestDocument>(written).is_err());
+}
+
+#[test]
+fn a_pack_has_only_the_sections_it_may_have() {
+    let pack = gathered(&[json!({
+        "schema": 1,
+        "sources": { "radio": { "plugin": "radio" } },
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": { "output": "speaker/hall" } },
+        "profiles": { "kids": { "name": "Kids", "home": "stories" } },
+        "rules": { "night": { "scope": "household" } },
+        "http-requests": { "ping": { "url": "http://example.invalid/" } },
+        "household": { "language": "pl" },
+        "behaviours": { "household": { "core.on-enter": "play" } },
+        "plugins": { "radio": {} },
+        "playlists": {},
+        "screens": { "stories": { "name": "Stories" } },
+    })]);
+    assert_eq!(
+        refused(&pack),
+        [
+            "0: behaviours: a pack cannot have 'behaviours', the values for the whole household and for item types; \
+             it sets behaviours on its own entities and on items",
+            "0: household: a pack cannot have 'household': what holds for the whole household is the household's own",
+            "0: http-requests: a pack cannot have 'http-requests': it sends nothing over the network",
+            "0: outputs: a pack cannot have 'outputs': the household's sources, outputs and stations are its own",
+            "0: playlists: a pack has no section 'playlists'; its sections are screens, templates, series, \
+             collections, trees, modes, rule-templates, scenes, items, speech",
+            "0: plugins: a pack cannot have 'plugins': it is data, installs nothing, and names the plugins it needs \
+             in its manifest",
+            "0: profiles: a pack cannot have 'profiles': the household attaches what a pack provides to its own \
+             profiles",
+            "0: rules: a pack cannot have 'rules', which would hold without the household choosing them; it may have \
+             'rule-templates', which a rule of the household names",
+            "0: sources: a pack cannot have 'sources': the household's sources, outputs and stations are its own",
+            "0: stations: a pack cannot have 'stations': the household's sources, outputs and stations are its own",
+        ]
+    );
+    // What is refused is left out of what the pack defines; what it may have is there.
+    let sections: Vec<&str> = pack.document.keys().map(String::as_str).collect();
+    assert_eq!(sections, ["schema", "screens"]);
+    // A section is a map of entities.
+    let pack = gathered(&[json!({ "schema": 1, "screens": ["stories"] })]);
+    assert_eq!(
+        refused(&pack),
+        ["0: screens: a section is a map, of entities by their keys"]
+    );
+}
+
+#[test]
+fn every_document_of_a_pack_says_its_schema() {
+    let pack = gathered(&[json!({ "screens": {} }), json!({ "schema": 2 })]);
+    assert_eq!(
+        refused(&pack),
+        [
+            "0: schema: a document says its schema, as in 'schema: 1'",
+            "1: schema: this program reads schema 1, the document says 2",
+        ]
+    );
+}
+
+#[test]
+fn the_keys_of_a_pack_are_written_without_a_namespace() {
+    let pack = gathered(&[json!({
+        "schema": 1,
+        "screens": { "other-pack/stories": { "name": "Not ours" }, "classic-tales/grimm": { "name": "Ours" } },
+        "rule-templates": { "other-pack/after": {} },
+        "items": { "itm_0000000000000000000000000a": { "core.on-enter": "play" } },
+    })]);
+    assert_eq!(
+        refused(&pack),
+        [
+            "0: rule-templates.other-pack/after: a pack writes its keys without a namespace, as 'after': the node puts \
+             them in the pack's own",
+            "0: screens.classic-tales/grimm: a pack writes its keys without a namespace, as 'grimm': the node puts \
+             them in the pack's own",
+            "0: screens.other-pack/stories: a pack writes its keys without a namespace, as 'stories': the node puts \
+             them in the pack's own",
+        ]
+    );
+    assert!(pack.defines("items", "itm_0000000000000000000000000a"));
+    assert!(!pack.defines("screens", "stories"));
+}
+
+#[test]
+fn a_pack_removes_nothing() {
+    let pack = gathered(&[json!({
+        "schema": 1,
+        "$remove": true,
+        "screens": {
+            "$remove": true,
+            "stories": { "name": "Stories", "placements": { "sam": { "$remove": true } } },
+        },
+        "trees": { "tales": { "roots": [{ "key": "a", "name": "A", "$remove": true }] } },
+    })]);
+    let marker = "a pack removes nothing, since the layers below it are not its own: '$remove' is not written in a pack";
+    assert_eq!(
+        refused(&pack),
+        [
+            format!("0: $remove: {marker}"),
+            format!("0: screens.$remove: {marker}"),
+            format!("0: screens.stories.placements.sam.$remove: {marker}"),
+            format!("0: trees.tales.roots.0.$remove: {marker}"),
+        ]
+    );
+    // The markers are taken out, so that the model is not also given a key it does not know.
+    assert_eq!(
+        pack.document["screens"]["stories"]["placements"]["sam"],
+        json!({})
+    );
+    assert_eq!(
+        pack.document["trees"]["tales"]["roots"][0],
+        json!({ "key": "a", "name": "A" })
+    );
+}
+
+#[test]
+fn a_pack_brings_recorded_speech_and_no_voice() {
+    let pack = gathered(&[json!({
+        "schema": 1,
+        "speech": {
+            "voices": { "say": { "command": ["say", "{text}"] } },
+            "recorded": [{ "language": "pl", "text": "Dobranoc", "file": "dobranoc.ogg" }],
+        },
+    })]);
+    assert_eq!(
+        refused(&pack),
+        [
+            "0: speech.voices: a voice runs a program, and a pack is data: it brings recorded speech only"
+        ]
+    );
+    assert_eq!(
+        pack.document["speech"],
+        json!({ "recorded": [{ "language": "pl", "text": "Dobranoc", "file": "dobranoc.ogg" }] })
+    );
+}
+
+#[test]
+fn an_entity_of_a_pack_is_in_one_of_its_documents() {
+    let pack = gathered(&[
+        json!({ "schema": 1, "screens": { "stories": { "name": "Stories" } } }),
+        json!({ "schema": 1, "screens": { "stories": { "name": "Tales" }, "grimm": { "name": "Grimm" } } }),
+    ]);
+    assert_eq!(
+        refused(&pack),
+        ["1: screens.stories: this is also in 0.yaml; in a pack an entity is in one document"]
+    );
+    assert_eq!(pack.document["screens"]["stories"]["name"], "Stories");
+    // Where a problem is, by the entity its path leads into.
+    assert_eq!(pack.document_of("screens.grimm.name"), Some(1));
+    assert_eq!(pack.document_of("screens.stories"), Some(0));
+    assert_eq!(pack.document_of("screens"), Some(0));
+    assert_eq!(pack.document_of("trees.tales"), None);
+}
+
+#[test]
+fn a_pack_that_refers_only_to_itself_is_valid() {
+    // Validated as a configuration of its own, a pack has no station, which a node needs and which is the
+    // household's; that is no problem of the pack's.
+    assert_eq!(validated(&the_pack()), Vec::<String>::new());
+    let pack = gathered(&the_pack());
+    let manifest = manifest(the_manifest()).unwrap();
+    assert!(provided(&manifest, &pack).is_empty());
+}
+
+#[test]
+fn a_pack_refers_to_nothing_the_household_defines() {
+    let pack = json!({
+        "schema": 1,
+        "screens": {
+            "stories": {
+                "name": "Stories",
+                "template": "household-template",
+                "placements": {
+                    "home": { "order": 10, "screen": "home" },
+                    "radio": { "order": 20, "item": { "source": "radio", "uri": "radio:station/1" } },
+                    "music": { "order": 30, "explore": "files/Music" },
+                    "other": { "order": 40, "collection": "other-pack/ours" },
+                },
+            },
+        },
+        "modes": {
+            "bedtime": {
+                "name": "Bedtime",
+                "screens": ["music"],
+                "rules": { "quiet": { "scope": { "profile": "mia" }, "then": [{ "restrict": { "volume.max": 30 } }] } },
+            },
+        },
+        "collections": { "mine": { "name": "Mine", "smart": { "favourites-of": "dad" } } },
+    });
+    assert_eq!(
+        validated(&[pack]),
+        [
+            "screens.stories.placements.home.screen: there is no screen 'home'",
+            "screens.stories.placements.music.explore: there is no source or tree 'files'",
+            "screens.stories.placements.other.collection: there is no collection 'other-pack/ours'",
+            "screens.stories.placements.radio.item.source: there is no source 'radio'",
+            "screens.stories.template: there is no template 'household-template'",
+            "collections.mine.smart.favourites-of: there is no profile 'dad'; `profile` is the active one",
+            "modes.bedtime.rules.quiet.scope.profile: there is no profile 'mia'",
+            "modes.bedtime.screens.0: there is no screen 'music' in screens",
+        ]
+    );
+}
+
+#[test]
+fn what_a_pack_provides_is_in_it() {
+    let pack = gathered(&the_pack());
+    let mut written = the_manifest();
+    written["provides"] =
+        json!({ "screens": ["stories", "music"], "series": ["grimm"], "trees": ["tales"] });
+    let manifest = manifest(written).unwrap();
+    let problems: Vec<String> = (provided(&manifest, &pack).into_iter())
+        .map(|problem| format!("{}: {}", problem.path, problem.message))
+        .collect();
+    assert_eq!(
+        problems,
+        [
+            "provides.screens.1: the pack defines no screen 'music'",
+            "provides.series.0: the pack defines no series 'grimm'",
+        ]
+    );
+}
+
+#[test]
+fn what_a_pack_defines_is_kept_as_written() {
+    // Section by section, with the keys without the namespace.
+    let pack = gathered(&the_pack());
+    let sections: Vec<&str> = pack.document.keys().map(String::as_str).collect();
+    assert_eq!(
+        sections,
+        [
+            "collections",
+            "items",
+            "modes",
+            "rule-templates",
+            "scenes",
+            "schema",
+            "screens",
+            "speech",
+            "templates",
+            "trees"
+        ]
+    );
+    let screens: &Map<String, Value> = pack.document["screens"].as_object().unwrap();
+    assert!(screens.contains_key("stories") && screens.contains_key("grimm"));
+}

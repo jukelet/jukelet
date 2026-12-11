@@ -13,9 +13,11 @@
 //! yet is refused with an error instead of being ignored, so a document never means less than it says.
 //!
 //! A configuration is written in several documents in layers; [`layers`] merges them into the one effective
-//! document that is read into this model. Change sets are milestone 0.1.
+//! document that is read into this model. Change sets are milestone 0.1. [`pack`] says what a content pack's documents
+//! may define.
 
 pub mod layers;
+pub mod pack;
 pub mod templates;
 
 use core::num::NonZeroU16;
