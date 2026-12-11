@@ -2785,11 +2785,14 @@ impl Core {
 
     /// The account a session holds: as its request was made, or for one asked for in this step, as it will be.
     fn held_by(&self, output: &ConfigKey, session: &playback::Session) -> Option<playback::Held> {
-        if let Some(held) = &session.held {
-            return Some(held.clone());
+        match &session.held {
+            playback::Holds::Account(held) => Some(held.clone()),
+            playback::Holds::Nothing => None,
+            playback::Holds::Unnoted => {
+                let service = self.playback.service_of(output, session.item())?;
+                self.held_with(output, session.item(), &session.owner, &service)
+            }
         }
-        let service = self.playback.service_of(output, session.item())?;
-        self.held_with(output, session.item(), &session.owner, &service)
     }
 
     /// The refusal of a play of `item` on `output` for `owner` while the account it would stream with streams on
