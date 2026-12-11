@@ -11,6 +11,7 @@ mod log;
 mod plugins;
 mod query;
 mod run;
+mod snapshots;
 mod sound;
 
 pub(crate) use log::say;
@@ -42,6 +43,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  the panel and the API, which override the configuration value by value, packs,
                  the content packs the household imported, one folder for each named after its
                  namespace, below what the configuration says, state.db, the state of the household,
+                 backups, the node's own snapshots of it, one a day with the newest seven kept,
                  and cache, what the sources said of their items, which may be deleted. Without it the node keeps no such change and refuses
                  them, and keeps its state in memory only. Keep it outside the
                  configuration folder, or below a folder there whose name starts with a dot.

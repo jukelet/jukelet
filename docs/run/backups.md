@@ -5,6 +5,7 @@ flowchart LR
     config["The configuration folder<br/>and managed.yaml"] -- "copy as files, or keep in Git" --> safe[(A safe place)]
     state["state.db and identity.json"] -- "jukeletd backup" --> safe
     safe -- "jukeletd restore, with the node stopped" --> state
+    state -- "the node itself, daily" --> snapshots["backups/ in the state folder"]
 ```
 
 ## What to keep
@@ -15,6 +16,7 @@ flowchart LR
 | `managed.yaml` in the state folder | Copy it as a file, below. |
 | `state.db` and `identity.json` | `jukeletd backup`, below. |
 | `cache/` and `speech/` | Nothing: the node makes them again. |
+| `backups/` in the state folder | Nothing more: the node's own snapshots, below. |
 
 ## Making a copy
 
@@ -38,6 +40,19 @@ The last command is needed only once something was changed in the WebUI: until t
 Copy that folder off the machine, with the configuration. A copy of `identity.json` holds the household's PIN
 hashes, secrets and sign-ins to services: keep it like a password. `jukeletd backup` makes it readable by its
 owner only.
+
+## Snapshots the node takes
+
+A node with a state folder also copies `state.db` by itself into `backups/` in that folder: when it starts with no
+copy there, and then once a day while it runs. It keeps the newest seven, named after the moment in UTC, such as
+`state-2026-12-01T03-00-00Z.db`, and readable by the node's account only. They are on the same disk as the state, so
+they do not replace the copies above, but `jukeletd restore --from` puts one back as it puts back a backup.
+
+When the node starts and finds `state.db` damaged, it keeps the damaged file in the state folder as
+`state-damaged-<moment>.db` and starts from the newest snapshot that is whole: what the household did since that
+snapshot is lost. With none, it starts from a new state, without progress, favourites or counters; PINs, passwords
+and sign-ins are in `identity.json` and stay. It says so in its log, and `jukeletd query node.overview` shows it under
+`state-replaced`. The damaged file holds the household's state as well: delete it once nobody needs to look at it.
 
 ## Exporting the state
 

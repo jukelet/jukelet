@@ -2,6 +2,7 @@
 
 use crate::demo::pages;
 use crate::plugins::{Changes, Linked};
+use jukelet_api::node::StateReplaced;
 use jukelet_host::cache::{self, Cache};
 use jukelet_host::clock::SystemClock;
 use jukelet_host::config::managed::Managed;
@@ -17,7 +18,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// How often the files of the configuration are looked at. A change is applied after two looks that read the
 /// same, so within about a second of the last write.
@@ -35,8 +36,23 @@ pub fn run(
     // No other node and no restore uses the state folder while this node runs, which ends when this function does.
     let _held =
         (state.map(crate::backup::hold_for_a_node).transpose()).map_err(|reason| vec![reason])?;
+    // A damaged state database is replaced before the node opens it.
+    let replaced = (state.map(|state| crate::snapshots::at_start(state, SystemTime::now())))
+        .transpose()
+        .map_err(|reason| vec![reason])?
+        .flatten();
     let ending = crate::listen_for_the_end();
-    let (server, console) = start(files, state, managed, port, (media, hooks), untrusted_clock)?;
+    let (server, console) = start(
+        files,
+        state,
+        managed,
+        port,
+        (media, hooks),
+        untrusted_clock,
+        replaced,
+    )?;
+    // Stopped when this function ends, after the node and before the lock is let go.
+    let _snapshots = state.map(crate::snapshots::Keeper::start);
     ending.serving();
     let media = server.media_address().map(|media| media.to_string());
     let hooks = server.hooks_address().map(|hooks| hooks.to_string());
@@ -105,7 +121,8 @@ fn banner(
 /// machine's clock, and never trusts it with `untrusted_clock` (ADR 0018). Its users are kept with the identity data of
 /// `state`, or in memory. The packs the household imported are read from the folder `packs` in `state`, each in its
 /// folder, as the layer of packs. What the node had to say on the console when it started comes with the server, for whoever
-/// started the program: the setup code of a node without users.
+/// started the program: the setup code of a node without users. `replaced` says how the state database was replaced
+/// before, when it was found damaged, for `node.overview`.
 pub fn start(
     files: &Path,
     state: Option<&Path>,
@@ -113,6 +130,7 @@ pub fn start(
     port: u16,
     (media, hooks): (Option<SocketAddr>, Option<SocketAddr>),
     untrusted_clock: bool,
+    replaced: Option<StateReplaced>,
 ) -> Result<(Server, Vec<String>), Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
     let packs = state.map(|folder| folder.join(PACKS_FOLDER));
@@ -199,6 +217,9 @@ pub fn start(
             false => SystemClock::new(),
         }));
         node.use_users(users);
+        if let Some(replaced) = replaced {
+            node.say_state_replaced(replaced);
+        }
         *told.lock().unwrap_or_else(PoisonError::into_inner) = node.take_console();
         if let Some(folder) = speech {
             node.use_speech_folder(folder);

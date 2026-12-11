@@ -327,7 +327,8 @@ fn the_podcast_source_checks_its_feeds() {
 }
 
 /// The state database of ADR 0006 in the node's state folder (ADR 0028): created with the folder when there is none,
-/// with the cache beside it, and refused, with a reason, when the file is not a database.
+/// with the cache beside it; kept aside and replaced when the file is not a database; and refused, with a reason and
+/// left as it is, when it is a database of a newer schema.
 #[test]
 fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
     let (folder, file) = folder("run-state", CONFIGURATION);
@@ -342,14 +343,25 @@ fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
     let (program, _) = start_with(&[file.as_os_str(), "--state".as_ref(), state.as_os_str()]);
     drop(program);
 
-    std::fs::write(
-        state.join("state.db"),
-        "not a database, but a file of the same name",
-    )
-    .unwrap();
+    let text = "not a database, but a file of the same name";
+    std::fs::write(state.join("state.db"), text).unwrap();
     for leftover in ["state.db-wal", "state.db-shm"] {
         let _ = std::fs::remove_file(state.join(leftover));
     }
+    // From a snapshot, if the node took one before it was stopped, or else from a new state.
+    let (program, _) = start_with(&[file.as_os_str(), "--state".as_ref(), state.as_os_str()]);
+    drop(program);
+    let kept: Vec<_> = std::fs::read_dir(&state)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| (path.file_name().unwrap().to_string_lossy()).starts_with("state-damaged-"))
+        .collect();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(std::fs::read_to_string(&kept[0]).unwrap(), text);
+
+    let newer = rusqlite::Connection::open(state.join("state.db")).unwrap();
+    newer.pragma_update(None, "user_version", 99).unwrap();
+    drop(newer);
     let refused = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
         .args(["run", "--port", "0"])
         .arg(&file)
@@ -363,6 +375,12 @@ fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
         said.contains("the state database") && said.contains("cannot be opened"),
         "{said}"
     );
+    assert!(said.contains("schema 99"), "{said}");
+    let schema: i64 = rusqlite::Connection::open(state.join("state.db"))
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(schema, 99);
 }
 
 /// A node without users says its setup code where whoever started it reads: on standard output, after what the
