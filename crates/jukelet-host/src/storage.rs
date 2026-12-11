@@ -107,10 +107,16 @@ impl SqliteStore {
     }
 
     /// Writes the database again from what it holds (`VACUUM`), then copies the write-ahead log into it and
-    /// truncates the log. Neither step waits for another connection to the file. A reader that keeps the log from
-    /// being truncated is found before the database is written again, which would then be for nothing.
+    /// truncates the log. No step waits for another connection to the file.
+    ///
+    /// A reader that is reading when the purge begins is found before the database is written again, which would
+    /// then be for nothing: one page goes into the log first, and the log cannot be truncated while any reader may
+    /// still read the page it replaces. Without that page, a reader that began while the log was empty reads the
+    /// database file alone, and the truncation of an empty log does not wait for it. A reader that begins while the
+    /// database is written again cannot be told beforehand: the purge is then held with a log as large as the
+    /// database.
     fn rewrite(&self) -> Result<Purge, StoreError> {
-        if self.truncate_log()? == Purge::Held {
+        if self.mark_log()? == Purge::Held || self.truncate_log()? == Purge::Held {
             return Ok(Purge::Held);
         }
         match self.connection.execute_batch("VACUUM") {
@@ -118,6 +124,18 @@ impl SqliteStore {
             done => done.map_err(failed)?,
         }
         self.truncate_log()
+    }
+
+    /// Writes the first page of the database into the log, unchanged: the schema version is set to what it is.
+    fn mark_log(&self) -> Result<Purge, StoreError> {
+        let version: i64 = self
+            .connection
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .map_err(failed)?;
+        match (self.connection).execute_batch(&format!("PRAGMA user_version = {version}")) {
+            Err(error) if busy(&error) => Ok(Purge::Held),
+            done => done.map(|()| Purge::Done).map_err(failed),
+        }
     }
 
     /// Copies the write-ahead log into the database and truncates it, unless a reader still reads from it.
@@ -329,7 +347,9 @@ impl Store for SqliteStore {
     /// the database, in the log, and takes time in proportion to the database's size.
     ///
     /// It does not wait: a reader that is still reading, such as a backup being taken, keeps the log from being
-    /// truncated, and another writer keeps the database from being written again; either is [`Purge::Held`].
+    /// truncated, and another writer keeps the database from being written again; either is [`Purge::Held`]. A
+    /// purge held by a reader that began while the database was written again leaves a log as large as the
+    /// database, which holds nothing that was deleted, while the database file still holds what it held before.
     fn purge(&mut self) -> Result<Purge, StoreError> {
         self.connection
             .busy_timeout(Duration::ZERO)
