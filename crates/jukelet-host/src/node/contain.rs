@@ -61,6 +61,15 @@ pub(super) struct Failure {
     said: String,
 }
 
+impl Failure {
+    /// What the log says of `what`, an instance that the configuration let go and that failed before, or in a call
+    /// that let it go, as stopping what its devices played.
+    pub(super) fn let_go(self, what: &str) -> String {
+        let Self { call, said } = self;
+        format!("{what} panicked in {call}: {said}; the configuration let it go")
+    }
+}
+
 /// Whether an instance failed, which the node and the program that made it share: a panic in a call of either blows
 /// it, and the instance is asked nothing more by either.
 #[derive(Clone, Default)]

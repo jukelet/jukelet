@@ -359,6 +359,29 @@ fn an_output_that_panics_detaches_and_presses_on_it_are_refused() {
     assert_eq!(node.take_log(), Vec::<String>::new());
 }
 
+/// An instance that fails in a call as the configuration lets it go is said, though the node does not have it after.
+#[test]
+fn an_output_that_fails_as_the_configuration_lets_it_go_is_said() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    press(&mut node, "deck", 1);
+    node.take_log();
+    plugins.faults("browser").arm("output.stop", Fault::Panic);
+
+    let changed = HOUSE.replacen(
+        "settings: { name: browser }",
+        "settings: { name: browser, again: true }",
+        1,
+    );
+    let config = parse(&changed, "home.yaml").expect("the document is valid");
+    assert_eq!(node.apply(&config, &plugins), Ok(true));
+    let log = node.take_log();
+    let line = "output 'browser' (plugin 'simulated-output') panicked in output.stop: made to panic in output.stop; \
+                the configuration let it go";
+    assert_eq!(said(&log, line), 1, "{log:#?}");
+    assert_eq!(repeated(&log), Vec::<&String>::new());
+}
+
 /// A call that a program makes of an instance itself, outside the node, as it polls the devices of its plugins, is
 /// contained as the node's calls are: the instance is dropped at the node's next step, and the other surface answers.
 #[test]

@@ -2278,6 +2278,13 @@ impl Node {
                 }
                 self.step(Input::OutputDetached { output: key });
             }
+            if let Some(failure) = output.plugin.take_failure() {
+                let what = format!(
+                    "output '{}' (plugin '{}')",
+                    output.key, output.instance.plugin
+                );
+                self.log.push(failure.let_go(&what));
+            }
         }
         for number in gone_surfaces {
             let Some(mut surface) = self.surfaces.remove(&number) else {
@@ -2291,6 +2298,13 @@ impl Node {
                 }
                 self.forget(id);
                 self.step(Input::SurfaceDetached { surface: id });
+            }
+            if let Some(failure) = surface.plugin.take_failure() {
+                let what = format!(
+                    "surface '{}' of station '{}' (plugin '{}')",
+                    surface.place, surface.station, surface.instance.plugin
+                );
+                self.log.push(failure.let_go(&what));
             }
         }
 
