@@ -1497,7 +1497,7 @@ export interface components {
             column?: number | null;
             /** @description The document: a file's path on the node. */
             document: string;
-            /** @description The layer: `defaults`, `files` or `managed`. */
+            /** @description The layer: `defaults`, `packs`, `files` or `managed`. */
             layer: string;
             /**
              * Format: uint64

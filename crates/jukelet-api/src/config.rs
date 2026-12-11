@@ -96,7 +96,7 @@ pub enum Effect {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Place {
-    /// The layer: `defaults`, `files` or `managed`.
+    /// The layer: `defaults`, `packs`, `files` or `managed`.
     pub layer: String,
     /// The document: a file's path on the node.
     pub document: String,

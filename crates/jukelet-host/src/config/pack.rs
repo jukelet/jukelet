@@ -158,29 +158,9 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
 
     // The manifest, which says what the pack is.
     let manifest = manifest_file.as_mut().and_then(|file| {
-        let content = file
-            .data()
-            .map_err(|diagnostic| diagnostics.push(diagnostic))
-            .ok()?;
-        let written =
-            serde_path_to_error::deserialize::<_, ManifestDocument>(Value::Object(content));
-        let written = match written {
-            Ok(written) => written,
-            Err(error) => {
-                let path = keys(error.path());
-                diagnostics.push(file.diagnostic(path, error.inner().to_string()));
-                return None;
-            }
-        };
-        match pack::manifest(&written) {
-            Ok(manifest) => Some(manifest),
-            Err(problems) => {
-                for problem in problems {
-                    diagnostics.push(file.diagnostic(problem.path, problem.message));
-                }
-                None
-            }
-        }
+        manifest_of(file)
+            .map_err(|problems| diagnostics.extend(problems))
+            .ok()
     });
 
     // The documents, read as one layer. Where one could not be read or is not valid YAML, that is said, and nothing
@@ -246,6 +226,60 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
         }),
         _ => Err(diagnostics),
     }
+}
+
+/// The manifest written in `file`, or what is wrong with it.
+fn manifest_of(file: &mut File) -> Result<Manifest, Vec<Diagnostic>> {
+    let content = file.data().map_err(|diagnostic| vec![diagnostic])?;
+    let written = serde_path_to_error::deserialize::<_, ManifestDocument>(Value::Object(content))
+        .map_err(|error| {
+        let path = keys(error.path());
+        vec![file.diagnostic(path, error.inner().to_string())]
+    })?;
+    pack::manifest(&written).map_err(|problems| {
+        (problems.into_iter())
+            .map(|problem| file.diagnostic(problem.path, problem.message))
+            .collect()
+    })
+}
+
+/// The files of the pack in `folder` that are read, by their paths inside it: its manifest, if it is there, and its
+/// documents, in an order that is the same from run to run. A folder in which [`check`] finds a file that does not
+/// belong to a pack, as a link, is an error, with each such file.
+pub(super) fn files(folder: &Path) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
+    let (mut found, mut bytes, mut diagnostics) = (Vec::new(), 0, Vec::new());
+    files_below(
+        folder,
+        Path::new(""),
+        &mut found,
+        &mut bytes,
+        &mut diagnostics,
+    );
+    if bytes > PACK_BYTES {
+        let message = format!(
+            "the pack's files have {bytes} bytes together, more than the {PACK_BYTES} a pack may have"
+        );
+        diagnostics.push(about(folder, message));
+    }
+    found.sort();
+    match diagnostics.is_empty() {
+        true => Ok(found),
+        false => Err(diagnostics),
+    }
+}
+
+/// The text of a file of the pack in `folder`, by its path inside it, read as [`check`] reads it.
+pub(super) fn text(folder: &Path, inside: &Path) -> Result<String, Diagnostic> {
+    read_document(folder, inside).map_err(|message| about(&folder.join(inside), message))
+}
+
+/// The manifest of a pack, written in the file `name` as `text`, or what is wrong with it.
+pub(super) fn manifest(name: &str, text: &str) -> Result<Manifest, Vec<Diagnostic>> {
+    manifest_of(&mut File {
+        name: name.into(),
+        text: text.into(),
+        places: None,
+    })
 }
 
 /// Finds the files below `inside`, a folder of the pack at `folder` given by its path inside it, without following a

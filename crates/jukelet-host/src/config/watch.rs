@@ -77,13 +77,25 @@ impl Watcher {
         interval: Duration,
         running: Layers,
     ) -> Self {
+        Self::start_with_packs(files, managed, None, interval, running)
+    }
+
+    /// Starts watching as [`Watcher::start`] does, and the layer `packs` in the folder `packs` too
+    /// ([`Layers::read_with_packs`]): a pack that comes, goes or changes is a change like an edit of a file.
+    pub fn start_with_packs(
+        files: PathBuf,
+        managed: Option<PathBuf>,
+        packs: Option<PathBuf>,
+        interval: Duration,
+        running: Layers,
+    ) -> Self {
         let mut documents = None;
         let mut looks = 0;
         Self::spawn(interval, running, move |walk| {
             looks += 1;
             let walked = match documents.take() {
                 Some(known) if looks % WALK != 0 && !walk => known,
-                _ => Layers::find(&files, managed.as_deref())?,
+                _ => Layers::find(&files, managed.as_deref(), packs.as_deref())?,
             };
             let found = Layers::load(&walked, managed.as_deref());
             // After a document that cannot be read, the next look walks again: it may have been removed.
