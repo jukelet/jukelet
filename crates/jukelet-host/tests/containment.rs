@@ -635,6 +635,29 @@ fn an_output_given_up_does_not_stop_its_devices_when_the_configuration_brings_it
     assert_eq!(stops(&browser), before);
 }
 
+/// A node that shuts down makes no instance anew, though the program that runs it lets time pass once more.
+#[test]
+fn a_node_that_shuts_down_makes_no_instance_anew() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    press(&mut node, "deck", 1);
+    let browser = plugins.faults("browser");
+    browser.arm("output.play", Fault::Panic);
+    press(&mut node, "deck", 0);
+    assert_eq!(node.take_log(), [OUTPUT_FAILED]);
+    let before = stops(&browser);
+
+    node.shut_down();
+    wait(&mut node, &plugins, Duration::from_secs(1));
+    let log = node.take_log();
+    assert!(
+        !(log.iter()).any(|line| line.contains("was made anew")),
+        "{log:#?}"
+    );
+    assert!(node.overview(&Caller::local()).outputs.is_empty());
+    assert_eq!(stops(&browser), before);
+}
+
 /// An instance that fails in a call as the configuration lets it go is said, though the node does not have it after.
 #[test]
 fn an_output_that_fails_as_the_configuration_lets_it_go_is_said() {
