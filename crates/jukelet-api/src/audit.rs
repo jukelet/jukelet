@@ -69,6 +69,11 @@ pub enum Who {
     Local,
     /// A user, by name.
     User { name: String },
+    /// An integration of the configuration (F-ACT-12), by its key.
+    Integration {
+        #[schemars(with = "String")]
+        key: ConfigKey,
+    },
 }
 
 /// What was done, and to what.

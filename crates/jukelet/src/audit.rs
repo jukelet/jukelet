@@ -58,6 +58,7 @@ fn line(entry: &Entry) -> String {
     let who = match &entry.who {
         Who::Local => "this machine".to_string(),
         Who::User { name } => format!("the user {name}"),
+        Who::Integration { key } => format!("the integration {key}"),
     };
     format!(
         "{}  {}{sure}  {who}: {}",
