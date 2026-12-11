@@ -18,8 +18,10 @@
 //!   the time it may have carried is not known to be kept, and the next identifier keeps a new one.
 //! - After a restore of a copy of the state ([`mark_restored`]), the node that the copy came from may have made
 //!   identifiers after the copy was taken, which the kept time does not cover. The first identifier made with a time
-//!   then begins [`RESERVE_MS`] after the time service's time, as that node's identifiers were at most that far ahead
-//!   of its clock unless its clock was ahead of this one.
+//!   then begins [`RESERVE_MS`] after the time service's time. That node's identifiers were at most that far ahead of
+//!   its clock while the clock ran on, but after a restart with a clock behind the kept time, as after a power cut
+//!   with no network to set it, they can be about twice that far ahead, or more; such identifiers, and those of a node
+//!   whose clock was ahead of this one, may be made again.
 //!
 //! Until the host tells the core the node's identifier, identifiers carry node 0.
 
