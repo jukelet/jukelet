@@ -101,11 +101,21 @@ fn exchange(node: &str, name: &str, request: &str) -> Result<Value, Problem> {
             Err(error) => return Err(unreachable(error).into()),
         }
     }
-    let answer = String::from_utf8_lossy(&answer);
     let not_ours = || format!("what answers at {node} is not a Jukelet node");
-    let (head, body) = answer.split_once("\r\n\r\n").ok_or_else(not_ours)?;
+    let end = (answer.windows(4).position(|end| end == b"\r\n\r\n")).ok_or_else(not_ours)?;
+    let head = String::from_utf8_lossy(&answer[..end]);
+    let body = &answer[end + 4..];
+    // A node names the length of its answer; one that ends before it was cut off, as when the node stops.
+    let length = head.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        (name.trim().eq_ignore_ascii_case("content-length"))
+            .then(|| value.trim().parse::<usize>().ok())?
+    });
+    if length.is_some_and(|length| body.len() < length) {
+        return Err(format!("the node at {node} broke off its answer to {name}").into());
+    }
     let status = head.split(' ').nth(1).ok_or_else(not_ours)?;
-    let body: Value = serde_json::from_str(body).map_err(|_| not_ours())?;
+    let body: Value = serde_json::from_slice(body).map_err(|_| not_ours())?;
     if status == "200" {
         Ok(body)
     } else {

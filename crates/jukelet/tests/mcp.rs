@@ -487,6 +487,32 @@ fn an_assistant_presses_a_key_of_a_running_node_and_stops_what_plays() {
     server.stop();
 }
 
+/// A node that stops in the middle of an answer is said to have broken it off, not taken for another program.
+#[test]
+fn an_answer_broken_off_is_said_as_such() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let node = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0; 1024];
+        let _ = stream.read(&mut request).unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{\"surf")
+            .unwrap();
+    });
+    let spoken = speak(
+        &node,
+        &[modern(1, "tools/call", json!({ "name": "node_overview" }))],
+    );
+    assert_eq!(
+        spoken.tool(1),
+        (
+            format!("the node at {node} broke off its answer to node.overview"),
+            true
+        )
+    );
+}
+
 /// ADR 0023: a PIN that the caller enters itself confirms nothing. An assistant that presses the key of a profile
 /// with a PIN opens the screen of its digits on the device, and its next press is not made.
 #[test]
