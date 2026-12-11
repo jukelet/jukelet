@@ -60,6 +60,8 @@ The times below are the usual ones; the household may change them.
 - The profile key switches who is listening: each profile has its own screens and favourites.
 - A profile may ask for a PIN of 4 digits. After 3 wrong PINs, switching is locked for 5 minutes, unless the
   household set it otherwise.
+- Only where the household switched history on, the node notes what each profile listens to and for how long; a
+  profile can be left out. Switched off, it notes nothing more, and keeps what it noted until its time runs out.
 
 ## Favourites
 
