@@ -1,0 +1,18 @@
+{
+  "name": "jukelet-schema-validators",
+  "private": true,
+  "description": "The validators of the API's published documents in schemas/, as CI runs them",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "openapi": "redocly lint ../../schemas/openapi.json --config redocly.yaml",
+    "asyncapi": "asyncapi validate ../../schemas/asyncapi.json",
+    "check": "npm run openapi && npm run asyncapi"
+  },
+  "devDependencies": {
+    "@asyncapi/cli": "6.3.1",
+    "@redocly/cli": "2.90.0"
+  }
+}

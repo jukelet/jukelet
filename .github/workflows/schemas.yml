@@ -1,0 +1,37 @@
+# The API's published documents in `schemas/` are valid OpenAPI 3.1 and AsyncAPI 3.0 as the tools of each read
+# them. That they are what the code generates is checked by `ci.yml`; this runs only when they or their tools
+# change, as minutes are paid for.
+name: schemas
+
+on:
+  pull_request:
+    paths: ["schemas/**", "tools/schemas/**", ".github/workflows/schemas.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: schemas-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  schemas:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: tools/schemas
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tools/schemas/package-lock.json
+      # Both tools are pinned exactly in `package.json`, and their dependencies by the lockfile. Neither needs an
+      # install script to lint.
+      - run: npm ci --ignore-scripts
+      # GitHub sets CI=true, which keeps the AsyncAPI CLI from sending its metrics; Redocly's are off in
+      # `redocly.yaml`.
+      - run: npm run openapi
+      - run: npm run asyncapi
