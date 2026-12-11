@@ -158,8 +158,8 @@ A decision number names one decision in the whole project. D235 to D252 belong t
 | D286 | Delete and export permission | Delete needs view plus confirmation of a privileged operation; export needs view | ADR 0013's table has neither row |
 | D287 | Retention | 90 days of detail and 3 years of totals on every host; the audit trail as D83 | The node does not know its variant |
 | D288 | Unrecoverable deletion | `secure_delete` on, and J4 | SQLite keeps deleted rows in free pages |
-| D289 | Backup mechanism | `VACUUM INTO`; restore only while the node is stopped; new names `backups/` and `state.lock`, recorded as D77 recorded the others | Readers already share the file (`jukelet-host/tests/storage.rs:118-134`) |
-| D290 | Identity backup | CLI only, owner-readable, never in an export | F-CFG-6, but a restore without it loses every sign-in |
+| D289 | Backup mechanism | `VACUUM INTO`; restore only while the node is stopped; new names `backups/` and `state.lock`, recorded as D77 recorded the others | Readers already share the file (`jukelet-host/tests/storage.rs:118-134`). **Put to the owner, built as recommended** in J1 (`VACUUM INTO`, `state.lock`); `backups/` comes with J2 |
+| D290 | Identity backup | CLI only, owner-readable, never in an export | F-CFG-6, but a restore without it loses every sign-in. **Put to the owner, built as recommended** in J1 |
 | D291 | CSV | Made by clients from JSON pages | Every operation returns JSON |
 | D292 | Dashboard budget | The owner sets one, for example 200 ms for a week of four profiles on a Zero 2 W | `performance-budgets.md` has none |
 
@@ -309,7 +309,7 @@ The loopback server uses `Caller::local()`.
 
 | id | what is built | needs hardware | state |
 |---|---|---|---|
-| J1 | `jukeletd backup --state <folder> --to <file>` takes a consistent copy of `state.db` with `VACUUM INTO` while the node runs. `--identity <file>` copies `identity.json`, readable by its owner only. `jukeletd restore` is refused while a node holds the folder's lock. Files: `jukeletd/src/main.rs`, `backup.rs` (new), `run.rs`, `jukelet-host/src/storage.rs`, `jukeletd/tests/backup.rs`. Shared files: none. Needs: none | no | |
+| J1 | `jukeletd backup --state <folder> --to <file>` takes a consistent copy of `state.db` with `VACUUM INTO` while the node runs. `--identity <file>` copies `identity.json`, readable by its owner only. `jukeletd restore` is refused while a node holds the folder's lock. Files: `jukeletd/src/main.rs`, `backup.rs` (new), `run.rs`, `jukelet-host/src/storage.rs`, `jukeletd/tests/backup.rs`. Shared files: none. Needs: none | no | yes (2026-12-11): `backup --state <folder>` takes `--to <file>`, `--identity <file>` or both, writes each beside its target and renames it into place, and never replaces a file. `restore` takes `--from` and `--identity`, checks both first (SQLite's integrity check, a schema this program reads, identity data a node would read), takes away `state.db-wal`, `-shm` and `-journal`, renames a synced copy into place, and writes the identity data owner-readable without reading the old file. A node holds `state.lock` (`flock` on Linux and macOS, `LockFileEx` on Windows) while it runs, so a second node on the same folder is refused too; `jukelet-host/src/identity.rs` gained `read_copy` and `put_back`. Checked with the bundled SQLite 3.54.1 (libsqlite3-sys 0.40.0) and its documentation: copies taken while another connection commits are whole and of one moment, and a log left beside the database is played into a restored copy unless it is taken away. The lock was let go after `SIGKILL` on macOS; Linux is checked by CI. Not verified: Windows beyond a `cargo check` of `jukeletd` for `x86_64-pc-windows-gnu`, since CI builds no Windows; a power cut during a backup or a restore; the time and size of a copy on a Pi |
 | J2 | Automatic snapshots: daily, when the state changed, kept in `backups/` with the last seven kept. `quick_check` runs when the database opens; on failure the node starts from the newest snapshot that passes and says so in the log and in `node.overview`. A schema migration takes a snapshot first. Files: host `storage.rs`, `jukeletd/src/run.rs`, `jukelet-api/src/node.rs`, `node/api.rs`. Shared files: the generated API files. Needs: J1 | no | |
 | J3 | `jukeletd export --state <folder>`: every collection and journal as JSON with the schema version, and no identity data or secret, checked with planted secrets (threat model 4.9). F-CFG-6. Files: `jukeletd/src/export.rs` (new), `main.rs`. Shared files: none. Needs: J1 (both change the usage text) | no | |
 | J4 | A history deletion replaces the automatic snapshots taken before it with a new one. NF-PRIV-1. Needs: H9, J2 | no | |
@@ -468,7 +468,7 @@ Read on 2026-12-11. A row that meets one of these either builds what the documen
 - The configuration draft's `history` and `statistics` keys (`config-schema.md:140-141, 156-157, 422`) are refused today
   by `deny_unknown_fields` (`config.rs:1286-1328`).
 - The threat model, section 4.9, names backups as a way tokens leak, but its mitigation covers only exports, packs and
-  logs (`threat-model.md:118-122`).
+  logs (`threat-model.md:118-122`). J1 added backups to it.
 - F-CFG-10 is defined only in `docs/README.md:51`, not in `requirements.md`.
 
 ## 6. What the reading of 2026-12-11 did not check
@@ -488,6 +488,6 @@ Of history and backups:
 
 - The WebUI.
 - The behaviour of `VACUUM INTO` and `secure_delete` in rusqlite 0.43 with its bundled SQLite, taken from memory of
-  SQLite's documentation and not checked that day.
+  SQLite's documentation and not checked that day. J1 checked `VACUUM INTO` (see its row).
 - The full texts of `plan-0.3.md` and `plan-0.4.md`, the Embedded store, and MCP.
 - Nothing was built or run.
