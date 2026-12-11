@@ -529,11 +529,56 @@ fn a_source_that_panics_as_the_node_starts_is_said_and_the_node_runs() {
     assert_eq!(text(&node, "deck", 1), "Radio");
 }
 
+/// The household with a key that explores the catalogue's tree: the fourth of the deck.
+fn with_tree() -> String {
+    HOUSE.replacen(
+        "      album:",
+        "      all: { order: 40, explore: catalogue, label: Everything }\n      album:",
+        1,
+    )
+}
+
 fn start_with(document: &str, plugins: &Faulted) -> Node {
     let config = parse(document, "home.yaml").expect("the document is valid");
     let mut node = Node::start(&config, plugins, None).expect("the node starts");
     node.take_events();
     node
+}
+
+/// The calls of a source's tree are contained as its own: the accessor of the tree, and a call of the tree.
+#[test]
+fn a_source_that_panics_in_a_call_of_its_tree_is_contained() {
+    for call in ["source.tree", "tree-provider.roots"] {
+        let plugins = Faulted::default();
+        let mut node = start_with(&with_tree(), &plugins);
+        node.take_log();
+        let catalogue = plugins.faults("catalogue");
+        catalogue.arm(call, Fault::Panic);
+
+        press(&mut node, "deck", 3);
+        node.pump();
+        let log = node.take_log();
+        let line = format!(
+            "source 'catalogue' (plugin 'simulated-source') panicked in {call}: made to panic in {call}. It is \
+             asked nothing more until the node starts again or the configuration changes it, and its items are \
+             unavailable meanwhile"
+        );
+        assert_eq!(said(&log, &line), 1, "{call}: {log:#?}");
+        assert_eq!(repeated(&log), Vec::<&String>::new(), "{call}");
+        assert!(
+            catalogue.dropped(),
+            "{call}: the instance that panicked is dropped"
+        );
+        assert_eq!(text(&node, "hall", 0), "Sam, unavailable", "{call}");
+        assert_eq!(text(&node, "hall", 1), "Radio", "{call}");
+
+        // Pressed again, the tree is not asked.
+        let calls = catalogue.calls().len();
+        press(&mut node, "hall", 3);
+        node.pump();
+        assert_eq!(catalogue.calls().len(), calls, "{call}");
+        assert_eq!(repeated(&node.take_log()), Vec::<&String>::new(), "{call}");
+    }
 }
 
 /// A source with accounts that failed is not said again as one that did not say which of them are signed in, as
