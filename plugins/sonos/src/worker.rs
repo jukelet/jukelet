@@ -400,6 +400,8 @@ struct Active {
     since: Instant,
     /// Whether the speaker has said that it transitions or plays the request: a stop after that is its end.
     moved: bool,
+    /// Whether the speaker has said that it plays the request, or holds it paused: until then it has not begun it.
+    begun: bool,
     /// Whether the speaker answered since it was handed the request, and whether its last answer was of something
     /// else than the request.
     answered: bool,
@@ -710,6 +712,7 @@ impl Worker {
                             reported: None,
                             since: now,
                             moved: false,
+                            begun: false,
                             answered: false,
                             elsewhere: false,
                             next: now,
@@ -1468,29 +1471,38 @@ impl Worker {
                 )
             {
                 active.moved = true;
+                active.begun |= state != "TRANSITIONING";
             }
             // A speaker that says it stopped before it ever moved may only not have begun: it stopped for good once
             // it moved, or when it has not moved for longer than a stream takes to open.
             let settled = active.moved || now.saturating_duration_since(active.since) >= OPENING;
-            // An item of a service that the speaker took and did not begin within that time is handed over once
-            // more, unless it was handed over twice already: a speaker may take the commands of a start and stay
-            // stopped. One that does not begin then either has ended.
+            // An item of a service that the speaker took and did not begin within that time, or that it stopped after
+            // it only said that it transitions, is handed over once more, unless it was handed over twice already: a
+            // speaker may take the commands of a start and stay stopped, or stop a start that came as what it played
+            // before came to its end. One that does not begin then either has ended.
             if settled
-                && !active.moved
+                && !active.begun
                 && !active.again
                 && own
                 && matches!(active.handed, Handed::Spotify { .. })
                 && matches!(state.as_str(), "STOPPED" | "NO_MEDIA_PRESENT")
             {
                 let (handed, title) = (active.handed.clone(), active.title.clone());
+                let active_moved = active.moved;
                 let taken = self.hand(&device, &host, &handed, &title, now);
-                self.reports.push(Report::Log(format!(
-                    "the speaker '{device}' did not begin within {} s and was handed the request once more",
-                    OPENING.as_secs()
-                )));
+                self.reports.push(Report::Log(match active_moved {
+                    true => format!(
+                        "the speaker '{device}' stopped before it began and was handed the request once more"
+                    ),
+                    false => format!(
+                        "the speaker '{device}' did not begin within {} s and was handed the request once more",
+                        OPENING.as_secs()
+                    ),
+                }));
                 match (taken, self.active.get_mut(&device)) {
                     (Ok((uri, track)), Some(active)) => {
                         active.again = true;
+                        active.moved = false;
                         active.answered = false;
                         active.since = now;
                         active.uri = uri;

@@ -2739,6 +2739,69 @@ fn an_item_of_the_service_starts_where_it_was_left_and_is_paused_and_gone_on_wit
     });
 }
 
+/// A speaker may say that it transitions and then stop, as one handed an item while what it played before came to its
+/// end. An item of the service that stopped so, without the speaker having played it, is handed over once more at
+/// once; if it stops so again, the request ends.
+#[test]
+fn a_start_of_an_item_of_the_service_that_stops_before_it_plays_is_tried_once_more() {
+    let mut room = room(&[]);
+    room.host.take();
+    room.plugin.take_log();
+    room.plugin
+        .play(
+            "speaker-a".into(),
+            request(7, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    room.speakers.with("192.0.2.38", |speaker| {
+        assert_eq!(speaker.state, "TRANSITIONING");
+        speaker.pending = Some("STOPPED".into());
+    });
+    for _ in 0..4 {
+        room.tick();
+    }
+    room.speakers
+        .with("192.0.2.38", |speaker| assert_eq!(speaker.emptied, 2));
+    let reported = room.host.take();
+    assert_eq!(
+        transports(&reported),
+        [Transport::Transitioning, Transport::Playing],
+        "{reported:?}"
+    );
+    assert_eq!(
+        room.plugin.take_log(),
+        ["the speaker 'speaker-a' stopped before it began and was handed the request once more"]
+    );
+
+    // One that stops before it plays after the second start too has ended, and is not handed over a third time.
+    let mut stubborn = crate::room(&[]);
+    stubborn.host.take();
+    stubborn
+        .plugin
+        .play(
+            "speaker-a".into(),
+            request(8, spotify("spotify:track:madeUpTrack1")),
+        )
+        .unwrap();
+    for _ in 0..6 {
+        stubborn.speakers.with("192.0.2.38", |speaker| {
+            if speaker.state == "TRANSITIONING" {
+                speaker.pending = Some("STOPPED".into());
+            }
+        });
+        stubborn.tick();
+    }
+    let reported = stubborn.host.take();
+    assert_eq!(
+        transports(&reported),
+        [Transport::Transitioning, Transport::Stopped],
+        "{reported:?}"
+    );
+    stubborn
+        .speakers
+        .with("192.0.2.38", |speaker| assert_eq!(speaker.emptied, 2));
+}
+
 /// A speaker may take the commands of a start and stay stopped. An item of the service that has not begun after
 /// `OPENING` is handed over once more; if it does not begin then either, the request ends.
 #[test]
