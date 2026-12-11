@@ -2382,7 +2382,10 @@ read: a pack is a folder.
 - The folder has the manifest, `pack.yaml`, at the top, and the pack's documents in and below it: every other file
   whose name ends in `.yaml` or `.yml`, found as the layer `files` finds its documents, with names that start with a dot
   passed over. Unlike in `files`, a folder of the pack that cannot be read is an error, since all of a pack is its
-  author's. A pack without a document besides its manifest is refused.
+  author's. A pack without a document besides its manifest is refused. Everything of a pack is inside its folder: a
+  link, to a file or a folder, and anything that is neither a file nor a folder, as a named pipe or a device, are
+  refused wherever they are in it, and nothing is read through one. A document, the manifest included, has at most
+  1 MiB, and the files of a pack together, its pictures and recordings included, at most 256 MiB.
 - The manifest:
 
   ```yaml

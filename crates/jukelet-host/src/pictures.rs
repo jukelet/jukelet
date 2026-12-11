@@ -938,7 +938,7 @@ fn open(folder: &Path, path: &str) -> Result<(std::fs::File, std::fs::Metadata),
 /// Opens `inside`, a path without links, below `folder`, one name at a time from a handle of the folder, following
 /// no link and waiting for no writer.
 #[cfg(unix)]
-fn open_below(folder: &Path, inside: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn open_below(folder: &Path, inside: &Path) -> Result<std::fs::File, String> {
     use nix::fcntl::{OFlag, open, openat};
     use nix::sys::stat::Mode;
     use std::path::Component;
@@ -975,7 +975,7 @@ fn open_below(folder: &Path, inside: &Path) -> Result<std::fs::File, String> {
 /// Opens `inside` below `folder` by its name. Without the flags of Unix a file that is not plain is refused before
 /// it is opened, and links and reparse points are followed (see [`open`]).
 #[cfg(not(unix))]
-fn open_below(folder: &Path, inside: &Path) -> Result<std::fs::File, String> {
+pub(crate) fn open_below(folder: &Path, inside: &Path) -> Result<std::fs::File, String> {
     let file = folder.join(inside);
     let unreadable = |error: std::io::Error| format!("the file cannot be read: {error}");
     if !std::fs::symlink_metadata(&file)

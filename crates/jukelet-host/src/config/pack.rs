@@ -4,16 +4,29 @@
 //! A pack's folder has its manifest, `pack.yaml`, at the top, and its configuration documents in and below it: every
 //! other file whose name ends in `.yaml` or `.yml`, as a folder of the layer `files` has them. Names that start with a
 //! dot are passed over. The pictures and recordings that its documents name are files of the folder too.
+//!
+//! A pack comes from someone else, so all of it is inside its folder: a link, which could lead out of it, and anything
+//! that is neither a file nor a folder, as a named pipe or a device, are refused, wherever they are in the folder, and
+//! nothing is read through one. Documents and the pack as a whole have a largest size.
 
-use super::{Diagnostic, Place, data, documents_below, keys, places, shown};
+use super::{Diagnostic, Place, data, keys, places, shown};
+use crate::pictures::open_below;
 use jukelet_core::config::Document;
 use jukelet_core::config::pack::{self, ManifestDocument, Written};
 use jukelet_core::config::templates;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 pub use jukelet_core::config::pack::{MANIFEST, Manifest, PERMITTED, PluginRequirement};
+
+/// The most bytes a document of a pack, its manifest included, may have: 1 MiB, many times what the documents of a
+/// household take.
+pub const DOCUMENT_BYTES: u64 = 1 << 20;
+
+/// The most bytes all the files of a pack may have together, its pictures and recordings included: 256 MiB.
+pub const PACK_BYTES: u64 = 256 << 20;
 
 /// A pack that was read and checked.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,20 +92,26 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
         let message = format!("a pack is a folder with its manifest, {MANIFEST}, at the top");
         return Err(vec![about(folder, message)]);
     }
-    let unreadable =
-        |path: &Path, error| about(path, format!("the folder cannot be read: {error}"));
+    let mut diagnostics = Vec::new();
     let mut found = Vec::new();
-    let mut refused = Vec::new();
-    documents_below(folder, &mut found, &mut refused)
-        .map_err(|(path, error)| vec![unreadable(&path, error)])?;
-    // A pack is its author's, and all of it is read: a folder of it that cannot be read is not passed over.
-    let mut diagnostics: Vec<Diagnostic> = (refused.into_iter())
-        .map(|(path, error)| unreadable(&path, error))
-        .collect();
+    let mut bytes = 0;
+    files_below(
+        folder,
+        Path::new(""),
+        &mut found,
+        &mut bytes,
+        &mut diagnostics,
+    );
+    if bytes > PACK_BYTES {
+        let message = format!(
+            "the pack's files have {bytes} bytes together, more than the {PACK_BYTES} a pack may have"
+        );
+        diagnostics.push(about(folder, message));
+    }
     // Whether a document was missed, whose entities the rest would miss too.
     let mut unread = !diagnostics.is_empty();
-    let at_manifest = folder.join(MANIFEST);
-    found.retain(|path| *path != at_manifest);
+    let manifest_found = found.iter().any(|path| path == Path::new(MANIFEST));
+    found.retain(|path| path != Path::new(MANIFEST));
     // File names carry no meaning; the order only keeps diagnostics the same from run to run.
     found.sort();
     if found.is_empty() {
@@ -102,22 +121,24 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
         diagnostics.push(about(folder, message));
     }
 
-    let read = |path: &Path| -> Result<File, Diagnostic> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|error| about(path, format!("the file cannot be read: {error}")))?;
+    let read = |inside: &Path| -> Result<File, Diagnostic> {
+        let path = folder.join(inside);
+        let text = read_document(folder, inside).map_err(|message| about(&path, message))?;
         Ok(File {
             name: path.display().to_string(),
             text,
             places: None,
         })
     };
-    let mut manifest_file = match std::fs::exists(&at_manifest) {
-        Ok(false) => {
+    // A manifest that is there but was refused, as a link, has its diagnostic already.
+    let mut manifest_file = match manifest_found {
+        false if std::fs::symlink_metadata(folder.join(MANIFEST)).is_err() => {
             let message = format!("the pack has no manifest: {MANIFEST} at the top of its folder");
             diagnostics.push(about(folder, message));
             None
         }
-        _ => match read(&at_manifest) {
+        false => None,
+        true => match read(Path::new(MANIFEST)) {
             Ok(file) => Some(file),
             Err(diagnostic) => {
                 diagnostics.push(diagnostic);
@@ -126,8 +147,8 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
         },
     };
     let mut files = Vec::new();
-    for path in &found {
-        match read(path) {
+    for inside in &found {
+        match read(inside) {
             Ok(file) => files.push(file),
             Err(diagnostic) => {
                 diagnostics.push(diagnostic);
@@ -231,4 +252,84 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
         }),
         _ => Err(diagnostics),
     }
+}
+
+/// Finds the files below `inside`, a folder of the pack at `folder` given by its path inside it, without following a
+/// link: the documents, by their paths inside the folder, and the bytes of every file. A link, a file that is neither a
+/// file nor a folder, a document larger than [`DOCUMENT_BYTES`] and a folder that cannot be read are diagnostics.
+fn files_below(
+    folder: &Path,
+    inside: &Path,
+    documents: &mut Vec<PathBuf>,
+    bytes: &mut u64,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let at = folder.join(inside);
+    let unreadable = |error| about(&at, format!("the folder cannot be read: {error}"));
+    let entries =
+        (std::fs::read_dir(&at)).and_then(|entries| entries.collect::<Result<Vec<_>, _>>());
+    let mut entries = match entries {
+        Ok(entries) => entries,
+        Err(error) => return diagnostics.push(unreadable(error)),
+    };
+    // By name, so that what is said comes in the same order on every system.
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = inside.join(entry.file_name());
+        let shown = folder.join(&path);
+        // What the entry is itself: a link is not followed.
+        let (kind, length) = match entry.metadata() {
+            Ok(metadata) => (metadata.file_type(), metadata.len()),
+            Err(error) => {
+                diagnostics.push(about(&shown, format!("the file cannot be read: {error}")));
+                continue;
+            }
+        };
+        if kind.is_symlink() {
+            let message =
+                "a link, which a pack does not have: everything of a pack is in its folder".into();
+            diagnostics.push(about(&shown, message));
+        } else if kind.is_dir() {
+            files_below(folder, &path, documents, bytes, diagnostics);
+        } else if !kind.is_file() {
+            let message = "neither a file nor a folder, which is all a pack has".into();
+            diagnostics.push(about(&shown, message));
+        } else {
+            *bytes = bytes.saturating_add(length);
+            let document = (path.extension())
+                .is_some_and(|extension| extension == "yaml" || extension == "yml");
+            if document && length > DOCUMENT_BYTES {
+                let message = format!(
+                    "the document has {length} bytes, more than the {DOCUMENT_BYTES} a document of a pack may have"
+                );
+                diagnostics.push(about(&shown, message));
+            } else if document {
+                documents.push(path);
+            }
+        }
+    }
+}
+
+/// The text of the document at `inside` in the pack's folder, opened without following a link or waiting on a pipe,
+/// and read up to [`DOCUMENT_BYTES`]; or what is wrong.
+fn read_document(folder: &Path, inside: &Path) -> Result<String, String> {
+    let opened = open_below(folder, inside)?;
+    let metadata =
+        (opened.metadata()).map_err(|error| format!("the file cannot be read: {error}"))?;
+    if !metadata.is_file() {
+        return Err("it is not a file".into());
+    }
+    // The file may grow while it is read; no more than the limit is taken.
+    let mut bytes = Vec::new();
+    (opened.take(DOCUMENT_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|error| format!("the file cannot be read: {error}"))?;
+    if bytes.len() as u64 > DOCUMENT_BYTES {
+        return Err(format!(
+            "the document has more than the {DOCUMENT_BYTES} bytes a document of a pack may have"
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| "the file is not text in UTF-8".into())
 }
