@@ -3,7 +3,7 @@
 mod broker;
 
 use broker::{Broker, Seen, Will};
-use jukelet_plugin_mqtt::client::{KEPT_EVENTS, LARGEST, WAITING};
+use jukelet_plugin_mqtt::client::{KEPT_EVENTS, LARGEST, READ, WAITING};
 use jukelet_plugin_mqtt::{
     Broker as Address, Client, Event, Link, Password, Refused, Settings, Timing,
 };
@@ -503,4 +503,46 @@ fn keeps_what_waits_within_bounds_and_says_what_it_dropped() {
     assert!(dropped > 0, "nothing was dropped");
     assert_eq!(messages + dropped, sent);
     assert!(matches!(said[0], Event::Overflow { .. }), "{:?}", said[0]);
+}
+
+#[test]
+fn passes_over_a_message_too_large_and_stays_connected() {
+    let broker = Broker::start();
+    broker.publish("jukelet/command/big", &vec![b'x'; 300 * 1024], true);
+    let mut client = start(&settings(&broker));
+    client.subscribe("jukelet/command/#").unwrap();
+    let said = until(&mut client, |event| matches!(event, Event::TooLarge { .. }));
+    assert_eq!(
+        said,
+        [
+            Event::Connected,
+            Event::TooLarge {
+                topic: "jukelet/command/big".into(),
+                bytes: 300 * 1024,
+            },
+        ]
+    );
+    broker.publish("jukelet/command/stop", b"now", false);
+    let said = until(&mut client, |event| matches!(event, Event::Message { .. }));
+    assert!(matches!(&said[..], [Event::Message { topic, .. }] if topic == "jukelet/command/stop"));
+    assert_eq!(broker.attempts().len(), 1);
+}
+
+#[test]
+fn a_message_it_cannot_read_ends_the_connection_and_the_pauses_still_grow() {
+    // Kept by the broker and sent on every subscription, so every connection breaks right after the broker took it.
+    let broker = Broker::start();
+    broker.publish("jukelet/command/huge", &vec![b'x'; READ + 1], true);
+    let mut client = start(&settings(&broker));
+    client.subscribe("jukelet/command/#").unwrap();
+    let mut pauses = Vec::new();
+    while pauses.len() < 3 {
+        for event in until(&mut client, disconnected) {
+            if let Event::Disconnected { again_in, .. } = event {
+                pauses.push(again_in);
+            }
+        }
+    }
+    let millis = |ms| Duration::from_millis(ms);
+    assert_eq!(pauses[..3], [millis(40), millis(80), millis(160)]);
 }

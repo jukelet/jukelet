@@ -25,9 +25,13 @@ pub const OFFLINE: &str = "offline";
 /// published at once on a connection.
 pub const WAITING: usize = 256;
 
-/// The largest packet the client sends or takes, 256 KiB: much more than the discovery of a household needs, and
-/// less than any broker's own limit.
+/// The largest message the client sends or passes on, 256 KiB: much more than the discovery of a household needs,
+/// and less than any broker's own limit. A larger one that comes is said ([`Event::TooLarge`]) and not passed on.
 pub const LARGEST: usize = 256 * 1024;
+
+/// The largest packet the client reads, 1 MiB. One larger cannot be passed over without reading it, so it ends the
+/// connection; reading any packet MQTT allows, up to 256 MiB, would hold that much memory on a small node.
+pub const READ: usize = 1024 * 1024;
 
 /// How many events wait at most for [`Link::events`], and how many bytes of messages among them. Past either, the
 /// oldest message is dropped, or the oldest event where no message waits, and that is said ([`Event::Overflow`]).
@@ -167,7 +171,7 @@ impl Client {
         options
             .set_keep_alive(timing.keep_alive)
             .set_clean_session(true)
-            .set_max_packet_size(LARGEST, LARGEST)
+            .set_max_packet_size(READ, LARGEST)
             .set_last_will(LastWill::new(&status, OFFLINE, QoS::AtLeastOnce, true));
         if let Some(user) = &settings.user {
             let password = settings.password.as_ref().map(Password::reveal);
@@ -358,10 +362,17 @@ impl Worker {
                     self.say(Event::Connected);
                 }
                 Ok(Ok(rumqttc::Event::Incoming(Packet::Publish(publish)))) => {
-                    self.say(Event::Message {
-                        topic: publish.topic,
-                        payload: publish.payload.to_vec(),
-                        retained: publish.retain,
+                    let bytes = publish.payload.len();
+                    self.say(match bytes > LARGEST {
+                        true => Event::TooLarge {
+                            topic: publish.topic,
+                            bytes,
+                        },
+                        false => Event::Message {
+                            topic: publish.topic,
+                            payload: publish.payload.to_vec(),
+                            retained: publish.retain,
+                        },
                     });
                 }
                 Ok(Ok(_)) => {}

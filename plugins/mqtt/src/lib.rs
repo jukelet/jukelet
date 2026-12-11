@@ -14,8 +14,9 @@
 //! - A message goes at most once. One published while the client is not connected is refused rather than kept, and
 //!   one the client took just before a connection broke may be lost; the state published again on the next
 //!   connection replaces it.
-//! - Events wait for [`Link::events`] within [`client::KEPT_EVENTS`] and [`client::KEPT_BYTES`]; past them the
-//!   oldest messages are dropped, and that is said.
+//! - A message larger than [`client::LARGEST`] is neither sent nor passed on; one larger than [`client::READ`] cannot
+//!   be read past, and ends the connection. Events wait for [`Link::events`] within [`client::KEPT_EVENTS`] and
+//!   [`client::KEPT_BYTES`]; past them the oldest messages are dropped, and that is said.
 //! - A connection that breaks or cannot be made is tried again after a pause that doubles from
 //!   [`Timing::first_retry`] up to [`Timing::longest_retry`], and starts again from the first once a connection has
 //!   lasted as long as the longest pause.
@@ -60,6 +61,8 @@ pub enum Event {
         payload: Vec<u8>,
         retained: bool,
     },
+    /// A message larger than [`client::LARGEST`] came on a topic one of the filters matches, and was dropped.
+    TooLarge { topic: String, bytes: usize },
     /// Events were dropped because more waited than the client keeps: the oldest messages, or the oldest events where
     /// no message waited. It comes first in what [`Link::events`] gives.
     Overflow { dropped: usize },

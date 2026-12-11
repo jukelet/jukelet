@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// The largest packet the broker takes.
-const LARGEST: usize = 1024 * 1024;
+/// The largest packet the broker takes and sends.
+const LARGEST: usize = 4 * 1024 * 1024;
 
 /// A last will, as a client asked for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
