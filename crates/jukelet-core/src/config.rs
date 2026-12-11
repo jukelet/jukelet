@@ -5608,14 +5608,37 @@ pub fn mode_end(
 
 /// The node of a tree that `written` names at `at`, as a placement's `explore` writes it: `<source>` or
 /// `<source>/<node key>` of a source's tree, or of a tree of the configuration, whose node is checked here, as a
-/// source's tree cannot be (D115).
+/// source's tree cannot be (D115). A tree of a pack has the pack's namespace in its key, so it is written
+/// `<namespace>/<tree>` or `<namespace>/<tree>/<node key>`: where the first word names neither a source nor a tree,
+/// the first two name the tree.
 fn node_reference(
     document: &Document,
     at: &str,
     written: &str,
     problem: &mut impl FnMut(String, String),
 ) -> Option<NodeAt> {
-    match written.parse::<NodeAt>() {
+    let in_pack = |node: &NodeAt| {
+        let (tree, rest) = match node.node.as_deref()?.split_once('/') {
+            Some((tree, rest)) => (tree, Some(rest)),
+            None => (node.node.as_deref()?, None),
+        };
+        let tree = format!("{}/{tree}", node.source)
+            .parse::<ConfigKey>()
+            .ok()?;
+        document.trees.contains_key(&tree).then(|| NodeAt {
+            source: tree,
+            node: rest.map(Into::into),
+        })
+    };
+    let parsed = written.parse::<NodeAt>().map(|node| {
+        let named = document.sources.contains_key(&node.source)
+            || document.trees.contains_key(&node.source);
+        match named {
+            true => node,
+            false => in_pack(&node).unwrap_or(node),
+        }
+    });
+    match parsed {
         Ok(node) if document.sources.contains_key(&node.source) => Some(node),
         Ok(node) => match (document.trees.get(&node.source), &node.node) {
             (Some(tree), Some(key)) if !tree.has(key) => {
