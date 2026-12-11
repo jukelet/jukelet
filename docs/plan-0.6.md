@@ -131,7 +131,7 @@ alongside A4–A6.
 | id | what is built | needs hardware | state |
 |---|---|---|---|
 | B1 | `pack.yaml` read and checked (`docs/config-schema.md:361-394`): only permitted kinds, entities only in the pack's namespace; `jukelet pack check`. **Serves** F-COL-2. **Files** `crates/jukelet-core/src/config/pack.rs`, `crates/jukelet/src/pack.rs`. **Shared** `config-schema.md`. **Needs** – | no | built: the manifest (namespace, name, version, plugins with Cargo-style requirements, capabilities, `provides`) and the documents checked in the core, `semver` added; only the permitted sections; keys without a namespace; `$remove`, `items` and `speech` refused (D314); references outside the pack refused by validating the pack on its own, a rule template's with its holes filled and its defaults held to the pack's own, and a pack that cannot be read whole never valid; timers refused until B2; behaviours only from a list (D317); a link, a hard link, a special file and files above the size limits refused; `jukelet pack check`; "Packs as built" in `config-schema.md` with the draft's corrections. Not built: the namespace prefix (B2), sources (B3). Not verified: the Xtensa build with `semver` (CI does it); a pack's pictures and recordings are not looked for. For B2: `explore` ends the tree's key at the first `/`, so a namespaced tree needs a written form |
-| B2 | The pack layer read from the state folder, merged, watched and shown in `--origins`. The pack's keys put in its namespace, and its timers too: a timer's name, now one lower-case word, takes the namespace, and B1's refusal of timers in a pack is lifted. **Files** `layers.rs`, `crates/jukelet-host/src/config.rs`, `config/watch.rs`. **Shared** `config-schema.md`. **Needs** B1 | no | not started |
+| B2 | The pack layer read from the state folder, merged, watched and shown in `--origins`. The pack's keys put in its namespace, and its timers too: a timer's name, now one lower-case word, takes the namespace, and B1's refusal of timers in a pack is lifted. **Files** `layers.rs`, `crates/jukelet-host/src/config.rs`, `config/watch.rs`. **Shared** `config-schema.md`. **Needs** B1 | no | built: `Layer::Packs` between `defaults` and `files`, one layer for all packs (D364); the node reads `<state>/packs/<ns>/` (D307) and watches it, `jukelet config check`, `show` and `diff` read `--packs <folder>`, and the managed layer edits over it; each pack read as `jukelet pack check` reads one, in a folder named after its namespace (D360), and one that fails refuses the configuration (D361); keys and every value that names the pack's own entities put in the namespace (`config/pack/namespace.rs`), holes left; `--origins` and problems name the pack's file and line as the pack writes it; a folder of packs among the household's documents refused; timers named as keys, `ns/name`, a pack's timers in its namespace and `playback.stop` with `after` running the pack's `sleep`, B1's refusal lifted; a timer record's key `station name` with older `station/name` records moved (D363); `explore: <ns>/<tree>[/<node>]` (D362); a rule's press on a pack's screen, `<ns>/<screen>/<placement>`; a pack's rule that listens to a webhook refused, as the household's webhooks have tokens in its identity data; the API's `Place.layer` says `packs`. Not built: a pack's pictures and recordings, sources (B3), what the import and the update write (B4, B6). Not verified: the Xtensa build (CI does it); a node on real hardware with a pack. For B3: a pack's source reference is to be bound before the namespacing, which passes over what is not the pack's |
 | B3 | Source binding: a pack names a plugin, and the import binds it to one of the household's instances. **Needs** B2 | no | not started |
 | B4 | `jukelet pack import`: missing plugins, capabilities, review flags (threat model 4.6), attachment to profiles through `config.change`, terminal confirmation. **Serves** F-COL-3, S-13. **Needs** B3 | no | not started |
 | B5 | An availability query on the node (each item asked of its source for the account); unavailable items imported with ⚠️. **Serves** F-COL-3, S-13. **Files** `crates/jukelet-api/src/pack.rs`, `node/api.rs`, `server.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** B4 | no | not started |
@@ -153,7 +153,8 @@ alongside A4–A6.
   with a review flag; refuse `http-requests` and profiles in the first version. Reason: S-13 needs neither. Put to the
   owner, built as recommended in B1; the review flag comes with B4.
 - **D307**, **Where packs live:** `<state>/packs/<ns>/`, keeping the previous version for rollback. Reason: like
-  `managed`, it is written by the program.
+  `managed`, it is written by the program. Built as recommended in B2 for reading: a folder whose name starts with a
+  dot is passed over, so an import can write a pack beside it and keep the version before (B4, B6).
 - **D308**, **Archive format:** tar.gz. Reason: `tar` 0.4.46 is MIT OR Apache-2.0 and `flate2` is already in
   `Cargo.lock`.
 - **D309**, **Import through the API:** wait for the administration scope. Reason: importing is an administrator's act.
@@ -177,6 +178,29 @@ alongside A4–A6.
   refused, as it may do anything the plugin does. The other choice is to refuse only the two of accounts, which lets a
   plugin's behaviour through. Reason: as D314, threat model 4.6. A question put to the owner; built as recommended in
   B1.
+- **D360**, **A pack's folder is named after its namespace:** the folder of a pack in `<state>/packs/` has the `id` of
+  its manifest as its name, and one with another name is refused. The other choice is to take the namespace from the
+  manifest whatever the folder is called. Reason: two folders could then hold one pack, whose entities would be defined
+  twice, and an import or an update finds the pack by its namespace without reading every manifest. Put to the owner,
+  built as recommended in B2.
+- **D361**, **A pack that fails its checks:** it refuses the configuration, with the file and the line in the pack, and
+  a node runs on as it was, as after a broken document of the household's. The other choice is to leave the pack out
+  and say so in the log. Reason: a configuration is applied whole or not at all (S-25), and leaving a pack out quietly
+  takes its screens from under the household's references to them. Put to the owner, built as recommended in B2.
+- **D362**, **Exploring a pack's tree:** a placement explores a pack's tree as `<ns>/<tree>` and a node of it as
+  `<ns>/<tree>/<node>`; where the first word names neither a source nor a tree, the first two are the tree's key. The
+  other choice is a map, `explore: { tree, node }`. Reason: `explore` stays one text as the household writes it, and a
+  source's or a household's tree's key has no `/`, so the forms cannot be taken for each other. Put to the owner, built
+  as recommended in B2.
+- **D363**, **The key of a kept timer:** a running timer is kept under its station and its name apart by a space, as an
+  overrun already is, since a pack's timer has a `/` in its name; a record kept before under `station/name` is read and
+  kept again under the new key, so that the timer's later writes replace and delete it. Reason: `/` no longer tells the
+  station from the name. Put to the owner, built as recommended in B2.
+- **D364**, **One layer for all packs:** ADR 0005 writes a layer `packs/<namespace>` for each pack; the packs are one
+  layer, `packs`, of the merge, between `defaults` and `files`. The other choice is a layer for each, which makes the
+  layer a value with a namespace instead of one of four words. Reason: each pack's keys are in its own namespace, so
+  two packs never meet and their order changes nothing, and `--origins` names the pack's file, whose folder is the
+  namespace. Put to the owner, built as recommended in B2.
 
 **Cannot be verified without real services:**
 - availability of Spotify items in other countries;
