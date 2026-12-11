@@ -1,6 +1,6 @@
 //! Sessions with an owner (ADR 0014; F-SES-1, F-SES-6, F-PRF-12): what an output plays of Jukelet's belongs to the
-//! profile that was active when it started, whoever pauses it; the now-playing widget shows the owner; and a profile
-//! may keep the station while its own session plays.
+//! profile that was active when it started, whoever pauses it; the now-playing widget shows the owner where it is not
+//! the active profile; and a profile may keep the station while its own session plays.
 
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
@@ -191,12 +191,14 @@ fn a_session_belongs_to_the_profile_that_started_it_whoever_pauses_it() {
     assert_eq!(session(&core), None);
 }
 
+/// The badge says whose session it is wherever that is not the active profile, and the active profile's own session
+/// has none.
 #[test]
 fn the_now_playing_widget_shows_whose_session_it_is() {
     let mut core = start(vec![family(), leo()]);
     let outputs = core.step(press(0));
     let shown = widget(&outputs).expect("the widget changed");
-    assert_eq!(shown.badges, owner("Family", OwnerMark::Emoji("🏠".into())));
+    assert_eq!(shown.badges, []);
     let play = (outputs.iter())
         .find_map(|output| match output {
             Output::Effect(Effect::Play { play, .. }) => Some(*play),
@@ -204,11 +206,53 @@ fn the_now_playing_widget_shows_whose_session_it_is() {
         })
         .unwrap();
     core.step(report(play, Transport::Playing));
-    core.step(switch("leo"));
+    let outputs = core.step(switch("leo"));
+    let shown = widget(&outputs).expect("the widget changed");
+    assert_eq!(shown.badges, owner("Family", OwnerMark::Emoji("🏠".into())));
     let outputs = core.step(press(0));
-    // The family's session was replaced by Leo's.
+    // The family's session was replaced by Leo's, who is active.
+    let shown = widget(&outputs).expect("the widget changed");
+    assert_eq!(shown.badges, []);
+    let outputs = core.step(switch("family"));
     let shown = widget(&outputs).expect("the widget changed");
     assert_eq!(shown.badges, owner("Leo", OwnerMark::Letter('L')));
+}
+
+/// A public owner the station no longer offers is named by its badge as one it offers is, and a session of the
+/// household's profile has none, as it is nobody's.
+#[test]
+fn the_badge_names_an_owner_the_station_does_not_offer_and_not_the_household() {
+    let mut core = start(vec![family(), leo()]);
+    core.step(switch("leo"));
+    core.step(press(0));
+    // Leo stays a profile of the household, which the station no longer offers: it goes back to the family.
+    let mut without = setup(vec![family()]);
+    without.profiles = BTreeMap::from([(key("family"), family()), (key("leo"), leo())]);
+    let outputs = core.step(Input::SetupChanged {
+        setup: Box::new(without),
+    });
+    assert_eq!(
+        core.active_profile(&"home".parse().unwrap()).unwrap().key,
+        key("family")
+    );
+    let shown = widget(&outputs).expect("the widget changed");
+    assert_eq!(shown.badges, owner("Leo", OwnerMark::Letter('L')));
+
+    let us = Profile::new(key("household"), "Us", key("home"));
+    let mut core = start(vec![family(), us]);
+    assert_eq!(core.household_profile().key, key("household"));
+    core.step(switch("household"));
+    core.step(press(0));
+    assert_eq!(
+        session(&core).map(|(owner, _)| owner),
+        Some(key("household"))
+    );
+    // The widget is drawn as it was, without a badge, if it is drawn again at all.
+    let outputs = core.step(switch("family"));
+    assert!(
+        widget(&outputs).is_none_or(|shown| shown.badges.is_empty()),
+        "{outputs:?}"
+    );
 }
 
 #[test]
@@ -307,7 +351,8 @@ fn a_name_that_starts_with_no_letter_is_marked_by_its_first_letter() {
     let bear = Profile::new(key("bear"), "🐻 2 miśki", key("home"));
     let mut core = start(vec![family(), bear]);
     core.step(switch("bear"));
-    let outputs = core.step(press(0));
+    core.step(press(0));
+    let outputs = core.step(switch("family"));
     let shown = widget(&outputs).expect("the widget changed");
     assert_eq!(shown.badges, owner("🐻 2 miśki", OwnerMark::Letter('M')));
 }

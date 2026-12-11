@@ -939,6 +939,7 @@ impl Navigation {
         playback: OnOutput<'_>,
         profiles: &Profiles,
         profile: &Profile,
+        (owners, household): (&BTreeMap<ConfigKey, Profile>, &ConfigKey),
         mode: Option<&ConfigKey>,
         behaviours: &Behaviours,
         progresses: &Progresses,
@@ -973,6 +974,8 @@ impl Navigation {
                         home: !at_home(trail, &self.home),
                         profiles,
                         profile,
+                        owners,
+                        household,
                         mode,
                         behaviours,
                         progresses,
@@ -1065,6 +1068,10 @@ struct Lead<'a> {
     profiles: &'a Profiles,
     /// The station's active profile, which its widget shows.
     profile: &'a Profile,
+    /// Every profile of the household, of which one owns what the station's output plays (F-SES-6).
+    owners: &'a BTreeMap<ConfigKey, Profile>,
+    /// The key of the household's profile, which owns what nobody named a profile for.
+    household: &'a ConfigKey,
     /// The mode active on the station, whose behaviours are above all others (D157).
     mode: Option<&'a ConfigKey>,
     /// The behaviours, which give an item the name and icon the active profile sees it with.
@@ -1226,7 +1233,7 @@ fn compose(
 /// both cases the name and the icon that `core.label` and `core.icon` give the item for the active profile stand in
 /// for a label and an icon the placement does not give (F-SRC-6). Position, progress and the artwork of what plays
 /// come with stage C, which brings them from the outputs and sources. A badge in its
-/// top right corner says whose session it is: the owner profile's emoji, or the first letter of its name (F-SES-6).
+/// top right corner says whose session it is, where that is not the active profile ([`owner`]).
 /// With nothing of Jukelet's there, it shows what someone else plays on the output, as the output names it: its title,
 /// else its artist, else what the placement gives, with its live state and no badge, as it has no owner (F-SES-8).
 fn shows(
@@ -1319,16 +1326,17 @@ fn shows(
 }
 
 /// The badge of the profile that owns the session of the station's output (F-SES-6), in the top right corner: the
-/// top left one is the busy indicator's. A profile that the station no longer offers gets none: its name and icon are not known.
-///
-/// A station that offers one profile shows none: every session there is that profile's, and the badge would say
-/// nothing.
+/// top left one is the busy indicator's. It shows whenever the owner is not the station's active profile, whether the
+/// station offers the owner or not, as a session may come from outside the station: from the remote, a rule or a group.
+/// The active profile's own session needs none, and neither does one of the household's profile, which is nobody's. A
+/// profile the household no longer has gets none: its name and icon are not known.
 fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
-    if lead.profiles.selectable().len() < 2 {
+    let session = playback.session()?;
+    let key = &session.whose.owner;
+    if *key == lead.profile.key || key == lead.household {
         return None;
     }
-    let session = playback.session()?;
-    let profile = lead.profiles.get(&session.whose.owner)?;
+    let profile = lead.owners.get(key)?;
     let mark = match &profile.icon {
         Some(Icon::Emoji(emoji))
         | Some(Icon::Picture {
