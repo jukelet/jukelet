@@ -1592,7 +1592,16 @@ fn tile(
             kind: BadgeKind::Limit,
             corner: Corner::TopRight,
         }],
-        // A profile the station does not offer: a press is refused.
+        // A profile the station does not offer, and every profile and the switcher while the active profile is a
+        // private one that keeps the devices from switching away from it (F-PRF-3): a press is refused.
+        Some(Target::Profile(_) | Target::Action(Action::Switcher))
+            if !lead.profile.lets_devices_switch() =>
+        {
+            vec![Badge {
+                kind: BadgeKind::Unavailable,
+                corner: Corner::TopRight,
+            }]
+        }
         Some(Target::Profile(profile)) if lead.profiles.get(profile).is_none() => vec![Badge {
             kind: BadgeKind::Unavailable,
             corner: Corner::TopRight,

@@ -8,9 +8,13 @@
 //!
 //! A profile may be switched to with a key of the profile (`profile.switch`) or through the API. While a profile other
 //! than the default is active, the station goes back to its default when nobody has touched any of its surfaces for as
-//! long as the profile's `return` says (F-PRF-8, F-PRF-12); a profile without one stays. Staying while the profile's
-//! own session plays needs sessions (row D1), and returning at a set time needs the clock of 0.3. PINs and private
-//! profiles come with the further rows of stage A of `docs/plan-0.2.md`.
+//! long as the profile's `return` says (F-PRF-8, F-PRF-12); a public profile without one stays, and may stay while its
+//! own session plays.
+//!
+//! A private profile (F-PRF-3, ADR 0013) is no station's to offer: only a client of the API with the grant makes it
+//! active, never a device or a rule. It always returns, after [`PRIVATE_RETURN_AFTER`] unless it says another time, and
+//! does not stay while its session plays, so that a listener who comes after its user does not keep a station without
+//! limits. A device switches the station away from it only if the profile allows it.
 //!
 //! A profile sees the screens of the library attached to it, or all of them, without the placements it hides on them,
 //! and with the slots of its layout template on those that have no template of their own (F-SCR-1, F-SCR-3,
@@ -36,14 +40,23 @@ pub struct Profile {
     /// The highest volume a press on a volume key asks for while the profile is active, in per cent; 100 for none.
     pub volume_ceiling: u8,
     /// After how many seconds without input on a surface of the station the station goes back to its default profile
-    /// while this one is active (F-PRF-8, F-PRF-12); nothing for never. The default profile itself does not return.
+    /// while this one is active (F-PRF-8, F-PRF-12); nothing for never, except for a private profile, which always
+    /// returns ([`Profile::returns_after`]). The default profile itself does not return.
     pub return_after: Option<u32>,
     /// Whether switching to this profile on a device asks for its PIN (F-PRF-4, D26). A switch through the API does
     /// not.
     pub pin: bool,
     /// Whether the station stays in this profile, without counting the time, while the profile's own session on the
-    /// station's output starts or plays (F-PRF-12, ADR 0013): the return counts from when it stops or pauses.
+    /// station's output starts or plays (F-PRF-12, ADR 0013): the return counts from when it stops or pauses. A private
+    /// profile never stays ([`Profile::stays_while_own_session_plays`]).
     pub stays_while_playing: bool,
+    /// Whether the profile is private (F-PRF-3): offered on no station, made active only through the API, and named on
+    /// no device.
+    pub private: bool,
+    /// Whether a device may switch the station away from this profile while it is private and active there: to a
+    /// profile the station offers, with a key of that profile or its switcher (F-PRF-3). A public profile always lets
+    /// it.
+    pub switch_back: bool,
     /// Whether the profile may pin what it finds in exploration to a screen of the library (F-EXP-6): a long press on
     /// an item's tile there opens the item's menu for it.
     pub pin_items: bool,
@@ -132,6 +145,8 @@ impl Profile {
             return_after: None,
             pin: false,
             stays_while_playing: false,
+            private: false,
+            switch_back: false,
             pin_items: false,
             screens: ProfileScreens::default(),
             language: None,
@@ -182,6 +197,40 @@ impl Profile {
         self
     }
 
+    /// A private profile (F-PRF-3).
+    pub fn kept_private(mut self) -> Self {
+        self.private = true;
+        self
+    }
+
+    /// A private profile that lets a device switch the station away from it (F-PRF-3).
+    pub fn switching_back(mut self) -> Self {
+        self.switch_back = true;
+        self
+    }
+
+    /// After how many seconds without input on a surface of the station the station goes back from this profile to its
+    /// default (F-PRF-8): `return_after`, and for a private profile that names no time [`PRIVATE_RETURN_AFTER`], as the
+    /// return cannot be switched off for one.
+    pub fn returns_after(&self) -> Option<u32> {
+        match self.private {
+            true => Some(self.return_after.unwrap_or(PRIVATE_RETURN_AFTER)),
+            false => self.return_after,
+        }
+    }
+
+    /// Whether the station stays in this profile while the profile's own session starts or plays (F-PRF-12): never for
+    /// a private profile, which always returns.
+    pub fn stays_while_own_session_plays(&self) -> bool {
+        self.stays_while_playing && !self.private
+    }
+
+    /// Whether a device may switch the station away from this profile while it is active there (F-PRF-3): always from
+    /// a public profile, and from a private one only if it allows it.
+    pub fn lets_devices_switch(&self) -> bool {
+        !self.private || self.switch_back
+    }
+
     /// A profile that sees the library as `screens` says.
     pub fn with_screens(mut self, screens: ProfileScreens) -> Self {
         self.screens = screens;
@@ -200,6 +249,10 @@ impl Profile {
         })
     }
 }
+
+/// After how many seconds without input a station goes back from a private profile that names no time of its own: half
+/// an hour, as F-PRF-8 and scenario S-17 give it.
+pub const PRIVATE_RETURN_AFTER: u32 = 30 * 60;
 
 /// The key of the household's profile where the household names none: a profile of the household's own so keyed is
 /// it, as its key says, and without one the core makes it ([`Profile::household`]). The two share whatever the node

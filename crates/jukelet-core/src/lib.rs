@@ -801,6 +801,12 @@ pub enum Event {
         why: SwitchRefusal,
         surface: Option<SurfaceId>,
     },
+    /// A press on `surface` asked to switch the station away from its active profile, a private one that keeps devices
+    /// from doing so (F-PRF-3), and the profile stayed. The event names no profile, as the device names none.
+    SwitchHeld {
+        station: ConfigKey,
+        surface: SurfaceId,
+    },
     /// A press on a key of a profile with a PIN opened the screen of its digits on the surface (F-PRF-10).
     PinAsked {
         surface: SurfaceId,
@@ -1194,15 +1200,15 @@ pub enum SwitchRefusal {
 /// Why the station's active profile changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Switch {
-    /// Someone asked for it: a key of the profile, or a client of the API.
+    /// Someone asked for it: a key of the profile, or a client of the API, which alone makes a private profile active.
     Asked,
     /// A rule's action switched it (D101); the rule is said before, in [`Event::RuleFired`].
     Rule,
     /// Nobody touched a surface of the station for as long as the profile allows, and the station went back to its
     /// default profile (F-PRF-8, F-PRF-12).
     Returned,
-    /// A change of the configuration left the active profile no longer selectable, and the station went back to its
-    /// default profile.
+    /// A change of the configuration left the active profile no longer selectable, nor a private profile of the
+    /// household's, and the station went back to its default profile.
     Unselectable,
 }
 
@@ -1530,8 +1536,11 @@ struct Station {
     navigation: Navigation,
     lights: Lights,
     profiles: Profiles,
-    /// The key of the station's active profile, always one of `profiles`.
+    /// The key of the station's active profile: one of `profiles`, or the private profile `private` holds.
     active: ConfigKey,
+    /// The private profile active on the station, if one is (F-PRF-3): no station offers it, so only a client of the
+    /// API makes it active, and it goes when the station switches to another profile.
+    private: Option<Profile>,
     /// Milliseconds since the last input on a surface of the station, or since the active profile changed: how long
     /// the station has been left alone, for the return to its default profile.
     idle: u64,
@@ -1619,6 +1628,7 @@ impl Station {
             lights: Lights::new(setup.light),
             profiles: setup.profiles,
             active: profile.key,
+            private: None,
             idle: 0,
             toggled: None,
             lists: BTreeMap::new(),
@@ -1646,7 +1656,24 @@ impl Station {
 
     /// The station's active profile.
     fn active_profile(&self) -> &Profile {
-        (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile())
+        match &self.private {
+            Some(private) => private,
+            None => (self.profiles.get(&self.active)).unwrap_or(self.profiles.default_profile()),
+        }
+    }
+
+    /// A profile of the station: one it offers, or the private profile active on it.
+    fn profile(&self, key: &ConfigKey) -> Option<&Profile> {
+        match &self.private {
+            Some(private) if private.key == *key => Some(private),
+            _ => self.profiles.get(key),
+        }
+    }
+
+    /// Whether the station's active profile keeps a device from switching the station away from it: a private profile
+    /// that does not allow it (F-PRF-3).
+    fn holds_devices(&self) -> bool {
+        !self.active_profile().lets_devices_switch()
     }
 
     /// How long the station may be left alone before it goes back to its default profile, in milliseconds: nothing
@@ -1656,8 +1683,7 @@ impl Station {
         if self.active == default.key {
             return None;
         }
-        let active = self.profiles.get(&self.active)?;
-        active.return_after.map(|seconds| u64::from(seconds) * 1000)
+        (self.active_profile().returns_after()).map(|seconds| u64::from(seconds) * 1000)
     }
 
     /// Whether the station waits for time to go by: a return, a surface that may dim, a press on play and pause
@@ -2139,7 +2165,7 @@ impl Core {
 
     /// What the rules say now on `station` for `profile` (ADR 0009, D96): the restrictions that apply, the ceiling of the
     /// volume keys and where it comes from, and for `item`, whether a rule denies it, as a press would find it. Nothing
-    /// for a station the node does not have, or a profile that cannot be chosen on it.
+    /// for a station the node does not have, or a profile that cannot be chosen on it and is not active there.
     pub fn explain_rules(
         &self,
         station: &ConfigKey,
@@ -2147,7 +2173,7 @@ impl Core {
         item: Option<ItemId>,
     ) -> Option<rules::Explanation> {
         let s = self.station(station)?;
-        let own = self.stations[s].profiles.get(profile)?.volume_ceiling;
+        let own = self.stations[s].profile(profile)?.volume_ceiling;
         let facts = self.facts(s, profile);
         let applying = (self.rules.applying(&facts))
             .map(|(rule, restriction)| (rule.key.clone(), restriction.clone()))
@@ -3141,7 +3167,7 @@ impl Core {
 
     /// Makes `profile` the active one of the station `s`, if it is selectable there and not active already.
     fn switch_profile(&mut self, s: usize, profile: ConfigKey, why: Switch) -> Vec<Output> {
-        let station = &mut self.stations[s];
+        let station = &self.stations[s];
         if profile == station.active {
             return Vec::new();
         }
@@ -3153,7 +3179,35 @@ impl Core {
                 surface: None,
             })];
         }
+        self.switched(s, profile, None, why)
+    }
+
+    /// Makes `profile` the active one of the station `s` for a client of the API (F-PRF-2): one the station offers, or a
+    /// private profile of the household's, which only the API makes active (F-PRF-3). Whether the client may make a
+    /// private profile active is for the host to decide, from the client's grants (ADR 0023).
+    fn switch_asked(&mut self, s: usize, profile: ConfigKey) -> Vec<Output> {
+        let station = &self.stations[s];
+        let private = (self.profiles.get(&profile)).filter(|private| {
+            private.private && profile != station.active && station.profiles.get(&profile).is_none()
+        });
+        match private.cloned() {
+            Some(private) => self.switched(s, profile, Some(private), Switch::Asked),
+            None => self.switch_profile(s, profile, Switch::Asked),
+        }
+    }
+
+    /// The station `s` listens as `profile` from now on, which `private` is when it is a private profile: its idle time
+    /// starts again and every surface goes to the profile's home.
+    fn switched(
+        &mut self,
+        s: usize,
+        profile: ConfigKey,
+        private: Option<Profile>,
+        why: Switch,
+    ) -> Vec<Output> {
+        let station = &mut self.stations[s];
         let from = core::mem::replace(&mut station.active, profile.clone());
+        station.private = private;
         station.idle = 0;
         self.occurred.push((
             Occurrence::Switched {
@@ -3176,8 +3230,7 @@ impl Core {
     /// after a switch of the profile (D157).
     fn renew_screens(&mut self, s: usize) -> Vec<Output> {
         let station = &self.stations[s];
-        let profile = (station.profiles.get(&station.active))
-            .expect("the active profile is one of the station's");
+        let profile = station.active_profile();
         let mode = (self.modes.active(&station.key)).and_then(|mode| self.mode_setups.get(mode));
         let (shown, home) = seen(&self.screens, &self.behaviours, profile, mode);
         let station = &mut self.stations[s];
@@ -3216,8 +3269,7 @@ impl Core {
             return self.renew_screens(s);
         }
         let station = &self.stations[s];
-        let profile = (station.profiles.get(&station.active))
-            .expect("the active profile is one of the station's");
+        let profile = station.active_profile();
         let (shown, home) = seen(&self.screens, &self.behaviours, profile, None);
         self.remake_lists(s);
         let outputs = self.stations[s].navigation.set(shown, home, false);
@@ -3367,8 +3419,7 @@ impl Core {
     /// the station's output.
     fn held(&self, s: usize) -> bool {
         let station = &self.stations[s];
-        let stays = (station.profiles.get(&station.active))
-            .is_some_and(|profile| profile.stays_while_playing);
+        let stays = station.active_profile().stays_while_own_session_plays();
         stays
             && self
                 .playback
@@ -3805,6 +3856,16 @@ impl Core {
                     None => {}
                 }
                 outputs
+            }
+            // A private profile may keep the station's devices from switching away from it (F-PRF-3): the key is
+            // refused, before a PIN is asked for.
+            Pressed::Profile { .. } | Pressed::Switcher if self.stations[s].holds_devices() => {
+                let station = &mut self.stations[s];
+                station.navigation.refuse(surface, key);
+                vec![Output::Event(Event::SwitchHeld {
+                    station: station.key.clone(),
+                    surface,
+                })]
             }
             Pressed::Profile { profile } => {
                 // A device switches to a profile with a PIN only once the PIN is entered (F-PRF-4), and not at all
@@ -5673,9 +5734,7 @@ impl Core {
     /// The alphabet of the active profile of the station `s`: its language's, or the household's, which a profile
     /// without its own has (D119).
     fn alphabet(&self, s: usize) -> letters::Alphabet {
-        let station = &self.stations[s];
-        let language =
-            (station.profiles.get(&station.active)).and_then(|active| active.language.as_deref());
+        let language = self.stations[s].active_profile().language.as_deref();
         letters::Alphabet::of(language)
     }
 
@@ -7435,11 +7494,16 @@ impl Core {
     fn station_changed(&mut self, s: usize, setup: StationSetup, same_items: bool) -> Vec<Output> {
         let returned_after = self.stations[s].returns_after();
         let station = &self.stations[s];
-        // The active profile stays while it can still be chosen; otherwise the station goes back to its default, as
-        // a switch would.
-        let profile = match setup.profiles.get(&station.active) {
-            Some(profile) => profile.clone(),
-            None => setup.profiles.default_profile().clone(),
+        // The active profile stays while it can still be chosen, or while it is a private profile the household still
+        // has, as the setup has it now; otherwise the station goes back to its default, as a switch would.
+        let private = (station.private.as_ref())
+            .and_then(|_| self.profiles.get(&station.active))
+            .filter(|profile| profile.private && setup.profiles.get(&profile.key).is_none())
+            .cloned();
+        let profile = match (setup.profiles.get(&station.active), &private) {
+            (Some(profile), _) => profile.clone(),
+            (None, Some(private)) => private.clone(),
+            (None, None) => setup.profiles.default_profile().clone(),
         };
         let switched = profile.key != station.active;
         let mode = (self.modes.active(&station.key)).and_then(|mode| self.mode_setups.get(mode));
@@ -7483,6 +7547,7 @@ impl Core {
         // is left as a screen that is gone.
         // They are made with the template of the active profile as the setup has it now (found by the review of A4).
         self.stations[s].profiles = setup.profiles;
+        self.stations[s].private = private;
         self.remake_lists(s);
         self.remake_profile_screens(s);
         let station = &mut self.stations[s];
@@ -7583,7 +7648,7 @@ impl Core {
                 None => Vec::new(),
             },
             Input::SwitchProfile { station, profile } => match self.station(&station) {
-                Some(s) => self.switch_profile(s, profile, Switch::Asked),
+                Some(s) => self.switch_asked(s, profile),
                 None => vec![Output::Event(Event::ProfileSwitchRefused {
                     station,
                     profile,
@@ -8400,7 +8465,10 @@ impl Core {
         let mut tiles = Vec::new();
         for (s, (station, denials)) in self.stations.iter_mut().zip(&denials).enumerate() {
             let profiles = &station.profiles;
-            let profile = (profiles.get(&station.active)).unwrap_or(profiles.default_profile());
+            let profile = match &station.private {
+                Some(private) => private,
+                None => (profiles.get(&station.active)).unwrap_or(profiles.default_profile()),
+            };
             tiles.extend(station.navigation.refresh(
                 self.playback.on(&station.output),
                 profiles,
