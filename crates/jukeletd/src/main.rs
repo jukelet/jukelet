@@ -74,17 +74,21 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  keep it in identity.json in the node's state folder, and print the path to call:
                  /hooks/<token>, at the address of --hooks. With --clear, take the webhook away.
                  A node reads the tokens when it starts.
-  backup         Copy what a node keeps in its state folder, also while the node runs, each into a
-                 new file: with --to, the state database, whole as it was at one moment; with
-                 --identity, the identity data (identity.json: the PINs, secrets, tokens of webhooks
-                 and sign-ins of accounts), readable only by the user who runs it. Keep that one as a
-                 password. The copy of the state never holds the identity data, and a node restored
-                 without them has no PIN, secret, webhook or sign-in.
+  backup         Copy the state and the identity data of a node's state folder, also while the node
+                 runs, each into a new file: with --to, the state database, whole as it was at one
+                 moment; with --identity, the identity data (identity.json: the PINs, secrets, tokens
+                 of webhooks and sign-ins of accounts), readable only by the user who runs it. Keep
+                 that one as a password. The copy of the state never holds the identity data, and a
+                 node restored without them has no PIN, secret, webhook or sign-in. Nothing else of
+                 the folder is copied: managed.yaml is configuration, kept with it, and the node writes
+                 it whole, so copy it as a file; the cache and the sounds of speech are made again.
   restore        Put back what backup copied: the state database from the file of --from, the
                  identity data from the file of --identity. Each is checked first and replaces what
                  the folder has. Refused while a node runs on the folder: a node holds the folder's
                  lock, state.lock, while it runs, and the system lets it go when the node ends, also
-                 when it crashes. Run it as the user the node runs as, who must own what it puts back.
+                 when it crashes. Refused too where the folder cannot be locked, as on NFS without
+                 its lock manager; a node runs there without the lock. Run it as the user the node
+                 runs as, who must own what it puts back.
   query          Ask a running node's API one of its queries, with its parameters as key=value, and
                  print the answer as JSON: `jukeletd query station.blocked station=living-room`.
                  The queries are those of schemas/openapi.json.
