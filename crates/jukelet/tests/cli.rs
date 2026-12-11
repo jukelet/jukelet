@@ -791,6 +791,77 @@ classic-tales/pack.yaml: a pack is a folder with its manifest, pack.yaml, at the
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn pack_check_reads_only_the_files_inside_the_pack() {
+    let files = [
+        ("pack.yaml", PACK_MANIFEST),
+        ("screens/stories.yaml", PACK_SCREENS),
+        ("more.yml", PACK_MORE),
+    ];
+    let check = |folder: &Path| {
+        let (code, out, said) = jukelet(folder, &["pack", "check", "classic-tales"]);
+        assert_eq!((code, out.as_str()), (Some(1), ""), "{said}");
+        said
+    };
+
+    // Links to a document and to a folder outside the pack, which are not read.
+    let folder = pack("links", &files);
+    let outside = folder.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(
+        outside.join("b.yaml"),
+        "schema: 1\nscreens:\n  b: { name: B }\n",
+    )
+    .unwrap();
+    let pack_at = folder.join("classic-tales");
+    std::os::unix::fs::symlink(outside.join("b.yaml"), pack_at.join("b.yaml")).unwrap();
+    std::os::unix::fs::symlink(&outside, pack_at.join("more")).unwrap();
+    assert_eq!(
+        check(&folder),
+        "\
+classic-tales/b.yaml: a link, which a pack does not have: everything of a pack is in its folder
+classic-tales/more: a link, which a pack does not have: everything of a pack is in its folder
+2 problems; the pack cannot be imported
+"
+    );
+
+    // A named pipe in the place of the manifest, which is not waited on.
+    let folder = pack("pipe", &files[1..]);
+    let made = std::process::Command::new("mkfifo")
+        .arg(folder.join("classic-tales/pack.yaml"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    assert_eq!(
+        check(&folder),
+        "\
+classic-tales/pack.yaml: neither a file nor a folder, which is all a pack has
+1 problem; the pack cannot be imported
+"
+    );
+
+    // A document larger than a pack's documents may be, and files larger together than a pack may be: a file of 256
+    // MiB that takes no room on the disk, as nothing is written in it.
+    let folder = pack("large", &files);
+    let large = format!("{PACK_MORE}#{}\n", "x".repeat(1 << 20));
+    std::fs::write(folder.join("classic-tales/more.yml"), &large).unwrap();
+    let recording = std::fs::File::create(folder.join("classic-tales/tale.ogg")).unwrap();
+    recording.set_len(256 << 20).unwrap();
+    let together = PACK_MANIFEST.len() + PACK_SCREENS.len() + large.len() + (256 << 20);
+    assert_eq!(
+        check(&folder),
+        format!(
+            "\
+classic-tales/more.yml: the document has {} bytes, more than the 1048576 a document of a pack may have
+classic-tales: the pack's files have {together} bytes together, more than the 268435456 a pack may have
+2 problems; the pack cannot be imported
+",
+            large.len()
+        )
+    );
+}
+
 #[test]
 fn counters_reset_asks_the_node_and_says_what_it_answered() {
     let node = answering(&[("/api/v1/commands/counters.reset", "200 OK", "null")]);
