@@ -475,7 +475,8 @@ const PASSWORDS: [&str; 3] = [
 ];
 
 /// The setup and each change of the users are written with who asked, the user and its role, and never a password or
-/// the setup code; what is refused, as a wrong code or taking the last administrator away, is not written.
+/// the setup code; what is refused, as a wrong code or taking the last administrator away, and what changes nothing, as
+/// a role the user has already, is not written.
 #[test]
 fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code() {
     let mut home = household(HOUSEHOLD);
@@ -514,14 +515,13 @@ fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code
         Some("user-exists")
     );
     let named = |name: &str| name.to_owned();
-    node.set_user_role(
-        &ada,
-        &SetRole {
-            name: named("bob"),
-            role: UserRole::Guest,
-        },
-    )
-    .unwrap();
+    let guest = SetRole {
+        name: named("bob"),
+        role: UserRole::Guest,
+    };
+    node.set_user_role(&ada, &guest).unwrap();
+    // The role bob has already changes nothing, and is not written.
+    node.set_user_role(&ada, &guest).unwrap();
     node.set_user_password(
         &local,
         &SetPassword {
@@ -569,10 +569,10 @@ fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code
     assert!(!json.contains(&code.replace('-', "")), "{json}");
 }
 
-/// The users are kept apart from the trail and changed before it is written: a change of them the trail cannot record
-/// stands, and is answered as such.
+/// A change of the users is written before the users are kept, and one the trail cannot record is not made: no setup,
+/// no user, no role and no password that the trail does not have.
 #[test]
-fn a_change_of_users_the_trail_cannot_record_is_answered_so() {
+fn a_change_of_users_the_trail_cannot_record_is_not_made() {
     let store = Refusing::default();
     let refusing = store.refusing.clone();
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
@@ -582,19 +582,19 @@ fn a_change_of_users_the_trail_cannot_record_is_answered_so() {
     let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
         .expect("the node starts");
     let local = Caller::local();
-    node.use_users(Users::in_memory());
+    let users = Users::in_memory();
+    node.use_users(users.clone());
     let code = setup_code(&mut node);
-    refusing.set(true);
-    let answered = |answer: Result<(), jukelet_api::error::Error>| {
+    let not_audited = |answer: Result<(), jukelet_api::error::Error>| {
         let error = answer.unwrap_err();
-        (error.kind, error.reason.unwrap_or_default(), error.message)
-    };
-    let not_audited = |made: &str| {
-        (
-            ErrorKind::Unavailable,
-            "not-audited".to_owned(),
-            format!("{made}, and the audit trail could not record it; the node's log says why"),
-        )
+        assert_eq!(
+            (error.kind, error.reason.as_deref(), error.message.as_str()),
+            (
+                ErrorKind::Unavailable,
+                Some("not-audited"),
+                "the change was not made: the audit trail could not record it; the node's log says why"
+            )
+        );
     };
 
     let setup = FinishSetup {
@@ -602,49 +602,111 @@ fn a_change_of_users_the_trail_cannot_record_is_answered_so() {
         name: "ada".into(),
         password: PASSWORDS[0].into(),
     };
-    assert_eq!(
-        answered(node.finish_setup(&local, &setup).map(drop)),
-        not_audited("'ada' is the node's first administrator")
-    );
-    assert!(!node.setup_status(&local).unwrap().needed);
+    refusing.set(true);
+    not_audited(node.finish_setup(&local, &setup).map(drop));
+    assert!(node.setup_status(&local).unwrap().needed);
+    assert_eq!(users.list().unwrap(), []);
+    // The code is still the one: it was not entered wrong.
+    refusing.set(false);
+    node.finish_setup(&local, &setup).unwrap();
     let create = CreateUser {
         name: "bob".into(),
         role: UserRole::Member,
         password: PASSWORDS[1].into(),
     };
-    assert_eq!(
-        answered(node.create_user(&local, &create).map(drop)),
-        not_audited("the user 'bob' was made")
-    );
+    node.create_user(&local, &create).unwrap();
+
+    refusing.set(true);
+    let carol = CreateUser {
+        name: "carol".into(),
+        ..create
+    };
+    not_audited(node.create_user(&local, &carol).map(drop));
     let set = SetRole {
         name: "bob".into(),
         role: UserRole::Guest,
     };
-    assert_eq!(
-        answered(node.set_user_role(&local, &set)),
-        not_audited("the user 'bob' is a guest now")
-    );
+    not_audited(node.set_user_role(&local, &set));
     let set = SetPassword {
         name: "bob".into(),
         password: PASSWORDS[2].into(),
     };
+    not_audited(node.set_user_password(&local, &set));
+    not_audited(node.remove_user(&local, &RemoveUser { name: "bob".into() }));
+    let kept: Vec<_> = (users.list().unwrap().into_iter())
+        .map(|user| (user.name, user.role))
+        .collect();
     assert_eq!(
-        answered(node.set_user_password(&local, &set)),
-        not_audited("the user 'bob' has a new password")
+        kept,
+        [
+            ("ada".to_owned(), jukelet_host::caller::Role::Administrator),
+            ("bob".to_owned(), jukelet_host::caller::Role::Member)
+        ]
     );
-    let users = node.list_users(&local).unwrap().users;
+    assert!(users.check("bob", PASSWORDS[1]).unwrap().is_some());
+    refusing.set(false);
+    let written: Vec<Audited> = said(&mut node).into_iter().map(|(_, what)| what).collect();
     assert_eq!(
-        (users.iter())
-            .map(|user| (user.name.as_str(), user.role))
-            .collect::<Vec<_>>(),
-        [("ada", UserRole::Administrator), ("bob", UserRole::Guest)]
+        written,
+        [
+            Audited::SetupFinished { user: "ada".into() },
+            Audited::UserCreated {
+                user: "bob".into(),
+                role: UserRole::Member,
+            },
+        ]
     );
+}
+
+/// A change of the users written to the trail whose users then cannot be kept gets a second entry that says it was
+/// not made.
+#[cfg(unix)]
+#[test]
+fn a_change_of_users_that_cannot_be_kept_is_said_not_made() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut home = household(HOUSEHOLD);
+    let node = &mut home.node;
+    let local = Caller::local();
+    let state = Path::new(env!("CARGO_TARGET_TMPDIR")).join("audit/unkept-users");
+    let _ = std::fs::remove_dir_all(&state);
+    let users = Users::in_folder(&state);
+    node.use_users(users.clone());
+    let setup = FinishSetup {
+        code: setup_code(node),
+        name: "ada".into(),
+        password: PASSWORDS[0].into(),
+    };
+    node.finish_setup(&local, &setup).unwrap();
+    // The identity data can be read and held, and not written again: the folder takes no new file.
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(state.join("probe"), "").is_ok() {
+        // Whoever runs this test may write everywhere, as root does; there is nothing to try then.
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let create = CreateUser {
+        name: "bob".into(),
+        role: UserRole::Member,
+        password: PASSWORDS[1].into(),
+    };
+    let refused = node.create_user(&local, &create).unwrap_err();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(refused.reason.as_deref(), Some("users-not-kept"));
+    assert_eq!(users.get("bob").unwrap(), None);
+    let written: Vec<Audited> = said(node).into_iter().map(|(_, what)| what).collect();
     assert_eq!(
-        answered(node.remove_user(&local, &RemoveUser { name: "bob".into() })),
-        not_audited("the user 'bob' was taken away")
+        written,
+        [
+            Audited::SetupFinished { user: "ada".into() },
+            Audited::UserCreated {
+                user: "bob".into(),
+                role: UserRole::Member,
+            },
+            Audited::UsersNotChanged { entry: 2 },
+        ]
     );
-    assert_eq!(node.list_users(&local).unwrap().users.len(), 1);
-    assert!(said(&mut node).is_empty());
 }
 
 #[test]

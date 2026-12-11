@@ -96,7 +96,8 @@ pub enum Audited {
         account: String,
     },
     /// The node's first administrator was made with the setup code (`setup.finish`), by its name: not the code, not
-    /// the password.
+    /// the password. This entry and those of users are written once the change is found possible, before it is kept: a
+    /// change the trail cannot record is not made, and one that then cannot be kept is followed by `users-not-changed`.
     SetupFinished { user: String },
     /// A user was made (`user.create`), by its name and its role: not its password.
     UserCreated { user: String, role: Role },
@@ -106,6 +107,9 @@ pub enum Audited {
     UserRoleSet { user: String, role: Role },
     /// A user was given a new password (`user.set-password`): not the password.
     UserPasswordSet { user: String },
+    /// The change of the users that the entry at the position `entry` says was not made after all: it was written to
+    /// the trail once it was found possible, and the users could then not be kept. They are as they were before it.
+    UsersNotChanged { entry: u64 },
 }
 
 /// One edit of a change of the managed layer, by its path alone.

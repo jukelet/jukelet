@@ -12,15 +12,15 @@
 //! Who may do what with users is not decided here yet: every caller may do everything, as with every operation so far.
 //!
 //! What changes the users is written to the audit trail with who asked: the user's name, and its role where it got one,
-//! never a password or the setup code. The users are kept with the identity data, outside the state database that
-//! holds the trail, and checked and written in one step; so an entry follows the change it says, as a sign-in's does,
-//! and a change the trail cannot record stands and is answered as such.
+//! never a password or the setup code. The entry is written once the change is found possible and before the users are
+//! kept, as a change of the configuration's is: a change the trail cannot record is not made (`not-audited`), and one
+//! whose users then cannot be kept is followed by an entry `users-not-changed`. A change that changes nothing, as a
+//! role a user has already, and a refused one, as a wrong setup code, write nothing.
 
 use super::Node;
-use crate::audit;
 use crate::caller::Caller;
 use crate::setup::{SetupCode, WRONG_ENTRIES};
-use crate::users::{Refused, User, Users};
+use crate::users::{Refused, Trace, User, Users};
 use jukelet_api::audit::Audited;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::setup::{FinishSetup, SetupNeeded};
@@ -164,7 +164,12 @@ impl Node {
                 reason: Some("setup-code-wrong".into()),
             });
         }
-        let user = (self.users.create_first(&finish.name, &finish.password)).map_err(refused)?;
+        let finished = Audited::SetupFinished {
+            user: finish.name.clone(),
+        };
+        let user = self.traced(caller, finished, |users, trace| {
+            users.create_first_traced(&finish.name, &finish.password, trace)
+        })?;
         self.setup = Setup::default();
         self.step(Input::EndNotice);
         self.pump();
@@ -172,14 +177,6 @@ impl Node {
             "'{}' is the node's first administrator; the setup code is no longer valid",
             user.name
         ));
-        let made = format!("'{}' is the node's first administrator", user.name);
-        self.audited(
-            caller,
-            Audited::SetupFinished {
-                user: user.name.clone(),
-            },
-            made,
-        )?;
         Ok(api_user(user))
     }
 
@@ -201,79 +198,93 @@ impl Node {
         if self.needs_setup()? {
             return Err(refused(Refused::NoUsers));
         }
-        let user = (self
-            .users
-            .create(&create.name, create.role.into(), &create.password))
-        .map_err(refused)?;
+        let created = Audited::UserCreated {
+            user: create.name.clone(),
+            role: create.role,
+        };
+        let user = self.traced(caller, created, |users, trace| {
+            users.create_traced(&create.name, create.role.into(), &create.password, trace)
+        })?;
         self.log.push(format!(
             "the user '{}' is made, {}",
             user.name,
             role_name(user.role)
         ));
-        let created = Audited::UserCreated {
-            user: user.name.clone(),
-            role: user.role.into(),
-        };
-        self.audited(
-            caller,
-            created,
-            format!("the user '{}' was made", user.name),
-        )?;
         Ok(api_user(user))
     }
 
     /// `user.remove`: takes a user away, unless it is the last administrator.
     pub fn remove_user(&mut self, caller: &Caller, remove: &RemoveUser) -> Result<(), Error> {
-        self.users.remove(&remove.name).map_err(refused)?;
-        self.log
-            .push(format!("the user '{}' is taken away", remove.name));
         let removed = Audited::UserRemoved {
             user: remove.name.clone(),
         };
-        self.audited(
-            caller,
-            removed,
-            format!("the user '{}' was taken away", remove.name),
-        )
+        self.traced(caller, removed, |users, trace| {
+            users.remove_traced(&remove.name, trace)
+        })?;
+        self.log
+            .push(format!("the user '{}' is taken away", remove.name));
+        Ok(())
     }
 
-    /// `user.set-role`: gives a user another role, unless it is the last administrator.
+    /// `user.set-role`: gives a user another role, unless it is the last administrator. The role it has already
+    /// changes nothing and is not written to the audit trail.
     pub fn set_user_role(&mut self, caller: &Caller, set: &SetRole) -> Result<(), Error> {
         let role = set.role.into();
-        self.users.set_role(&set.name, role).map_err(refused)?;
+        let given = Audited::UserRoleSet {
+            user: set.name.clone(),
+            role: set.role,
+        };
+        self.traced(caller, given, |users, trace| {
+            users.set_role_traced(&set.name, role, trace)
+        })?;
         self.log.push(format!(
             "the user '{}' is {} now",
             set.name,
             role_name(role)
         ));
-        let given = Audited::UserRoleSet {
-            user: set.name.clone(),
-            role: set.role,
-        };
-        let made = format!("the user '{}' is {} now", set.name, role_name(role));
-        self.audited(caller, given, made)
+        Ok(())
     }
 
     /// `user.set-password`: gives a user a new password. The password is not said in the log, nor in the audit trail.
     pub fn set_user_password(&mut self, caller: &Caller, set: &SetPassword) -> Result<(), Error> {
-        (self.users)
-            .set_password(&set.name, &set.password)
-            .map_err(refused)?;
-        self.log
-            .push(format!("the user '{}' has a new password", set.name));
         let given = Audited::UserPasswordSet {
             user: set.name.clone(),
         };
-        let made = format!("the user '{}' has a new password", set.name);
-        self.audited(caller, given, made)
+        self.traced(caller, given, |users, trace| {
+            users.set_password_traced(&set.name, &set.password, trace)
+        })?;
+        self.log
+            .push(format!("the user '{}' has a new password", set.name));
+        Ok(())
     }
 
-    /// Writes to the audit trail a change of the users that was `made`; one the trail cannot record stands, and the
-    /// answer says that the trail lacks it.
-    fn audited(&mut self, caller: &Caller, what: Audited, made: String) -> Result<(), Error> {
-        match self.audit(caller, what) {
-            Some(_) => Ok(()),
-            None => Err(audit::not_audited(made)),
+    /// Makes a `change` of the users that `caller` asked for, tracing it as `what`: the entry is written once the change
+    /// is found possible and before the users are kept, and a change the trail cannot record is not made. One whose
+    /// users then cannot be kept gets a second entry that says it was not made.
+    fn traced<T>(
+        &mut self,
+        caller: &Caller,
+        what: Audited,
+        change: impl FnOnce(&Users, Trace<'_>) -> Result<T, Refused>,
+    ) -> Result<T, Error> {
+        let users = self.users.clone();
+        let mut entry = None;
+        let changed = change(&users, &mut || match self.audit(caller, what.clone()) {
+            Some(position) => {
+                entry = Some(position);
+                Ok(())
+            }
+            None => Err(Refused::Untraced),
+        });
+        match (changed, entry) {
+            (Ok(out), _) => Ok(out),
+            // Traced and then not kept: the trail says the change that it has was not made.
+            (Err(not_kept), Some(entry)) => {
+                // Should the trail not take this either, the log says so; the answer is the refusal.
+                let _ = self.audit(caller, Audited::UsersNotChanged { entry });
+                Err(refused(not_kept))
+            }
+            (Err(not_made), None) => Err(refused(not_made)),
         }
     }
 }
@@ -306,6 +317,14 @@ fn refused(refused: Refused) -> Error {
         Refused::NotFirst => (ErrorKind::Conflict, "setup-done"),
         Refused::NoUsers => (ErrorKind::Conflict, "setup-needed"),
         Refused::NotKept(_) => return not_kept(refused),
+        Refused::Untraced => {
+            return Error {
+                kind: ErrorKind::Unavailable,
+                message: "the change was not made: the audit trail could not record it; the node's log says why"
+                    .into(),
+                reason: Some("not-audited".into()),
+            };
+        }
     };
     Error {
         kind,

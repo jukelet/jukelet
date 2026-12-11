@@ -150,6 +150,8 @@ pub enum Refused {
     NoUsers,
     /// The identity data cannot be read or written; the text says why.
     NotKept(String),
+    /// The change was not made, as the audit trail could not record it (see [`Trace`]).
+    Untraced,
 }
 
 impl fmt::Display for Refused {
@@ -165,6 +167,7 @@ impl fmt::Display for Refused {
             Refused::NoUsers => f.write_str(
                 "the node has no user yet: its first, an administrator, is made with the setup code",
             ),
+            Refused::Untraced => f.write_str("the audit trail could not record the change"),
         }
     }
 }
@@ -227,6 +230,16 @@ fn administrators(users: &BTreeMap<String, Record>) -> usize {
         .count()
 }
 
+/// What a change of the users is given to do once it is found possible and before it is kept: a node writes the change
+/// to its audit trail there (ADR 0023), and refuses it, so that it is not made, when the trail cannot have it. A change
+/// that changes nothing, as a role a user has already, is not given to it.
+pub(crate) type Trace<'a> = &'a mut dyn FnMut() -> Result<(), Refused>;
+
+/// The [`Trace`] of a change that nothing traces, as of a program beside the node.
+fn untraced() -> Result<(), Refused> {
+    Ok(())
+}
+
 /// Where the users of a node are kept while it runs: the identity data of its state folder, read and changed each time,
 /// or, for a node without one, the node's memory, where they end with it.
 #[derive(Debug, Clone)]
@@ -272,23 +285,35 @@ impl Users {
     }
 
     /// Changes the users as they are now, as `change` decides on them, and keeps them if it says that it changed
-    /// something; whatever it refuses changes nothing.
+    /// something, once `trace` took the change; whatever either refuses changes nothing.
     fn change<T>(
         &self,
+        trace: Trace<'_>,
         change: impl FnOnce(&mut BTreeMap<String, Record>) -> Result<(T, bool), Refused>,
     ) -> Result<T, Refused> {
         match &self.0 {
             Kept::File(folder) => {
                 let mut identity = Identity::open(folder).map_err(Refused::NotKept)?;
+                // The users changed here are written only when the change is traced; refused, they are dropped.
                 let changed = identity.change_users(|users| match change(users) {
-                    Ok((out, changed)) => (Ok(out), changed),
+                    Ok((out, true)) => match trace() {
+                        Ok(()) => (Ok(out), true),
+                        Err(refused) => (Err(refused), false),
+                    },
+                    Ok((out, false)) => (Ok(out), false),
                     Err(refused) => (Err(refused), false),
                 });
                 changed.map_err(Refused::NotKept)?
             }
             Kept::Memory(kept) => {
                 let mut users = kept.lock().unwrap_or_else(PoisonError::into_inner);
-                change(&mut users).map(|(out, _)| out)
+                let mut changed = users.clone();
+                let (out, kept) = change(&mut changed)?;
+                if kept {
+                    trace()?;
+                    *users = changed;
+                }
+                Ok(out)
             }
         }
     }
@@ -315,16 +340,44 @@ impl Users {
     /// Makes a user, with no acting profile and no profiles of its own or permitted; refused while the node has no user,
     /// as its first is an administrator, made with [`create_first`](Self::create_first).
     pub fn create(&self, name: &str, role: Role, password: &str) -> Result<User, Refused> {
-        self.make(name, role, password, false)
+        self.make(name, role, password, false, &mut untraced)
+    }
+
+    /// [`create`](Self::create), traced.
+    pub(crate) fn create_traced(
+        &self,
+        name: &str,
+        role: Role,
+        password: &str,
+        trace: Trace<'_>,
+    ) -> Result<User, Refused> {
+        self.make(name, role, password, false, trace)
     }
 
     /// Makes the node's first user, an administrator; refused when the node has a user, also one made meanwhile by
     /// another program.
     pub fn create_first(&self, name: &str, password: &str) -> Result<User, Refused> {
-        self.make(name, Role::Administrator, password, true)
+        self.make(name, Role::Administrator, password, true, &mut untraced)
     }
 
-    fn make(&self, name: &str, role: Role, password: &str, first: bool) -> Result<User, Refused> {
+    /// [`create_first`](Self::create_first), traced.
+    pub(crate) fn create_first_traced(
+        &self,
+        name: &str,
+        password: &str,
+        trace: Trace<'_>,
+    ) -> Result<User, Refused> {
+        self.make(name, Role::Administrator, password, true, trace)
+    }
+
+    fn make(
+        &self,
+        name: &str,
+        role: Role,
+        password: &str,
+        first: bool,
+        trace: Trace<'_>,
+    ) -> Result<User, Refused> {
         valid_name(name).map_err(Refused::Name)?;
         valid_password(password).map_err(Refused::Password)?;
         let refused = |users: &BTreeMap<String, Record>| {
@@ -349,7 +402,7 @@ impl Users {
             permitted_profiles: BTreeSet::new(),
         };
         let user = record.user(name);
-        self.change(|users| {
+        self.change(trace, |users| {
             refused(users)?;
             users.insert(name.to_owned(), record);
             Ok(((), true))
@@ -359,7 +412,12 @@ impl Users {
 
     /// Takes a user away. The last administrator is not taken away.
     pub fn remove(&self, name: &str) -> Result<(), Refused> {
-        self.change(|users| {
+        self.remove_traced(name, &mut untraced)
+    }
+
+    /// [`remove`](Self::remove), traced.
+    pub(crate) fn remove_traced(&self, name: &str, trace: Trace<'_>) -> Result<(), Refused> {
+        self.change(trace, |users| {
             let record = users.get(name).ok_or(Refused::NoSuchUser)?;
             if record.role == Role::Administrator && administrators(users) == 1 {
                 return Err(Refused::LastAdministrator);
@@ -369,9 +427,19 @@ impl Users {
         })
     }
 
-    /// Gives a user another role. The last administrator keeps its role.
+    /// Gives a user another role. The last administrator keeps its role. The role a user has already changes nothing.
     pub fn set_role(&self, name: &str, role: Role) -> Result<(), Refused> {
-        self.change(|users| {
+        self.set_role_traced(name, role, &mut untraced)
+    }
+
+    /// [`set_role`](Self::set_role), traced.
+    pub(crate) fn set_role_traced(
+        &self,
+        name: &str,
+        role: Role,
+        trace: Trace<'_>,
+    ) -> Result<(), Refused> {
+        self.change(trace, |users| {
             let administrators = administrators(users);
             let record = users.get_mut(name).ok_or(Refused::NoSuchUser)?;
             if record.role == role {
@@ -387,13 +455,23 @@ impl Users {
 
     /// Gives a user a new password, in place of the one it had.
     pub fn set_password(&self, name: &str, password: &str) -> Result<(), Refused> {
+        self.set_password_traced(name, password, &mut untraced)
+    }
+
+    /// [`set_password`](Self::set_password), traced.
+    pub(crate) fn set_password_traced(
+        &self,
+        name: &str,
+        password: &str,
+        trace: Trace<'_>,
+    ) -> Result<(), Refused> {
         valid_password(password).map_err(Refused::Password)?;
         // As when a user is made: no hash for a name that is no user's.
         if !self.read(|users| users.contains_key(name))? {
             return Err(Refused::NoSuchUser);
         }
         let hash = hash(password)?;
-        self.change(|users| {
+        self.change(trace, |users| {
             let record = users.get_mut(name).ok_or(Refused::NoSuchUser)?;
             record.password = hash;
             Ok(((), true))

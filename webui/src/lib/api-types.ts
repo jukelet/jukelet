@@ -824,6 +824,11 @@ export interface components {
             /** @constant */
             kind: "user-password-set";
             user: string;
+        } | {
+            /** Format: uint64 */
+            entry: number;
+            /** @constant */
+            kind: "users-not-changed";
         };
         /** @description Who did what an entry says. */
         AuditWho: {

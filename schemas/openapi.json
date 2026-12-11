@@ -281,7 +281,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "The node's first administrator was made with the setup code (`setup.finish`), by its name: not the code, not\nthe password.",
+            "description": "The node's first administrator was made with the setup code (`setup.finish`), by its name: not the code, not\nthe password. This entry and those of users are written once the change is found possible, before it is kept: a\nchange the trail cannot record is not made, and one that then cannot be kept is followed by `users-not-changed`.",
             "properties": {
               "kind": {
                 "const": "setup-finished",
@@ -374,6 +374,26 @@
             "required": [
               "kind",
               "user"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The change of the users that the entry at the position `entry` says was not made after all: it was written to\nthe trail once it was found possible, and the users could then not be kept. They are as they were before it.",
+            "properties": {
+              "entry": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "users-not-changed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "entry"
             ],
             "type": "object"
           }
