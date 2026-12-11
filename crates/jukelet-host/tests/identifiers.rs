@@ -91,3 +91,19 @@ fn an_identifier_that_cannot_be_read_is_replaced_and_said() {
     assert_eq!(again.identifier(), made, "the new one is kept");
     assert_eq!(about_the_identifier(&log), Vec::<&String>::new());
 }
+
+#[test]
+fn a_kept_identifier_of_zero_is_replaced() {
+    let folder = folder("zero");
+    SqliteStore::open(folder.join("state.db"))
+        .unwrap()
+        .apply(vec![Write::Put {
+            collection: NODE.into(),
+            key: IDENTIFIER.into(),
+            value: serde_json::to_vec(&NodeId::default()).unwrap(),
+        }])
+        .unwrap();
+    let (node, log) = node(&folder);
+    assert_ne!(node.identifier(), NodeId::default());
+    assert_eq!(about_the_identifier(&log).len(), 1, "{log:?}");
+}

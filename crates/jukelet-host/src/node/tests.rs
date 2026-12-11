@@ -1173,3 +1173,26 @@ fn a_queue_that_ends_at_a_busy_account_says_so_once() {
         ]
     );
 }
+
+#[test]
+fn a_node_identifier_is_drawn_at_random_and_never_zero() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let given = |value: u64| {
+        move |bytes: &mut [u8]| {
+            bytes.copy_from_slice(&value.to_le_bytes());
+            Ok(())
+        }
+    };
+    let (node, said) = drawn_identifier(given(0x0123_4567_89ab_cdef), now);
+    assert_eq!((node, said), (NodeId::new(0x0123_4567_89ab_cdef), None));
+    assert_eq!(drawn_identifier(given(0), now).0, NodeId::new(1));
+}
+
+#[test]
+fn without_random_bytes_the_clock_makes_the_node_identifier() {
+    let now = SystemTime::UNIX_EPOCH + Duration::from_nanos(1_800_000_000_123_456_789);
+    let (node, said) = drawn_identifier(|_| Err(getrandom::Error::UNSUPPORTED), now);
+    assert_eq!(node, NodeId::new(1_800_000_000_123_456_789));
+    let said = said.expect("the log says so");
+    assert!(said.contains("no random bytes"), "{said}");
+}

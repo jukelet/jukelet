@@ -5647,9 +5647,10 @@ impl Node {
     /// be read or written, the node takes one for this run. The log says each of these.
     fn identify(&mut self) {
         let node = match self.store.get(NODE, IDENTIFIER) {
+            // Zero is no node's: the core's identifiers carry it before the node is named.
             Ok(Some(value)) => match serde_json::from_slice::<NodeId>(&value) {
-                Ok(node) => Some(node),
-                Err(_) => {
+                Ok(node) if node != NodeId::default() => Some(node),
+                _ => {
                     self.log.push(
                         "the node's identifier could not be read; the node takes a new one".into(),
                     );
@@ -5683,18 +5684,11 @@ impl Node {
         self.step(Input::NodeIdentified { node });
     }
 
-    /// A new node identifier, drawn at random so that the nodes of a household differ. If the system gives no random
-    /// bytes, the time of the clock in nanoseconds serves, and the log says so.
+    /// A new node identifier, drawn at random so that the nodes of a household differ ([`drawn_identifier`]).
     fn new_identifier(&mut self) -> NodeId {
-        let mut bytes = [0; 8];
-        if let Err(error) = getrandom::fill(&mut bytes) {
-            self.log.push(format!(
-                "the system gave no random bytes for the node's identifier: {error}; the clock's time serves"
-            ));
-            let since = (wall().duration_since(SystemTime::UNIX_EPOCH)).unwrap_or_default();
-            bytes = (since.as_nanos() as u64).to_le_bytes();
-        }
-        NodeId::new(u64::from_le_bytes(bytes))
+        let (node, said) = drawn_identifier(getrandom::fill, wall());
+        self.log.extend(said);
+        node
     }
 
     /// Gives the core the records of each collection it keeps, as the store has them now.
@@ -7056,6 +7050,24 @@ struct Stamped {
 
 /// How many records a scan of the store asks for at once while a collection is read whole.
 const SCAN: usize = 256;
+
+/// A node identifier from eight bytes that `fill` gives, and what to log about it. Where `fill` gives none, the time
+/// `now` in nanoseconds serves, and the log says so. Zero is no node's, as the core's identifiers carry it before the
+/// node is named: a draw of zero, which random bytes give once in 2^64, becomes one.
+fn drawn_identifier(
+    fill: impl FnOnce(&mut [u8]) -> Result<(), getrandom::Error>,
+    now: SystemTime,
+) -> (NodeId, Option<String>) {
+    let mut bytes = [0; 8];
+    let said = fill(&mut bytes).err().map(|error| {
+        let since = (now.duration_since(SystemTime::UNIX_EPOCH)).unwrap_or_default();
+        bytes = (since.as_nanos() as u64).to_le_bytes();
+        format!(
+            "the system gave no random bytes for the node's identifier: {error}; the clock's time serves"
+        )
+    });
+    (NodeId::new(u64::from_le_bytes(bytes).max(1)), said)
+}
 
 /// Every record of a collection, in key order, scanned in pieces of [`SCAN`].
 fn read_whole(store: &dyn Store, collection: &str) -> Result<Vec<Record>, StoreError> {
