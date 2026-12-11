@@ -67,9 +67,10 @@ To be merged into the next revision of `requirements.md`.
    `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft; the part that is read is listed
    in its section 10, and no JSON Schema file of the configuration is generated yet. The OpenAPI and AsyncAPI
    documents in `schemas/` are generated from the API's types. `openapi.json` is read by the generator of the
-   WebUI's types. On 2026-11-30 `@asyncapi/cli` 6.3.1 found `asyncapi.json` valid and `@redocly/cli` 2.84.0
-   found no structural error in `openapi.json`; its recommended rules of style are not met (no `servers`, no
-   `security`, no explicit `4XX` response). Neither validator runs in CI.
+   WebUI's types. CI validates both whenever they change (`.github/workflows/schemas.yml`): `@asyncapi/cli`
+   finds `asyncapi.json` valid, and `@redocly/cli` finds `openapi.json` valid under its recommended rules less
+   three that the API does not meet: no `security` and no explicit `4XX` answer until users can sign in, and no
+   `servers`, as each node's address is its own (`tools/schemas/redocly.yaml`).
 3. The Embedded and Lite budgets are proposals without measurements.
 4. Milestone M0: its code is merged and its two technical exit criteria run in CI (S-11 in a browser; flow 1
    with the press-feedback benchmark). Still open:
