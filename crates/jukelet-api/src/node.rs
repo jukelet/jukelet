@@ -57,6 +57,24 @@ pub struct Described {
     /// instance is here, the items of a source are unavailable and the devices of an output or a surface count as gone.
     #[serde(default)]
     pub failed: Vec<FailedInstance>,
+    /// How the node replaced its state database at its start, when SQLite's check found it damaged (ADR 0006); none
+    /// when the node started from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_replaced: Option<StateReplaced>,
+}
+
+/// A damaged state database that the node replaced at its start, as `node.overview` says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct StateReplaced {
+    /// What SQLite's check found wrong with the state database.
+    pub damage: String,
+    /// The name of the file in the state folder under which the node kept the damaged database.
+    pub kept_as: String,
+    /// The name of the automatic snapshot, in the folder `backups` of the state folder, that the node started from;
+    /// none when no snapshot passed the check and the node started from a new state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<String>,
 }
 
 /// A plugin instance that failed, as `node.overview` describes it.

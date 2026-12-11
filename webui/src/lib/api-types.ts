@@ -1038,6 +1038,11 @@ export interface components {
              */
             sources: components["schemas"]["SourceDetails"][];
             /**
+             * @description How the node replaced its state database at its start, when SQLite's check found it damaged (ADR 0006); none
+             *     when the node started from it.
+             */
+            "state-replaced"?: components["schemas"]["StateReplaced"] | null;
+            /**
              * @description Each station of `stations`, in that order, with its output and its attached surfaces, so that a client shows a
              *     surface and follows the output its presses play on.
              * @default []
@@ -2118,6 +2123,18 @@ export interface components {
         };
         /** @description The state of what is playing. */
         State: ("playing" | "paused") | "starting";
+        /** @description A damaged state database that the node replaced at its start, as `node.overview` says it. */
+        StateReplaced: {
+            /** @description What SQLite's check found wrong with the state database. */
+            damage: string;
+            /** @description The name of the file in the state folder under which the node kept the damaged database. */
+            "kept-as": string;
+            /**
+             * @description The name of the automatic snapshot, in the folder `backups` of the state folder, that the node started from;
+             *     none when no snapshot passed the check and the node started from a new state.
+             */
+            snapshot?: string | null;
+        };
         /** @description A station of the node, as `node.overview` describes it. */
         StationDetails: {
             /** @description The output that presses on its surfaces play on. It is named also while it is not attached. */

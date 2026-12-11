@@ -1184,6 +1184,8 @@ pub struct Node {
     setup: users::Setup,
     /// Lines for the console of the program that runs the node, as the setup code.
     console: Vec<String>,
+    /// How the program replaced the state database it found damaged at the start, for `node.overview`.
+    state_replaced: Option<jukelet_api::node::StateReplaced>,
 }
 
 impl Node {
@@ -1483,6 +1485,7 @@ impl Node {
             users: crate::users::Users::in_memory(),
             setup: users::Setup::default(),
             console: Vec::new(),
+            state_replaced: None,
         };
         node.pictures.use_only(named::in_config(config));
         if let Some(cache) = node.cache.clone() {
@@ -1764,6 +1767,12 @@ impl Node {
             surface,
         });
         self.pump();
+    }
+
+    /// Tells the node that the program replaced its state database at the start, as SQLite's check found it damaged
+    /// (ADR 0006), so that `node.overview` says so to whoever looks after the node.
+    pub fn say_state_replaced(&mut self, replaced: jukelet_api::node::StateReplaced) {
+        self.state_replaced = Some(replaced);
     }
 
     /// Keeps the sounds of what the node says in `folder`, the node's state folder's own, so that what was said once is
