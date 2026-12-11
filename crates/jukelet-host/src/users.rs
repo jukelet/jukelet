@@ -194,6 +194,8 @@ pub fn valid_password(password: &str) -> Result<(), String> {
 /// The hash a password is kept as: Argon2id, as a PIN's. It takes as long as it is meant to: tens of milliseconds on
 /// a desktop, more on a small board.
 fn hash(password: &str) -> Result<String, Refused> {
+    #[cfg(test)]
+    tests::HASHED.with(|hashed| hashed.set(hashed.get() + 1));
     Argon2::default()
         .hash_password(password.as_bytes())
         .map(|hash| hash.to_string())
@@ -319,7 +321,18 @@ impl Users {
     fn make(&self, name: &str, role: Role, password: &str, first: bool) -> Result<User, Refused> {
         valid_name(name).map_err(Refused::Name)?;
         valid_password(password).map_err(Refused::Password)?;
-        // The hash takes long and is made before the identity data are held.
+        let refused = |users: &BTreeMap<String, Record>| {
+            if first && !users.is_empty() {
+                Err(Refused::NotFirst)
+            } else if users.contains_key(name) {
+                Err(Refused::Exists)
+            } else {
+                Ok(())
+            }
+        };
+        // The hash takes long and is made before the identity data are held, and only for a user that can be made
+        // now; whether it can is asked again once they are held, as another program may have changed them meanwhile.
+        self.read(refused)??;
         let record = Record {
             role,
             password: hash(password)?,
@@ -329,12 +342,7 @@ impl Users {
         };
         let user = record.user(name);
         self.change(|users| {
-            if first && !users.is_empty() {
-                return Err(Refused::NotFirst);
-            }
-            if users.contains_key(name) {
-                return Err(Refused::Exists);
-            }
+            refused(users)?;
             users.insert(name.to_owned(), record);
             Ok(((), true))
         })?;
@@ -372,6 +380,10 @@ impl Users {
     /// Gives a user a new password, in place of the one it had.
     pub fn set_password(&self, name: &str, password: &str) -> Result<(), Refused> {
         valid_password(password).map_err(Refused::Password)?;
+        // As when a user is made: no hash for a name that is no user's.
+        if !self.read(|users| users.contains_key(name))? {
+            return Err(Refused::NoSuchUser);
+        }
         let hash = hash(password)?;
         self.change(|users| {
             let record = users.get_mut(name).ok_or(Refused::NoSuchUser)?;
@@ -400,6 +412,11 @@ impl Users {
 mod tests {
     use super::*;
     use crate::identity::IDENTITY;
+
+    thread_local! {
+        /// How many passwords this thread hashed.
+        pub(super) static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     fn folder(name: &str) -> PathBuf {
         let folder =
@@ -697,5 +714,28 @@ mod tests {
         }
         let users = Users::in_memory();
         assert_eq!(users.check("nobody", "made-up password"), Ok(None));
+    }
+
+    /// A request that is refused for the users there are costs no hash, which takes long.
+    #[test]
+    fn a_refused_request_costs_no_hash() {
+        let users = Users::in_memory();
+        users.create_first("ada", "made-up password").unwrap();
+        let before = HASHED.with(std::cell::Cell::get);
+        assert_eq!(
+            users.create_first("bob", "made-up password"),
+            Err(Refused::NotFirst)
+        );
+        assert_eq!(
+            users.create("ada", Role::Guest, "made-up password"),
+            Err(Refused::Exists)
+        );
+        assert_eq!(
+            users.set_password("bob", "made-up password"),
+            Err(Refused::NoSuchUser)
+        );
+        assert_eq!(HASHED.with(std::cell::Cell::get), before);
+        users.set_password("ada", "a new made-up one").unwrap();
+        assert_eq!(HASHED.with(std::cell::Cell::get), before + 1);
     }
 }
