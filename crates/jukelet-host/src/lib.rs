@@ -15,6 +15,8 @@ pub mod caller;
 pub mod clock;
 pub mod config;
 pub mod connectivity;
+#[cfg(feature = "native")]
+pub mod export;
 pub mod http;
 pub mod identity;
 pub mod messages;

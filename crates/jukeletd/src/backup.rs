@@ -152,20 +152,7 @@ pub fn back_up(
         }
     }
     for target in to.iter().chain(identity.iter()) {
-        if std::fs::symlink_metadata(target).is_ok() {
-            return Err(format!(
-                "'{}' is there already; a backup is written to a file that is not there yet",
-                target.display()
-            ));
-        }
-        let partial = beside(target, PARTIAL);
-        if std::fs::symlink_metadata(&partial).is_ok() {
-            return Err(format!(
-                "'{}' is there, where a backup writes first, and a backup that stopped may have left it; take it \
-                 away and back up again",
-                partial.display()
-            ));
-        }
+        free(target, "a backup", "back up")?;
     }
     if to.is_some() && !database.is_file() {
         return Err(format!(
@@ -338,7 +325,10 @@ fn put_back_database(
 /// Writes the new file `to` with `write`: beside it first, under its name with [`PARTIAL`] after, readable by its owner
 /// only and made durable, and then renamed into place, so that a file of that name is whole. A file that is there under
 /// either name is left as it is.
-fn write_new(to: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+pub(crate) fn write_new(
+    to: &Path,
+    write: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     let partial = beside(to, PARTIAL);
     let cannot = |reason: String| format!("'{}' cannot be written: {reason}", to.display());
     let mut options = OpenOptions::new();
@@ -365,6 +355,26 @@ fn write_new(to: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Resu
         let _ = std::fs::remove_file(&partial);
     }
     written.map_err(cannot)
+}
+
+/// Whether [`write_new`] can write the new file `target`: neither it nor the file it is first written to is there.
+/// `what` names what is written, as "a backup", and `again` how to write it again, as "back up".
+pub(crate) fn free(target: &Path, what: &str, again: &str) -> Result<(), String> {
+    if std::fs::symlink_metadata(target).is_ok() {
+        return Err(format!(
+            "'{}' is there already; {what} is written to a file that is not there yet",
+            target.display()
+        ));
+    }
+    let partial = beside(target, PARTIAL);
+    if std::fs::symlink_metadata(&partial).is_ok() {
+        return Err(format!(
+            "'{}' is there, where {what} writes first, and {what} that stopped may have left it; take it away and \
+             {again} again",
+            partial.display()
+        ));
+    }
+    Ok(())
 }
 
 /// What is put after the name of a copy while it is written.
