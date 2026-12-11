@@ -15,6 +15,8 @@ use jukelet_plugin_api::types::{
 };
 use jukelet_plugin_simulators::{Node, SimulatedOutput, SimulatedSource, VirtualSurface};
 use jukelet_sdk::{Recorder, Reported, output, source, surface, tree};
+use std::cell::Cell;
+use std::rc::Rc;
 
 fn file(path: &str) -> PlayableForm {
     PlayableForm::LocalFile(LocalFile {
@@ -624,17 +626,50 @@ enum OutputFault {
     KeepsSilentAboutGroups,
     SpeaksForTheMember,
     LeavesItsMembersBehind,
+    KeepsSilentAboutASplit,
+    KeepsSilentAboutAMemberLeaving,
+    KeepsSilentAboutAJoinToAMember,
+    KeepsSilentAboutMembersBroughtAlong,
+    KeepsSilentAboutGroupsMadeElsewhere,
+    KeepsSilentAboutAHandOver,
+    StopsARequestHandedOver,
+    KeepsAVanishedCoordinator,
+    SetsTheGroupsVolume,
 }
 
-/// A host in front of the recorder that lets a broken output misreport.
+impl OutputFault {
+    /// Whether the fault is in the groups, for which the broken output has three speakers that group.
+    fn of_groups(self) -> bool {
+        matches!(
+            self,
+            Self::HidesItsGroups
+                | Self::KeepsSilentAboutGroups
+                | Self::SpeaksForTheMember
+                | Self::LeavesItsMembersBehind
+                | Self::KeepsSilentAboutASplit
+                | Self::KeepsSilentAboutAMemberLeaving
+                | Self::KeepsSilentAboutAJoinToAMember
+                | Self::KeepsSilentAboutMembersBroughtAlong
+                | Self::KeepsSilentAboutGroupsMadeElsewhere
+                | Self::KeepsSilentAboutAHandOver
+                | Self::StopsARequestHandedOver
+                | Self::KeepsAVanishedCoordinator
+                | Self::SetsTheGroupsVolume
+        )
+    }
+}
+
+/// A host in front of the recorder that lets a broken output misreport. While `hushed`, it passes no change of the
+/// groups on.
 struct Meddling {
     host: Recorder,
     fault: OutputFault,
+    hushed: Rc<Cell<bool>>,
 }
 
 impl HostEvents for Meddling {
     fn devices_changed(&mut self) {
-        if self.fault != OutputFault::KeepsSilentAboutGroups {
+        if self.fault != OutputFault::KeepsSilentAboutGroups && !self.hushed.get() {
             self.host.devices_changed();
         }
     }
@@ -699,6 +734,9 @@ struct BrokenOutput {
     inner: SimulatedOutput,
     host: Recorder,
     fault: OutputFault,
+    hushed: Rc<Cell<bool>>,
+    /// A coordinator that went away, and the members that named it.
+    vanished: Option<(String, Vec<String>)>,
 }
 
 fn broken_output(fault: OutputFault) -> BrokenOutput {
@@ -712,14 +750,8 @@ fn broken_output(fault: OutputFault) -> BrokenOutput {
         },
         ..AcceptedForms::default()
     };
-    // An output whose groups are broken has two speakers that group; any other has one that groups nothing.
-    let groups = matches!(
-        fault,
-        OutputFault::HidesItsGroups
-            | OutputFault::KeepsSilentAboutGroups
-            | OutputFault::SpeaksForTheMember
-            | OutputFault::LeavesItsMembersBehind
-    );
+    // An output whose groups are broken has three speakers that group; any other has one that groups nothing.
+    let groups = fault.of_groups();
     let device = |id: &str| OutputDevice {
         id: id.into(),
         name: id.to_uppercase(),
@@ -730,17 +762,27 @@ fn broken_output(fault: OutputFault) -> BrokenOutput {
         coordinator: None,
     };
     let devices = match groups {
-        true => vec![device("speaker"), device("other")],
+        true => vec![device("speaker"), device("other"), device("third")],
         false => vec![device("speaker")],
     };
+    let hushed = Rc::new(Cell::new(false));
     let meddling = Meddling {
         host: host.clone(),
         fault,
+        hushed: hushed.clone(),
     };
+    let mut inner = SimulatedOutput::new(devices, Box::new(meddling));
+    // The output suite meets a group only where there is one when it starts.
+    if fault == OutputFault::SetsTheGroupsVolume {
+        inner.join_elsewhere("other", "speaker").unwrap();
+        host.take();
+    }
     BrokenOutput {
-        inner: SimulatedOutput::new(devices, Box::new(meddling)),
+        inner,
         host,
         fault,
+        hushed,
+        vanished: None,
     }
 }
 
@@ -751,6 +793,20 @@ impl BrokenOutput {
         let device = devices.into_iter().find(|listed| listed.id == device)?;
         device.coordinator
     }
+
+    /// Whether some device names this one as its coordinator.
+    fn coordinates(&mut self, device: &str) -> bool {
+        let devices = self.inner.devices().unwrap_or_default();
+        (devices.iter()).any(|listed| listed.coordinator.as_deref() == Some(device))
+    }
+
+    /// Does what `act` does, passing no change of the groups on if `hush`.
+    fn hushed_if<T>(&mut self, hush: bool, act: impl FnOnce(&mut Self) -> T) -> T {
+        self.hushed.set(hush);
+        let answer = act(self);
+        self.hushed.set(false);
+        answer
+    }
 }
 
 impl Output for BrokenOutput {
@@ -760,6 +816,15 @@ impl Output for BrokenOutput {
         if self.fault == OutputFault::HidesItsGroups {
             for device in &mut devices {
                 device.coordinator = None;
+            }
+        }
+        // Its members name a coordinator that went away.
+        if let Some((gone, members)) = &self.vanished {
+            for device in devices
+                .iter_mut()
+                .filter(|device| members.contains(&device.id))
+            {
+                device.coordinator = Some(gone.clone());
             }
         }
         Ok(devices)
@@ -801,22 +866,38 @@ impl Output for BrokenOutput {
     }
 
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
+        // It sets the group's volume for a member, as the coordinator's.
+        let device = match self.fault {
+            OutputFault::SetsTheGroupsVolume => self.coordinator_of(&device).unwrap_or(device),
+            _ => device,
+        };
         self.inner.set_volume(device, percent)
     }
 
     fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
-        self.inner.join(device, coordinator)
+        let to_a_member = self.coordinator_of(&coordinator).is_some();
+        let with_members = self.coordinates(&device);
+        let hush = match self.fault {
+            OutputFault::KeepsSilentAboutAJoinToAMember => to_a_member,
+            OutputFault::KeepsSilentAboutMembersBroughtAlong => with_members,
+            _ => false,
+        };
+        self.hushed_if(hush, |output| output.inner.join(device, coordinator))
     }
 
     fn leave(&mut self, device: String) -> Result<(), Error> {
+        let member = self.coordinator_of(&device).is_some();
         // A coordinator says that its group changed, and keeps its members.
-        if self.fault == OutputFault::LeavesItsMembersBehind
-            && self.coordinator_of(&device).is_none()
-        {
+        if self.fault == OutputFault::LeavesItsMembersBehind && !member {
             self.host.clone().devices_changed();
             return Ok(());
         }
-        self.inner.leave(device)
+        let hush = match self.fault {
+            OutputFault::KeepsSilentAboutASplit => !member,
+            OutputFault::KeepsSilentAboutAMemberLeaving => member,
+            _ => false,
+        };
+        self.hushed_if(hush, |output| output.inner.leave(device))
     }
 }
 
@@ -856,6 +937,48 @@ impl output::Harness for BrokenOutput {
             }
             OutputFault::KeepsSilentWhenTakenOver => {}
             _ => self.inner.take_over(&device.id).unwrap(),
+        }
+        true
+    }
+
+    fn regroup_elsewhere(
+        &mut self,
+        device: &OutputDevice,
+        coordinator: Option<&OutputDevice>,
+    ) -> bool {
+        let hush = self.fault == OutputFault::KeepsSilentAboutGroupsMadeElsewhere;
+        self.hushed_if(hush, |output| match coordinator {
+            Some(coordinator) => (output.inner).join_elsewhere(&device.id, &coordinator.id),
+            None => output.inner.leave_elsewhere(&device.id),
+        })
+        .unwrap();
+        true
+    }
+
+    fn hand_over(&mut self, coordinator: &OutputDevice, to: &OutputDevice) -> bool {
+        let hush = self.fault == OutputFault::KeepsSilentAboutAHandOver;
+        let play = self.inner.current(&coordinator.id).map(|(play, _)| play);
+        (self.hushed_if(hush, |output| {
+            output.inner.hand_over(&coordinator.id, &to.id)
+        }))
+        .unwrap();
+        // It says that the old coordinator stopped the request that went over to the new one.
+        if self.fault == OutputFault::StopsARequestHandedOver
+            && let Some(play) = play
+        {
+            (self.host.clone()).transport_changed(coordinator.id.clone(), play, Transport::Stopped);
+        }
+        true
+    }
+
+    fn remove(&mut self, device: &OutputDevice) -> bool {
+        let members: Vec<String> = (self.inner.devices().unwrap().into_iter())
+            .filter(|listed| listed.coordinator.as_ref() == Some(&device.id))
+            .map(|listed| listed.id)
+            .collect();
+        self.inner.remove(&device.id).unwrap();
+        if self.fault == OutputFault::KeepsAVanishedCoordinator {
+            self.vanished = Some((device.id.clone(), members));
         }
         true
     }
@@ -1084,6 +1207,88 @@ fn an_output_whose_coordinator_leaves_its_members_grouped() {
 )]
 fn the_grouping_suite_needs_devices_that_group() {
     output::check_grouping(&mut broken_output(OutputFault::NeverStarts));
+}
+
+#[test]
+#[should_panic(
+    expected = "'other' names 'speaker' as its coordinator after joining it outside the host"
+)]
+fn an_output_that_hides_a_group_made_outside_the_host() {
+    output::check(&mut broken_output(OutputFault::HidesItsGroups));
+}
+
+#[test]
+#[should_panic(expected = "'speaker' reports devices-changed when its group splits up")]
+fn an_output_that_does_not_say_that_a_group_split_up() {
+    output::check_grouping(&mut broken_output(OutputFault::KeepsSilentAboutASplit));
+}
+
+#[test]
+#[should_panic(expected = "'other' reports devices-changed when it leaves its group")]
+fn an_output_that_does_not_say_that_a_member_left() {
+    output::check_grouping(&mut broken_output(
+        OutputFault::KeepsSilentAboutAMemberLeaving,
+    ));
+}
+
+#[test]
+#[should_panic(
+    expected = "'third' reports devices-changed when it joins 'other', a member of 'speaker'"
+)]
+fn an_output_that_does_not_say_that_a_device_joined_a_member() {
+    output::check_grouping(&mut broken_output(
+        OutputFault::KeepsSilentAboutAJoinToAMember,
+    ));
+}
+
+#[test]
+#[should_panic(
+    expected = "'other' reports devices-changed when it joins 'speaker' with its member 'third'"
+)]
+fn an_output_that_does_not_say_that_a_coordinator_brought_its_members() {
+    output::check_grouping(&mut broken_output(
+        OutputFault::KeepsSilentAboutMembersBroughtAlong,
+    ));
+}
+
+#[test]
+#[should_panic(
+    expected = "'other' reports devices-changed when it joins 'speaker' outside the host"
+)]
+fn an_output_that_does_not_say_that_groups_changed_outside_the_host() {
+    output::check_grouping(&mut broken_output(
+        OutputFault::KeepsSilentAboutGroupsMadeElsewhere,
+    ));
+}
+
+#[test]
+#[should_panic(
+    expected = "'other' reports devices-changed when it takes the group of 'speaker' over"
+)]
+fn an_output_that_does_not_say_that_a_member_took_its_group_over() {
+    output::check_grouping(&mut broken_output(OutputFault::KeepsSilentAboutAHandOver));
+}
+
+#[test]
+#[should_panic(
+    expected = "'speaker' says nothing more of request 12 once 'other' took its group over"
+)]
+fn an_output_that_stops_a_request_that_went_over_to_another_coordinator() {
+    output::check_grouping(&mut broken_output(OutputFault::StopsARequestHandedOver));
+}
+
+#[test]
+#[should_panic(
+    expected = "'other' names 'speaker' as its coordinator, which is not a device of the output"
+)]
+fn an_output_whose_member_names_a_coordinator_that_went_away() {
+    output::check_grouping(&mut broken_output(OutputFault::KeepsAVanishedCoordinator));
+}
+
+#[test]
+#[should_panic(expected = "'other' reports the volume it took in a group")]
+fn an_output_that_sets_a_member_s_volume_for_its_group() {
+    output::check(&mut broken_output(OutputFault::SetsTheGroupsVolume));
 }
 
 #[test]
