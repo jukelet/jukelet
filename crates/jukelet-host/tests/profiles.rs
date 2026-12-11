@@ -9,6 +9,7 @@ use jukelet_api::station::{Named, Profile, Profiles, SwitchProfile};
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Press, Screen};
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use std::time::Duration;
@@ -73,9 +74,12 @@ fn query() -> Profile {
 
 fn shown_screen(home: &Household) -> ConfigKey {
     home.node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .unwrap()
         .screen
         .library()
@@ -88,10 +92,12 @@ fn a_station_starts_with_its_default_profile() {
     let home = household(&document());
 
     assert_eq!(
-        home.node.station_profile(&query()).unwrap(),
+        home.node
+            .station_profile(&Caller::local(), &query())
+            .unwrap(),
         profiles(named("family", "Rodzina"))
     );
-    assert_eq!(home.node.overview().stations, [key("demo")]);
+    assert_eq!(home.node.overview(&Caller::local()).stations, [key("demo")]);
 }
 
 #[test]
@@ -99,18 +105,25 @@ fn a_switch_takes_the_surfaces_to_the_new_home_and_is_followed_on_the_stream() {
     let mut home = household(&document());
     home.node.take_changes();
 
-    home.node.switch_profile(&switch("mia")).unwrap();
+    home.node
+        .switch_profile(&Caller::local(), &switch("mia"))
+        .unwrap();
 
     assert_eq!(
-        home.node.station_profile(&query()).unwrap(),
+        home.node
+            .station_profile(&Caller::local(), &query())
+            .unwrap(),
         profiles(named("mia", "Mia"))
     );
     assert_eq!(shown_screen(&home), key("mia"));
     let screen = home
         .node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .unwrap();
     assert_eq!(screen.keys[0].text, "profile, Mia");
     let changes = home.node.take_changes();
@@ -132,7 +145,9 @@ fn a_switch_takes_the_surfaces_to_the_new_home_and_is_followed_on_the_stream() {
     );
 
     // The active profile again: nothing changes and nothing is said.
-    home.node.switch_profile(&switch("mia")).unwrap();
+    home.node
+        .switch_profile(&Caller::local(), &switch("mia"))
+        .unwrap();
     assert_eq!(home.node.take_changes(), []);
 }
 
@@ -140,12 +155,18 @@ fn a_switch_takes_the_surfaces_to_the_new_home_and_is_followed_on_the_stream() {
 fn a_profile_that_cannot_be_chosen_and_a_station_that_is_not_there_are_refused() {
     let mut home = household(&document());
 
-    let error = home.node.switch_profile(&switch("leo")).unwrap_err();
+    let error = home
+        .node
+        .switch_profile(&Caller::local(), &switch("leo"))
+        .unwrap_err();
     assert_eq!(
         (error.kind, error.reason.as_deref()),
         (ErrorKind::Validation, Some("not-selectable"))
     );
-    let error = home.node.switch_profile(&switch("nobody")).unwrap_err();
+    let error = home
+        .node
+        .switch_profile(&Caller::local(), &switch("nobody"))
+        .unwrap_err();
     assert_eq!(error.reason.as_deref(), Some("not-selectable"));
     assert_eq!(shown_screen(&home), key("stories"));
 
@@ -153,16 +174,22 @@ fn a_profile_that_cannot_be_chosen_and_a_station_that_is_not_there_are_refused()
         station: key("kitchen"),
         profile: key("mia"),
     };
-    let error = home.node.switch_profile(&elsewhere).unwrap_err();
+    let error = home
+        .node
+        .switch_profile(&Caller::local(), &elsewhere)
+        .unwrap_err();
     assert_eq!(
         (error.kind, error.reason.as_deref()),
         (ErrorKind::Validation, Some("no-such-station"))
     );
     let error = home
         .node
-        .station_profile(&Profile {
-            station: key("kitchen"),
-        })
+        .station_profile(
+            &Caller::local(),
+            &Profile {
+                station: key("kitchen"),
+            },
+        )
         .unwrap_err();
     assert_eq!(error.reason.as_deref(), Some("no-such-station"));
 }
@@ -172,7 +199,8 @@ fn a_change_that_takes_the_active_profile_away_goes_back_to_the_default() {
     let plugins = Simulators::default();
     let config = parse(&document(), "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
-    node.switch_profile(&switch("mia")).unwrap();
+    node.switch_profile(&Caller::local(), &switch("mia"))
+        .unwrap();
     node.take_changes();
 
     let without = document().replacen("[family, mia]", "[family]", 1);
@@ -183,7 +211,10 @@ fn a_change_that_takes_the_active_profile_away_goes_back_to_the_default() {
         selectable: vec![named("family", "Rodzina")],
         ..profiles(named("family", "Rodzina"))
     };
-    assert_eq!(node.station_profile(&query()).unwrap(), only_family);
+    assert_eq!(
+        node.station_profile(&Caller::local(), &query()).unwrap(),
+        only_family
+    );
     assert!(node.take_changes().contains(&Event::ProfileChanged {
         profiles: only_family
     }));
@@ -194,9 +225,12 @@ fn a_key_of_a_profile_switches_and_the_station_returns_when_left_alone() {
     let mut home = household(&document());
     let keys = home
         .node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .unwrap()
         .keys;
     let to_mia = keys
@@ -205,11 +239,14 @@ fn a_key_of_a_profile_switches_and_the_station_returns_when_left_alone() {
         .expect("a key shows Mia");
 
     home.node
-        .press(&Press {
-            surface: key("deck"),
-            key: to_mia as u32,
-            gesture: Gesture::Press,
-        })
+        .press(
+            &Caller::local(),
+            &Press {
+                surface: key("deck"),
+                key: to_mia as u32,
+                gesture: Gesture::Press,
+            },
+        )
         .unwrap();
     assert_eq!(shown_screen(&home), key("mia"));
     home.node.take_log();
@@ -221,7 +258,10 @@ fn a_key_of_a_profile_switches_and_the_station_returns_when_left_alone() {
 
     assert_eq!(shown_screen(&home), key("stories"));
     assert_eq!(
-        home.node.station_profile(&query()).unwrap().active,
+        home.node
+            .station_profile(&Caller::local(), &query())
+            .unwrap()
+            .active,
         named("family", "Rodzina")
     );
     assert!(
@@ -266,19 +306,25 @@ fn a_profile_that_asks_for_a_pin_is_read_and_nothing_else_is_taken() {
 fn press_shown(home: &mut Household, text: &str) {
     let press = |home: &mut Household, at: usize| {
         home.node
-            .press(&Press {
-                surface: key("deck"),
-                key: at as u32,
-                gesture: Gesture::Press,
-            })
+            .press(
+                &Caller::local(),
+                &Press {
+                    surface: key("deck"),
+                    key: at as u32,
+                    gesture: Gesture::Press,
+                },
+            )
             .unwrap();
     };
     for _ in 0..8 {
         let keys = home
             .node
-            .screen(&Screen {
-                surface: key("deck"),
-            })
+            .screen(
+                &Caller::local(),
+                &Screen {
+                    surface: key("deck"),
+                },
+            )
             .unwrap()
             .keys;
         let find = |wanted: &str| keys.iter().position(|key| key.text == wanted);
@@ -294,9 +340,12 @@ fn press_shown(home: &mut Household, text: &str) {
 }
 
 fn shown_id(home: &Household) -> String {
-    (home.node.screen(&Screen {
-        surface: key("deck"),
-    }))
+    (home.node.screen(
+        &Caller::local(),
+        &Screen {
+            surface: key("deck"),
+        },
+    ))
     .unwrap()
     .screen
     .to_string()
@@ -328,7 +377,10 @@ fn a_device_switches_to_a_profile_with_a_pin_only_with_the_right_one() {
     home.node.wait_for_pins(Duration::from_secs(10));
     assert_eq!(shown_id(&home), "@pin/mia");
     assert_eq!(
-        home.node.station_profile(&query()).unwrap().active,
+        home.node
+            .station_profile(&Caller::local(), &query())
+            .unwrap()
+            .active,
         named("family", "Rodzina")
     );
     let log = home.node.take_log();
@@ -344,7 +396,10 @@ fn a_device_switches_to_a_profile_with_a_pin_only_with_the_right_one() {
     home.node.wait_for_pins(Duration::from_secs(10));
     assert_eq!(shown_id(&home), "mia");
     assert_eq!(
-        home.node.station_profile(&query()).unwrap().active,
+        home.node
+            .station_profile(&Caller::local(), &query())
+            .unwrap()
+            .active,
         named("mia", "Mia")
     );
     let _ = std::fs::remove_dir_all(&folder);
@@ -467,10 +522,13 @@ fn the_blocked_interactions_are_journaled_and_given() {
     home.node.use_identity(identity);
     let blocked = |home: &mut Household, after: Option<u64>| {
         (home.node)
-            .station_blocked(&Blocked {
-                station: key("demo"),
-                after,
-            })
+            .station_blocked(
+                &Caller::local(),
+                &Blocked {
+                    station: key("demo"),
+                    after,
+                },
+            )
             .unwrap()
             .blocked
     };
@@ -520,10 +578,13 @@ fn the_blocked_interactions_are_journaled_and_given() {
     );
     assert_eq!(blocked(&mut home, Some(3)).len(), 1);
     assert!(blocked(&mut home, Some(4)).is_empty());
-    let refused = home.node.station_blocked(&Blocked {
-        station: key("elsewhere"),
-        after: None,
-    });
+    let refused = home.node.station_blocked(
+        &Caller::local(),
+        &Blocked {
+            station: key("elsewhere"),
+            after: None,
+        },
+    );
     assert_eq!(refused.unwrap_err().kind, ErrorKind::Validation);
 
     // A lock kept from before a restart holds again, and is not journaled a second time.
@@ -543,10 +604,13 @@ fn the_blocked_interactions_are_journaled_and_given() {
         (node.take_log().iter()).any(|line| line.contains("lock the switching")),
         "the lock holds again"
     );
-    let after = node.station_blocked(&Blocked {
-        station: key("demo"),
-        after: None,
-    });
+    let after = node.station_blocked(
+        &Caller::local(),
+        &Blocked {
+            station: key("demo"),
+            after: None,
+        },
+    );
     assert!(after.unwrap().blocked.is_empty());
 
     // A station renamed and named back takes its lock up again, which was journaled when it was set (found by the
@@ -563,10 +627,13 @@ fn the_blocked_interactions_are_journaled_and_given() {
             .any(|line| line.contains("lock the switching of the station 'demo'")),
         "the lock holds again"
     );
-    let after = node.station_blocked(&Blocked {
-        station: key("demo"),
-        after: None,
-    });
+    let after = node.station_blocked(
+        &Caller::local(),
+        &Blocked {
+            station: key("demo"),
+            after: None,
+        },
+    );
     assert!(
         after.unwrap().blocked.is_empty(),
         "and is not journaled again"
@@ -578,9 +645,12 @@ fn the_blocked_interactions_are_journaled_and_given() {
 fn move_shown(home: &mut Household, text: &str) {
     const COLUMNS: usize = 3;
     for _ in 0..8 {
-        let keys = (home.node.screen(&Screen {
-            surface: key("deck"),
-        }))
+        let keys = (home.node.screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        ))
         .unwrap()
         .keys;
         let find = |wanted: &str| keys.iter().position(|key| key.text == wanted);

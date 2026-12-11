@@ -7,6 +7,7 @@ use common::*;
 use jukelet_api::rules::{Log, Outcome, RefusedBecause, RuleDid};
 use jukelet_api::surface::Screen;
 use jukelet_core::Event;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::{ACCOUNTS_EVERY, DESCRIBE_AGAIN, DESCRIBE_EVERY, Node};
 use jukelet_host::storage::SqliteStore;
@@ -44,7 +45,9 @@ const MOMENT: Duration = Duration::from_millis(1);
 
 fn said(node: &Node, column: usize) -> String {
     let surface = "deck".parse().unwrap();
-    node.screen(&Screen { surface }).unwrap().keys[column]
+    node.screen(&Caller::local(), &Screen { surface })
+        .unwrap()
+        .keys[column]
         .text
         .clone()
 }
@@ -61,7 +64,7 @@ fn played(events: &[Event]) -> bool {
 }
 
 fn signed_in(node: &Node) -> bool {
-    node.overview().sources[0].accounts[0].signed_in
+    node.overview(&Caller::local()).sources[0].accounts[0].signed_in
 }
 
 /// A node that starts while the only account of a service is not signed in cannot have its items described. Their
@@ -178,7 +181,7 @@ screens:
         station: "demo".parse().unwrap(),
         profile: "kid".parse().unwrap(),
     };
-    node.switch_profile(&switch).unwrap();
+    node.switch_profile(&Caller::local(), &switch).unwrap();
     node.take_events();
     let events = press(&mut node, &plugins, 0);
     assert!(
@@ -236,7 +239,7 @@ fn a_source_without_accounts_in_the_configuration_has_none() {
     let without = SERVICE.replace("    accounts: { home: {} }\n", "");
     let config = parse(&without, "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
-    assert!(node.overview().sources.is_empty());
+    assert!(node.overview(&Caller::local()).sources.is_empty());
     assert_eq!(said(&node, 0), "Tune");
     assert!(played(&press(&mut node, &plugins, 0)));
 }
@@ -303,7 +306,7 @@ fn a_listing_that_needs_a_sign_in_has_the_accounts_asked_for_at_once() {
         "{log}"
     );
     let surface = "deck".parse().unwrap();
-    let shown = node.screen(&Screen { surface }).unwrap();
+    let shown = node.screen(&Caller::local(), &Screen { surface }).unwrap();
     assert!(
         (shown.keys.iter()).all(|key| key.text.is_empty()
             || !key.text.contains("ong")
@@ -340,7 +343,7 @@ fn accounts_that_the_source_does_not_know_are_said_once_and_marked() {
         !log.iter().any(|line| line.contains("is not signed in")),
         "no sign-in ran out: {log:?}"
     );
-    let account = &node.overview().sources[0].accounts[0];
+    let account = &node.overview(&Caller::local()).sources[0].accounts[0];
     assert!(!account.known && !account.signed_in);
     assert_eq!(said(&node, 1), "Song, authorisation needed");
     node.advance(ACCOUNTS_EVERY);
@@ -352,7 +355,7 @@ fn accounts_that_the_source_does_not_know_are_said_once_and_marked() {
     plugins.accounts.run_out("home");
     let config = parse(SERVICE, "home.yaml").unwrap();
     let node = Node::start(&config, &plugins, None).expect("the node starts");
-    assert!(node.overview().sources[0].accounts[0].known);
+    assert!(node.overview(&Caller::local()).sources[0].accounts[0].known);
 }
 
 /// A source that the configuration gives no accounts and whose service asks for a sign-in all the same: all its tiles
@@ -376,7 +379,7 @@ fn a_source_without_accounts_that_needs_a_sign_in_says_so_on_its_tiles_until_it_
     assert_eq!(said(&node, 1), "Song, authorisation needed");
     let song = press(&mut node, &plugins, 1);
     assert!(!played(&song), "{song:?}");
-    let overview = node.overview();
+    let overview = node.overview(&Caller::local());
     assert_eq!(overview.sources.len(), 1);
     assert!(overview.sources[0].refuses && overview.sources[0].accounts.is_empty());
     // The key says that the press was refused; the log is not written for every press of a listener.
@@ -402,7 +405,7 @@ fn a_source_without_accounts_that_needs_a_sign_in_says_so_on_its_tiles_until_it_
         ),
         "{log}"
     );
-    assert!(node.overview().sources.is_empty());
+    assert!(node.overview(&Caller::local()).sources.is_empty());
     assert_eq!(said(&node, 0), "Tune");
     assert!(played(&press(&mut node, &plugins, 0)));
 }
@@ -422,11 +425,11 @@ fn a_source_that_refuses_while_its_accounts_are_signed_in_says_so_on_its_tiles()
     // refused, none answered, the source as a whole asks for a sign-in.
     press(&mut node, &plugins, 2);
     node.advance(MOMENT);
-    assert!(!node.overview().sources[0].refuses);
+    assert!(!node.overview(&Caller::local()).sources[0].refuses);
     node.advance(DESCRIBE_EVERY);
     node.advance(MOMENT);
     assert!(signed_in(&node), "as the source last said");
-    assert!(node.overview().sources[0].refuses);
+    assert!(node.overview(&Caller::local()).sources[0].refuses);
     assert_eq!(said(&node, 1), "Song, authorisation needed");
 }
 
@@ -511,7 +514,7 @@ fn a_rule_s_action_refused_for_want_of_a_sign_in_is_in_the_rule_log() {
         ),
         "{log}"
     );
-    let logged = node.rules_log(&Log::default()).unwrap();
+    let logged = node.rules_log(&Caller::local(), &Log::default()).unwrap();
     assert!(
         logged.entries.iter().any(|entry| matches!(
             &entry.what,
@@ -635,13 +638,13 @@ fn an_item_refused_for_itself_does_not_starve_the_items_after_it() {
     assert_eq!(said(&node, 0), "Rhyme, authorisation needed");
     assert_eq!(said(&node, 1), "Tune");
     assert_eq!(said(&node, 2), "First song");
-    assert!(!node.overview().sources[0].refuses);
+    assert!(!node.overview(&Caller::local()).sources[0].refuses);
     for _ in 0..3 {
         node.advance(DESCRIBE_AGAIN);
     }
     assert_eq!(said(&node, 1), "Tune");
     assert!(played(&press(&mut node, &plugins, 1)));
-    assert!(!node.overview().sources[0].refuses);
+    assert!(!node.overview(&Caller::local()).sources[0].refuses);
 
     // The account that can read it signs in: it is described and plays.
     plugins.accounts.sign_in("kids");
@@ -674,7 +677,7 @@ fn items_refused_for_themselves_do_not_put_their_source_out() {
     assert_eq!(said(&node, 0), "Rhyme, authorisation needed");
     assert_eq!(said(&node, 2), "Verse, authorisation needed");
     assert_eq!(said(&node, 1), "Tune");
-    let overview = node.overview();
+    let overview = node.overview(&Caller::local());
     assert!(overview.sources.iter().all(|source| !source.refuses));
 
     // Round after round only the two refused items are asked for, and both refuse: still theirs alone.
@@ -699,7 +702,7 @@ fn a_queue_that_ends_for_want_of_a_sign_in_is_in_the_log_and_a_press_is_not() {
     // The first song of the folder plays, with the second after it.
     press(&mut node, &plugins, 2);
     let surface = "deck".parse().unwrap();
-    let shown = node.screen(&Screen { surface }).unwrap();
+    let shown = node.screen(&Caller::local(), &Screen { surface }).unwrap();
     let first = (shown.keys.iter())
         .position(|key| key.text.starts_with("First song"))
         .expect("the folder lists its songs");
@@ -754,11 +757,14 @@ fn favourites_at_the_account(permission: bool, wish: bool) -> String {
 }
 
 fn mark(node: &mut Node, external: &str, favourite: bool) {
-    node.set_favourite(&jukelet_api::favourite::SetFavourite {
-        profile: "family".parse().unwrap(),
-        item: item(external),
-        favourite,
-    })
+    node.set_favourite(
+        &Caller::local(),
+        &jukelet_api::favourite::SetFavourite {
+            profile: "family".parse().unwrap(),
+            item: item(external),
+            favourite,
+        },
+    )
     .expect("the favourite is set");
 }
 
@@ -797,9 +803,12 @@ fn a_favourite_is_marked_at_the_account_where_the_source_may_and_the_profile_wan
         "{log}"
     );
     let favourites = node
-        .favourites(&jukelet_api::favourite::Favourites {
-            profile: "family".parse().unwrap(),
-        })
+        .favourites(
+            &Caller::local(),
+            &jukelet_api::favourite::Favourites {
+                profile: "family".parse().unwrap(),
+            },
+        )
         .unwrap()
         .favourites;
     assert_eq!(favourites.len(), 1);
@@ -849,12 +858,15 @@ fn under_mode(values: &str) -> (Node, Simulators) {
     plugins.accounts.sign_in("kids");
     let config = parse(&favourites_under_a_mode(values), "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).unwrap();
-    node.start_mode(&jukelet_api::station::StartMode {
-        station: "demo".parse().unwrap(),
-        mode: "guests".parse().unwrap(),
-        until: None,
-        lasting: None,
-    })
+    node.start_mode(
+        &Caller::local(),
+        &jukelet_api::station::StartMode {
+            station: "demo".parse().unwrap(),
+            mode: "guests".parse().unwrap(),
+            until: None,
+            lasting: None,
+        },
+    )
     .expect("the mode starts");
     node.take_log();
     (node, plugins)
@@ -1033,10 +1045,13 @@ fn a_mark_kept_for_an_account_that_signs_out_is_given_up() {
     let mut node = Node::start(&config, &plugins, None).unwrap();
     plugins.throttle.wait(30);
     mark(&mut node, "songs/1", true);
-    node.sign_out(&jukelet_api::account::SignOut {
-        source: "streaming".parse().unwrap(),
-        account: "home".into(),
-    })
+    node.sign_out(
+        &Caller::local(),
+        &jukelet_api::account::SignOut {
+            source: "streaming".parse().unwrap(),
+            account: "home".into(),
+        },
+    )
     .expect("signed out");
     let log = node.take_log().join("\n");
     assert!(
@@ -1091,12 +1106,15 @@ fn two_stations(values: &str) -> (Node, Simulators) {
     plugins.accounts.sign_in("kids");
     let config = parse(&document, "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).unwrap();
-    node.start_mode(&jukelet_api::station::StartMode {
-        station: "zolder".parse().unwrap(),
-        mode: "guests".parse().unwrap(),
-        until: None,
-        lasting: None,
-    })
+    node.start_mode(
+        &Caller::local(),
+        &jukelet_api::station::StartMode {
+            station: "zolder".parse().unwrap(),
+            mode: "guests".parse().unwrap(),
+            until: None,
+            lasting: None,
+        },
+    )
     .expect("the mode starts");
     node.take_log();
     (node, plugins)
@@ -1132,16 +1150,22 @@ fn a_favourite_set_through_the_api_heeds_every_station_where_the_profile_is_acti
 #[test]
 fn a_mark_kept_for_an_account_is_not_sent_after_a_new_sign_in() {
     let sign_in = |node: &mut Node| {
-        node.begin_sign_in(&jukelet_api::account::BeginSignIn {
-            source: "streaming".parse().unwrap(),
-            account: "home".into(),
-        })
+        node.begin_sign_in(
+            &Caller::local(),
+            &jukelet_api::account::BeginSignIn {
+                source: "streaming".parse().unwrap(),
+                account: "home".into(),
+            },
+        )
         .expect("begun");
-        node.finish_sign_in(&jukelet_api::account::FinishSignIn {
-            source: "streaming".parse().unwrap(),
-            account: "home".into(),
-            answer: jukelet_plugin_simulators::Accounts::answer("home"),
-        })
+        node.finish_sign_in(
+            &Caller::local(),
+            &jukelet_api::account::FinishSignIn {
+                source: "streaming".parse().unwrap(),
+                account: "home".into(),
+                answer: jukelet_plugin_simulators::Accounts::answer("home"),
+            },
+        )
         .expect("signed in");
     };
     let plugins = Simulators::default();
@@ -1235,12 +1259,15 @@ fn a_mode_started_while_a_mark_waits_stops_it() {
     let mut node = Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
     plugins.throttle.wait(30);
     mark(&mut node, "songs/1", true);
-    node.start_mode(&jukelet_api::station::StartMode {
-        station: "demo".parse().unwrap(),
-        mode: "guests".parse().unwrap(),
-        until: None,
-        lasting: None,
-    })
+    node.start_mode(
+        &Caller::local(),
+        &jukelet_api::station::StartMode {
+            station: "demo".parse().unwrap(),
+            mode: "guests".parse().unwrap(),
+            until: None,
+            lasting: None,
+        },
+    )
     .expect("the mode starts");
     plugins.throttle.wait(0);
     node.take_log();
@@ -1270,12 +1297,15 @@ fn a_kept_mark_is_written_only_to_the_account_the_profile_hears_the_item_with_at
         (
             wish,
             Box::new(|node, _, _| {
-                node.start_mode(&jukelet_api::station::StartMode {
-                    station: "demo".parse().unwrap(),
-                    mode: "guests".parse().unwrap(),
-                    until: None,
-                    lasting: None,
-                })
+                node.start_mode(
+                    &Caller::local(),
+                    &jukelet_api::station::StartMode {
+                        station: "demo".parse().unwrap(),
+                        mode: "guests".parse().unwrap(),
+                        until: None,
+                        lasting: None,
+                    },
+                )
                 .expect("the mode starts");
             }),
             "'songs/1' was not marked as a favourite at the account 'family' of 'family': 'family' hears it with \
@@ -1470,19 +1500,25 @@ fn a_kept_mark_is_given_up_when_the_modes_it_was_pressed_under_name_another_acco
     plugins.accounts.sign_in("family");
     plugins.accounts.sign_in("kids");
     let mut node = Node::start(&parse(&document, "home.yaml").unwrap(), &plugins, None).unwrap();
-    node.start_mode(&jukelet_api::station::StartMode {
-        station: "demo".parse().unwrap(),
-        mode: "guests".parse().unwrap(),
-        until: None,
-        lasting: None,
-    })
+    node.start_mode(
+        &Caller::local(),
+        &jukelet_api::station::StartMode {
+            station: "demo".parse().unwrap(),
+            mode: "guests".parse().unwrap(),
+            until: None,
+            lasting: None,
+        },
+    )
     .expect("the mode starts");
     plugins.throttle.wait(30);
     mark(&mut node, "songs/1", true);
     let asked = plugins.favourites.asked();
-    node.stop_mode(&jukelet_api::station::StopMode {
-        station: "demo".parse().unwrap(),
-    })
+    node.stop_mode(
+        &Caller::local(),
+        &jukelet_api::station::StopMode {
+            station: "demo".parse().unwrap(),
+        },
+    )
     .expect("the mode stops");
     // The mode, not the profile, names the account 'kids' after the reload.
     let (profiles, modes) = document.split_at(document.find("modes:\n").unwrap());
@@ -1605,12 +1641,15 @@ fn a_request_names_the_account_the_profile_hears_the_item_with() {
         "the default"
     );
     assert_eq!(account(&mut node, 0).as_deref(), Some("kids"), "the item's");
-    node.start_mode(&jukelet_api::station::StartMode {
-        station: "demo".parse().unwrap(),
-        mode: "guests".parse().unwrap(),
-        until: None,
-        lasting: None,
-    })
+    node.start_mode(
+        &Caller::local(),
+        &jukelet_api::station::StartMode {
+            station: "demo".parse().unwrap(),
+            mode: "guests".parse().unwrap(),
+            until: None,
+            lasting: None,
+        },
+    )
     .expect("the mode starts");
     assert_eq!(account(&mut node, 1).as_deref(), Some("kids"), "the mode's");
 

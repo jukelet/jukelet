@@ -6,6 +6,7 @@
 use jukelet_api::node::OutputAccepts;
 use jukelet_core::Event;
 use jukelet_domain::id::{ItemId, Slug};
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
@@ -200,7 +201,7 @@ fn a_press_plays_on_the_connect_device_with_the_account_of_the_item() {
     work(&mut node);
 
     // The matrix shows the device with what it declares.
-    let outputs = node.compatibility().outputs;
+    let outputs = node.compatibility(&Caller::local()).outputs;
     let accepts = (outputs.iter())
         .find(|output| output.output.to_string() == "connect/living-room")
         .expect("the device is attached");

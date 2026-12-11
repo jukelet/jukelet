@@ -8,6 +8,7 @@ use jukelet_api::surface::Screen;
 use jukelet_core::Event;
 use jukelet_core::Refusal;
 use jukelet_core::rules::FeedbackBadge;
+use jukelet_host::caller::Caller;
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::{Diagnostic, Layer, Layers, parse};
 use jukelet_host::node::{Node, READ_CLOCK_EVERY};
@@ -403,9 +404,12 @@ speech:
     };
     let moons = |node: &Node| -> Vec<String> {
         let shown = node
-            .screen(&Screen {
-                surface: "deck".parse().unwrap(),
-            })
+            .screen(
+                &Caller::local(),
+                &Screen {
+                    surface: "deck".parse().unwrap(),
+                },
+            )
             .unwrap();
         (shown.keys.into_iter())
             .filter(|key| key.text.contains("limit reached"))

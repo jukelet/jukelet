@@ -8,6 +8,7 @@ use jukelet_api::error::ErrorKind;
 use jukelet_api::rules::{Explain, ItemVerdict, Restriction};
 use jukelet_api::station::SwitchProfile;
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
 use serde_json::json;
 
 fn key(text: &str) -> ConfigKey {
@@ -50,7 +51,10 @@ fn explain() -> Explain {
 #[test]
 fn explain_gives_what_applies_now_and_the_ceiling() {
     let home = household_with_rules();
-    let explained = home.node.explain_rules(&explain()).unwrap();
+    let explained = home
+        .node
+        .explain_rules(&Caller::local(), &explain())
+        .unwrap();
     assert_eq!(explained.station, key("demo"));
     assert_eq!(explained.profile, key("family"));
     assert_eq!(
@@ -76,7 +80,11 @@ fn explain_says_which_rule_denies_an_item_for_the_profile_asked_about_or_active(
         item: Some(sam),
         ..explain()
     };
-    let verdict = home.node.explain_rules(&family).unwrap().item;
+    let verdict = home
+        .node
+        .explain_rules(&Caller::local(), &family)
+        .unwrap()
+        .item;
     assert_eq!(
         verdict,
         Some(ItemVerdict {
@@ -91,10 +99,13 @@ fn explain_says_which_rule_denies_an_item_for_the_profile_asked_about_or_active(
         ..family
     };
     home.node
-        .switch_profile(&SwitchProfile {
-            station: key("demo"),
-            profile: key("kid"),
-        })
+        .switch_profile(
+            &Caller::local(),
+            &SwitchProfile {
+                station: key("demo"),
+                profile: key("kid"),
+            },
+        )
         .unwrap();
     for query in [
         kid.clone(),
@@ -103,7 +114,7 @@ fn explain_says_which_rule_denies_an_item_for_the_profile_asked_about_or_active(
             ..kid
         },
     ] {
-        let explained = home.node.explain_rules(&query).unwrap();
+        let explained = home.node.explain_rules(&Caller::local(), &query).unwrap();
         assert_eq!(explained.profile, key("kid"));
         assert_eq!(explained.restrictions.len(), 2);
         assert_eq!(
@@ -129,10 +140,13 @@ rules:
 "#;
     let home = household(&document);
     let explained = (home.node)
-        .explain_rules(&Explain {
-            item: Some(item("sam/1")),
-            ..explain()
-        })
+        .explain_rules(
+            &Caller::local(),
+            &Explain {
+                item: Some(item("sam/1")),
+                ..explain()
+            },
+        )
         .unwrap();
     assert_eq!(
         explained.item.and_then(|item| item.denied_by),
@@ -144,7 +158,10 @@ rules:
 fn explain_refuses_what_the_node_does_not_know() {
     let home = household_with_rules();
     let reason = |query: &Explain| {
-        let error = home.node.explain_rules(query).unwrap_err();
+        let error = home
+            .node
+            .explain_rules(&Caller::local(), query)
+            .unwrap_err();
         (error.kind, error.reason)
     };
     assert_eq!(
@@ -181,7 +198,10 @@ rules:
       - restrict: { explore: deny, nodes: [catalogue/sam] }
 "#;
     let home = household(&document);
-    let explained = home.node.explain_rules(&explain()).unwrap();
+    let explained = home
+        .node
+        .explain_rules(&Caller::local(), &explain())
+        .unwrap();
     assert_eq!(
         explained.restrictions,
         [Restriction {
@@ -208,7 +228,10 @@ rules:
       - restrict: { unlock: [sam] }
 "#;
     let home = household(&document);
-    let explained = home.node.explain_rules(&explain()).unwrap();
+    let explained = home
+        .node
+        .explain_rules(&Caller::local(), &explain())
+        .unwrap();
     assert_eq!(
         explained.restrictions,
         [Restriction {

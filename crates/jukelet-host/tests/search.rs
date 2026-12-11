@@ -9,6 +9,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::rules::Explain;
 use jukelet_api::search::{FoundItem, Search, SearchPage, SearchState};
 use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
@@ -84,7 +85,9 @@ fn by(profile: &str, query: &str) -> Search {
 
 /// What the search found, which must be there at once.
 fn found(node: &mut Node, query: &Search) -> SearchPage {
-    let page = node.search(query).expect("the search is answered");
+    let page = node
+        .search(&Caller::local(), query)
+        .expect("the search is answered");
     assert_eq!(page.state, SearchState::Found, "{query:?}");
     page
 }
@@ -94,7 +97,8 @@ fn paths(page: &SearchPage) -> Vec<&str> {
 }
 
 fn refused(node: &mut Node, query: &Search) -> Error {
-    node.search(query).expect_err("the search is refused")
+    node.search(&Caller::local(), query)
+        .expect_err("the search is refused")
 }
 
 /// The source is asked for the account the profile hears it with, under the station's mode: `family` finds what the
@@ -122,12 +126,15 @@ fn a_search_asks_with_the_account_the_stations_mode_names() {
     let document = SERVICE.to_owned()
         + "modes:\n  bedtime:\n    name: Sen\n    behaviours: { core.account.streaming: kids }\n";
     let (mut node, _plugins) = start(&document);
-    node.start_mode(&jukelet_api::station::StartMode {
-        station: key("demo"),
-        mode: key("bedtime"),
-        until: None,
-        lasting: None,
-    })
+    node.start_mode(
+        &Caller::local(),
+        &jukelet_api::station::StartMode {
+            station: key("demo"),
+            mode: key("bedtime"),
+            until: None,
+            lasting: None,
+        },
+    )
     .unwrap();
     let page = found(&mut node, &search("Lullaby"));
     assert_eq!(page.account.as_deref(), Some("kids"));
@@ -201,11 +208,14 @@ fn a_search_pages_through_what_it_finds_and_describes_each_item() {
     assert_eq!(artists.items[0].item_type.as_deref(), Some("artist"));
 
     // Nothing of it was kept.
-    let explained = node.explain_rules(&Explain {
-        station: None,
-        profile: None,
-        item: Some(id("songs/2")),
-    });
+    let explained = node.explain_rules(
+        &Caller::local(),
+        &Explain {
+            station: None,
+            profile: None,
+            item: Some(id("songs/2")),
+        },
+    );
     assert_eq!(
         explained.map_err(|error| error.reason),
         Err(Some("no-such-item".into()))
@@ -246,7 +256,7 @@ fn a_search_is_pending_while_its_source_asks_its_service() {
     let (mut node, plugins) = start(SERVICE);
     plugins.waiting.set(2);
     for _ in 0..2 {
-        let page = node.search(&search("song")).unwrap();
+        let page = node.search(&Caller::local(), &search("song")).unwrap();
         assert_eq!(
             (page.state, page.items.len(), page.next),
             (SearchState::Pending, 0, None)
@@ -266,7 +276,7 @@ fn a_search_is_counted_in_the_sources_requests_a_second() {
     );
     let (mut node, _plugins) = start(&document);
     found(&mut node, &search("song"));
-    let again = node.search(&search("song")).unwrap();
+    let again = node.search(&Caller::local(), &search("song")).unwrap();
     assert_eq!(again.state, SearchState::Pending);
     node.advance(Duration::from_secs(1));
     found(&mut node, &search("song"));

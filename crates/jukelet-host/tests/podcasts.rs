@@ -8,6 +8,7 @@ use jukelet_api::surface::Screen;
 use jukelet_core::Event;
 use jukelet_domain::id::{ItemId, Slug};
 use jukelet_domain::screen::ScreenId;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
@@ -133,9 +134,12 @@ fn episode(guid: &str) -> ItemId {
 /// The screen the deck shows and its labels.
 fn shown(node: &Node) -> (ScreenId, String, Vec<String>) {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .expect("the deck shows a screen");
     let labels = (shown.keys.iter())
         .map(|key| key.label.clone())

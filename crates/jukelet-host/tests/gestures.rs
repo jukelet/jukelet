@@ -8,6 +8,7 @@ use jukelet_api::surface::{Gesture, Press};
 use jukelet_core::Event;
 use jukelet_domain::screen::ScreenId;
 use jukelet_domain::tile::Live;
+use jukelet_host::caller::Caller;
 use std::time::Duration;
 
 /// The household of the tests, with a double press on the story that goes home, a long press on the radio that opens
@@ -95,14 +96,20 @@ fn a_client_asks_for_a_long_or_a_double_press_and_the_key_acts_at_once() {
         key,
         gesture,
     };
-    home.node.press(&press(1, Gesture::LongPress)).unwrap();
+    home.node
+        .press(&Caller::local(), &press(1, Gesture::LongPress))
+        .unwrap();
     assert!(shows_switcher(&home.node.take_events()));
     // Back on the stories: the radio has no double press, so its double press is a press, once.
-    home.node.press(&press(0, Gesture::Press)).unwrap();
+    home.node
+        .press(&Caller::local(), &press(0, Gesture::Press))
+        .unwrap();
     home.node.take_events();
     let mut home = household(&document());
     home.node.take_events();
-    home.node.press(&press(1, Gesture::DoublePress)).unwrap();
+    home.node
+        .press(&Caller::local(), &press(1, Gesture::DoublePress))
+        .unwrap();
     let events = home.node.take_events();
     assert_eq!(
         (events.iter())
@@ -161,9 +168,12 @@ fn the_api_says_the_households_times_and_a_change_of_them() {
     use jukelet_host::config::parse;
     let mut home = household(&document());
     let screen = |home: &Household| {
-        let shown = home.node.screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        });
+        let shown = home.node.screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        );
         let shown = shown.unwrap();
         (
             shown.long_press_ms,

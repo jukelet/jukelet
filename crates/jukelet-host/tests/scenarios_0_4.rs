@@ -13,6 +13,7 @@ use jukelet_api::surface::Screen;
 use jukelet_core::announce::Strategy;
 use jukelet_core::{Event, Refusal};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
+use jukelet_host::caller::Caller;
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::parse;
 use jukelet_host::node::{ACCOUNTS_EVERY, Node, READ_CLOCK_EVERY};
@@ -123,9 +124,12 @@ fn key(plugins: &Simulators, (row, column): (u8, u8)) -> Option<Image> {
 /// A key in words, as the API gives it to assistive technology.
 fn said(node: &Node, (row, column): (u8, u8)) -> String {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     shown.keys[usize::from(row) * 3 + usize::from(column)]
         .text
@@ -181,7 +185,10 @@ fn counted(node: &Node, rule: &str) -> u32 {
         profile: None,
         item: None,
     };
-    let counters: Vec<CounterCount> = node.explain_rules(&explain).unwrap().counters;
+    let counters: Vec<CounterCount> = node
+        .explain_rules(&Caller::local(), &explain)
+        .unwrap()
+        .counters;
     (counters.iter())
         .find(|count| count.rule.to_string() == rule)
         .expect("the limit's counter is explained")
@@ -201,21 +208,24 @@ fn kept(folder: &std::path::Path) -> Vec<(&'static str, String, Vec<u8>)> {
 }
 
 fn switch_to(node: &mut Node, profile: &str) {
-    node.switch_profile(&SwitchProfile {
-        station: "demo".parse().unwrap(),
-        profile: profile.parse().unwrap(),
-    })
+    node.switch_profile(
+        &Caller::local(),
+        &SwitchProfile {
+            station: "demo".parse().unwrap(),
+            profile: profile.parse().unwrap(),
+        },
+    )
     .unwrap();
 }
 
 /// The accounts of the streaming service as `node.overview` gives them: each with whether it is signed in.
 fn accounts(node: &Node) -> serde_json::Value {
-    serde_json::to_value(node.overview()).unwrap()["sources"].clone()
+    serde_json::to_value(node.overview(&Caller::local())).unwrap()["sources"].clone()
 }
 
 /// The notices about accounts as the API gives them.
 fn notices(node: &Node) -> serde_json::Value {
-    serde_json::to_value(node.account_notices()).unwrap()["notices"].clone()
+    serde_json::to_value(node.account_notices(&Caller::local())).unwrap()["notices"].clone()
 }
 
 /// The time of [`Noon`], in seconds since 1970.
@@ -390,11 +400,17 @@ fn s_19_authorisation_expired() {
     let refused = |error: jukelet_api::error::Error| (error.kind, error.reason.unwrap());
     let answer = Accounts::answer("family");
     assert_eq!(
-        refused(node.finish_sign_in(&finish("family", &answer)).unwrap_err()),
+        refused(
+            node.finish_sign_in(&Caller::local(), &finish("family", &answer))
+                .unwrap_err()
+        ),
         (ErrorKind::Conflict, "not-begun".into())
     );
     assert_eq!(
-        refused(node.begin_sign_in(&sign_in("guests")).unwrap_err()),
+        refused(
+            node.begin_sign_in(&Caller::local(), &sign_in("guests"))
+                .unwrap_err()
+        ),
         (ErrorKind::Validation, "unknown-account".into())
     );
     let elsewhere = BeginSignIn {
@@ -402,11 +418,16 @@ fn s_19_authorisation_expired() {
         account: "family".into(),
     };
     assert_eq!(
-        refused(node.begin_sign_in(&elsewhere).unwrap_err()),
+        refused(
+            node.begin_sign_in(&Caller::local(), &elsewhere)
+                .unwrap_err()
+        ),
         (ErrorKind::Validation, "unknown-account".into())
     );
     // The node hands on the address to open and what to bring back from there.
-    let begun = node.begin_sign_in(&sign_in("family")).unwrap();
+    let begun = node
+        .begin_sign_in(&Caller::local(), &sign_in("family"))
+        .unwrap();
     assert_eq!(
         serde_json::to_value(&begun).unwrap(),
         json!({
@@ -418,20 +439,23 @@ fn s_19_authorisation_expired() {
     // the sign-in.
     assert_eq!(
         refused(
-            node.finish_sign_in(&finish("family", "something else"))
+            node.finish_sign_in(&Caller::local(), &finish("family", "something else"))
                 .unwrap_err()
         ),
         (ErrorKind::Validation, "not-the-answer".into())
     );
     assert_eq!(
         refused(
-            node.finish_sign_in(&finish("family", Accounts::REFUSAL))
+            node.finish_sign_in(&Caller::local(), &finish("family", Accounts::REFUSAL))
                 .unwrap_err()
         ),
         (ErrorKind::Permission, "refused-by-service".into())
     );
     assert_eq!(
-        refused(node.finish_sign_in(&finish("family", &answer)).unwrap_err()),
+        refused(
+            node.finish_sign_in(&Caller::local(), &finish("family", &answer))
+                .unwrap_err()
+        ),
         (ErrorKind::Conflict, "not-begun".into())
     );
     node.advance(Duration::from_millis(100));
@@ -454,8 +478,11 @@ fn s_19_authorisation_expired() {
     // Begun again and finished with what the service sent back, the account is signed in: the answer names who
     // signed in, and the tiles recover at the node's next step, without a restart and without waiting for the
     // node to ask its sources in its own time.
-    node.begin_sign_in(&sign_in("family")).unwrap();
-    let finished = node.finish_sign_in(&finish("family", &answer)).unwrap();
+    node.begin_sign_in(&Caller::local(), &sign_in("family"))
+        .unwrap();
+    let finished = node
+        .finish_sign_in(&Caller::local(), &finish("family", &answer))
+        .unwrap();
     assert_eq!(
         serde_json::to_value(&finished).unwrap(),
         json!({ "state": "signed-in", "who": "simulated family" })
@@ -517,14 +544,14 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
     node.advance(ACCOUNTS_EVERY);
     assert_eq!(node.take_log(), [] as [&str; 0]);
     let kinds = |node: &Node| -> Vec<(String, String)> {
-        (node.account_notices().notices.iter())
+        (node.account_notices(&Caller::local()).notices.iter())
             .map(|notice| {
                 let kind = serde_json::to_value(notice.kind).unwrap();
                 (notice.account.clone(), kind.as_str().unwrap().to_owned())
             })
             .collect()
     };
-    let noticed = node.account_notices().notices;
+    let noticed = node.account_notices(&Caller::local()).notices;
     assert_eq!(
         kinds(&node),
         [
@@ -549,7 +576,7 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
         Some("the clock was not synchronised at the sign-in"),
     );
     node.advance(ACCOUNTS_EVERY);
-    let noticed = node.account_notices().notices;
+    let noticed = node.account_notices(&Caller::local()).notices;
     assert_eq!(
         kinds(&node),
         [("kids".to_owned(), "sign-in-end-unknown".to_owned())]
@@ -582,9 +609,9 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
         source: "streaming".parse().unwrap(),
         account: "kids".into(),
     };
-    node.begin_sign_in(&begin).unwrap();
+    node.begin_sign_in(&Caller::local(), &begin).unwrap();
     for _ in 0..2 {
-        assert_eq!(node.sign_out(&out("kids")), Ok(()));
+        assert_eq!(node.sign_out(&Caller::local(), &out("kids")), Ok(()));
     }
     node.advance(Duration::from_millis(100));
     assert_eq!(
@@ -606,9 +633,9 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
         account: "kids".into(),
         answer: Accounts::answer("kids"),
     };
-    let refused = node.finish_sign_in(&finish).unwrap_err();
+    let refused = node.finish_sign_in(&Caller::local(), &finish).unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some("not-begun"));
-    let guests = node.sign_out(&out("guests")).unwrap_err();
+    let guests = node.sign_out(&Caller::local(), &out("guests")).unwrap_err();
     assert_eq!(
         (guests.kind, guests.reason.as_deref()),
         (ErrorKind::Validation, Some("unknown-account"))
@@ -691,14 +718,14 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
     // What the accounts of the configuration use is not listed.
     keeping.keep("streaming", "family", false);
     keeping.keep("streaming", "kids", false);
-    assert_eq!(node.account_notices().notices, []);
+    assert_eq!(node.account_notices(&Caller::local()).notices, []);
 
     // An account that was taken out, a source that was taken out or given another key, and what is kept for an
     // account of another app than its source runs with now.
     keeping.keep("streaming", "guests", false);
     keeping.keep("music", "family", false);
     keeping.0.borrow_mut()[1].of_another_app = true;
-    let noticed = node.account_notices().notices;
+    let noticed = node.account_notices(&Caller::local()).notices;
     let said: Vec<_> = (noticed.iter())
         .map(|notice| {
             let kind = serde_json::to_value(notice.kind).unwrap();
@@ -743,7 +770,7 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
     // While what is kept cannot be read no such notice is given: the log says so once, and once when it is over.
     *keeping.1.borrow_mut() = Some("the made-up file is not readable".into());
     node.advance(ACCOUNTS_EVERY * 3);
-    assert_eq!(node.account_notices().notices, []);
+    assert_eq!(node.account_notices(&Caller::local()).notices, []);
     assert_eq!(
         node.take_log(),
         [
@@ -757,7 +784,7 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
         node.take_log(),
         ["what is kept of sign-ins can be read again"]
     );
-    assert_eq!(node.account_notices().notices.len(), 3);
+    assert_eq!(node.account_notices(&Caller::local()).notices.len(), 3);
 
     // Signed out, each is removed: by the node itself where no source runs for it, and through its source where
     // one does.
@@ -768,7 +795,9 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
     // What cannot be removed is refused without the store's words, which may name where on the node it keeps
     // things; the node's log has them.
     *keeping.1.borrow_mut() = Some("'/made-up/state/identity.json' cannot be written".into());
-    let refused = node.sign_out(&out("streaming", "guests")).unwrap_err();
+    let refused = node
+        .sign_out(&Caller::local(), &out("streaming", "guests"))
+        .unwrap_err();
     assert_eq!(
         (
             refused.kind,
@@ -790,8 +819,14 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
         ]
     );
     *keeping.1.borrow_mut() = None;
-    assert_eq!(node.sign_out(&out("streaming", "guests")), Ok(()));
-    assert_eq!(node.sign_out(&out("music", "family")), Ok(()));
+    assert_eq!(
+        node.sign_out(&Caller::local(), &out("streaming", "guests")),
+        Ok(())
+    );
+    assert_eq!(
+        node.sign_out(&Caller::local(), &out("music", "family")),
+        Ok(())
+    );
     assert_eq!(keeping.names(), ["streaming/family", "streaming/kids"]);
     assert_eq!(
         node.take_log(),
@@ -803,7 +838,10 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
         ]
     );
     // The account of the configuration is signed out by its source, which forgets what it keeps.
-    assert_eq!(node.sign_out(&out("streaming", "kids")), Ok(()));
+    assert_eq!(
+        node.sign_out(&Caller::local(), &out("streaming", "kids")),
+        Ok(())
+    );
     assert_eq!(
         node.take_log(),
         ["the account 'kids' of the source 'streaming' was signed out"]
@@ -813,7 +851,9 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
         ("streaming", "guests", "unknown-account"),
         ("music", "family", "unknown-source"),
     ] {
-        let refused = node.sign_out(&out(source, account)).unwrap_err();
+        let refused = node
+            .sign_out(&Caller::local(), &out(source, account))
+            .unwrap_err();
         assert_eq!(
             (refused.kind, refused.reason.as_deref()),
             (ErrorKind::Validation, Some(reason))
@@ -1010,10 +1050,13 @@ fn the_listings_of_an_account_are_forgotten_when_it_is_signed_out_or_in() {
     assert_eq!(open_offline(&mut node, &plugins), "Anthem");
 
     // Signed out and in again, as someone else may be: the cache has nothing of the account's.
-    node.sign_out(&jukelet_api::account::SignOut {
-        source: "streaming".parse().unwrap(),
-        account: "kids".into(),
-    })
+    node.sign_out(
+        &Caller::local(),
+        &jukelet_api::account::SignOut {
+            source: "streaming".parse().unwrap(),
+            account: "kids".into(),
+        },
+    )
     .unwrap();
     plugins.accounts.sign_in("kids");
     node.advance(ACCOUNTS_EVERY);
@@ -1025,16 +1068,22 @@ fn the_listings_of_an_account_are_forgotten_when_it_is_signed_out_or_in() {
     press(&mut node, &plugins, SONGS);
     assert_eq!(listed(&node), ["Anthem", "Lullaby"]);
     assert_eq!(open_offline(&mut node, &plugins), "Anthem");
-    node.begin_sign_in(&BeginSignIn {
-        source: "streaming".parse().unwrap(),
-        account: "kids".into(),
-    })
+    node.begin_sign_in(
+        &Caller::local(),
+        &BeginSignIn {
+            source: "streaming".parse().unwrap(),
+            account: "kids".into(),
+        },
+    )
     .unwrap();
-    node.finish_sign_in(&FinishSignIn {
-        source: "streaming".parse().unwrap(),
-        account: "kids".into(),
-        answer: Accounts::answer("kids"),
-    })
+    node.finish_sign_in(
+        &Caller::local(),
+        &FinishSignIn {
+            source: "streaming".parse().unwrap(),
+            account: "kids".into(),
+            answer: Accounts::answer("kids"),
+        },
+    )
     .unwrap();
     node.advance(ACCOUNTS_EVERY);
     assert_eq!(open_offline(&mut node, &plugins), "Radio");
@@ -1337,9 +1386,12 @@ fn hold(node: &mut Node, deck: &Deck, (row, column): (u8, u8)) -> Vec<Event> {
 /// The screen the deck of fifteen keys shows, and what each of its keys says, up to the last that says something.
 fn shows(node: &Node) -> (String, Vec<String>) {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     let mut keys: Vec<String> = (shown.keys.iter()).map(|key| key.text.clone()).collect();
     while keys.last().is_some_and(String::is_empty) {
@@ -1810,7 +1862,9 @@ rules:
                 set time (no-alarm)"),
         "{log:?}"
     );
-    let logged = node.rules_log(&jukelet_api::rules::Log::default()).unwrap();
+    let logged = node
+        .rules_log(&Caller::local(), &jukelet_api::rules::Log::default())
+        .unwrap();
     assert!(
         logged.entries.iter().any(|entry| matches!(
             &entry.what,
@@ -2016,9 +2070,12 @@ fn s_22_playback_started_elsewhere() {
     assert_eq!(volume(), 40);
 
     // A stop of the API is of Jukelet's own requests.
-    node.stop(&jukelet_api::playback::Stop {
-        output: "browser/tab".parse().unwrap(),
-    })
+    node.stop(
+        &Caller::local(),
+        &jukelet_api::playback::Stop {
+            output: "browser/tab".parse().unwrap(),
+        },
+    )
     .unwrap();
     assert_eq!(
         foreign(),
@@ -2050,9 +2107,12 @@ fn s_22_playback_started_elsewhere() {
         "{events:?}"
     );
     let now = node
-        .now_playing(&jukelet_api::playback::NowPlaying {
-            output: "browser/tab".parse().unwrap(),
-        })
+        .now_playing(
+            &Caller::local(),
+            &jukelet_api::playback::NowPlaying {
+                output: "browser/tab".parse().unwrap(),
+            },
+        )
         .unwrap();
     assert_eq!(now.now, None);
 
@@ -2118,14 +2178,20 @@ fn a_profile_denied_everything_pauses_what_someone_else_plays_and_cannot_go_on()
         "the node's log names the rule: {log:?}"
     );
     let toggle = &node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap()
         .keys[1];
     assert_eq!(toggle.live, jukelet_api::surface::Live::Refused);
-    let logged =
-        serde_json::to_value(node.rules_log(&jukelet_api::rules::Log::default()).unwrap()).unwrap();
+    let logged = serde_json::to_value(
+        node.rules_log(&Caller::local(), &jukelet_api::rules::Log::default())
+            .unwrap(),
+    )
+    .unwrap();
     assert!(
         logged
             .to_string()
@@ -2219,17 +2285,23 @@ fn press_in(node: &mut Node, plugins: &Simulators, room: &str, column: u8) -> Ve
 
 /// What an output plays, and in what state, as the API says it.
 fn playing_on(node: &Node, output: &str) -> Option<(String, jukelet_api::playback::State)> {
-    let playing = node.now_playing(&jukelet_api::playback::NowPlaying {
-        output: output.parse().unwrap(),
-    });
+    let playing = node.now_playing(
+        &Caller::local(),
+        &jukelet_api::playback::NowPlaying {
+            output: output.parse().unwrap(),
+        },
+    );
     playing.unwrap().now.map(|now| (now.title, now.state))
 }
 
 /// What the API says of a room's key.
 fn room_key(node: &Node, room: &str, column: usize) -> jukelet_api::surface::Key {
-    let shown = node.screen(&Screen {
-        surface: room.parse().unwrap(),
-    });
+    let shown = node.screen(
+        &Caller::local(),
+        &Screen {
+            surface: room.parse().unwrap(),
+        },
+    );
     shown.unwrap().keys[column].clone()
 }
 
@@ -2376,9 +2448,12 @@ fn a_key_refused_again_says_why_this_time() {
     assert!(!played(&press(&mut node, 2, "living", ROOM_TUNE)));
     assert_eq!(busy_on(&node).as_deref(), Some("upstairs/tab"));
 
-    node.stop(&Stop {
-        output: "upstairs/tab".parse().unwrap(),
-    })
+    node.stop(
+        &Caller::local(),
+        &Stop {
+            output: "upstairs/tab".parse().unwrap(),
+        },
+    )
     .unwrap();
     assert!(played(&press(&mut node, 0, "bed", ROOM_SONG)));
     assert!(!played(&press(&mut node, 2, "living", ROOM_TUNE)));

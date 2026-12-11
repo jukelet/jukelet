@@ -8,6 +8,7 @@ mod common;
 use common::*;
 use jukelet_core::{Event, Refusal};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::connectivity::{Host, Probe, Reach};
 use jukelet_host::node::Node;
@@ -79,13 +80,13 @@ fn while_the_internet_is_away_its_tiles_are_offline_and_refused_at_once_and_come
         }]
     );
     home.node.take_log();
-    let matrix = home.node.compatibility();
+    let matrix = home.node.compatibility(&Caller::local());
 
     probe.set(false);
     home.node.advance(TICK);
     assert_eq!(home.key(0, 1), offline("Radio", Live::Idle));
     // What the output plays of the source is said of their declarations, with or without the internet (F-OUT-5).
-    assert_eq!(home.node.compatibility(), matrix);
+    assert_eq!(home.node.compatibility(&Caller::local()), matrix);
     // The album is a service's, which this output does not play in any case: not offline.
     assert_eq!(home.key(0, 2), unavailable("Kind of Blue", Live::Idle));
     assert_eq!(

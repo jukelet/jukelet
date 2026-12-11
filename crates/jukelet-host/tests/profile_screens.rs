@@ -7,6 +7,7 @@ use common::*;
 use jukelet_api::station::SwitchProfile;
 use jukelet_api::surface::Screen;
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 
 const HOUSEHOLD: &str = r#"
@@ -53,9 +54,12 @@ fn key(text: &str) -> ConfigKey {
 fn labels(home: &Household) -> Vec<String> {
     let shown = home
         .node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .unwrap();
     shown.keys.into_iter().map(|key| key.text).collect()
 }
@@ -65,7 +69,7 @@ fn switch(home: &mut Household, profile: &str) {
         station: key("demo"),
         profile: key(profile),
     };
-    home.node.switch_profile(&switch).unwrap();
+    home.node.switch_profile(&Caller::local(), &switch).unwrap();
     home.node.pump();
 }
 
@@ -223,9 +227,12 @@ fn a_changed_profile_template_reaches_the_screens_the_node_makes() {
     home.node.pump();
     let shown = home
         .node
-        .screen(&Screen {
-            surface: key("deck"),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key("deck"),
+            },
+        )
         .unwrap();
     assert_eq!(shown.screen.to_string(), "@profiles");
     assert_ne!(labels(&home)[5], "🏠", "{:?}", labels(&home));
@@ -250,9 +257,12 @@ fn the_users_of_a_screen_are_the_profiles_that_have_it() {
     use jukelet_api::screen::Users;
     let home = household(HOUSEHOLD);
     let users = |screen: &str| {
-        let users = home.node.screen_users(&Users {
-            screen: key(screen),
-        });
+        let users = home.node.screen_users(
+            &Caller::local(),
+            &Users {
+                screen: key(screen),
+            },
+        );
         users.map(|used| {
             used.profiles
                 .iter()

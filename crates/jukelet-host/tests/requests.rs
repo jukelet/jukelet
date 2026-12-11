@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use jukelet_api::rules::{LogEntry, RuleDid};
 use jukelet_core::{Event, RequestOutcome};
+use jukelet_host::caller::Caller;
 use jukelet_host::identity::Identity;
 use jukelet_host::node::Node;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -200,7 +201,9 @@ fn a_server_that_cannot_be_reached_is_said_without_the_secret() {
         assert!(!line.contains("made-up-token"), "{line}");
     }
     // The rule log keeps what came of it, without the secret too (F-RULE-6).
-    let logged = node.rules_log(&jukelet_api::rules::Log::default()).unwrap();
+    let logged = node
+        .rules_log(&Caller::local(), &jukelet_api::rules::Log::default())
+        .unwrap();
     let done: Vec<_> = (logged.entries.iter())
         .filter(|entry| matches!(entry.what, RuleDid::RequestDone { .. }))
         .collect();
@@ -261,8 +264,12 @@ fn a_url_that_is_a_secret_is_said_by_no_part_of_it() {
     ] {
         assert!(!reason.contains(part), "{reason}");
     }
-    let said = serde_json::to_string(&node.rules_log(&jukelet_api::rules::Log::default()).unwrap())
-        .unwrap();
+    let said = serde_json::to_string(
+        &node
+            .rules_log(&Caller::local(), &jukelet_api::rules::Log::default())
+            .unwrap(),
+    )
+    .unwrap();
     for part in ["127.0.0.1", "Made-Up", "made-up", "made-up-token"] {
         assert!(!said.contains(part), "{said}");
     }

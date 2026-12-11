@@ -4641,7 +4641,7 @@ impl Node {
         let change = jukelet_api::config::Change {
             edits: vec![jukelet_api::config::Edit::Set { path, value }],
         };
-        match self.change_configuration(&change) {
+        match self.change_managed_layer(&change) {
             Ok(()) => {
                 self.log.push(format!(
                     "the item '{external}' of the source '{source}' was pinned to the screen '{screen}'"

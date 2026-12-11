@@ -10,6 +10,7 @@ use common::*;
 use jukelet_api::screen::Users;
 use jukelet_api::surface::{Press, Screen};
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 
@@ -70,9 +71,12 @@ screens:
 /// The keys a deck shows in words, and its page and pages, as the API says them.
 fn shown(node: &Node, surface: &str) -> (Vec<String>, u32, u32) {
     let shown = node
-        .screen(&Screen {
-            surface: key(surface),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: key(surface),
+            },
+        )
         .unwrap();
     let keys = shown.keys.into_iter().map(|key| key.text).collect();
     (keys, shown.page, shown.pages)
@@ -84,7 +88,7 @@ fn press(node: &mut Node, surface: &str, index: usize) {
         key: index as u32,
         gesture: Default::default(),
     };
-    node.press(&press).unwrap();
+    node.press(&Caller::local(), &press).unwrap();
     node.pump();
 }
 
@@ -146,9 +150,12 @@ fn s_18_one_screen_two_devices() {
 
     // The API names both profiles as the screen's users; Dad, who does not have it, is not one.
     let users = node
-        .screen_users(&Users {
-            screen: key("stories"),
-        })
+        .screen_users(
+            &Caller::local(),
+            &Users {
+                screen: key("stories"),
+            },
+        )
         .unwrap();
     assert_eq!(users.profiles, [key("leo"), key("mia")]);
 
@@ -163,9 +170,12 @@ fn s_18_one_screen_two_devices() {
     let (_, stories) = every_story(&mut node, "mini");
     assert_eq!(stories, all_stories(35));
     let users = node
-        .screen_users(&Users {
-            screen: key("stories"),
-        })
+        .screen_users(
+            &Caller::local(),
+            &Users {
+                screen: key("stories"),
+            },
+        )
         .unwrap();
     assert_eq!(
         users.profiles,

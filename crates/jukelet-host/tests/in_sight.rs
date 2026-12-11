@@ -9,6 +9,7 @@ use common::*;
 use jukelet_api::surface::Screen;
 use jukelet_core::storage::{MemoryStore, Store, Write};
 use jukelet_host::cache::Cache;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::{DESCRIBE_EVERY, DESCRIBE_SOON, Node, SERVICE_WAITS};
 use jukelet_host::storage::SqliteStore;
@@ -717,7 +718,7 @@ fn a_wait_kept_beyond_the_longest_is_cut_to_it() {
     let plugins = Simulators::default();
     let mut node = started(&folder, Box::new(store), &plugins);
     assert_eq!(held(&node.take_log()), 1);
-    let left = node.overview().requests[0]
+    let left = node.overview(&Caller::local()).requests[0]
         .wait_s
         .expect("the source waits");
     assert!(left <= 24 * 60 * 60, "{left} s");
@@ -731,15 +732,21 @@ fn api_reads_ask_no_source() {
     let asked = household.plugins.throttle.asked();
     let gotten = household.plugins.gotten.borrow().len();
     let node = &household.node;
-    let _ = node.overview();
-    let _ = node.compatibility();
-    let _ = node.account_notices();
-    let _ = node.screen(&Screen {
-        surface: "deck".parse().unwrap(),
-    });
-    let _ = node.now_playing(&jukelet_api::playback::NowPlaying {
-        output: "browser/tab".parse().unwrap(),
-    });
+    let _ = node.overview(&Caller::local());
+    let _ = node.compatibility(&Caller::local());
+    let _ = node.account_notices(&Caller::local());
+    let _ = node.screen(
+        &Caller::local(),
+        &Screen {
+            surface: "deck".parse().unwrap(),
+        },
+    );
+    let _ = node.now_playing(
+        &Caller::local(),
+        &jukelet_api::playback::NowPlaying {
+            output: "browser/tab".parse().unwrap(),
+        },
+    );
     assert_eq!(household.plugins.throttle.asked(), asked);
     assert_eq!(household.plugins.gotten.borrow().len(), gotten);
     let _ = household.node.take_changes();

@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use jukelet_core::{Event, Refusal, Transport};
 use jukelet_domain::tile::Live;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 
@@ -396,7 +397,7 @@ fn an_unplugged_surface_comes_back_with_what_the_node_shows_now() {
         let query = NowPlaying {
             output: output.clone(),
         };
-        let now = home.node.now_playing(&query).unwrap().now;
+        let now = home.node.now_playing(&Caller::local(), &query).unwrap().now;
         now.map(|now| (now.item, now.state))
     };
     home.press(0, 0);
@@ -414,7 +415,7 @@ fn an_unplugged_surface_comes_back_with_what_the_node_shows_now() {
         home.node.take_events(),
         [Event::SurfaceDetached { surface }]
     );
-    assert_eq!(home.node.overview().surfaces, []);
+    assert_eq!(home.node.overview(&Caller::local()).surfaces, []);
     home.tick();
     assert_eq!(playing(&home), Some((item("sam/1"), State::Playing)));
     assert_eq!(home.key(0, 0), None, "an unplugged deck shows nothing");
@@ -426,7 +427,10 @@ fn an_unplugged_surface_comes_back_with_what_the_node_shows_now() {
     assert!(
         matches!(home.node.take_events()[..], [Event::SurfaceAttached { surface: back }] if back != surface)
     );
-    assert_eq!(home.node.overview().surfaces, ["deck".parse().unwrap()]);
+    assert_eq!(
+        home.node.overview(&Caller::local()).surfaces,
+        ["deck".parse().unwrap()]
+    );
     assert_eq!(
         home.key(0, 0),
         drawn(Some("🚒"), "Wielki pożar", Live::Playing)
@@ -496,7 +500,7 @@ fn a_surface_left_alone_dims_and_a_press_wakes_it_without_playing() {
         key: 1,
         gesture: Default::default(),
     };
-    home.node.press(&press).unwrap();
+    home.node.press(&Caller::local(), &press).unwrap();
     assert_eq!(brightness(&home), Some(60));
     assert!(matches!(
         home.node.take_events()[..],
@@ -560,13 +564,19 @@ fn a_start_that_never_becomes_audible_is_given_up_and_reported() {
             "the output 'browser/tab' did not make 'Wielki pożar' audible within 15 s; it was told to stop"
         ]
     );
-    let now = home.node.now_playing(&NowPlaying { output }).unwrap();
+    let now = home
+        .node
+        .now_playing(&Caller::local(), &NowPlaying { output })
+        .unwrap();
     assert_eq!(now.now, None);
     let screen = home
         .node
-        .screen(&jukelet_api::surface::Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &jukelet_api::surface::Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .unwrap();
     assert_eq!(screen.keys[0].text, "Wielki pożar, did not play");
     // The simulated output was told to stop; nothing it has left to say changes the tile.
@@ -591,9 +601,12 @@ fn an_output_that_buffers_after_it_played_is_left_playing() {
     let surface = plugins.surface.borrow().clone().unwrap();
     let output: jukelet_domain::id::ConfigKey = "browser/tab".parse().unwrap();
     let now = |node: &Node| {
-        let playing = node.now_playing(&NowPlaying {
-            output: output.clone(),
-        });
+        let playing = node.now_playing(
+            &Caller::local(),
+            &NowPlaying {
+                output: output.clone(),
+            },
+        );
         playing.unwrap().now.map(|now| now.state)
     };
 
@@ -640,11 +653,16 @@ fn a_stop_while_starting_ends_the_start_quietly() {
 
     surface.borrow_mut().press("deck", 0, 0).unwrap();
     node.pump();
-    node.stop(&Stop {
-        output: output.clone(),
-    })
+    node.stop(
+        &Caller::local(),
+        &Stop {
+            output: output.clone(),
+        },
+    )
     .unwrap();
-    let playing = node.now_playing(&NowPlaying { output }).unwrap();
+    let playing = node
+        .now_playing(&Caller::local(), &NowPlaying { output })
+        .unwrap();
     assert_eq!(playing.now, None);
     assert_eq!(
         surface.borrow().image("deck", 0, 0).cloned(),
@@ -675,9 +693,12 @@ fn a_start_that_the_output_stops_before_it_is_audible_did_not_play() {
     node.take_log();
     let words = |node: &Node| {
         let shown = node
-            .screen(&jukelet_api::surface::Screen {
-                surface: "deck".parse().unwrap(),
-            })
+            .screen(
+                &Caller::local(),
+                &jukelet_api::surface::Screen {
+                    surface: "deck".parse().unwrap(),
+                },
+            )
             .unwrap();
         shown.keys[0].text.clone()
     };
@@ -745,16 +766,19 @@ fn a_late_start_after_the_timeout_is_stopped_again_and_logged() {
         ]
     );
     let playing = node
-        .now_playing(&NowPlaying {
-            output: output.clone(),
-        })
+        .now_playing(
+            &Caller::local(),
+            &NowPlaying {
+                output: output.clone(),
+            },
+        )
         .unwrap();
     assert_eq!(playing.now, None);
     assert_eq!(
         surface.borrow().image("deck", 0, 0).cloned(),
         drawn(Some("🚒"), "Wielki pożar", Live::Failed)
     );
-    node.stop(&Stop { output }).unwrap();
+    node.stop(&Caller::local(), &Stop { output }).unwrap();
     assert_eq!(state.borrow().stops, 3, "a stop through the API reaches it");
 
     // An output that keeps reporting is told to stop three times in all, said once that it is no longer told, and
@@ -801,9 +825,12 @@ fn an_output_that_declares_anew_keeps_what_it_plays() {
     state.borrow_mut().declare(&["aac", "mp3"]);
     node.pump();
     assert_eq!(node.take_events(), [], "it stays attached");
-    node.stop(&Stop {
-        output: "browser/tab".parse().unwrap(),
-    })
+    node.stop(
+        &Caller::local(),
+        &Stop {
+            output: "browser/tab".parse().unwrap(),
+        },
+    )
     .unwrap();
     assert_eq!(state.borrow().stops, 1, "the stop reaches it");
 }

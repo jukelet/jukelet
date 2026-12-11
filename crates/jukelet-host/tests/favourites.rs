@@ -8,6 +8,7 @@ use jukelet_api::error::ErrorKind;
 use jukelet_api::favourite::{Favourite, Favourites, SetFavourite};
 use jukelet_core::Event;
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
 use jukelet_host::node::Node;
 use jukelet_host::storage::SqliteStore;
 use std::path::{Path, PathBuf};
@@ -45,9 +46,12 @@ fn press(node: &mut Node, plugins: &Simulators, row: u8, column: u8) -> Vec<Even
 }
 
 fn favourites(node: &Node, profile: &str) -> Vec<Favourite> {
-    node.favourites(&Favourites {
-        profile: profile.parse().unwrap(),
-    })
+    node.favourites(
+        &Caller::local(),
+        &Favourites {
+            profile: profile.parse().unwrap(),
+        },
+    )
     .expect("the profile is there")
     .favourites
 }
@@ -78,11 +82,14 @@ fn a_favourite_marked_on_the_deck_is_kept_across_a_restart_and_listed_by_the_api
             title: Some("Wielki pożar".into()),
         }]
     );
-    node.set_favourite(&SetFavourite {
-        profile: family.clone(),
-        item: item("trojka"),
-        favourite: true,
-    })
+    node.set_favourite(
+        &Caller::local(),
+        &SetFavourite {
+            profile: family.clone(),
+            item: item("trojka"),
+            favourite: true,
+        },
+    )
     .expect("the radio is marked");
     assert_eq!(
         (favourites(&node, "family").into_iter())
@@ -90,11 +97,14 @@ fn a_favourite_marked_on_the_deck_is_kept_across_a_restart_and_listed_by_the_api
             .collect::<Vec<_>>(),
         [item("trojka"), item("sam/1")]
     );
-    node.set_favourite(&SetFavourite {
-        profile: family,
-        item: item("sam/1"),
-        favourite: false,
-    })
+    node.set_favourite(
+        &Caller::local(),
+        &SetFavourite {
+            profile: family,
+            item: item("sam/1"),
+            favourite: false,
+        },
+    )
     .expect("the mark is taken away");
     assert_eq!(favourites(&node, "family").len(), 1);
 }
@@ -104,9 +114,12 @@ fn the_api_refuses_an_unknown_profile_and_marking_an_unknown_item() {
     let folder = folder("refused");
     let (mut node, _plugins) = household_at(&folder);
     let error = node
-        .favourites(&Favourites {
-            profile: "nobody".parse().unwrap(),
-        })
+        .favourites(
+            &Caller::local(),
+            &Favourites {
+                profile: "nobody".parse().unwrap(),
+            },
+        )
         .unwrap_err();
     assert_eq!(
         (error.kind, error.reason.as_deref()),
@@ -114,18 +127,24 @@ fn the_api_refuses_an_unknown_profile_and_marking_an_unknown_item() {
     );
     let unknown = item("nowhere");
     let error = node
-        .set_favourite(&SetFavourite {
-            profile: "family".parse().unwrap(),
-            item: unknown,
-            favourite: true,
-        })
+        .set_favourite(
+            &Caller::local(),
+            &SetFavourite {
+                profile: "family".parse().unwrap(),
+                item: unknown,
+                favourite: true,
+            },
+        )
         .unwrap_err();
     assert_eq!(error.reason.as_deref(), Some("unknown-item"));
     // Taking a mark away from an item the node does not know is allowed, and changes nothing here.
-    node.set_favourite(&SetFavourite {
-        profile: "family".parse().unwrap(),
-        item: unknown,
-        favourite: false,
-    })
+    node.set_favourite(
+        &Caller::local(),
+        &SetFavourite {
+            profile: "family".parse().unwrap(),
+            item: unknown,
+            favourite: false,
+        },
+    )
     .expect("nothing to take away is not an error");
 }

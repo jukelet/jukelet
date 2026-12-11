@@ -6,6 +6,7 @@ mod common;
 use common::*;
 use jukelet_api::surface::Screen;
 use jukelet_domain::id::Slug;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
@@ -99,9 +100,12 @@ fn press(node: &mut Node, plugins: &WithFiles, key: u8) {
 /// The screen the deck shows, its name and its labels.
 fn shown(node: &Node) -> (String, String, Vec<String>) {
     let shown = node
-        .screen(&Screen {
-            surface: "deck".parse().unwrap(),
-        })
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
         .expect("the deck shows a screen");
     let labels = (shown.keys.iter())
         .map(|key| key.label.clone())

@@ -2,8 +2,13 @@
 //!
 //! The HTTP and WebSocket server in front of these is a thin layer; everything a client can ask or do is here
 //! and is tested here.
+//!
+//! Every operation is asked by a [`Caller`], and decides here, from the caller's grants, whether the caller may do
+//! what it asks (ADR 0023), so that every way of asking passes the same check. What the operations built so far
+//! do, anyone who reaches the API may do, so none of them refuses a caller yet.
 
 use super::Node;
+use crate::caller::Caller;
 use jukelet_api::account::{
     BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
     SignInState, SignOut,
@@ -46,7 +51,7 @@ impl Node {
     /// `surface.press`: a key of a surface was pressed by a client that sees its screen, with a gesture. What it leads
     /// to shows on the surface and in [`take_changes`](Self::take_changes). A dimmed surface wakes and the key acts at
     /// once: a client says which gesture it means, so no key waits for a second press.
-    pub fn press(&mut self, press: &Press) -> Result<(), Error> {
+    pub fn press(&mut self, _caller: &Caller, press: &Press) -> Result<(), Error> {
         let (surface, keys) = self.surface(&press.surface)?;
         let count = u32::from(keys.rows) * u32::from(keys.columns);
         if press.key >= count {
@@ -75,7 +80,7 @@ impl Node {
     }
 
     /// `surface.screen`: what a surface shows now.
-    pub fn screen(&self, query: &Screen) -> Result<Shown, Error> {
+    pub fn screen(&self, _caller: &Caller, query: &Screen) -> Result<Shown, Error> {
         let (surface, _) = self.surface(&query.surface)?;
         self.screens.get(&surface).cloned().ok_or_else(|| Error {
             kind: ErrorKind::Unavailable,
@@ -85,7 +90,7 @@ impl Node {
     }
 
     /// `playback.now-playing`: what Jukelet plays on an output.
-    pub fn now_playing(&self, query: &NowPlaying) -> Result<Playing, Error> {
+    pub fn now_playing(&self, _caller: &Caller, query: &NowPlaying) -> Result<Playing, Error> {
         match self.playing.get(&query.output) {
             Some(now) => Ok(Playing {
                 output: query.output.clone(),
@@ -102,7 +107,7 @@ impl Node {
     /// `playback.stop`: stop what Jukelet plays on an output. Of an item the output made audible, the output
     /// reports when it has stopped, and that report is what changes the tiles and the stream; an item that is still
     /// starting is over at once, without a mark. Stopping a silent output succeeds and changes nothing.
-    pub fn stop(&mut self, stop: &Stop) -> Result<(), Error> {
+    pub fn stop(&mut self, _caller: &Caller, stop: &Stop) -> Result<(), Error> {
         if !self.playing.contains_key(&stop.output) {
             return Err(Error {
                 kind: ErrorKind::Unavailable,
@@ -118,7 +123,7 @@ impl Node {
     }
 
     /// `series.entries`: a series' list, and how far a profile got in each entry.
-    pub fn series_entries(&self, query: &Entries) -> Result<Series, Error> {
+    pub fn series_entries(&self, _caller: &Caller, query: &Entries) -> Result<Series, Error> {
         let series = self
             .core
             .series(&query.series)
@@ -156,7 +161,7 @@ impl Node {
     }
 
     /// `progress.finish`: marks an item finished for a profile (F-PRG-5).
-    pub fn finish_progress(&mut self, finish: &Finish) -> Result<(), Error> {
+    pub fn finish_progress(&mut self, _caller: &Caller, finish: &Finish) -> Result<(), Error> {
         self.known_profile(&finish.profile)?;
         if !self.core.knows(finish.item) && !self.core.in_series(finish.item) {
             return Err(Error {
@@ -174,7 +179,7 @@ impl Node {
     }
 
     /// `profile.favourites`: the favourites of a profile, the one it marked last first (F-ACT-14).
-    pub fn favourites(&self, query: &Favourites) -> Result<FavouriteList, Error> {
+    pub fn favourites(&self, _caller: &Caller, query: &Favourites) -> Result<FavouriteList, Error> {
         self.known_profile(&query.profile)?;
         Ok(FavouriteList {
             profile: query.profile.clone(),
@@ -190,7 +195,7 @@ impl Node {
     /// `favourite.set`: marks an item as a favourite of a profile, or takes the mark away (D68). Only an item the node
     /// knows or an entry of a series is marked, as `progress.finish` takes them, so that a user can mark an episode no
     /// key shows; a mark is taken away also from one it no longer knows.
-    pub fn set_favourite(&mut self, set: &SetFavourite) -> Result<(), Error> {
+    pub fn set_favourite(&mut self, _caller: &Caller, set: &SetFavourite) -> Result<(), Error> {
         self.known_profile(&set.profile)?;
         if set.favourite && !self.core.knows(set.item) && !self.core.in_series(set.item) {
             return Err(Error {
@@ -209,7 +214,7 @@ impl Node {
     }
 
     /// `series.step-back`: unfinishes the last entry of a series that a profile finished (D65).
-    pub fn step_back_series(&mut self, step: &StepBack) -> Result<(), Error> {
+    pub fn step_back_series(&mut self, _caller: &Caller, step: &StepBack) -> Result<(), Error> {
         self.known_series(&step.series)?;
         self.known_profile(&step.profile)?;
         self.step(Input::StepBackSeries {
@@ -221,7 +226,7 @@ impl Node {
     }
 
     /// `series.restart`: starts a series again for a profile (D65).
-    pub fn restart_series(&mut self, restart: &Restart) -> Result<(), Error> {
+    pub fn restart_series(&mut self, _caller: &Caller, restart: &Restart) -> Result<(), Error> {
         self.known_series(&restart.series)?;
         self.known_profile(&restart.profile)?;
         self.step(Input::RestartSeries {
@@ -233,7 +238,7 @@ impl Node {
     }
 
     /// `series.refresh`: has a series listed from its source now (D63).
-    pub fn refresh_series(&mut self, refresh: &Refresh) -> Result<(), Error> {
+    pub fn refresh_series(&mut self, _caller: &Caller, refresh: &Refresh) -> Result<(), Error> {
         self.known_series(&refresh.series)?;
         self.step(Input::RefreshSeries {
             series: refresh.series.clone(),
@@ -262,7 +267,11 @@ impl Node {
 
     /// `rules.explain`: what the rules say now on a station for a profile (ADR 0009, D96): the restrictions that apply,
     /// the ceiling of the volume keys and its rule, and for an item whether a rule denies it.
-    pub fn explain_rules(&self, query: &rules::Explain) -> Result<rules::Explained, Error> {
+    pub fn explain_rules(
+        &self,
+        _caller: &Caller,
+        query: &rules::Explain,
+    ) -> Result<rules::Explained, Error> {
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
             message,
@@ -331,7 +340,7 @@ impl Node {
     }
 
     /// `counters.reset`: sets a profile's count of a counter to 0 for today (D108).
-    pub fn reset_counter(&mut self, reset: &rules::Reset) -> Result<(), Error> {
+    pub fn reset_counter(&mut self, _caller: &Caller, reset: &rules::Reset) -> Result<(), Error> {
         self.known_profile(&reset.profile)?;
         let counter = (reset.counter.parse().ok())
             .filter(|counter| self.core.has_counter(counter))
@@ -351,7 +360,7 @@ impl Node {
     /// `behaviour.explain`: the value of a behaviour in a context, and every place of the cascade that sets one
     /// there (ADR 0010, F-BEH-1). Without a profile, the context is the active profile of the station the query names,
     /// or of the node's first station.
-    pub fn explain(&self, query: &Explain) -> Result<Explained, Error> {
+    pub fn explain(&self, _caller: &Caller, query: &Explain) -> Result<Explained, Error> {
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
             message,
@@ -437,7 +446,13 @@ impl Node {
     }
 
     /// `config.change`: edits the managed layer and applies what results, as a whole or not at all.
-    pub fn change_configuration(&mut self, change: &Change) -> Result<(), Error> {
+    pub fn change_configuration(&mut self, _caller: &Caller, change: &Change) -> Result<(), Error> {
+        self.change_managed_layer(change)
+    }
+
+    /// Edits the managed layer and applies what results, as a whole or not at all: for `config.change`, and for what
+    /// the node changes there itself, as an item a device pins to a screen, which no caller asks for.
+    pub(super) fn change_managed_layer(&mut self, change: &Change) -> Result<(), Error> {
         // The node is lent to what changes it, so that for the time of the change it is not the node's.
         let Some(mut configuration) = self.configuration.take() else {
             return Err(no_managed_layer());
@@ -449,7 +464,7 @@ impl Node {
     }
 
     /// `config.overrides`: what the managed layer overrides in the layers below it.
-    pub fn overrides(&mut self) -> Result<Overridden, Error> {
+    pub fn overrides(&mut self, _caller: &Caller) -> Result<Overridden, Error> {
         let Some(mut configuration) = self.configuration.take() else {
             return Err(no_managed_layer());
         };
@@ -459,13 +474,13 @@ impl Node {
     }
 
     /// `station.profile`: the active profile of a station, and those that can be chosen there.
-    pub fn station_profile(&self, query: &Profile) -> Result<Profiles, Error> {
+    pub fn station_profile(&self, _caller: &Caller, query: &Profile) -> Result<Profiles, Error> {
         self.station(&query.station)?;
         Ok(self.profiles(&query.station))
     }
 
     /// `station.mode`: the mode active on the station, and the modes it can start (D157).
-    pub fn station_mode(&self, query: &Mode) -> Result<Modes, Error> {
+    pub fn station_mode(&self, _caller: &Caller, query: &Mode) -> Result<Modes, Error> {
         self.station(&query.station)?;
         let active = (self.core.mode(&query.station)).map(|(mode, until_ms)| ActiveMode {
             key: mode.key.clone(),
@@ -487,7 +502,7 @@ impl Node {
 
     /// `station.start-mode`: makes a mode the station's active one (D158). What it leads to shows on the surfaces and in
     /// [`take_changes`](Self::take_changes).
-    pub fn start_mode(&mut self, start: &StartMode) -> Result<(), Error> {
+    pub fn start_mode(&mut self, _caller: &Caller, start: &StartMode) -> Result<(), Error> {
         self.station(&start.station)?;
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
@@ -516,7 +531,7 @@ impl Node {
     }
 
     /// `station.stop-mode`: ends the station's active mode, if it has one (D158).
-    pub fn stop_mode(&mut self, stop: &StopMode) -> Result<(), Error> {
+    pub fn stop_mode(&mut self, _caller: &Caller, stop: &StopMode) -> Result<(), Error> {
         self.station(&stop.station)?;
         self.step(Input::StopMode {
             station: stop.station.clone(),
@@ -528,7 +543,11 @@ impl Node {
     /// `station.blocked`: the interactions the station blocked, as the node journaled them, oldest first, at most
     /// [`BLOCKED_AT_ONCE`] of them; the journal, which those of other stations share, is read until there are that many
     /// or it ends. An entry the node cannot read is passed over and said in the log.
-    pub fn station_blocked(&mut self, query: &Blocked) -> Result<Interactions, Error> {
+    pub fn station_blocked(
+        &mut self,
+        _caller: &Caller,
+        query: &Blocked,
+    ) -> Result<Interactions, Error> {
         self.station(&query.station)?;
         let mut from = query.after.map_or(1, |after| after.saturating_add(1));
         let mut blocked = Vec::new();
@@ -577,7 +596,7 @@ impl Node {
     /// entries of the station and the rule asked for; the journal is read until there are that many, it ends, or
     /// [`SCANNED_AT_ONCE`] entries were read, so that an answer takes the node's thread only so long. An entry the
     /// node cannot read is passed over and said in the log.
-    pub fn rules_log(&mut self, query: &rules::Log) -> Result<Logged, Error> {
+    pub fn rules_log(&mut self, _caller: &Caller, query: &rules::Log) -> Result<Logged, Error> {
         // The station is a filter only: the log keeps the entries of a station the configuration no longer has.
         let mut from = query.after.map_or(1, |after| after.saturating_add(1));
         let mut entries: Vec<LogEntry> = Vec::new();
@@ -628,7 +647,7 @@ impl Node {
 
     /// `screen.users`: the profiles that use a screen of the library: those selectable on a station of the node that
     /// have it (F-SCR-1, D31).
-    pub fn screen_users(&self, query: &Users) -> Result<Used, Error> {
+    pub fn screen_users(&self, _caller: &Caller, query: &Users) -> Result<Used, Error> {
         let screen = &query.screen;
         if !self.config.screens.contains_key(screen) {
             return Err(Error {
@@ -650,7 +669,11 @@ impl Node {
 
     /// `station.switch-profile`: makes a profile the station's active one. What it leads to shows on the surfaces and
     /// in [`take_changes`](Self::take_changes).
-    pub fn switch_profile(&mut self, switch: &SwitchProfile) -> Result<(), Error> {
+    pub fn switch_profile(
+        &mut self,
+        _caller: &Caller,
+        switch: &SwitchProfile,
+    ) -> Result<(), Error> {
         self.station(&switch.station)?;
         let profiles = self.core.profiles(&switch.station);
         if profiles
@@ -678,7 +701,7 @@ impl Node {
     /// output plays each item the node knows of a source (ADR 0015: "the same function, run without playing"). An
     /// output's column is what it declared. A source's row is a sample: the forms of the items the node knows of it
     /// now, which are those the configuration names and those listed for a screen that is still kept.
-    pub fn compatibility(&self) -> Compatible {
+    pub fn compatibility(&self, _caller: &Caller) -> Compatible {
         // An output that is not attached has declared nothing: it has neither a column nor cells.
         let outputs: Vec<ConfigKey> = (self.playing.keys())
             .filter(|output| self.core.accepts(output).is_some())
@@ -818,7 +841,7 @@ impl Node {
     }
 
     /// `node.overview`: the surfaces and outputs of the node.
-    pub fn overview(&self) -> Described {
+    pub fn overview(&self, _caller: &Caller) -> Described {
         let surfaces = self
             .surfaces
             .values()
@@ -895,7 +918,7 @@ impl Node {
     /// with the account it hears the source with and within the rules that bind it there. The source is asked within
     /// its requests a second, as for a page of its tree; what it found is not kept, and is not known to the node until
     /// a surface shows it.
-    pub fn search(&mut self, query: &Search) -> Result<SearchPage, Error> {
+    pub fn search(&mut self, _caller: &Caller, query: &Search) -> Result<SearchPage, Error> {
         use jukelet_plugin_api::source::Source as _;
         use jukelet_plugin_api::types::Error as PluginError;
         let invalid = |reason: &str, message: String| Error {
@@ -1149,7 +1172,11 @@ impl Node {
 
     /// `account.sign-in.begin`: begins the sign-in of an account at its source. The node keeps nothing of it: the
     /// source does.
-    pub fn begin_sign_in(&mut self, begin: &BeginSignIn) -> Result<SignInBegun, Error> {
+    pub fn begin_sign_in(
+        &mut self,
+        _caller: &Caller,
+        begin: &BeginSignIn,
+    ) -> Result<SignInBegun, Error> {
         let (source, account) = (&begin.source, &begin.account);
         let begun = (self
             .account_of(source, account)?
@@ -1172,7 +1199,11 @@ impl Node {
     /// while the sign-in lasts and is not written to the log. Whatever the sign-in came to, the node asks its
     /// sources at its next step: the tiles recover at once, and an account that an earlier try signed in, whose
     /// answer was lost, is found signed in.
-    pub fn finish_sign_in(&mut self, finish: &FinishSignIn) -> Result<SignInFinished, Error> {
+    pub fn finish_sign_in(
+        &mut self,
+        _caller: &Caller,
+        finish: &FinishSignIn,
+    ) -> Result<SignInFinished, Error> {
         use jukelet_plugin_api::source::AuthError;
         use jukelet_plugin_api::types::Error as PluginError;
         let (source, account) = (&finish.source, &finish.account);
@@ -1241,7 +1272,7 @@ impl Node {
     /// `account.sign-out`: has the source forget the sign-in of an account. The account is signed out even when
     /// the source could not take away what it kept, which is then the refusal; the node asks its sources at its
     /// next step either way.
-    pub fn sign_out(&mut self, out: &SignOut) -> Result<(), Error> {
+    pub fn sign_out(&mut self, _caller: &Caller, out: &SignOut) -> Result<(), Error> {
         use jukelet_plugin_api::types::Error as PluginError;
         let (source, account) = (&out.source, &out.account);
         // A sign-in of an account, or of a whole source, that the configuration no longer names: no plugin runs
@@ -1298,7 +1329,7 @@ impl Node {
 
     /// `account.notices`: the accounts that are not signed in, those whose sign-in runs out within three weeks, as
     /// far as their source knows and a synchronised clock says, and those whose sign-in the source could not keep.
-    pub fn account_notices(&self) -> Noticed {
+    pub fn account_notices(&self, _caller: &Caller) -> Noticed {
         // A clock that is not synchronised says nothing of how long a sign-in has left.
         let now = (self.clock.as_ref())
             .map(|clock| clock.read())
@@ -1433,7 +1464,7 @@ impl Node {
     /// The image of a tile as a PNG file, by the hash a screen names it with. An image never changes, so a
     /// client may keep it for ever; the node serves it while it shows it or keeps it drawn, and forgets it when its
     /// picture changes or its configuration is gone.
-    pub fn tile(&self, hash: &str) -> Option<Vec<u8>> {
+    pub fn tile(&self, _caller: &Caller, hash: &str) -> Option<Vec<u8>> {
         let image = self.images.get(hash)?;
         let mut file = Vec::new();
         let mut encoder = png::Encoder::new(&mut file, image.width.into(), image.height.into());

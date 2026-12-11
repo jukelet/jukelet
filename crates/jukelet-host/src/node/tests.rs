@@ -2,6 +2,7 @@
 //! the renderer, so these tests put a renderer that refuses one in its place.
 
 use super::*;
+use crate::caller::Caller;
 use crate::config::parse;
 use jukelet_api::surface::Screen;
 use jukelet_domain::tile::Live;
@@ -162,7 +163,9 @@ fn a_tile_that_cannot_be_rendered_keeps_its_key_in_what_the_api_says() {
     node.show(surface, &music, 0, 1, tiles.clone());
 
     let deck_key = "deck".parse().unwrap();
-    let shown = node.screen(&Screen { surface: deck_key }).unwrap();
+    let shown = node
+        .screen(&Caller::local(), &Screen { surface: deck_key })
+        .unwrap();
     let labels: Vec<&str> = shown.keys.iter().map(|key| key.label.as_str()).collect();
     assert_eq!(labels, ["Radio", "Kind of Blue", "Bajki", "Jazz", "", ""]);
     assert_eq!(shown.keys[1].text, "Kind of Blue, playing");
@@ -288,7 +291,12 @@ fn the_kept_images_and_tiles_are_bounded_by_what_is_in_use() {
     );
     // What is shown is still served.
     let shown = node.screens.values().next().unwrap();
-    assert!(shown.keys.iter().all(|key| node.tile(&key.tile).is_some()));
+    assert!(
+        shown
+            .keys
+            .iter()
+            .all(|key| node.tile(&Caller::local(), &key.tile).is_some())
+    );
 }
 
 /// A deck that is unplugged and plugged in again is a new surface; what the old one showed is forgotten (found by
@@ -553,10 +561,13 @@ fn the_journal_of_blocked_interactions_keeps_ninety_days_or_a_thousand() {
     let plugins = Simulated::default();
     let first = |node: &mut Node| {
         let station = config.stations[0].key.clone();
-        (node.station_blocked(&jukelet_api::station::Blocked {
-            station,
-            after: None,
-        }))
+        (node.station_blocked(
+            &Caller::local(),
+            &jukelet_api::station::Blocked {
+                station,
+                after: None,
+            },
+        ))
         .unwrap()
         .blocked
     };
@@ -704,16 +715,19 @@ fn the_overview_names_every_station_and_each_answers_for_itself() {
     let plugins = Simulated::default();
     let node = Node::start(&config, &plugins, None).unwrap();
     let names: Vec<String> = node
-        .overview()
+        .overview(&Caller::local())
         .stations
         .iter()
         .map(ToString::to_string)
         .collect();
     assert_eq!(names, ["home", "kitchen"]);
     let asked = |station: &str| {
-        node.station_profile(&jukelet_api::station::Profile {
-            station: station.parse().unwrap(),
-        })
+        node.station_profile(
+            &Caller::local(),
+            &jukelet_api::station::Profile {
+                station: station.parse().unwrap(),
+            },
+        )
     };
     assert_eq!(asked("home").unwrap().station.to_string(), "home");
     assert_eq!(asked("kitchen").unwrap().station.to_string(), "kitchen");
@@ -804,10 +818,13 @@ fn the_blocked_interactions_of_a_station_are_found_past_those_of_others() {
     assert!(failed.is_empty());
 
     let first = node
-        .station_blocked(&jukelet_api::station::Blocked {
-            station: home.clone(),
-            after: None,
-        })
+        .station_blocked(
+            &Caller::local(),
+            &jukelet_api::station::Blocked {
+                station: home.clone(),
+                after: None,
+            },
+        )
         .unwrap()
         .blocked;
     let seconds: Vec<u32> = (first.iter())
@@ -817,10 +834,13 @@ fn the_blocked_interactions_of_a_station_are_found_past_those_of_others() {
         })
         .collect();
     assert_eq!(seconds, [1, 2]);
-    let after = node.station_blocked(&jukelet_api::station::Blocked {
-        station: home,
-        after: Some(first[1].position),
-    });
+    let after = node.station_blocked(
+        &Caller::local(),
+        &jukelet_api::station::Blocked {
+            station: home,
+            after: Some(first[1].position),
+        },
+    );
     assert!(after.unwrap().blocked.is_empty());
 }
 
@@ -866,10 +886,13 @@ fn a_blocked_interaction_is_stamped_with_the_time_service() {
         Blocking::Locked { seconds: 2 },
         &mut Vec::new(),
     );
-    let blocked = (node.station_blocked(&jukelet_api::station::Blocked {
-        station,
-        after: None,
-    }))
+    let blocked = (node.station_blocked(
+        &Caller::local(),
+        &jukelet_api::station::Blocked {
+            station,
+            after: None,
+        },
+    ))
     .unwrap()
     .blocked;
     assert_eq!(blocked[0].confidence, None);
@@ -916,15 +939,21 @@ fn the_rule_log_is_kept_and_read_as_the_journal_of_blocked_interactions() {
         append(now, fired("evening", "other")),
     ];
     node.carry_out(vec![CoreOutput::Effect(Effect::Store { batch })], true);
-    let all = node.rules_log(&Log::default()).unwrap().entries;
+    let all = node
+        .rules_log(&Caller::local(), &Log::default())
+        .unwrap()
+        .entries;
     assert_eq!(all.len(), 100);
     assert_eq!(all[0].position, 3);
     // Of one rule, and of one station.
     let morning = node
-        .rules_log(&Log {
-            rule: Some("morning".parse().unwrap()),
-            ..Log::default()
-        })
+        .rules_log(
+            &Caller::local(),
+            &Log {
+                rule: Some("morning".parse().unwrap()),
+                ..Log::default()
+            },
+        )
         .unwrap()
         .entries;
     assert_eq!(morning.len(), 1);
@@ -933,10 +962,13 @@ fn the_rule_log_is_kept_and_read_as_the_journal_of_blocked_interactions() {
         matches!(&morning[0].what, RuleDid::Fired { rule, .. } if rule.to_string() == "morning")
     );
     let after = node
-        .rules_log(&Log {
-            after: Some(1001),
-            ..Log::default()
-        })
+        .rules_log(
+            &Caller::local(),
+            &Log {
+                after: Some(1001),
+                ..Log::default()
+            },
+        )
         .unwrap()
         .entries;
     assert_eq!(after.len(), 1);
@@ -947,21 +979,28 @@ fn the_rule_log_is_kept_and_read_as_the_journal_of_blocked_interactions() {
         rule: Some("rare".parse().unwrap()),
         ..Log::default()
     };
-    let first = node.rules_log(&rare(None)).unwrap();
+    let first = node.rules_log(&Caller::local(), &rare(None)).unwrap();
     assert_eq!((first.entries.len(), first.more_after), (0, Some(1002)));
-    let next = node.rules_log(&rare(first.more_after)).unwrap();
+    let next = node
+        .rules_log(&Caller::local(), &rare(first.more_after))
+        .unwrap();
     assert_eq!((next.entries.len(), next.more_after), (0, None));
     // A full answer says where the next begins.
     assert_eq!(
-        node.rules_log(&Log::default()).unwrap().more_after,
+        node.rules_log(&Caller::local(), &Log::default())
+            .unwrap()
+            .more_after,
         Some(102)
     );
     // A station the configuration does not have is a filter as any other: its entries stay in the log.
     let other = node
-        .rules_log(&Log {
-            station: Some("other".parse().unwrap()),
-            ..Log::default()
-        })
+        .rules_log(
+            &Caller::local(),
+            &Log {
+                station: Some("other".parse().unwrap()),
+                ..Log::default()
+            },
+        )
         .unwrap()
         .entries;
     assert_eq!(other.len(), 1);
@@ -1023,7 +1062,7 @@ fn the_rule_log_of_a_rule_has_what_it_held_for_other_rules() {
             rule: Some(rule.parse().unwrap()),
             ..Log::default()
         };
-        let entries = node.rules_log(&query).unwrap().entries;
+        let entries = node.rules_log(&Caller::local(), &query).unwrap().entries;
         entries
             .iter()
             .map(|entry| entry.position)

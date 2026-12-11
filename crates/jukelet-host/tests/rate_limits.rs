@@ -9,6 +9,7 @@ use jukelet_api::node::SourceRequests;
 use jukelet_api::surface::Screen;
 use jukelet_domain::screen::ScreenId;
 use jukelet_domain::tile::Live;
+use jukelet_host::caller::Caller;
 use jukelet_host::node::{DESCRIBE_EVERY, LISTING_WAIT};
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ fn with_folder() -> String {
 }
 
 fn requests(home: &Household) -> SourceRequests {
-    let mut requests = home.node.overview().requests;
+    let mut requests = home.node.overview(&Caller::local()).requests;
     assert_eq!(requests.len(), 1, "{requests:?}");
     requests.remove(0)
 }
@@ -121,7 +122,7 @@ fn a_listing_says_a_long_wait_at_once_and_waits_out_a_short_one() {
             surface: "deck".parse().unwrap(),
         };
         home.node
-            .screen(&deck)
+            .screen(&Caller::local(), &deck)
             .expect("the deck shows a screen")
             .screen
     };
@@ -297,7 +298,10 @@ fn a_limit_in_the_middle_of_a_page_lists_no_entry_as_one_that_cannot_be_played()
         let deck = Screen {
             surface: "deck".parse().unwrap(),
         };
-        let shown = home.node.screen(&deck).expect("the deck shows a screen");
+        let shown = home
+            .node
+            .screen(&Caller::local(), &deck)
+            .expect("the deck shows a screen");
         (shown.keys.iter())
             .map(|key| key.text.clone())
             .collect::<Vec<String>>()
@@ -476,9 +480,12 @@ fn only_the_items_in_sight_are_asked_for() {
     household.press(0, 0);
     assert_eq!(
         (household.node)
-            .screen(&Screen {
-                surface: "deck".parse().unwrap()
-            })
+            .screen(
+                &Caller::local(),
+                &Screen {
+                    surface: "deck".parse().unwrap()
+                }
+            )
             .unwrap()
             .screen,
         ScreenId::Library("shelf".parse().unwrap())
