@@ -14,8 +14,10 @@ pub use jukelet_core::config::SourceInstance;
 pub use jukelet_core::config::layers::{Effect, Layer, Override};
 
 use jukelet_core::config::layers::{Merged, Sheet, merge, overrides};
+use jukelet_core::config::pack::{Misfit, Namespacing, Written as PackDocument, defined, gather};
 use jukelet_core::config::templates::{self, Expanded};
-use jukelet_core::config::{Document, validate};
+use jukelet_core::config::{Document, Problem, validate};
+use jukelet_domain::id::Slug;
 use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
 use serde_saphyr::granit_parser::{Event, Marker, Parser};
@@ -67,9 +69,20 @@ struct Written {
     /// What the document is called in diagnostics: a file's path.
     name: String,
     text: String,
+    /// The namespace of the pack whose document it is, which the layer puts its keys in.
+    namespace: Option<Slug>,
 }
 
 impl Written {
+    /// Where a path of the effective configuration is in the document as it is written: a pack writes its keys
+    /// without its namespace.
+    fn as_written<'a>(&self, path: &'a str) -> std::borrow::Cow<'a, str> {
+        match &self.namespace {
+            Some(namespace) => path.replace(&format!("{namespace}/"), "").into(),
+            None => path.into(),
+        }
+    }
+
     fn at(&self, position: Option<(u64, u64)>) -> Origin {
         Origin {
             layer: self.layer,
@@ -157,11 +170,13 @@ pub struct Layers {
     passed_over: Vec<String>,
 }
 
-/// The documents of the layer `files` as a walk found them, for [`Layers::load`].
+/// The documents of the layers `files` and `packs` as a walk found them, for [`Layers::load`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Walked {
     documents: Vec<PathBuf>,
     passed_over: Vec<String>,
+    /// Each pack's folder, and its manifest and documents by their paths inside it.
+    packs: Vec<(PathBuf, Vec<PathBuf>)>,
 }
 
 impl Default for Layers {
@@ -179,6 +194,7 @@ impl Layers {
                 layer: Layer::Defaults,
                 name: "the defaults of this release".into(),
                 text: DEFAULTS.into(),
+                namespace: None,
             }],
             passed_over: Vec::new(),
         }
@@ -191,6 +207,7 @@ impl Layers {
             layer,
             name: name.into(),
             text: text.into(),
+            namespace: None,
         });
         self
     }
@@ -203,7 +220,18 @@ impl Layers {
     ///
     /// Nothing is checked here beyond that the files can be read; [`Layers::config`] does the rest.
     pub fn read(files: &Path, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
-        Self::load(&Self::find(files, managed)?, managed)
+        Self::read_with_packs(files, managed, None)
+    }
+
+    /// Reads the layers from disk as [`Layers::read`] does, and the layer `packs` from the folder `packs`: each folder in
+    /// it whose name does not start with a dot is a pack, read as `jukelet pack check` reads one, whose folder is named
+    /// after its namespace. A folder of packs that is not there holds none.
+    pub fn read_with_packs(
+        files: &Path,
+        managed: Option<&Path>,
+        packs: Option<&Path>,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        Self::load(&Self::find(files, managed, packs)?, managed)
     }
 
     /// Finds the documents of the layer `files`: the file itself, or the documents in and below a folder, in
@@ -213,7 +241,11 @@ impl Layers {
     /// A folder below that the program is not allowed to read is passed over and noted, as a volume's own
     /// `lost+found` is (the owner's choice, 2026-11-30). Every other failure to read a folder is an error, and
     /// so is a configuration folder that has no document, which then names the folders that were passed over.
-    pub fn find(files: &Path, managed: Option<&Path>) -> Result<Walked, Vec<Diagnostic>> {
+    pub fn find(
+        files: &Path,
+        managed: Option<&Path>,
+        packs: Option<&Path>,
+    ) -> Result<Walked, Vec<Diagnostic>> {
         let problem = |layer, path: &Path, message: String| Diagnostic {
             layer: Some(layer),
             file: Some(path.display().to_string()),
@@ -224,6 +256,7 @@ impl Layers {
         let mut walked = Walked {
             documents: Vec::new(),
             passed_over: Vec::new(),
+            packs: Vec::new(),
         };
         if files.is_dir() {
             let mut refused = Vec::new();
@@ -266,7 +299,64 @@ impl Layers {
             );
             return Err(vec![problem(Layer::Managed, managed, message)]);
         }
+        // So would a pack's documents, as the household's and in their namespace. Whether a document straight in
+        // the folder of packs would be found tells whether any below it would.
+        if let Some(packs) = packs
+            && among_documents(files, &packs.join(pack::MANIFEST))
+        {
+            let message = format!(
+                "the folder of packs is among the documents of {}; keep it outside, or below a folder whose \
+                 name starts with a dot",
+                files.display()
+            );
+            return Err(vec![problem(Layer::Packs, packs, message)]);
+        }
+        if let Some(packs) = packs {
+            walked.packs = Self::find_packs(packs)?;
+        }
         Ok(walked)
+    }
+
+    /// The packs in the folder of packs, each with its files, as [`Layers::read_with_packs`] reads them.
+    fn find_packs(packs: &Path) -> Result<Vec<(PathBuf, Vec<PathBuf>)>, Vec<Diagnostic>> {
+        let in_layer = |diagnostics: Vec<Diagnostic>| -> Vec<Diagnostic> {
+            (diagnostics.into_iter())
+                .map(|diagnostic| Diagnostic {
+                    layer: Some(Layer::Packs),
+                    ..diagnostic
+                })
+                .collect()
+        };
+        let unreadable = |error: std::io::Error| {
+            in_layer(vec![Diagnostic {
+                layer: None,
+                file: Some(packs.display().to_string()),
+                position: None,
+                path: None,
+                message: format!("the folder of packs cannot be read: {error}"),
+            }])
+        };
+        let entries = match std::fs::read_dir(packs) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries.and_then(|entries| entries.collect::<Result<Vec<_>, _>>()),
+        };
+        let mut folders: Vec<PathBuf> = (entries.map_err(unreadable)?.into_iter())
+            .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .map(|entry| entry.path())
+            .collect();
+        folders.sort();
+        let (mut found, mut diagnostics) = (Vec::new(), Vec::new());
+        for folder in folders {
+            match pack::files(&folder) {
+                Ok(files) => found.push((folder, files)),
+                Err(problems) => diagnostics.extend(in_layer(problems)),
+            }
+        }
+        match diagnostics.is_empty() {
+            true => Ok(found),
+            false => Err(diagnostics),
+        }
     }
 
     /// The folders below the configuration folder that were passed over because the program may not read
@@ -294,6 +384,12 @@ impl Layers {
                 Err(error) => problems.push(unreadable(Layer::Files, path, error)),
             }
         }
+        for (folder, files) in &walked.packs {
+            match Self::load_pack(folder, files) {
+                Ok(documents) => layers.documents.extend(documents),
+                Err(diagnostics) => problems.extend(diagnostics),
+            }
+        }
         if let Some(path) = managed {
             match std::fs::read_to_string(path) {
                 Ok(text) => layers = layers.with(Layer::Managed, path.display().to_string(), text),
@@ -306,6 +402,73 @@ impl Layers {
         } else {
             Err(problems)
         }
+    }
+
+    /// The documents of the pack in `folder`, whose files `files` are, in the layer `packs`: in the namespace its
+    /// manifest names, after which its folder is named.
+    fn load_pack(folder: &Path, files: &[PathBuf]) -> Result<Vec<Written>, Vec<Diagnostic>> {
+        let in_layer = |diagnostic: Diagnostic| Diagnostic {
+            layer: Some(Layer::Packs),
+            ..diagnostic
+        };
+        let manifest_at = folder.join(pack::MANIFEST);
+        let shown = manifest_at.display().to_string();
+        let mut texts = Vec::new();
+        let mut manifest = None;
+        let mut diagnostics = Vec::new();
+        for inside in files {
+            match pack::text(folder, inside) {
+                Ok(text) if inside == Path::new(pack::MANIFEST) => manifest = Some(text),
+                Ok(text) => texts.push((folder.join(inside).display().to_string(), text)),
+                Err(diagnostic) => diagnostics.push(in_layer(diagnostic)),
+            }
+        }
+        let Some(manifest) = manifest else {
+            let message = format!(
+                "a pack has its manifest, {}, at the top of its folder",
+                pack::MANIFEST
+            );
+            diagnostics.push(in_layer(Diagnostic {
+                layer: None,
+                file: Some(folder.display().to_string()),
+                position: None,
+                path: None,
+                message,
+            }));
+            return Err(diagnostics);
+        };
+        let manifest = pack::manifest(&shown, &manifest)
+            .map_err(|problems| problems.into_iter().map(in_layer).collect::<Vec<_>>());
+        let namespace = match manifest {
+            Ok(manifest) => manifest.namespace,
+            Err(problems) => {
+                diagnostics.extend(problems);
+                return Err(diagnostics);
+            }
+        };
+        if folder.file_name() != Some(std::ffi::OsStr::new(namespace.as_str())) {
+            let message = format!(
+                "the folder of the pack '{namespace}' is named after its namespace: {namespace}"
+            );
+            diagnostics.push(in_layer(Diagnostic {
+                layer: None,
+                file: Some(folder.display().to_string()),
+                position: None,
+                path: None,
+                message,
+            }));
+        }
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        Ok((texts.into_iter())
+            .map(|(name, text)| Written {
+                layer: Layer::Packs,
+                name,
+                text,
+                namespace: Some(namespace.clone()),
+            })
+            .collect())
     }
 
     /// Merges the layers, and reads and validates the result as a whole.
@@ -365,7 +528,8 @@ impl Layers {
         Err(diagnostics)
     }
 
-    /// The documents as data, in their order. Documents that are not valid YAML give one diagnostic each.
+    /// The documents as data, in their order, a pack's in its namespace. Documents that are not valid YAML give one
+    /// diagnostic each, and so does everything a pack may not say, which is not looked at further.
     fn contents(&self) -> Result<Vec<Map<String, Value>>, Vec<Diagnostic>> {
         let mut diagnostics = Vec::new();
         let mut contents = Vec::new();
@@ -375,10 +539,90 @@ impl Layers {
                 Err(diagnostic) => diagnostics.push(diagnostic),
             }
         }
+        if !diagnostics.is_empty() {
+            return Err(diagnostics);
+        }
+        let namespaces: std::collections::BTreeSet<&Slug> = (self.documents.iter())
+            .filter_map(|document| document.namespace.as_ref())
+            .collect();
+        for namespace in namespaces {
+            let numbers: Vec<usize> = (self.documents.iter().enumerate())
+                .filter(|(_, document)| document.namespace.as_ref() == Some(namespace))
+                .map(|(number, _)| number)
+                .collect();
+            match self.pack(&numbers, &contents) {
+                Ok(namespacing) => {
+                    for &number in &numbers {
+                        namespacing.apply(&mut contents[number]);
+                    }
+                }
+                Err(problems) => diagnostics.extend(problems),
+            }
+        }
+        match diagnostics.is_empty() {
+            true => Ok(contents),
+            false => Err(diagnostics),
+        }
+    }
+
+    /// The pack whose documents have the numbers `numbers`, checked as `jukelet pack check` checks one: what a pack may
+    /// not say, and what it defines read and validated on its own, so that it refers only to itself. What puts it in
+    /// its namespace, or what is wrong with it.
+    fn pack(
+        &self,
+        numbers: &[usize],
+        contents: &[Map<String, Value>],
+    ) -> Result<Namespacing, Vec<Diagnostic>> {
+        let written: Vec<PackDocument<'_>> = (numbers.iter())
+            .map(|&number| PackDocument {
+                name: &self.documents[number].name,
+                content: &contents[number],
+            })
+            .collect();
+        let gathered = gather(&written);
+        let at = |document: usize, path: String, message: String| {
+            let written = &self.documents[numbers[document]];
+            let places = places(&written.text);
+            Diagnostic {
+                position: shown(&places, &path, &message),
+                path: (!path.is_empty()).then_some(path),
+                ..written.diagnostic(None, message)
+            }
+        };
+        let mut diagnostics: Vec<Diagnostic> = (gathered.problems.iter())
+            .map(|problem| {
+                at(
+                    problem.document,
+                    problem.path.clone(),
+                    problem.message.clone(),
+                )
+            })
+            .collect();
         if diagnostics.is_empty() {
-            Ok(contents)
-        } else {
-            Err(diagnostics)
+            let problems = defined(gathered.document.clone(), |document| {
+                serde_path_to_error::deserialize::<_, Document>(document).map_err(|error| Misfit {
+                    keys: segments(error.path()),
+                    message: error.inner().to_string(),
+                })
+            });
+            for Problem { path, message } in problems {
+                diagnostics.push(match gathered.document_of(&path) {
+                    Some(document) => at(document, path, message),
+                    None => Diagnostic {
+                        layer: Some(Layer::Packs),
+                        file: None,
+                        position: None,
+                        path: Some(path),
+                        message,
+                    },
+                });
+            }
+        }
+        let namespace = (self.documents[numbers[0]].namespace.clone())
+            .expect("a document of a pack has the pack's namespace");
+        match diagnostics.is_empty() {
+            true => Ok(Namespacing::new(namespace, &gathered.document)),
+            false => Err(diagnostics),
         }
     }
 
@@ -514,7 +758,10 @@ impl Effective<'_> {
         let places = places_of
             .entry(number)
             .or_insert_with(|| places(&document.text));
-        Some(Written::at(document, place(places, path)))
+        Some(Written::at(
+            document,
+            place(places, &document.as_written(path)),
+        ))
     }
 }
 
@@ -645,7 +892,7 @@ impl<'a> Finder<'a> {
             .entry(number)
             .or_insert_with(|| places(&document.text));
         Diagnostic {
-            position: shown(places, &path, &message),
+            position: shown(places, &document.as_written(&path), &message),
             path: (!path.is_empty()).then_some(path),
             ..document.diagnostic(None, message)
         }

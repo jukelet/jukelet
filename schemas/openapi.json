@@ -2218,7 +2218,7 @@
             "type": "string"
           },
           "layer": {
-            "description": "The layer: `defaults`, `files` or `managed`.",
+            "description": "The layer: `defaults`, `packs`, `files` or `managed`.",
             "type": "string"
           },
           "line": {

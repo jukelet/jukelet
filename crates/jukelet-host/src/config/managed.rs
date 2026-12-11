@@ -31,6 +31,8 @@ const HEADER: &str = "\
 pub struct Managed {
     files: PathBuf,
     path: PathBuf,
+    /// The folder of the layer `packs`, if the node reads one.
+    packs: Option<PathBuf>,
 }
 
 /// Why the managed document cannot be edited.
@@ -59,7 +61,15 @@ impl Managed {
         Managed {
             files: files.into(),
             path: path.into(),
+            packs: None,
         }
+    }
+
+    /// The same, over the layer `packs` too, read from the folder `packs` ([`Layers::read_with_packs`]).
+    #[must_use]
+    pub fn with_packs(mut self, packs: impl Into<PathBuf>) -> Self {
+        self.packs = Some(packs.into());
+        self
     }
 
     /// Where the document is; it need not exist yet.
@@ -70,13 +80,15 @@ impl Managed {
     /// The managed document as it would be after these edits, and the layers with it. Nothing is written and
     /// nothing is validated beyond the edits themselves.
     pub fn edited(&self, edits: &[Edit]) -> Result<(String, Layers), Refusal> {
-        let documents = Layers::find(&self.files, Some(&self.path)).map_err(Refusal::Unreadable)?;
+        let documents = Layers::find(&self.files, Some(&self.path), self.packs.as_deref())
+            .map_err(Refusal::Unreadable)?;
         let layers = Layers::load(&documents, None).map_err(Refusal::Unreadable)?;
         let name = self.path.display().to_string();
         let mut document = match std::fs::read_to_string(&self.path) {
             Ok(text) => {
                 // A managed document that is broken is not edited over: what it was meant to say is unknown.
                 let written = Written {
+                    namespace: None,
                     layer: Layer::Managed,
                     name: name.clone(),
                     text,
@@ -187,7 +199,7 @@ impl Managed {
 
     /// What the managed document overrides in the layers below it, as the API tells it.
     pub fn overrides(&self) -> Result<Overridden, Error> {
-        let found = Layers::read(&self.files, Some(&self.path))
+        let found = Layers::read_with_packs(&self.files, Some(&self.path), self.packs.as_deref())
             .and_then(|layers| layers.overrides())
             .map_err(|problems| unreadable(&problems))?;
         let overrides = found.into_iter().map(|found| ToldOverride {
