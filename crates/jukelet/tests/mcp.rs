@@ -227,6 +227,7 @@ fn an_assistant_reads_and_presses_and_is_refused_what_is_not_offered() {
         "account_sign-in_begin",
         "user_create",
         "user_list",
+        "config_overrides",
     ] {
         assert!(!tools.contains(&refused), "{refused} is in {tools:?}");
     }
