@@ -1590,9 +1590,15 @@ fn every_operation_of_the_api_is_performed_by_its_name() {
 }
 
 /// The household with a profile that asks for its PIN and one that is a user's private profile, on a node whose
-/// users are kept in `folder`.
+/// users are kept in `folder`. Its screen has a key that switches to the profile with the PIN, and one that opens the
+/// station's profiles.
 fn with_private_profiles(folder: &std::path::Path) -> (Node, Simulated) {
     let household = HOUSEHOLD
+        .replace(
+            "      d: { order: 4, label: Jazz }\n",
+            "      d: { order: 4, label: Kids, action: profile.switch, with: { profile: kids } }\n      e: { order: \
+             5, label: Who, action: profile.switcher }\n",
+        )
         .replace(
             "    default-profile: everyone\n",
             "    default-profile: everyone\n    selectable-profiles: [everyone, kids, mum]\n",
@@ -1838,4 +1844,92 @@ fn an_integration_that_asks_at_every_turn_has_one_turn_a_step() {
         node.pump();
     }
     assert_eq!(plugins.turns.get(), 3);
+}
+
+/// An integration cannot reach a profile with a PIN, or choose a profile, through presses: a press on a surface that
+/// asks for a PIN, or that shows the station's profiles, is refused (ADR 0023).
+#[test]
+fn an_integration_cannot_press_its_way_to_a_profile() {
+    let folder = scratch("integration-presses");
+    let (mut node, _plugins) = with_private_profiles(&folder.0);
+    let bridge: ConfigKey = "bridge".parse().unwrap();
+    let deck: ConfigKey = "deck".parse().unwrap();
+    let key_of = |node: &Node, label: &str| {
+        let shown = node.screen(
+            &Caller::local(),
+            &Screen {
+                surface: deck.clone(),
+            },
+        );
+        (shown.unwrap().keys.iter())
+            .position(|key| key.label == label)
+            .unwrap()
+    };
+    let press = |key: usize| format!(r#"{{"surface":"deck","key":{key}}}"#);
+    let shows = |node: &Node| {
+        (node.screen(
+            &Caller::local(),
+            &Screen {
+                surface: deck.clone(),
+            },
+        ))
+        .unwrap()
+        .screen
+        .to_string()
+    };
+    let active = |node: &Node| {
+        let query = jukelet_api::station::Profile {
+            station: "home".parse().unwrap(),
+        };
+        node.station_profile(&Caller::local(), &query)
+            .unwrap()
+            .active
+            .key
+            .to_string()
+    };
+    let refused = |answer: Result<serde_json::Value, jukelet_api::error::Error>| match answer {
+        Err(error) if error.reason.as_deref() == Some("not-for-integrations") => error.message,
+        other => panic!("refused with permission: {other:?}"),
+    };
+
+    // The key of the profile with the PIN opens its digits, which an integration may not press.
+    let kids = key_of(&node, "Kids");
+    let pressed =
+        node.operate_for_integration(&bridge, Kind::Command, "surface.press", &press(kids));
+    assert_eq!(pressed.unwrap(), serde_json::Value::Null);
+    assert_eq!(shows(&node), "@pin/kids");
+    for key in 0..6 {
+        let said = refused(node.operate_for_integration(
+            &bridge,
+            Kind::Command,
+            "surface.press",
+            &press(key),
+        ));
+        assert!(said.contains("asks for a PIN"), "{said}");
+    }
+    assert_eq!(active(&node), "everyone");
+
+    // The station's profiles, where a private profile can be chosen, are not chosen by presses either.
+    let folder = scratch("integration-presses-switcher");
+    let (mut node, _plugins) = with_private_profiles(&folder.0);
+    let who = key_of(&node, "Who");
+    let pressed =
+        node.operate_for_integration(&bridge, Kind::Command, "surface.press", &press(who));
+    assert_eq!(pressed.unwrap(), serde_json::Value::Null);
+    assert_eq!(shows(&node), "@profiles");
+    for key in 0..6 {
+        let said = refused(node.operate_for_integration(
+            &bridge,
+            Kind::Command,
+            "surface.press",
+            &press(key),
+        ));
+        assert!(said.contains("shows the station's profiles"), "{said}");
+    }
+    assert_eq!(active(&node), "everyone");
+
+    // Where the node cannot say what a surface shows, it presses nothing there and says why.
+    let unknown = r#"{"surface":"attic","key":0}"#;
+    let pressed = node.operate_for_integration(&bridge, Kind::Command, "surface.press", unknown);
+    assert_eq!(pressed.unwrap_err().kind, ErrorKind::Unavailable);
 }
