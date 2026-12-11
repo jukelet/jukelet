@@ -25,9 +25,10 @@ surface count as gone.
 
 The node starts the plugin again after a second, and waits twice as long after each failure that follows within ten
 minutes, up to five minutes. After five failures within ten minutes it gives up until the node is restarted or the
-plugin's configuration changes. Once an output is back, it is asked to stop what Jukelet was playing on its speakers
-when it failed; whether it can depends on the plugin. The API's `node.overview` lists each plugin that is set aside
-under `failed`, with what happened and when it is tried again.
+plugin's own settings change; reloading the same configuration does not bring it back. An output that is back within
+ten minutes of its last failure is asked to stop what Jukelet was playing on its speakers when it failed; whether it
+can depends on the plugin. The API's `node.overview` lists each plugin that is set aside under `failed`, with what
+happened and when it is tried again; the WebUI does not show it yet.
 
 A plugin that hangs is not set aside: the node waits until it answers.
 

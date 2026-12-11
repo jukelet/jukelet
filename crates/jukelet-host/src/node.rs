@@ -1152,9 +1152,8 @@ pub struct Node {
     playing: BTreeMap<ConfigKey, Option<Now>>,
     /// The instances that failed, with when each is made anew ([`Node::make_anew`]).
     restarts: BTreeMap<contain::Named, contain::Restarts>,
-    /// The devices of each output, by its key, that were left playing what Jukelet played when an instance of the
-    /// output failed: the instance made anew stops it when it lists them, within ten minutes of the last failure.
-    left_playing: BTreeMap<ConfigKey, BTreeSet<String>>,
+    /// What the devices of each output, by its key, were left playing when an instance of the output failed.
+    left_playing: BTreeMap<ConfigKey, contain::LeftPlaying>,
     /// What the clients of the stream were last told about each output's playback.
     published: BTreeMap<ConfigKey, Option<Now>>,
     /// Each station's profiles as clients of the stream were last told them.
@@ -2453,7 +2452,8 @@ impl Node {
         }
         // An instance that failed waits to be made anew only while the configuration keeps it as it was: one that it
         // changed was made anew above, and one that it no longer has is gone. What a device was left playing is
-        // stopped by an instance of its output under the same key, also one that a change made.
+        // stopped by an instance of its output under the same key, also one that a change made, within ten minutes of
+        // the output's last failure.
         let (sources, outputs, surfaces) = (&self.sources, &self.outputs, &self.surfaces);
         self.restarts.retain(|named, _| match named {
             contain::Named::Source(key) => sources.contains_key(key) && !replaced.contains(key),
