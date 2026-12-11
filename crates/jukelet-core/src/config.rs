@@ -5045,7 +5045,8 @@ fn rule_trigger(
         return Some(Trigger::Playback { event, filter });
     }
     if let Some(press) = press {
-        let placed = (press.split_once('/')).and_then(|(screen, placement)| {
+        // A placement's key has no `/`, and a pack's screen has one after its namespace.
+        let placed = (press.rsplit_once('/')).and_then(|(screen, placement)| {
             let screen: ConfigKey = screen.parse().ok()?;
             let placement: Slug = placement.parse().ok()?;
             (document.screens.get(&screen))

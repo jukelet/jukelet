@@ -4,9 +4,9 @@
 //! layer, its entities are `<namespace>/<key>`, so the namespace is put in front of every key the pack defines and of
 //! every value that names one: a placement's screen, series, collection and tree, a screen's layout template, a
 //! mode's screens, the rules of a mode, which share their keys with the household's rules, a rule's template and
-//! the values its parameters of the kind `key` are given, the scene, mode and rule of an action, and the series a
-//! restriction unlocks. A pack's timers are its own too: their names take the namespace, and `playback.stop` with
-//! `after` and no timer of its own, which runs the household's `sleep`, runs the pack's.
+//! the values its parameters of the kind `key` are given, the press a rule listens to, the scene, mode and rule of an
+//! action, and the series a restriction unlocks. A pack's timers are its own too: their names take the namespace,
+//! and `playback.stop` with `after` and no timer of its own, which runs the household's `sleep`, runs the pack's.
 //!
 //! A value that is a hole of a template (`$name`) is left as it is: the rule made from the template gives it. What the
 //! pack may not name, as a profile or a source, is not looked for: the pack is refused for it before.
@@ -209,6 +209,8 @@ impl Namespacing {
             self.condition(condition);
         }
         if let Some(Value::Object(when)) = rule.get_mut("when") {
+            // A press names a placement of the pack's screen, as `stories/calm`: the screen's key comes first.
+            self.key(when.get_mut("press"));
             self.key(when.get_mut("timer"));
         }
         if let Some(Value::Array(effects)) = rule.get_mut("then") {

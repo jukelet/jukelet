@@ -819,6 +819,11 @@ fn a_pack_is_put_in_its_namespace_with_what_it_names_of_its_own() {
                             "template": "after",
                             "with": { "from": "19:00", "then": "calm" },
                         },
+                        "pressed": {
+                            "scope": "household",
+                            "when": { "press": "stories/calm" },
+                            "then": [{ "do": "playback.stop" }],
+                        },
                         "rest": {
                             "scope": "household",
                             "if": { "any": [{ "mode": "bedtime" }, { "not": { "mode": "bedtime" } }] },
@@ -911,6 +916,11 @@ fn a_pack_is_put_in_its_namespace_with_what_it_names_of_its_own() {
                             "scope": "household",
                             "template": "classic-tales/after",
                             "with": { "from": "19:00", "then": "classic-tales/calm" },
+                        },
+                        "classic-tales/pressed": {
+                            "scope": "household",
+                            "when": { "press": "classic-tales/stories/calm" },
+                            "then": [{ "do": "playback.stop" }],
                         },
                         "classic-tales/rest": {
                             "scope": "household",

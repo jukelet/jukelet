@@ -57,6 +57,11 @@ scenes:
     steps:
       - do: playback.stop
         with: { after: 20m }
+modes:
+  quiet:
+    name: Quiet
+    rules:
+      pressed: { scope: household, when: { press: stories/calm }, then: [{ do: playback.stop }] }
 ";
 
 fn key(text: &str) -> ConfigKey {
@@ -118,6 +123,10 @@ fn a_pack_is_a_layer_in_its_namespace_below_the_household_s_files() {
     assert_eq!(
         placements["calm"]["gestures"]["press"]["with"]["scene"],
         "classic-tales/calm"
+    );
+    assert_eq!(
+        document["modes"]["classic-tales/quiet"]["rules"]["classic-tales/pressed"]["when"]["press"],
+        "classic-tales/stories/calm"
     );
     // The pack's own `sleep`.
     assert_eq!(
