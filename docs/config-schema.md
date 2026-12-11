@@ -2413,9 +2413,9 @@ read: a pack is a folder.
   household's `sources`, `outputs`, `stations`, `profiles`, `rules`, `http-requests`, `household` and `behaviours`,
   `plugins` and `packs`, and for now `items` and `speech` (D314, below).
 - The keys of a pack's entities are written without a namespace (`stories`, not `classic-tales/stories`); a key with
-  one is refused. The node is to put them in the pack's namespace when it reads the pack as a layer (D305), which is not
-  built yet. Within a pack, as within a household's layer, an entity is in one document, and every document says
-  `schema: 1`.
+  one is refused, and so is one of the entities inside an entity, as the rules of a mode. The node is to put them in
+  the pack's namespace when it reads the pack as a layer (D305), which is not built yet. Within a pack, as within a
+  household's layer, an entity is in one document, and every document says `schema: 1`.
 - A pack removes nothing: `$remove` is refused wherever it is written in a pack, since the layers below a pack's are not
   its own.
 - What a pack defines is read into the model and validated as a household's configuration is, on its own. A reference
