@@ -175,7 +175,6 @@ impl Profile {
         self
     }
 
-    /// A profile that sees the library as `screens` says.
     /// Keeps the profile's history, and with `statistics` its interactions as well.
     pub fn keeping_history(mut self, statistics: bool) -> Self {
         self.history = true;
@@ -183,6 +182,7 @@ impl Profile {
         self
     }
 
+    /// A profile that sees the library as `screens` says.
     pub fn with_screens(mut self, screens: ProfileScreens) -> Self {
         self.screens = screens;
         self
