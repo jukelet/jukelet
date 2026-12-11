@@ -1,10 +1,11 @@
 //! Content packs (F-COL-2, threat model 4.6): the manifest, the sections a pack may have, its namespace, and that it
 //! refers only to what it defines itself.
 
+use jukelet_core::config::Document;
 use jukelet_core::config::pack::{
-    self, Gathered, Manifest, ManifestDocument, PluginRequirement, Written, gather, provided,
+    self, Gathered, Manifest, ManifestDocument, Misfit, PluginRequirement, Written, gather,
+    provided,
 };
-use jukelet_core::config::{Document, templates};
 use serde_json::{Map, Value, json};
 
 /// A manifest read from JSON, as a host reads it from YAML.
@@ -55,18 +56,23 @@ fn validated(documents: &[Value]) -> Vec<String> {
 /// What a pack may not say, and what is wrong with what it defines, as a host finds them: each template made into a
 /// rule as it is, the rules of templates made, the model read and validated.
 fn checked(documents: &[Value]) -> (Vec<String>, Vec<String>) {
-    let mut gathered = gathered(documents);
-    let sampled = pack::sample_templates(&mut gathered.document);
-    let expanded = templates::expand(&mut gathered.document);
-    let document: Document = serde_json::from_value(Value::Object(gathered.document.clone()))
-        .expect("the pack has the shape");
-    let validated = (expanded
-        .problems
-        .into_iter()
-        .chain(pack::validate(&document)))
-    .filter_map(|problem| pack::placed(&sampled, problem))
-    .map(|problem| format!("{}: {}", problem.path, problem.message))
-    .collect();
+    let gathered = gathered(documents);
+    let defined = pack::defined(gathered.document.clone(), |document| {
+        serde_path_to_error::deserialize::<_, Document>(document).map_err(|error| Misfit {
+            keys: (error.path().iter())
+                .filter_map(|segment| match segment {
+                    serde_path_to_error::Segment::Seq { index } => Some(index.to_string()),
+                    serde_path_to_error::Segment::Map { key } => Some(key.clone()),
+                    serde_path_to_error::Segment::Enum { variant } => Some(variant.clone()),
+                    serde_path_to_error::Segment::Unknown => None,
+                })
+                .collect(),
+            message: error.inner().to_string(),
+        })
+    });
+    let validated = (defined.into_iter())
+        .map(|problem| format!("{}: {}", problem.path, problem.message))
+        .collect();
     (refused(&gathered), validated)
 }
 
@@ -569,6 +575,46 @@ fn a_template_of_a_pack_refers_only_to_the_pack() {
         ]
     );
     assert_eq!(validated, Vec::<String>::new());
+}
+
+#[test]
+fn a_pack_that_cannot_be_read_whole_is_never_valid() {
+    // A template whose rule fits no rule, whatever its hole holds; a screen that is no screen, which another names; and
+    // what else is wrong, which is still said.
+    let pack = json!({
+        "schema": 1,
+        "rule-templates": {
+            "cover": {
+                "parameters": { "n": { "type": "number", "min": 1 } },
+                "rule": {
+                    "if": { "at-least": { "count": "$n" } },
+                    "then": [{ "restrict": { "play": "deny" } }],
+                },
+            },
+        },
+        "scenes": { "bad": { "steps": [{ "do": "profile.switch", "with": { "profile": "parent" } }] } },
+        "screens": {
+            "broken": { "name": "Broken", "placements": [] },
+            "stories": {
+                "name": "Stories",
+                "placements": {
+                    "broken": { "order": 10, "screen": "broken" },
+                    "home": { "order": 20, "screen": "home" },
+                },
+            },
+        },
+    });
+    let (refused, validated) = checked(&[pack]);
+    assert_eq!(refused, Vec::<String>::new());
+    assert_eq!(
+        validated,
+        [
+            "rule-templates.cover.rule.if.at-least: invalid type: map, expected i64 (checked with 1, a number, in `$n`)",
+            "screens.broken.placements: invalid type: sequence, expected a map",
+            "scenes.bad.steps[0].with.profile: there is no profile 'parent'",
+            "screens.stories.placements.home.screen: there is no screen 'home'",
+        ]
+    );
 }
 
 #[test]

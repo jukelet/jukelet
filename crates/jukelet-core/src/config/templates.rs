@@ -91,6 +91,13 @@ impl Kind {
         (Kind::ALL.iter()).find_map(|(written, kind)| (*written == name).then_some(*kind))
     }
 
+    /// The kind as a parameter's `type` writes it.
+    fn written(self) -> &'static str {
+        (Kind::ALL.iter())
+            .find_map(|(written, kind)| (*kind == self).then_some(*written))
+            .unwrap_or_default()
+    }
+
     /// Whether the parameter takes `min` and `max`.
     fn ranged(self) -> bool {
         matches!(self, Kind::Number | Kind::Duration)
@@ -504,7 +511,7 @@ fn holes(value: &Value, at: &str, found: &mut BTreeMap<String, String>) {
 }
 
 /// The parameter a text is a hole of: `$` and a name.
-fn hole(text: &str) -> Option<&str> {
+pub fn hole(text: &str) -> Option<&str> {
     text.strip_prefix('$').filter(|name| !name.is_empty())
 }
 
@@ -664,13 +671,29 @@ pub struct Sampled {
     /// The template's name.
     pub template: String,
     pub rule: Map<String, Value>,
-    /// Where in the rule a hole was filled, as the keys that lead there: `then.0.with.profile`.
-    pub holes: Vec<String>,
+    /// The holes the rule was made with, each where it was filled.
+    pub holes: Vec<Hole>,
+}
+
+/// A hole of a template's rule, filled for [`sampled`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hole {
+    /// Where in the rule, as the keys that lead there: `then.0.with.profile`.
+    pub at: String,
+    /// The parameter, or `rule` for the key of the rule made.
+    pub parameter: String,
+    /// What the hole was filled with.
+    pub value: Value,
+    /// Whether the value is the parameter's default, which the template gives, and not one made up for the check.
+    pub default: bool,
+    /// The parameter's type as written, as `number`; nothing for the key of the rule.
+    pub kind: Option<&'static str>,
 }
 
 /// Every template of `document` that is read whole, made into a rule with a value in every hole: the parameter's
 /// default, or else a made-up value of its kind. What such a rule refers to outside its holes is what the template
-/// itself refers to, whoever makes a rule from it. A template that is wrong is left out; [`expand`] says why.
+/// itself refers to, whoever makes a rule from it, and so is what a default refers to. A template that is wrong is
+/// left out; [`expand`] says why.
 #[must_use]
 pub fn sampled(document: &Map<String, Value>) -> Vec<Sampled> {
     let Some(Value::Object(written)) = document.get(SECTION) else {
@@ -682,16 +705,27 @@ pub fn sampled(document: &Map<String, Value>) -> Vec<Sampled> {
             continue;
         };
         let mut values = BTreeMap::new();
-        values.insert(String::from(RULE_HOLE), Some(Value::String(name.clone())));
+        let key = Hole {
+            at: String::new(),
+            parameter: RULE_HOLE.into(),
+            value: Value::String(name.clone()),
+            default: false,
+            kind: None,
+        };
+        values.insert(String::from(RULE_HOLE), key);
         for (parameter, read) in &template.parameters {
-            values.insert(parameter.clone(), Some(read.sample()));
+            let hole = Hole {
+                at: String::new(),
+                parameter: parameter.clone(),
+                value: read.sample(),
+                default: read.default.is_some(),
+                kind: Some(read.kind.written()),
+            };
+            values.insert(parameter.clone(), hole);
         }
         let mut holes = Vec::new();
         let rule = (template.rule.iter())
-            .filter_map(|(field, value)| {
-                let value = filled(value, &values, field, &mut holes)?;
-                Some((field.clone(), value))
-            })
+            .map(|(field, value)| (field.clone(), filled(value, &values, field, &mut holes)))
             .collect();
         made.push(Sampled {
             template: name.clone(),
@@ -702,37 +736,35 @@ pub fn sampled(document: &Map<String, Value>) -> Vec<Sampled> {
     made
 }
 
-/// A value with its holes filled, noting where, as [`fill`] makes it.
-fn filled(
-    value: &Value,
-    values: &BTreeMap<String, Option<Value>>,
-    at: &str,
-    holes: &mut Vec<String>,
-) -> Option<Value> {
+/// A value with its holes filled with the values of `holes`, noting each where it was filled.
+fn filled(value: &Value, holes: &BTreeMap<String, Hole>, at: &str, found: &mut Vec<Hole>) -> Value {
     match value {
-        Value::String(text) => match hole(text).and_then(|name| values.get(name)) {
-            Some(value) => {
-                holes.push(at.into());
-                value.clone()
+        Value::String(text) => match hole(text).and_then(|name| holes.get(name)) {
+            Some(hole) => {
+                found.push(Hole {
+                    at: at.into(),
+                    ..hole.clone()
+                });
+                hole.value.clone()
             }
-            None => Some(value.clone()),
+            None => value.clone(),
         },
-        Value::Array(list) => Some(Value::Array(
+        Value::Array(list) => Value::Array(
             (list.iter().enumerate())
-                .filter_map(|(index, value)| filled(value, values, &format!("{at}.{index}"), holes))
+                .map(|(index, value)| filled(value, holes, &format!("{at}.{index}"), found))
                 .collect(),
-        )),
-        Value::Object(map) => Some(Value::Object(
+        ),
+        Value::Object(map) => Value::Object(
             (map.iter())
-                .filter_map(|(key, value)| {
-                    Some((
+                .map(|(key, value)| {
+                    (
                         key.clone(),
-                        filled(value, values, &format!("{at}.{key}"), holes)?,
-                    ))
+                        filled(value, holes, &format!("{at}.{key}"), found),
+                    )
                 })
                 .collect(),
-        )),
-        _ => Some(value.clone()),
+        ),
+        _ => value.clone(),
     }
 }
 

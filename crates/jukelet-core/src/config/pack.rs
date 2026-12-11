@@ -13,9 +13,9 @@
 //! - They remove nothing: the layers below a pack's are not its own.
 //!
 //! [`manifest`] checks a manifest as written; [`gather`] reads a pack's documents as one layer and refuses what a pack
-//! may not say; [`sample_templates`] puts the rules of the pack's templates beside what it defines, so that
-//! [`validate`] checks them with the rest, as a configuration is checked, once the host has made it into the model;
-//! [`provided`] checks the manifest's list of what the pack provides against what it defines. Hosts read the files.
+//! may not say; [`defined`] reads what it defines into the model, with the rules of the pack's templates beside it,
+//! and [`validate`]s it as a configuration is checked; [`provided`] checks the manifest's list of what the pack
+//! provides against what it defines. Hosts read the files.
 
 use super::layers::REMOVE;
 use super::templates::{self, SECTION as TEMPLATES};
@@ -560,11 +560,70 @@ fn actions(value: &Value, path: &str, templated: bool, problem: &mut impl FnMut(
     }
 }
 
-/// The rules that a pack's templates were made into by [`sample_templates`]: for each template, by its name, where
-/// in its rule a hole was filled.
+/// Where a value did not fit the model, as the keys that lead there, and why: what a host's reader says when a
+/// document cannot be made into the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Misfit {
+    pub keys: Vec<String>,
+    pub message: String,
+}
+
+/// What is wrong with what a pack defines: `document`, from [`gather`], read as a configuration of its own with the
+/// rules its templates make in place (`templates::expand`) and a rule of each template made with a value in every
+/// hole, by `read` into the model and then validated (see [`validate`]).
+///
+/// Where `read` finds a value that does not fit, that is said, and the entity it is in is left out and the rest read
+/// again, until the rest fits: a pack that cannot be read whole is never valid, and what else is wrong with it is
+/// still said. A reference to an entity left out is not said again as one to something that is not there.
+pub fn defined(
+    mut document: Map<String, Value>,
+    mut read: impl FnMut(&Value) -> Result<Document, Misfit>,
+) -> Vec<Problem> {
+    let sampled = sample_templates(&mut document);
+    let expanded = templates::expand(&mut document);
+    let mut problems: Vec<Problem> = (expanded.problems.into_iter())
+        .filter_map(|problem| placed(&sampled, problem))
+        .collect();
+    let mut document = Value::Object(document);
+    let mut left_out: Vec<String> = Vec::new();
+    loop {
+        match read(&document) {
+            Ok(model) => {
+                let names_left_out = |problem: &Problem| {
+                    (left_out.iter()).any(|key| problem.message.contains(&format!("'{key}'")))
+                };
+                problems.extend(
+                    (validate(&model).into_iter())
+                        .filter(|problem| !names_left_out(problem))
+                        .filter_map(|problem| placed(&sampled, problem)),
+                );
+                break;
+            }
+            Err(Misfit { keys, message }) => {
+                let path = keys.join(".");
+                problems.push(misshapen(&sampled, Problem { path, message }));
+                let [section, key, ..] = keys.as_slice() else {
+                    break;
+                };
+                let entities = document.get_mut(section).and_then(Value::as_object_mut);
+                if entities.and_then(|entities| entities.remove(key)).is_none() {
+                    break;
+                }
+                // Nothing names the rule of a template.
+                if section != SAMPLED {
+                    left_out.push(key.clone());
+                }
+            }
+        }
+    }
+    problems
+}
+
+/// The rules that a pack's templates were made into by [`sample_templates`]: for each template, by its name, the
+/// holes of its rule.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Sampled {
-    holes: BTreeMap<String, Vec<String>>,
+struct Sampled {
+    holes: BTreeMap<String, Vec<templates::Hole>>,
 }
 
 /// The section the rules of [`sample_templates`] are put in: a pack has no rules of its own.
@@ -575,7 +634,7 @@ const SAMPLED: &str = "rules";
 /// show what each template itself refers to: within the pack only, as everything else of a pack, while what a hole
 /// stands for is the household's to give in the rule it makes from the template, and is checked there. [`placed`]
 /// takes a problem of such a rule back to its template.
-pub fn sample_templates(document: &mut Map<String, Value>) -> Sampled {
+fn sample_templates(document: &mut Map<String, Value>) -> Sampled {
     let mut rules = Map::new();
     let mut holes = BTreeMap::new();
     for sampled in templates::sampled(document) {
@@ -624,33 +683,73 @@ fn harmless(value: &mut Value) {
     }
 }
 
-/// A problem of what a pack defines, at the template it is about when it is about a rule of [`sample_templates`];
-/// nothing when it is about a value a hole stood for, which the rule a household makes is checked for.
-#[must_use]
-pub fn placed(sampled: &Sampled, problem: Problem) -> Option<Problem> {
-    let Some(rest) = (problem.path.strip_prefix(SAMPLED)).and_then(|rest| rest.strip_prefix('.'))
-    else {
-        return Some(problem);
-    };
+/// The template and the keys inside its rule that `path` leads to, when it is in a rule of [`sample_templates`].
+fn in_sampled<'a>(
+    sampled: &'a Sampled,
+    path: &'a str,
+) -> Option<(&'a str, &'a str, &'a [templates::Hole])> {
+    let rest = path.strip_prefix(SAMPLED)?.strip_prefix('.')?;
     let (template, inside) = rest.split_once('.').unwrap_or((rest, ""));
-    let Some(holes) = sampled.holes.get(template) else {
-        return Some(problem);
-    };
-    // At a hole, inside the value it stood for, or around it, where the values given together may be what is wrong,
-    // as a window of time that ends when it starts.
-    let at_hole = (holes.iter()).any(|hole| {
-        inside == hole
-            || inside.starts_with(&format!("{hole}."))
-            || (!inside.is_empty() && hole.starts_with(&format!("{inside}.")))
-    });
-    if at_hole {
-        return None;
-    }
-    let path = match inside {
+    let holes = sampled.holes.get(template)?;
+    Some((template, inside, holes))
+}
+
+/// Whether what is at `inside` is the hole at `hole`, inside the value it was filled with, or around it, where the
+/// values given together may be what is wrong, as a window of time that ends when it starts.
+fn near(inside: &str, hole: &str) -> bool {
+    inside == hole
+        || inside.starts_with(&format!("{hole}."))
+        || (!inside.is_empty() && hole.starts_with(&format!("{inside}.")))
+}
+
+/// Where in a template a path inside its rule is.
+fn in_template(template: &str, inside: &str) -> String {
+    match inside {
         "" => format!("{TEMPLATES}.{template}.rule"),
         inside => format!("{TEMPLATES}.{template}.rule.{inside}"),
+    }
+}
+
+/// A problem of what a pack defines, at the template it is about when it is about a rule of [`sample_templates`];
+/// nothing when it is about a value a hole stood for, which the rule a household makes is checked for.
+fn placed(sampled: &Sampled, problem: Problem) -> Option<Problem> {
+    let Some((template, inside, holes)) = in_sampled(sampled, &problem.path) else {
+        return Some(problem);
     };
-    Some(Problem { path, ..problem })
+    if (holes.iter()).any(|hole| near(inside, &hole.at)) {
+        return None;
+    }
+    Some(Problem {
+        path: in_template(template, inside),
+        ..problem
+    })
+}
+
+/// A value of a rule of [`sample_templates`] that does not fit the model, at its template, with what the check put
+/// in the holes at it: that a template cannot be made into a rule is said whatever its holes hold.
+fn misshapen(sampled: &Sampled, problem: Problem) -> Problem {
+    let Some((template, inside, holes)) = in_sampled(sampled, &problem.path) else {
+        return problem;
+    };
+    let put: Vec<String> = (holes.iter())
+        .filter(|hole| inside.is_empty() || near(inside, &hole.at))
+        .map(|hole| {
+            let value = serde_json::to_string(&hole.value).unwrap_or_default();
+            match (hole.default, hole.kind) {
+                (true, _) => format!("its default {value} in `${}`", hole.parameter),
+                (false, Some(kind)) => format!("{value}, a {kind}, in `${}`", hole.parameter),
+                (false, None) => format!("the template's name in `${}`", hole.parameter),
+            }
+        })
+        .collect();
+    let message = match put.is_empty() {
+        true => problem.message,
+        false => format!("{} (checked with {})", problem.message, put.join(", ")),
+    };
+    Problem {
+        path: in_template(template, inside),
+        message,
+    }
 }
 
 /// What is wrong with what a pack defines, read as a configuration of its own: the document of [`gather`], with the

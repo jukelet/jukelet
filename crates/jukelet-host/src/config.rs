@@ -133,15 +133,19 @@ fn data(text: &str) -> Result<Map<String, Value>, Unreadable> {
 /// The keys that lead to where a value did not fit the model, as a problem's path writes them: elements of a list by
 /// their number, counted from 0.
 fn keys(path: &serde_path_to_error::Path) -> String {
-    let keys: Vec<String> = (path.iter())
+    segments(path).join(".")
+}
+
+/// The keys of [`keys`], one by one.
+fn segments(path: &serde_path_to_error::Path) -> Vec<String> {
+    (path.iter())
         .filter_map(|segment| match segment {
             Segment::Seq { index } => Some(index.to_string()),
             Segment::Map { key } => Some(key.clone()),
             Segment::Enum { variant } => Some(variant.clone()),
             Segment::Unknown => None,
         })
-        .collect();
-    keys.join(".")
+        .collect()
 }
 
 /// The documents a configuration is written in, layer by layer (ADR 0005). The layer `defaults` is always
