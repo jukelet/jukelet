@@ -1,0 +1,66 @@
+# Everyday use
+
+## Keys
+
+| A key with… | A press… |
+|---|---|
+| a story, a song, a station | plays it |
+| an album, a folder, a podcast | opens its list; the household may make it play at once |
+| a screen ("Stories", "Radio") | opens a screen of more keys |
+| ↩ or 🏠 | goes back, or home |
+| ⬅ or ➡ | shows the rest of a screen that has more keys than the device |
+| a control: play and pause, volume | does what it shows |
+
+## What a key shows
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "⏳ starting" as starting
+    state "frame: playing" as playing
+    state "⚠ did not play" as failed
+    [*] --> starting: press
+    starting --> playing: sound starts
+    starting --> failed: no sound within 15 s
+    failed --> [*]: after 5 s
+```
+
+| Mark | Means |
+|---|---|
+| a frame around the key | it plays; a fainter frame: paused |
+| a frame in the warning colour | the press was refused, or it did not play |
+| ⚠ | it cannot be played now |
+| 🔌 | it needs the internet or a service that is away |
+| 🔑 | it needs a sign-in to its service: ask whoever set up the jukebox |
+| ✔ / 🔖 | finished / started and not finished |
+| 12/70 | 12 of a series' 70 episodes finished |
+| ❤ | a favourite |
+| max | the volume is as high as it may go |
+| 🔒 | not allowed now |
+| 🌙 | the limit for today is reached, or it is quiet time |
+
+## Holding and double presses
+
+The times below are the usual ones; the household may change them.
+
+- **Hold** a key for a moment (about 0.6 s): what it does is set by the household, for example saying the key's
+  name.
+- **Press twice** quickly: only on keys the household gave a double press.
+- **Oops**: the oops key undoes the last start within 5 minutes. What played before goes on where it was.
+
+## Stories and series
+
+- A series key plays the first episode the profile has not finished.
+- The previous key, in the first 5 seconds of an episode, goes to the one before; later, it starts the episode
+  again.
+- Each profile has its own place in each series.
+
+## Profiles
+
+- The profile key switches who is listening: each profile has its own screens and favourites.
+- A profile may ask for a PIN of 4 digits. After 3 wrong PINs, switching is locked for 5 minutes, unless the
+  household set it otherwise.
+
+## Favourites
+
+The favourite key adds what plays to the profile's favourites, or takes it away; a favourites key opens them.

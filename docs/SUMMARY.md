@@ -15,7 +15,7 @@
 # Use
 
 - [Getting started]()
-- [Everyday use]()
+- [Everyday use](use/everyday.md)
 - [The panel]()
 - [When something does not work]()
 
