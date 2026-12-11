@@ -108,6 +108,11 @@ futures-core = { version = "0.3.34", default-features = false }
 # The version axum's WebSocket support uses, so that the tests add no second copy.
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 wit-parser = { version = "0.263.0", default-features = false, features = ["std"] }
+# The MQTT client of the integration with Home Assistant (F-ACT-12), without TLS: Apache-2.0, and on the tokio the
+# node's server already links, in a runtime of its own on the plugin's thread.
+rumqttc = { version = "0.25.1", default-features = false }
+# The bytes of MQTT's packets, which the made-up broker of the tests reads and writes. Already in the build.
+bytes = { version = "1.12.2", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

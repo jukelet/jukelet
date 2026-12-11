@@ -1,0 +1,19 @@
+[package]
+name = "jukelet-plugin-mqtt"
+description = "Jukelet integration plugin: the node's state and commands on an MQTT broker, as Home Assistant discovers them"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rumqttc = { workspace = true }
+
+[dev-dependencies]
+bytes = { workspace = true }
+rumqttc = { workspace = true }
