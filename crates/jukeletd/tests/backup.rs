@@ -366,21 +366,19 @@ fn the_identity_data_are_copied_apart_readable_by_their_owner_only() {
     assert!(!one.exists());
     std::fs::remove_file(&partial).unwrap();
 
-    // When the identity data cannot be written after the state database was copied, here into a folder that may not be
-    // written to, the answer says that the database was.
+    // When the identity data cannot be written after the state database was copied, the answer says that the database
+    // was. Here the name of the identity data is as long as a file system takes one, so the name its copy is written
+    // under first is too long for it: this holds for every user, the system's administrator too, while a folder that
+    // may not be written to holds only for the others.
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let shut = folder.join("shut");
-        std::fs::create_dir_all(&shut).unwrap();
-        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let long = folder.join("i".repeat(250));
         let half = backup(&[
             "--to".as_ref(),
             one.as_os_str(),
             "--identity".as_ref(),
-            shut.join("identity.json").as_os_str(),
+            long.as_os_str(),
         ]);
-        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(half.status.code(), Some(1), "{}", said(&half));
         assert!(
             said(&half).contains("is copied to") && said(&half).contains(", but "),
@@ -388,6 +386,7 @@ fn the_identity_data_are_copied_apart_readable_by_their_owner_only() {
             said(&half)
         );
         assert!(one.exists());
+        assert!(!long.exists());
     }
 }
 
