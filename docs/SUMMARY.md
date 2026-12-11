@@ -22,13 +22,13 @@
 # Devices and services
 
 - [Compatibility list]()
-- [Stream Deck]()
-- [Sonos speakers]()
-- [The node's own audio output]()
+- [Stream Deck](devices/stream-deck.md)
+- [Sonos speakers](devices/sonos.md)
+- [The node's own audio output](devices/local-audio.md)
 - [Spotify]()
-- [Local files]()
-- [Radio]()
-- [Podcasts]()
+- [Local files](devices/local-files.md)
+- [Radio](devices/radio.md)
+- [Podcasts](devices/podcasts.md)
 
 # Run
 
