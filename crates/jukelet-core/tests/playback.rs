@@ -93,32 +93,22 @@ fn node_of(items: Vec<Item>) -> Core {
             gestures: Default::default(),
         });
     Core::new(Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new(
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::one(Profile::new(
                 "family".parse().unwrap(),
                 "Family",
                 "home".parse().unwrap(),
             )),
-            output: living_room(),
-            light: None,
-        }],
+            living_room(),
+        )],
         screens: BTreeMap::from([(
             "home".parse().unwrap(),
             Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
         )]),
         items,
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     })
 }
 
@@ -928,17 +918,15 @@ fn a_form_that_needs_what_is_away_is_passed_over_and_a_transformer_needs_the_net
         gestures: Default::default(),
     };
     let mut core = Core::new(Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new(
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::one(Profile::new(
                 "family".parse().unwrap(),
                 "Family",
                 "home".parse().unwrap(),
             )),
-            output: living_room(),
-            light: None,
-        }],
+            living_room(),
+        )],
         screens: BTreeMap::from([(
             "home".parse().unwrap(),
             Screen::new(
@@ -950,15 +938,7 @@ fn a_form_that_needs_what_is_away_is_passed_over_and_a_transformer_needs_the_net
         )]),
         items: vec![both, bookworm()],
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

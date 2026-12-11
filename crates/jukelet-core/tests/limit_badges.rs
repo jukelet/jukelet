@@ -146,12 +146,11 @@ fn output() -> ConfigKey {
 /// A node at noon with its deck attached; what the deck was shown last.
 fn start(config: &Config) -> (Core, Vec<Output>) {
     let mut core = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
-            output: output(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            output(),
+        )],
         screens: config.screens.clone(),
         items: vec![
             story(WOLF, "Wolf"),
@@ -164,17 +163,13 @@ fn start(config: &Config) -> (Core, Vec<Output>) {
                 ..track(FOLDER, "Stories")
             },
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
         collections: config.collections.clone(),
-        trees: Vec::new(),
         rules: config.rules.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     for collection in jukelet_core::RESTORED {
         core.step(Input::Restored {

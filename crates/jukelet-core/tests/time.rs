@@ -21,25 +21,13 @@ fn key(text: &str) -> ConfigKey {
 fn core() -> Core {
     let family = Profile::new(key("family"), "Family", key("home"));
     Core::new(Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: key("home"),
-            profiles: Profiles::new(vec![family], &key("family")).unwrap(),
-            output: key("speaker"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            key("home"),
+            Profiles::new(vec![family], &key("family")).unwrap(),
+            key("speaker"),
+        )],
         screens: BTreeMap::from([(key("home"), Screen::new(key("home"), "Home", []).unwrap())]),
-        items: Vec::new(),
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Default::default(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     })
 }
 

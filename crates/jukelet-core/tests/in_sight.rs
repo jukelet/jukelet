@@ -82,30 +82,18 @@ fn screens() -> BTreeMap<ConfigKey, Screen> {
 fn station(name: &str, default: &str) -> StationSetup {
     let family = Profile::new(key("family"), "Family", key("home"));
     let mia = Profile::new(key("mia"), "Mia", key("mia"));
-    StationSetup {
-        key: key(name),
-        profiles: Profiles::new(vec![family, mia], &key(default)).unwrap(),
-        output: key(&format!("{name}-speaker")),
-        light: None,
-    }
+    StationSetup::new(
+        key(name),
+        Profiles::new(vec![family, mia], &key(default)).unwrap(),
+        key(&format!("{name}-speaker")),
+    )
 }
 
 fn setup() -> Setup {
     Setup {
-        rules: Default::default(),
-        stations: Vec::new(),
         screens: screens(),
         items: (1..=4).chain(10..20).map(item).collect(),
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

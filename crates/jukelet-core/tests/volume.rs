@@ -42,28 +42,16 @@ fn screens() -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(ceiling: u8) -> Setup {
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::one(
                 Profile::new("family".parse().unwrap(), "Family", "home".parse().unwrap())
                     .with_volume_ceiling(ceiling),
             ),
-            output: speaker(),
-            light: None,
-        }],
+            speaker(),
+        )],
         screens: screens(),
-        items: vec![],
-        transformers: vec![],
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

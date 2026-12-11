@@ -111,29 +111,21 @@ fn screens(sam_icon: Option<Icon>) -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(screens: BTreeMap<ConfigKey, Screen>, light: Option<Light>) -> Setup {
     Setup {
-        rules: Default::default(),
         stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new(
-                "family".parse().unwrap(),
-                "Family",
-                key("stories"),
-            )),
-            output: speaker(),
             light,
+            ..StationSetup::new(
+                "home".parse().unwrap(),
+                Profiles::one(Profile::new(
+                    "family".parse().unwrap(),
+                    "Family",
+                    key("stories"),
+                )),
+                speaker(),
+            )
         }],
         screens,
         items: vec![sam(), jazz()],
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

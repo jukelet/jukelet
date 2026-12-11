@@ -81,25 +81,18 @@ fn problems(requests: Json, rules: Json) -> Vec<(String, String)> {
 
 fn start(config: &Config) -> Core {
     let mut core = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: key("hall"),
-            profiles: config.stations[0].profiles.clone(),
-            output: key("speaker/one"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            key("hall"),
+            config.stations[0].profiles.clone(),
+            key("speaker/one"),
+        )],
         screens: config.screens.clone(),
-        items: Vec::new(),
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         rules: config.rules.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::OutputAttached {
         output: key("speaker/one"),
@@ -288,26 +281,21 @@ fn a_rule_that_fires_on_two_stations_sends_its_request_once() {
     let config = validate(&serde_json::from_value(document).unwrap()).expect("valid");
     let mut core = Core::new(Setup {
         stations: (config.stations.iter())
-            .map(|station| StationSetup {
-                key: station.key.clone(),
-                profiles: station.profiles.clone(),
-                output: key(&format!("{}/{}", station.output, station.device)),
-                light: None,
+            .map(|station| {
+                StationSetup::new(
+                    station.key.clone(),
+                    station.profiles.clone(),
+                    key(&format!("{}/{}", station.output, station.device)),
+                )
             })
             .collect(),
         screens: config.screens.clone(),
-        items: Vec::new(),
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         rules: config.rules.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     // 19:59 and then 20:00 in a household an hour ahead of UTC.
     const AT_1959: u64 = 1_796_324_340_000;

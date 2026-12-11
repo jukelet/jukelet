@@ -66,29 +66,18 @@ fn setup_with(replay: Replay) -> Setup {
         Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
     )]);
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new(
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::one(Profile::new(
                 "family".parse().unwrap(),
                 "Family",
                 "home".parse().unwrap(),
             )),
-            output: speaker(),
-            light: None,
-        }],
+            speaker(),
+        )],
         screens,
         items: vec![radio()],
-        transformers: vec![],
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

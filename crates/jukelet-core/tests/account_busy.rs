@@ -162,11 +162,12 @@ fn start(document: Json) -> Home {
     folder.has_children = true;
     let mut core = Core::new(Setup {
         stations: (config.stations.iter().zip(&outputs))
-            .map(|(station, output)| StationSetup {
-                key: station.key.clone(),
-                profiles: station.profiles.clone(),
-                output: output.clone(),
-                light: None,
+            .map(|(station, output)| {
+                StationSetup::new(
+                    station.key.clone(),
+                    station.profiles.clone(),
+                    output.clone(),
+                )
             })
             .collect(),
         screens: config.screens.clone(),
@@ -197,17 +198,14 @@ fn start(document: Json) -> Home {
             ),
             folder,
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         modes: config.modes.clone(),
         rules: config.rules.clone(),
         output_accounts: config.output_accounts.clone(),
+        ..Default::default()
     });
     for output in &outputs {
         core.step(Input::OutputAttached {

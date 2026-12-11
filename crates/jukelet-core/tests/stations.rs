@@ -87,30 +87,15 @@ fn profiles() -> Profiles {
 }
 
 fn station(name: &str, output: &str) -> StationSetup {
-    StationSetup {
-        key: key(name),
-        profiles: profiles(),
-        output: key(output),
-        light: None,
-    }
+    StationSetup::new(key(name), profiles(), key(output))
 }
 
 fn setup(stations: Vec<StationSetup>) -> Setup {
     Setup {
-        rules: Default::default(),
         stations,
         screens: screens(),
         items: vec![item(STORY, "Story", false), item(ALBUM, "Album", true)],
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

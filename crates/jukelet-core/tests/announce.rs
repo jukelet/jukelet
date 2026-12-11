@@ -99,28 +99,17 @@ fn node_at(strategies: Strategies, ceiling: u8) -> Core {
         Screen::new("home".parse().unwrap(), "Start", placements).unwrap(),
     )]);
     let mut core = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::one(
                 Profile::new("family".parse().unwrap(), "Family", "home".parse().unwrap())
                     .with_volume_ceiling(ceiling),
             ),
-            output: speaker(),
-            light: None,
-        }],
+            speaker(),
+        )],
         screens,
         items: vec![story(), song(), radio()],
-        transformers: vec![],
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        rules: Default::default(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

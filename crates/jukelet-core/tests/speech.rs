@@ -68,25 +68,18 @@ fn profile<'a>(config: &'a Config, name: &str) -> &'a jukelet_core::profile::Pro
 
 fn start(config: &Config) -> Core {
     let mut core = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: key("hall"),
-            profiles: config.stations[0].profiles.clone(),
-            output: key("speaker/one"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            key("hall"),
+            config.stations[0].profiles.clone(),
+            key("speaker/one"),
+        )],
         screens: config.screens.clone(),
-        items: Vec::new(),
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         rules: config.rules.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::OutputAttached {
         output: key("speaker/one"),

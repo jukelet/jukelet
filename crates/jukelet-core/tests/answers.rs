@@ -207,25 +207,20 @@ fn problems(document: Json) -> Vec<(String, String)> {
 /// A node that has not read a clock yet.
 fn start(config: &Config) -> Core {
     let mut core = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
-            output: output(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            output(),
+        )],
         screens: config.screens.clone(),
         items: vec![item(WOLF, "Wolf"), item(BEAR, "Bear")],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         modes: config.modes.clone(),
         rules: config.rules.clone(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::OutputAttached {
         output: output(),

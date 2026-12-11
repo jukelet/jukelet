@@ -43,30 +43,18 @@ fn setup(lockout: Lockout) -> Setup {
         .with_icon(Icon::Emoji("🦄".into()))
         .with_pin();
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::new(vec![family, mia_profile], &key("family"))
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::new(vec![family, mia_profile], &key("family"))
                 .unwrap()
                 .with_lockout(lockout),
-            output: key("living-room"),
-            light: None,
-        }],
+            key("living-room"),
+        )],
         screens: BTreeMap::from([
             (key("home"), Screen::new(key("home"), "Home", home).unwrap()),
             (key("mia"), Screen::new(key("mia"), "Mia", mia).unwrap()),
         ]),
-        items: Vec::new(),
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 
