@@ -167,6 +167,11 @@ A headless device at `http://jukelet.local` cannot be a Spotify redirect target.
 Proposal: read V-2 as "no project-run service that stores or processes user data"; allow static pages (documentation,
 schema, OAuth relay, later the pack and plugin catalogue indexes); implement option 2 with option 1 as the fallback.
 
+Decided (2026-12-11, D240 to D242 of `plan-0.4.md`, ADR 0039): option 2 at `https://auth.jukelet.org/callback`, a
+page of a public repository of its own. A sign-in is begun in the WebUI; the page sends the browser back to the node
+named in `state`, only to an address on a local network, and the WebUI finishes it. Option 1 stays for the command
+line.
+
 Related: V-1 promises setup "in 10 minutes", but registering a Spotify app needs Premium, a developer dashboard
 session and an allowlist entry per family member. Proposal: the 10-minute promise covers first sound from the demo
 content, radio or local files; Spotify is a separate guided step with its own time budget.

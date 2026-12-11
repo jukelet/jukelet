@@ -167,7 +167,8 @@ and knob gestures, until the project has a Plus – in a milestone before 1.0 if
 ## 0.4 Services and exploration
 
 **Scope**
-- Spotify source plugin: guided app registration, sign-in through the relay page with the paste fallback, several
+- Spotify source plugin: guided app registration, sign-in in the WebUI through the relay page at
+  `auth.jukelet.org`, which returns the browser to the node (the paste fallback stays for the command line), several
   accounts, the "authorisation needed" state, library, search, shows, audiobooks where the account has them,
   content-policy flags, request budget (R-01 to R-04).
 - Spotify playback through the Sonos-side service and through Spotify Connect devices (F-OUT-3); evaluation of
@@ -175,7 +176,9 @@ and knob gestures, until the project has a Plus – in a milestone before 1.0 if
 - Position reading and takeover detection on both paths; foreign sessions (F-SES-8).
 - Exploration of the Spotify library and letter search; pinning from exploration with placement rules (F-EXP-6);
   the item menu on long press.
-- Static relay page on the project site.
+- Static relay page, in a public repository of its own (ADR 0039).
+- Users, roles, sessions and the setup code (ADR 0023), so that the WebUI serves the local network and a household
+  signs in without a terminal (moved from 0.5 by the owner on 2026-12-11).
 - Migration script for the PoC configuration (C-16).
 
 **Exit criteria**
@@ -191,7 +194,7 @@ and knob gestures, until the project has a Plus – in a milestone before 1.0 if
 ## 0.5 Panel and people
 
 **Scope**
-- Users, roles, sessions, tokens, the setup code and first-run wizard (ADR 0023; F-WEB-3).
+- Tokens and the first-run wizard (ADR 0023; F-WEB-3); users, roles, sessions and the setup code come in 0.4.
 - Admin panel: screen editor with drag and drop and live preview, management of outputs, stations, cards, series,
   rules (template forms), profiles, users; diagnostics and event log in plain language (F-WEB-2, F-WEB-4); change
   sets with history and undo (F-CFG-3); English and Polish; accessibility checks in CI (F-WEB-5).
