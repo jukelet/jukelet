@@ -39,6 +39,28 @@ Copy that folder off the machine, with the configuration. A copy of `identity.js
 hashes, secrets and sign-ins to services: keep it like a password. `jukeletd backup` makes it readable by its
 owner only.
 
+## Exporting the state
+
+An export writes what the node keeps in `state.db` into one JSON file that people and other programs can read:
+progress, favourites, counters, the rule log and the rest. The node may keep running:
+
+```sh
+sudo -u jukelet jukeletd export --state /var/lib/jukelet \
+    --to /var/backups/jukelet/state-$(date +%F).json
+```
+
+It differs from a backup:
+
+- It is for reading, not for putting back: `jukeletd restore` does not take it.
+- It holds no PINs, passwords, secrets or sign-ins: it never reads `identity.json`. It does hold the node's
+  identifier, which names the node and grants nothing. Addresses in the rule log are shown as the log shows them,
+  without the names, passwords and keys in them.
+- As a backup, it is the state as it was when it began, readable by its owner only, and it never replaces a file. It
+  holds what the household did: keep it as you keep the backups.
+
+While an export or a backup is being taken, the node cannot wipe from the disk what was deleted from the state. And
+a copy keeps what is deleted after it was made: when a history is deleted, delete the older exports and backups too.
+
 ## Putting a copy back
 
 Stop the node first; `restore` is refused while a node runs on the folder. Name the copies to put back:
