@@ -264,23 +264,36 @@ pub fn copy(database: &Path, into: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// Checks that the file at `path` is a whole state database that this program can open: SQLite's integrity check
-/// passes, and its tables are of a schema this program reads, or of an older one that it migrates when it opens
-/// them. The file is opened only to be read.
+/// Checks that the file at `path` is a whole state database that this program can open: its schema is one this
+/// program knows, its tables have every column this program reads, and SQLite's integrity check passes. The file is
+/// opened only to be read.
 pub fn check(path: &Path) -> Result<(), StoreError> {
     let connection = read_only(path)?;
     let version: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(failed)?;
-    if version == 0 {
-        return Err(StoreError::Failed(
-            "it is not a state database: it has no schema of Jukelet's".into(),
-        ));
-    }
     if version > SCHEMA {
         return Err(StoreError::Failed(format!(
             "it has schema {version} and this program knows schema {SCHEMA}; it was written by a newer version"
         )));
+    }
+    if version < 1 {
+        return Err(StoreError::Failed(format!(
+            "it is not a state database: its schema is {version}, which is none of Jukelet's"
+        )));
+    }
+    // Each table with the columns that `apply` and the reads name: a statement that names one that is not there is not
+    // prepared. A schema that a later version migrates from is checked here as that version reads it.
+    for columns in [
+        "SELECT collection, key, value FROM records",
+        "SELECT journal, last FROM journals",
+        "SELECT journal, position, entry FROM entries",
+    ] {
+        connection.prepare(columns).map_err(|error| {
+            StoreError::Failed(format!(
+                "it is not a state database of schema {version}: {error}"
+            ))
+        })?;
     }
     // The first problem the check finds, or "ok".
     let checked: String = connection

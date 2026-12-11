@@ -529,6 +529,19 @@ fn a_restore_refuses_a_copy_it_cannot_take_and_changes_nothing() {
         .execute_batch("CREATE TABLE notes (text TEXT);")
         .unwrap();
     drop(connection);
+    // An SQLite database of someone else's that says schema 1, and one whose schema is no version at all.
+    let foreign = folder.join("foreign.db");
+    let connection = rusqlite::Connection::open(&foreign).unwrap();
+    connection
+        .execute_batch("CREATE TABLE notes (text TEXT); PRAGMA user_version = 1;")
+        .unwrap();
+    drop(connection);
+    let negative = folder.join("negative.db");
+    let connection = rusqlite::Connection::open(&negative).unwrap();
+    connection
+        .execute_batch("CREATE TABLE records (key BLOB); PRAGMA user_version = -1;")
+        .unwrap();
+    drop(connection);
     let identity = folder.join("identity.json");
     std::fs::write(&identity, r#"{ "schema": 1, "pins": { "leo": "1234" } }"#).unwrap();
 
@@ -544,6 +557,14 @@ fn a_restore_refuses_a_copy_it_cannot_take_and_changes_nothing() {
         (
             vec!["--from".as_ref(), other.as_os_str()],
             "it is not a state database",
+        ),
+        (
+            vec!["--from".as_ref(), foreign.as_os_str()],
+            "it is not a state database of schema 1: no such table: records",
+        ),
+        (
+            vec!["--from".as_ref(), negative.as_os_str()],
+            "its schema is -1",
         ),
         (
             vec!["--from".as_ref(), folder.join("none.db").as_os_str()],
