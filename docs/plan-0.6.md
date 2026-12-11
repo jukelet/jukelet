@@ -65,7 +65,7 @@ depend on tokens. A's acceptance is S-08's MQTT criterion (`docs/roadmap.md:231`
 |---|---|---|---|
 | A1 | The contract's next minor version: the world `integration-plugin`. It exports `integration` (`changed`: the API's stream message as JSON; `answered`) and imports `host-api` (`command` and `query` by the API's names; they return at once and are answered later). Rust module, conformance test, `Plugins::integration`, the node hands every change to each instance. **Serves** F-ACT-12, F-PLG-1. **Files** `plugin.wit`, `crates/jukelet-plugin-api/src/integration.rs`, `crates/jukelet-host/src/node.rs`, `crates/jukeletd/src/plugins.rs`. **Shared** WIT version, `docs/plugin-api.md` §14, `docs/config-schema.md`. **Needs** – | no | not started |
 | A2 | What the entities need from the API: `volume` in `Playing`, a volume command, `scene.run`, a `mode-changed` event. **Serves** F-ACT-12, F-ACT-5. **Files** `crates/jukelet-api/src/{playback,station,stream,rules}.rs`, `node/api.rs`, `server.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** –; serialise with every other row that changes the API | no | not started |
-| A3 | `plugins/mqtt`: rumqttc without TLS, settings (broker, user, password as `{ secret }`, base topic, discovery prefix), last will, reconnect with back-off, a made-up broker for the tests. **Serves** F-ACT-12. **Files** `plugins/mqtt/**`, `Cargo.toml`, `Cargo.lock`. **Shared** `config-schema.md`. **Needs** – (A1 for the trait) | no | not started |
+| A3 | `plugins/mqtt`: rumqttc without TLS, settings (broker, user, password as `{ secret }`, base topic, discovery prefix), last will, reconnect with back-off, a made-up broker for the tests. **Serves** F-ACT-12. **Files** `plugins/mqtt/**`, `Cargo.toml`, `Cargo.lock`. **Shared** `config-schema.md`. **Needs** – (A1 for the trait) | no | built: the client, `jukelet-plugin-mqtt`, behind its own `Link` (publish plain and retained, subscribe, events); settings checked (`mqtt://` broker, user, password as a value the host reads from a secret, base topic, which is also the client's identifier, discovery prefix); `<base>/status` `online`/`offline` retained, the last will `offline`; clean sessions, at most once, a publish while not connected refused; subscriptions made again on every connection; reconnection after 1 s doubling to 60 s, from 1 s again after a minute connected; rumqttc 0.25.1 without TLS on a thread of its own; a made-up broker on the loopback in the tests. The boundary check knows the kind `integration`, without a suite until A1 adds one. Not built: wiring into the node and `jukeletd`, the section `integrations` (D299, A1). Not verified: against Mosquitto (A8) |
 | A4 | Retained state per output and station (transport, title, volume, profile, mode); a private profile is published as `private`. **Serves** F-ACT-12, NF-PRIV-1, S-08. **Files** `plugins/mqtt/src/state.rs`. **Needs** A1, A2, A3; the private flag from the people work for the S-08 test | no | not started |
 | A5 | Device discovery (`homeassistant/device/<node>/config`, with `origin`): sensors, select (public selectable profiles, mode), number (volume), button (scene, stop), Jukelet events as `device_trigger`. Sent again on `homeassistant/status` = `online`; entities that went are cleared. Snapshot tests. **Serves** F-ACT-12, C-15. **Needs** A4 | no | not started |
 | A6 | Command topics to API commands through `host-api`, with an allowlist; refusals logged. **Serves** F-ACT-12. **Needs** A5 | no | not started |
@@ -87,12 +87,16 @@ alongside A4–A6.
   `sources` and `outputs` are, and allows two brokers.
 - **D300**, **Client:** rumqttc 0.25.1 (Apache-2.0, released 2025-11-21, last commit 2026-05-01). Reason: most widely
   used, and its packet types (re-exported `mqttbytes::v4`) can build the test broker. Keep rust-mqtt 0.6.0 (no_std, MIT
-  OR Apache-2.0 on crates.io; GitHub says Apache-2.0) for the Embedded variant. Excluded:
+  OR Apache-2.0 on crates.io; GitHub says Apache-2.0) for the Embedded variant. Put to the owner, built as recommended
+  in A3; checked 2026-12-11: 0.25.1 is still the latest release and 2026-05-01 the last commit, and without its default
+  features it adds flume, fixedbitset, spin 0.9, lock_api and tokio-stream, MIT or Apache-2.0, to the tokio the node's
+  server links. Excluded:
   - paho-mqtt 0.14.0 (EPL-2.0), which is not in `deny.toml:13-30`;
   - minimq 0.13.6 (MIT), which speaks MQTT v5 only;
   - ntex-mqtt 10.0.2, which brings its own runtime.
 - **D301**, **Testing:** a made-up broker in the tests, not rumqttd 0.20.0 (Apache-2.0). Reason: rumqttd pulls in axum
-  0.7, clap and Prometheus, compiled on two test runners. Mosquitto runs by hand, as a separate program.
+  0.7, clap and Prometheus, compiled on two test runners. Mosquitto runs by hand, as a separate program. Put to the
+  owner, built as recommended in A3.
 - **D302**, **Which commands MQTT may send:** only control commands from the allowlist, never private profiles, and
   broker credentials by default. Reason: anyone with broker access gets these commands.
 - **D303**, **Actor of MQTT's commands under ADR 0023:** a plugin principal with its granted `commands: [names]`. The
