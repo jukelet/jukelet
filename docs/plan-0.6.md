@@ -132,7 +132,7 @@ alongside A4–A6.
 | B5 | An availability query on the node (each item asked of its source for the account); unavailable items imported with ⚠️. **Serves** F-COL-3, S-13. **Files** `crates/jukelet-api/src/pack.rs`, `node/api.rs`, `server.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** B4 | no | not started |
 | B6 | Update with a difference view; a renamed tile is kept. **Serves** F-COL-3, S-13. **Needs** B2; can run beside B4 | no | not started |
 | B7 | Export to a pack folder without secrets, accounts or sources. **Serves** F-COL-2, F-CFG-6. **Needs** B1 | no | not started |
-| B8 | Archive (tar.gz) and import from a URL with a checksum. **Serves** F-COL-2. **Needs** B4 | no | not started |
+| B8 | Archive (tar.gz) and import from a URL with a checksum. The node unpacks an archive itself, each file under one name: an entry that is a link, hard or symbolic, or neither a file nor a folder, or whose path leaves the folder, is refused. **Serves** F-COL-2. **Needs** B4 | no | not started |
 | B9 | Sample packs in `packs/` (ADR 0019:40): fairy tales as LibriVox feeds, Polish radio as directory stations; CI runs B1's check on them. **Serves** NF-DEV-1. **Needs** B1, B3 | internet by hand | not started |
 | B10 | The demo offers B9's pack (README open work 4). **Needs** B9 | no | not started |
 
