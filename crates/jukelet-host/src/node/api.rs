@@ -749,19 +749,26 @@ impl Node {
         })
     }
 
-    /// `station.switch-profile`: makes a profile the station's active one. What it leads to shows on the surfaces and
-    /// in [`take_changes`](Self::take_changes).
-    pub fn switch_profile(
-        &mut self,
-        _caller: &Caller,
-        switch: &SwitchProfile,
-    ) -> Result<(), Error> {
+    /// `station.switch-profile`: makes a profile the station's active one: one the station offers, or a private profile
+    /// the caller may activate, which no station offers (F-PRF-3). What it leads to shows on the surfaces and in
+    /// [`take_changes`](Self::take_changes).
+    pub fn switch_profile(&mut self, caller: &Caller, switch: &SwitchProfile) -> Result<(), Error> {
         self.station(&switch.station)?;
-        let profiles = self.core.profiles(&switch.station);
-        if profiles
+        let offered = (self.core.profiles(&switch.station))
             .and_then(|profiles| profiles.get(&switch.profile))
-            .is_none()
-        {
+            .is_some();
+        let private = (self.core.profile(&switch.profile)).is_some_and(|profile| profile.private);
+        if private && !caller.grants().activate_private.allows(&switch.profile) {
+            return Err(Error {
+                kind: ErrorKind::Permission,
+                message: format!(
+                    "the caller may not make the private profile '{}' active",
+                    switch.profile
+                ),
+                reason: Some("not-permitted".into()),
+            });
+        }
+        if !offered && !private {
             return Err(Error {
                 kind: ErrorKind::Validation,
                 message: format!(

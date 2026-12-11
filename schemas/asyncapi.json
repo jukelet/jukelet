@@ -376,7 +376,7 @@
             "type": "string"
           },
           "selectable": {
-            "description": "The profiles that can be chosen on the station, in the order it offers them; the default and the active one\nare among them.",
+            "description": "The profiles that can be chosen on the station, in the order it offers them; the default is among them, and so\nis the active one unless it is a private profile, which no station offers (F-PRF-3).",
             "items": {
               "$ref": "#/components/schemas/Named"
             },

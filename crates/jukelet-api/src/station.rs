@@ -32,8 +32,8 @@ pub struct Profiles {
     /// The profile the station starts with.
     #[schemars(with = "String")]
     pub default: ConfigKey,
-    /// The profiles that can be chosen on the station, in the order it offers them; the default and the active one
-    /// are among them.
+    /// The profiles that can be chosen on the station, in the order it offers them; the default is among them, and so
+    /// is the active one unless it is a private profile, which no station offers (F-PRF-3).
     pub selectable: Vec<Named>,
 }
 
@@ -48,7 +48,9 @@ pub struct Named {
 
 /// `station.switch-profile`: make a profile the active one of a station (F-PRF-2). Every surface of the station goes to
 /// the first page of that profile's home screen. Switching to the profile that is active already changes nothing and
-/// succeeds. A profile that cannot be chosen on the station is refused with `not-selectable`.
+/// succeeds. A profile that cannot be chosen on the station is refused with `not-selectable`. A private profile, which
+/// no station offers, is made active only by a caller permitted to activate it (F-PRF-3); for any other it is refused
+/// with the kind `permission` and the reason `not-permitted`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SwitchProfile {
