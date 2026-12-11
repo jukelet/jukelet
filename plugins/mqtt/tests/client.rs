@@ -3,7 +3,7 @@
 mod broker;
 
 use broker::{Broker, Seen, Will};
-use jukelet_plugin_mqtt::client::{LARGEST, WAITING};
+use jukelet_plugin_mqtt::client::{KEPT_EVENTS, LARGEST, WAITING};
 use jukelet_plugin_mqtt::{
     Broker as Address, Client, Event, Link, Password, Refused, Settings, Timing,
 };
@@ -468,4 +468,39 @@ fn a_subscription_it_could_not_take_is_asked_for_again() {
             |seen| matches!(seen, Seen::Subscribed { filter, .. } if filter == "jukelet/command/#"),
         )
     });
+}
+
+#[test]
+fn keeps_what_waits_within_bounds_and_says_what_it_dropped() {
+    let broker = Broker::start();
+    let mut client = start(&settings(&broker));
+    client.subscribe("jukelet/command/#").unwrap();
+    until(&mut client, connected);
+    broker.wait_for(|seen| {
+        seen.iter()
+            .any(|seen| matches!(seen, Seen::Subscribed { .. }))
+    });
+    // More than are kept, while the node does not ask.
+    let sent = KEPT_EVENTS + 100;
+    for number in 0..sent {
+        broker.publish("jukelet/command/n", number.to_string().as_bytes(), false);
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    let last = (sent - 1).to_string();
+    let said = until(
+        &mut client,
+        |event| matches!(event, Event::Message { payload, .. } if *payload == last.as_bytes()),
+    );
+    let dropped: usize = (said.iter())
+        .map(|event| match event {
+            Event::Overflow { dropped } => *dropped,
+            _ => 0,
+        })
+        .sum();
+    let messages = (said.iter())
+        .filter(|event| matches!(event, Event::Message { .. }))
+        .count();
+    assert!(dropped > 0, "nothing was dropped");
+    assert_eq!(messages + dropped, sent);
+    assert!(matches!(said[0], Event::Overflow { .. }), "{:?}", said[0]);
 }
