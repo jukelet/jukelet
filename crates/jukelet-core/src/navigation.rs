@@ -1224,7 +1224,8 @@ fn compose(
 /// its slot gives; without them the key is dark.
 ///
 /// The active-profile widget shows the name and the icon of the station's active profile, whatever its placement
-/// gives: a profile is always active, so it always has something to show (F-PRF-7).
+/// gives: a profile is always active, so it always has something to show (F-PRF-7). A private profile is shown as
+/// [`PRIVATE`] with the [`NEUTRAL`] mark, never by its name or its icon (C-04).
 ///
 /// The now-playing widget shows what the station's output plays of Jukelet's, or the start that timed out on it, as
 /// the placement whose press started it shows it, with the configuration as it is now: its icon, and its label or
@@ -1244,6 +1245,12 @@ fn shows(
     playback: OnOutput<'_>,
 ) -> Tile {
     match widget {
+        Widget::ActiveProfile if lead.profile.private => Tile {
+            icon: Some(Icon::Emoji(NEUTRAL.into())),
+            label: PRIVATE.into(),
+            widget: Some(widget),
+            ..Tile::default()
+        },
         Widget::ActiveProfile => Tile {
             icon: lead.profile.icon.clone(),
             label: lead.profile.name.clone(),
@@ -1329,7 +1336,8 @@ fn shows(
 /// top left one is the busy indicator's. It shows whenever the owner is not the station's active profile, whether the
 /// station offers the owner or not, as a session may come from outside the station: from the remote, a rule or a group.
 /// The active profile's own session needs none, and neither does one of the household's profile, which is nobody's. A
-/// profile the household no longer has gets none: its name and icon are not known.
+/// private owner is "another profile" with the [`NEUTRAL`] mark, never its name (F-SES-6, C-04). A profile the
+/// household no longer has gets none: its name and icon are not known.
 fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
     let session = playback.session()?;
     let key = &session.whose.owner;
@@ -1337,6 +1345,15 @@ fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
         return None;
     }
     let profile = lead.owners.get(key)?;
+    if profile.private {
+        return Some(Badge {
+            kind: BadgeKind::Owner {
+                name: ANOTHER_PROFILE.into(),
+                mark: OwnerMark::Emoji(NEUTRAL.into()),
+            },
+            corner: Corner::TopRight,
+        });
+    }
     let mark = match &profile.icon {
         Some(Icon::Emoji(emoji))
         | Some(Icon::Picture {
@@ -1358,6 +1375,17 @@ fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
         corner: Corner::TopRight,
     })
 }
+
+/// What the active-profile widget says of a private profile in place of its name: the neutral value of C-04, which the
+/// API and external state report too. It is the same in every language, as the word `max` of a volume key is, since a
+/// tile's label is not a message of the catalogues.
+const PRIVATE: &str = "private";
+
+/// What an owner badge says of a private profile in place of its name, for those who hear the badge read.
+const ANOTHER_PROFILE: &str = "another profile";
+
+/// The mark of a profile that is not named: a silhouette, which says that someone listens and not who.
+const NEUTRAL: &str = "👤";
 
 /// The rule that closes `item` to the active profile with the badge `limit` (D145): one that denies the item itself, as
 /// a press on it would be refused, or, for a collection, every item it lists, or the container it lists the entries of.

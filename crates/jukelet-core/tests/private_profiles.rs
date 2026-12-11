@@ -1,8 +1,9 @@
-//! Private profiles (ADR 0013; F-PRF-3, F-PRF-8, F-PRF-12; scenarios S-08 and S-17): no station offers one, only a
-//! client of the API makes one active, a device switches away from one only if it allows it, and a station always goes
-//! back from one to its default, while what it plays stays its own.
+//! Private profiles (ADR 0013; F-PRF-3, F-PRF-8, F-PRF-12, F-SES-6, C-04; scenarios S-08, S-14 and S-17): no station
+//! offers one, only a client of the API makes one active, a device switches away from one only if it allows it, no
+//! device names one, and a station always goes back from one to its default, while what it plays stays its own.
 
 use jukelet_core::config::{Config, validate};
+use jukelet_core::message::{LISTENING_PRIVATE, Message};
 use jukelet_core::profile::{PRIVATE_RETURN_AFTER, Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Switch,
@@ -13,7 +14,7 @@ use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Target};
-use jukelet_domain::tile::{BadgeKind, Live, Tile};
+use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, OwnerMark, Tile, Widget};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 
@@ -39,19 +40,25 @@ fn placement(key: &str, order: i32, target: Target) -> Placement {
     }
 }
 
-/// The family's home has keys of Mia and of Dad and the switcher; Dad's has the song, keys of the family and of Mia,
-/// and the switcher.
+/// The family's home has keys of Mia and of Dad, the switcher, the song, the now-playing widget and the active-profile
+/// widget; Dad's has the song, keys of the family and of Mia, the switcher, the active-profile widget and the key of
+/// "who is listening?".
 fn screens() -> BTreeMap<ConfigKey, Screen> {
     let stories = [
         placement("to-mia", 0, Target::Profile(key("mia"))),
         placement("to-dad", 1, Target::Profile(key("dad"))),
         placement("switcher", 2, Target::Action(Action::Switcher)),
+        placement("song", 3, Target::Item(song())),
+        placement("now", 4, Target::Widget(Widget::NowPlaying)),
+        placement("who", 5, Target::Widget(Widget::ActiveProfile)),
     ];
     let music = [
         placement("song", 0, Target::Item(song())),
         placement("to-family", 1, Target::Profile(key("family"))),
         placement("to-mia", 2, Target::Profile(key("mia"))),
         placement("switcher", 3, Target::Action(Action::Switcher)),
+        placement("who", 4, Target::Widget(Widget::ActiveProfile)),
+        placement("say", 5, Target::Action(Action::SayProfile)),
     ];
     BTreeMap::from([
         (
@@ -115,7 +122,7 @@ fn start(dad: Profile) -> Core {
     let mut core = Core::new(setup(dad));
     core.step(Input::SurfaceAttached {
         surface: DECK,
-        grid: Grid::new(2, 2).unwrap(),
+        grid: Grid::new(2, 3).unwrap(),
         name: "deck".into(),
         station: key("home"),
     });
@@ -224,7 +231,7 @@ fn a_private_profile_keeps_the_devices_from_switching_away_unless_it_lets_them()
     let outputs = core.step(switch("dad"));
     let (_, tiles) = sent(&outputs).expect("the deck went to Dad's home");
     assert!(!unavailable(&tiles[0]), "the song plays");
-    assert!(tiles[1..].iter().all(unavailable), "{tiles:?}");
+    assert!(tiles[1..4].iter().all(unavailable), "{tiles:?}");
 
     for key_of in [1, 3] {
         let outputs = core.step(press(key_of));
@@ -262,6 +269,63 @@ fn a_private_profile_keeps_the_devices_from_switching_away_unless_it_lets_them()
         sent(&outputs).map(|(screen, _)| screen),
         Some(ScreenId::Profiles)
     );
+}
+
+/// The active-profile widget and "who is listening?" name no private profile: the widget shows the neutral value
+/// `private` with a silhouette, and the station says that a private profile listens (S-08, C-04).
+#[test]
+fn a_private_profile_is_named_on_no_device() {
+    let mut core = start(dad());
+    let outputs = core.step(switch("dad"));
+    let (_, tiles) = sent(&outputs).unwrap();
+    assert_eq!(
+        (tiles[4].label.as_str(), tiles[4].icon.clone()),
+        ("private", Some(Icon::Emoji("👤".into())))
+    );
+    let outputs = core.step(press(5));
+    let said: Vec<&Message> = (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Speak { message, .. }) => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [&Message::new(LISTENING_PRIVATE)]);
+
+    // A public profile is named as before.
+    let outputs = core.step(switch("family"));
+    let (_, tiles) = sent(&outputs).unwrap();
+    assert_eq!(tiles[5].label, "Family");
+}
+
+fn owner(outputs: &[Output]) -> Vec<Badge> {
+    let (_, tiles) = sent(outputs).expect("the deck was drawn again");
+    tiles[4].badges.clone()
+}
+
+fn badge(name: &str, mark: OwnerMark) -> Vec<Badge> {
+    vec![Badge {
+        kind: BadgeKind::Owner {
+            name: name.into(),
+            mark,
+        },
+        corner: Corner::TopRight,
+    }]
+}
+
+/// A session of a private profile shows "another profile" on a station where that profile is not active, with the title
+/// of what plays, which can be heard anyway (F-SES-6, S-14).
+#[test]
+fn the_owner_of_a_private_session_is_another_profile() {
+    let mut core = start(dad());
+    core.step(switch("dad"));
+    core.step(press(0));
+    let outputs = core.step(switch("family"));
+    assert_eq!(
+        owner(&outputs),
+        badge("another profile", OwnerMark::Emoji("👤".into()))
+    );
+    let (_, tiles) = sent(&outputs).unwrap();
+    assert_eq!(tiles[4].label, "So What");
 }
 
 fn report(play: PlayId, state: Transport) -> Input {

@@ -44,3 +44,6 @@ time-unknown = I don't know what time it is.
 # Who is listening: the station's active profile (F-ACT-10).
 # $name (text): the profile's name.
 listening = { $name } is listening.
+
+# Who is listening, where the station's active profile is private: it is not named (F-ACT-10, C-04).
+listening-private = A private profile is listening.
