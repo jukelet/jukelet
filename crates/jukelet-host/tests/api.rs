@@ -9,7 +9,7 @@ use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Live, Press, Screen, Shown};
 use jukelet_domain::id::ConfigKey;
-use jukelet_host::caller::{Access, Caller, Grants, Role};
+use jukelet_host::caller::{Access, Caller, Grants, NotPermittedToAct, Role};
 use std::collections::BTreeSet;
 
 fn key(text: &str) -> ConfigKey {
@@ -431,8 +431,9 @@ fn a_signed_in_user_is_a_caller_with_the_grants_of_its_role() {
         Role::Member,
         Some(key("mum")),
         profiles(&["mum-private"]),
-        profiles(&["mia", "leo"]),
-    );
+        profiles(&["mum", "mia", "leo"]),
+    )
+    .expect("a member may act as a profile permitted to it");
     assert_eq!(
         (mum.user_name(), mum.role(), mum.acting_profile()),
         (Some("mum"), Role::Member, Some(&key("mum")))
@@ -442,7 +443,7 @@ fn a_signed_in_user_is_a_caller_with_the_grants_of_its_role() {
         &Grants::of(
             Role::Member,
             &Access::Only(profiles(&["mum-private"])),
-            &Access::Only(profiles(&["mia", "leo"]))
+            &Access::Only(profiles(&["mum", "mia", "leo"]))
         )
     );
     // Without an acting profile, what the user plays belongs to the household's profile.
@@ -452,10 +453,51 @@ fn a_signed_in_user_is_a_caller_with_the_grants_of_its_role() {
         None,
         BTreeSet::new(),
         BTreeSet::new(),
-    );
+    )
+    .expect("a user may act as no profile");
     assert_eq!(dad.acting_profile(), None);
     assert!(dad.grants().see_profiles.allows(&key("mia")));
     assert!(!dad.grants().activate_private.allows(&key("mia")));
+}
+
+#[test]
+fn a_user_acts_only_as_a_profile_it_may_view_or_activate() {
+    let member = |acting: &str| {
+        Caller::user(
+            "mum",
+            Role::Member,
+            Some(key(acting)),
+            profiles(&["mum-private"]),
+            profiles(&["mum", "mia"]),
+        )
+    };
+    assert!(member("mum").is_ok());
+    assert!(member("mia").is_ok());
+    // Its own private profile, which it may activate.
+    assert!(member("mum-private").is_ok());
+    // Another user's private profile, or any profile not permitted to it.
+    assert_eq!(
+        member("dad-private"),
+        Err(NotPermittedToAct(key("dad-private")))
+    );
+    assert_eq!(member("leo"), Err(NotPermittedToAct(key("leo"))));
+    // An administrator views every profile's history; a guest views none.
+    let administrator = Caller::user(
+        "dad",
+        Role::Administrator,
+        Some(key("leo")),
+        BTreeSet::new(),
+        BTreeSet::new(),
+    );
+    assert_eq!(administrator.unwrap().acting_profile(), Some(&key("leo")));
+    let guest = Caller::user(
+        "guest",
+        Role::Guest,
+        Some(key("mia")),
+        BTreeSet::new(),
+        profiles(&["mia"]),
+    );
+    assert_eq!(guest, Err(NotPermittedToAct(key("mia"))));
 }
 
 #[test]
@@ -465,8 +507,9 @@ fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
         Role::Member,
         Some(key("mum")),
         profiles(&["mum-private"]),
-        profiles(&["mia", "leo"]),
-    );
+        profiles(&["mum", "mia", "leo"]),
+    )
+    .expect("a member may act as a profile permitted to it");
     // As a token that may control playback and see Mia and Dad, and nothing else.
     let token = mum.clone().within(&Grants {
         control_playback: true,
@@ -483,7 +526,10 @@ fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
             see_profiles: Access::Only(profiles(&["mia"])),
         }
     );
-    assert!(!token.grants().see_profiles.allows(&key("leo")));
+    assert!(
+        !token.grants().see_profiles.allows(&key("leo"))
+            && !token.grants().see_profiles.allows(&key("mum"))
+    );
     // Who asks stays the same.
     assert_eq!(
         (token.user_name(), token.role(), token.acting_profile()),
@@ -492,7 +538,8 @@ fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
 
     // A limit that takes nothing away adds nothing either.
     assert_eq!(mum.clone().within(&Grants::every()), mum);
-    let guest = Caller::user("guest", Role::Guest, None, BTreeSet::new(), BTreeSet::new());
+    let guest = Caller::user("guest", Role::Guest, None, BTreeSet::new(), BTreeSet::new())
+        .expect("a user may act as no profile");
     assert_eq!(guest.within(&Grants::every()).grants(), &Grants::none());
 
     // Whoever uses this machine can be narrowed as any caller.
