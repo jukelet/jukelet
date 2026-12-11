@@ -4,6 +4,7 @@
 
 use jukelet_core::announce::{Clip, Request, Strategies};
 use jukelet_core::config::{Config, Problem, validate};
+use jukelet_core::history;
 use jukelet_core::rule_log;
 use jukelet_core::schedule::Skipped;
 use jukelet_core::storage::{Record, Write};
@@ -996,6 +997,41 @@ fn a_rule_s_play_is_a_session_the_rule_started() {
             None,
             key("mia")
         )
+    );
+}
+
+/// What a rule plays is in the history of the profile it plays for as started by the rule (F-STAT-2).
+#[test]
+fn a_rule_s_play_is_in_the_history_as_the_rule_s() {
+    let mut written = document(json!({
+        "song-at-one": {
+            "scope": "household",
+            "when": { "time": "13:00" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        }
+    }));
+    written["household"] = json!({ "history": true });
+    let config =
+        validate(&serde_json::from_value(written).unwrap()).expect("the document is valid");
+    let mut core = start(&config);
+    clock(&mut core, at(12, 59), true);
+    let (play, _) = played(&clock(&mut core, at(13, 0) + 1_000, true)).expect("the rule plays");
+    let entries: Vec<history::Entry> = writes(&transport(&mut core, play, Transport::Playing))
+        .into_iter()
+        .filter_map(|write| match write {
+            Write::Append { journal, entry } if journal == "history/mia" => {
+                Some(serde_json::from_slice(&entry).unwrap())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        matches!(
+            &entries[..],
+            [history::Entry { what: history::What::Started { origin: history::Origin::Rule(rule), .. }, .. }]
+                if *rule == key("song-at-one")
+        ),
+        "{entries:?}"
     );
 }
 

@@ -1,0 +1,248 @@
+//! The history of what each profile listened to (ADR 0017, F-STAT-1, F-STAT-2, F-STAT-6): the recorder.
+//!
+//! The recorder follows the sessions of Jukelet's outputs after each step, as the counters do. A session's owner whose
+//! history is kept ([`Profile::history`](crate::profile::Profile::history)) gets two entries in its journal,
+//! [`journal`]: one when the session's item first becomes audible, and one when the session ends, is replaced or the
+//! node shuts down. Both name the session by a record identifier (ADR 0020) and go into the step's batch, so that a
+//! power cut loses at most the end of what was playing; whoever reads the journal pairs them by the session.
+//!
+//! Nothing is recorded for a profile whose history is off, for a session that ended before it was audible, for
+//! Jukelet's own announcements, which play no session, or for what an output plays that Jukelet did not start. Where
+//! the owner's history is switched off while its session plays, the session ends in the history at that step, with
+//! the time heard until then, and nothing after it is recorded; what was recorded before stays.
+//! Progress and the counters of limits are kept apart, also where history is off (C-06).
+
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+use jukelet_domain::id::{ConfigKey, ItemId, RecordId};
+use serde::{Deserialize, Serialize};
+
+use crate::storage::Write;
+use crate::time::{Confidence, Now};
+
+/// The version of the entries this recorder writes.
+pub const VERSION: u32 = 1;
+
+/// The journal of the history of `profile`.
+pub fn journal(profile: &ConfigKey) -> String {
+    alloc::format!("history/{profile}")
+}
+
+/// An entry of a profile's history, as its journal keeps it: JSON with a version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Entry {
+    /// The form of the entry: [`VERSION`].
+    pub version: u32,
+    /// The session the entry belongs to: its start and its end carry the same one.
+    pub session: RecordId,
+    /// The time service's time when it happened, in milliseconds since 1970, and its confidence (ADR 0018); none
+    /// before the time service's first reading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    #[serde(flatten)]
+    pub what: What,
+}
+
+/// What an entry says.
+// A start is larger than an end; an entry lives only while it is written or read, so its size does not matter.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "entry")]
+pub enum What {
+    /// The session's item became audible.
+    #[serde(rename_all = "kebab-case")]
+    Started {
+        item: ItemId,
+        /// The item's title as it was asked for.
+        title: String,
+        /// The profile that owns the session.
+        owner: ConfigKey,
+        /// The output that plays it.
+        output: ConfigKey,
+        /// The station whose press, or whose output, played it; none for an output no station plays on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        station: Option<ConfigKey>,
+        origin: Origin,
+        /// The household date it started on, as ISO 8601 writes it: the date its time counts to. None before the
+        /// time service's first reading.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        date: Option<String>,
+    },
+    /// The session ended, was replaced, or the node shut down while it played.
+    #[serde(rename_all = "kebab-case")]
+    Ended {
+        /// How long it was heard: playing, not paused and not interrupted by an announcement, in milliseconds.
+        heard_ms: u64,
+        /// Whether its owner finished the item with it (F-PRG-4); never for a live stream.
+        finished: bool,
+    },
+}
+
+/// What started a session (F-STAT-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Origin {
+    /// A press on a surface of a station.
+    Device,
+    /// A user of the remote.
+    Remote,
+    /// The action of the rule.
+    Rule(ConfigKey),
+    /// A queue that went on by itself after the item before.
+    Queue,
+}
+
+/// A session as the recorder sees it after a step.
+pub(crate) struct Seen<'a> {
+    pub(crate) output: &'a ConfigKey,
+    /// Which session it is: another number is another session.
+    pub(crate) session: u64,
+    pub(crate) item: ItemId,
+    pub(crate) title: &'a str,
+    pub(crate) owner: &'a ConfigKey,
+    pub(crate) station: Option<&'a ConfigKey>,
+    pub(crate) origin: Origin,
+    /// Whether its item has been audible.
+    pub(crate) audible: bool,
+    /// Whether it is heard now: playing, not paused or interrupted.
+    pub(crate) heard: bool,
+    /// Whether its owner keeps history.
+    pub(crate) recorded: bool,
+}
+
+/// A session whose start is in its owner's history.
+#[derive(Debug, Clone)]
+struct Open {
+    session: u64,
+    id: RecordId,
+    owner: ConfigKey,
+    item: ItemId,
+    heard: bool,
+    heard_ms: u64,
+}
+
+/// The recorder: the sessions whose start it wrote and whose end it has not, by their outputs.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Recorder {
+    open: BTreeMap<ConfigKey, Open>,
+    /// The items that the step's ends of sessions finished, by their owners (F-PRG-4).
+    finished: Vec<(ConfigKey, ItemId)>,
+    /// The node shut down: what played is ended in the history, and nothing more is recorded.
+    shut: bool,
+}
+
+impl Recorder {
+    /// Counts `millis` of heard time for the sessions heard now.
+    pub(crate) fn pass(&mut self, millis: u32) {
+        for open in (self.open.values_mut()).filter(|open| open.heard) {
+            open.heard_ms = open.heard_ms.saturating_add(u64::from(millis));
+        }
+    }
+
+    /// `owner` finished `item` with the end of a session.
+    pub(crate) fn finished(&mut self, owner: &ConfigKey, item: ItemId) {
+        self.finished.push((owner.clone(), item));
+    }
+
+    /// Ends every session in the history at the next settling, and records nothing after it.
+    pub(crate) fn shut_down(&mut self) {
+        self.shut = true;
+    }
+
+    /// Follows the sessions as they are after a step, at `now`: the writes that add the entries of the sessions that
+    /// became audible, and of those that ended. `id` makes the identifier of a session, with the write that keeps how
+    /// far identifiers go.
+    pub(crate) fn settle(
+        &mut self,
+        now: Option<&Now>,
+        seen: &[Seen<'_>],
+        mut id: impl FnMut() -> (RecordId, Option<Write>),
+    ) -> Vec<Write> {
+        let finished = core::mem::take(&mut self.finished);
+        let mut writes = Vec::new();
+        // A session ends in the history when it is gone, when its owner's history is switched off, and at shutdown.
+        let gone: Vec<ConfigKey> = (self.open.iter())
+            .filter(|(output, open)| {
+                self.shut
+                    || !(seen.iter()).any(|seen| {
+                        seen.output == *output && seen.session == open.session && seen.recorded
+                    })
+            })
+            .map(|(output, _)| output.clone())
+            .collect();
+        for output in gone {
+            let Some(open) = self.open.remove(&output) else {
+                continue;
+            };
+            let finished = finished.contains(&(open.owner.clone(), open.item));
+            writes.push(append(
+                &open.owner,
+                open.id,
+                now,
+                What::Ended {
+                    heard_ms: open.heard_ms,
+                    finished,
+                },
+            ));
+        }
+        if self.shut {
+            return writes;
+        }
+        for seen in seen {
+            if let Some(open) = self.open.get_mut(seen.output) {
+                open.heard = seen.heard;
+                continue;
+            }
+            if !(seen.recorded && seen.audible) {
+                continue;
+            }
+            let (session, reserved) = id();
+            writes.extend(reserved);
+            writes.push(append(
+                seen.owner,
+                session,
+                now,
+                What::Started {
+                    item: seen.item,
+                    title: seen.title.into(),
+                    owner: seen.owner.clone(),
+                    output: seen.output.clone(),
+                    station: seen.station.cloned(),
+                    origin: seen.origin.clone(),
+                    date: now.map(|now| alloc::format!("{}", now.date)),
+                },
+            ));
+            self.open.insert(
+                seen.output.clone(),
+                Open {
+                    session: seen.session,
+                    id: session,
+                    owner: seen.owner.clone(),
+                    item: seen.item,
+                    heard: seen.heard,
+                    heard_ms: 0,
+                },
+            );
+        }
+        writes
+    }
+}
+
+/// The write that appends to `owner`'s history the entry of `session` that says `what`, at `now`.
+fn append(owner: &ConfigKey, session: RecordId, now: Option<&Now>, what: What) -> Write {
+    let entry = Entry {
+        version: VERSION,
+        session,
+        at: now.map(|now| now.unix_ms),
+        confidence: now.map(|now| now.confidence),
+        what,
+    };
+    Write::Append {
+        journal: journal(owner),
+        entry: serde_json::to_vec(&entry).expect("an entry of history is written as JSON"),
+    }
+}

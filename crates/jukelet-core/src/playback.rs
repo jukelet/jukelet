@@ -513,6 +513,11 @@ impl Session {
         })
     }
 
+    /// Whether the output has made the session's item audible, playing or paused, at least once.
+    pub(crate) fn was_audible(&self) -> bool {
+        self.audible.is_some()
+    }
+
     /// Whether the output has never made the request audible: before its first report, and while it transitions.
     fn starting(&self) -> bool {
         self.audible.is_none() && matches!(self.transport, None | Some(Transport::Transitioning))

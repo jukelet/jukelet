@@ -135,17 +135,20 @@ impl Progresses {
         ended: bool,
         from_ms: u64,
     ) -> Option<Write> {
-        let rule = self.rule;
+        let finishes = self.finishes(
+            profile,
+            item,
+            position_ms,
+            duration_ms,
+            left,
+            ended,
+            from_ms,
+        );
         let entry = self.records.entry((profile.clone(), item)).or_default();
         let before = *entry;
         entry.position_ms = position_ms;
         entry.duration_ms = duration_ms.or(entry.duration_ms);
-        let at_end = match entry.duration_ms {
-            Some(duration) => position_ms.saturating_add(END_SEEN) >= duration,
-            None => from_ms > 0 && position_ms.saturating_sub(from_ms) < END_SEEN,
-        };
-        entry.finished |=
-            left && (rule.finished(position_ms, entry.duration_ms) || (ended && at_end));
+        entry.finished |= finishes;
         if *entry == before {
             return None;
         }
@@ -156,6 +159,29 @@ impl Progresses {
             key: key(profile, item),
             value: serde_json::to_vec(entry).expect("a progress record is written as JSON"),
         })
+    }
+
+    /// Whether playback of `item` that `profile` left at `position_ms` finishes it, as [`record`](Self::record) takes it:
+    /// where it was left past the household's rule, or where it ended by itself at its end.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finishes(
+        &self,
+        profile: &ConfigKey,
+        item: ItemId,
+        position_ms: u64,
+        duration_ms: Option<u64>,
+        left: bool,
+        ended: bool,
+        from_ms: u64,
+    ) -> bool {
+        let duration_ms = duration_ms.or_else(|| {
+            (self.records.get(&(profile.clone(), item))).and_then(|kept| kept.duration_ms)
+        });
+        let at_end = match duration_ms {
+            Some(duration) => position_ms.saturating_add(END_SEEN) >= duration,
+            None => from_ms > 0 && position_ms.saturating_sub(from_ms) < END_SEEN,
+        };
+        left && (self.rule.finished(position_ms, duration_ms) || (ended && at_end))
     }
 
     /// Corrects how far `profile` got in `item`, as the API's commands of F-PRG-5 do: `change` is applied to its record,

@@ -2,6 +2,8 @@
 //! after it the next playable entries, as `core.next` says; the keys of next and previous move through them.
 
 use jukelet_core::config::{Config, validate};
+use jukelet_core::history;
+use jukelet_core::storage::Write;
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, SessionOrigin, Setup, StationSetup, SurfaceId,
     Transport,
@@ -279,6 +281,53 @@ fn the_next_entry_plays_when_one_comes_to_its_end_and_the_list_ends_with_its_las
     assert_eq!((item, start), (id(MANGO), 0));
     report(&mut core, play, Transport::Playing);
     assert_eq!(asked(&ends(&mut core, play)), None);
+}
+
+/// The entries a step adds to the history of the family.
+fn recorded(outputs: &[Output]) -> Vec<history::Entry> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|write| match write {
+            Write::Append { journal, entry } if journal == "history/family" => {
+                Some(serde_json::from_slice(entry).unwrap())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the queue plays after an entry is in the history as started by the queue (F-STAT-2), and the entry that came to
+/// its end as finished.
+#[test]
+fn what_the_queue_plays_next_is_in_the_history_as_the_queue_s() {
+    let mut core = start(&with_keys(json!({ "household": { "history": true } })));
+    let list = enter_folder(&mut core);
+    let outputs = core.step(press(key_of(&list, "apple")));
+    let mut entries = recorded(&outputs);
+    let (play, _, _) = asked(&outputs).expect("apple plays");
+    entries.extend(recorded(&report(&mut core, play, Transport::Playing)));
+    entries.extend(recorded(&at(&mut core, play, 59_000)));
+    let outputs = report(&mut core, play, Transport::Stopped);
+    entries.extend(recorded(&outputs));
+    let (next, item, _) = asked(&outputs).expect("the next entry plays");
+    assert_eq!(item, id(MANGO));
+    entries.extend(recorded(&report(&mut core, next, Transport::Playing)));
+    let whats: Vec<&history::What> = entries.iter().map(|entry| &entry.what).collect();
+    assert!(
+        matches!(
+            whats[..],
+            [
+                history::What::Started { origin: history::Origin::Device, .. },
+                history::What::Ended { finished: true, .. },
+                history::What::Started { origin: history::Origin::Queue, item, .. },
+            ] if *item == id(MANGO)
+        ),
+        "{whats:?}"
+    );
 }
 
 #[test]

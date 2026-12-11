@@ -21,6 +21,7 @@ pub mod config;
 pub mod counter;
 pub mod favourite;
 pub mod gesture;
+pub mod history;
 pub mod identifiers;
 pub mod letters;
 pub mod light;
@@ -1474,6 +1475,8 @@ pub struct Core {
     clock: time::Clock,
     /// The clock of the record identifiers this node makes (ADR 0020).
     identifiers: identifiers::Identifiers,
+    /// The recorder of the history of what each profile listened to (ADR 0017).
+    history: history::Recorder,
     /// The state of the generator that draws the order of a shuffled queue. The core has no clock and no source of
     /// chance: the order differs from one press to the next, not from one start of the node to the next.
     draws: u64,
@@ -1908,6 +1911,7 @@ impl Core {
             checks: 0,
             clock: time::Clock::default(),
             identifiers: identifiers::Identifiers::default(),
+            history: history::Recorder::default(),
             draws: 0x9E37_79B9_7F4A_7C15,
             presses: 0,
             acts: Vec::new(),
@@ -7760,6 +7764,7 @@ impl Core {
             }
             Input::ShuttingDown => {
                 self.playback.shut_down();
+                self.history.shut_down();
                 self.pending.extend(self.clock.keep());
                 Vec::new()
             }
@@ -8003,6 +8008,7 @@ impl Core {
             }
             Input::TimePassed { millis } => {
                 self.counters.pass(millis);
+                self.history.pass(millis);
                 let mut outputs: Vec<Output> = (self.series.pass(millis).into_iter())
                     .map(|series| Output::Effect(Effect::ListSeries { series }))
                     .collect();
@@ -8341,6 +8347,8 @@ impl Core {
         }
         // What the rules' actions stopped or replaced is kept with the step too.
         self.keep_notes();
+        // What became audible and what ended goes to its owner's history, with the step (ADR 0017).
+        self.record_history();
         // What the rules did goes to their log (D104).
         let logged = core::mem::take(&mut self.logged);
         self.pending
@@ -8590,6 +8598,17 @@ impl Core {
     /// Records where the sessions noted are in their items in their owners' progress, and keeps it with the step.
     fn keep_notes(&mut self) {
         for note in self.playback.take_notes() {
+            if self.progresses.finishes(
+                &note.owner,
+                note.item,
+                note.position_ms,
+                note.duration_ms,
+                note.left,
+                note.ended,
+                note.from_ms,
+            ) {
+                self.history.finished(&note.owner, note.item);
+            }
             let written = self.progresses.record(
                 &note.owner,
                 note.item,
@@ -8603,6 +8622,46 @@ impl Core {
                 self.keep(write);
             }
         }
+    }
+
+    /// Gives the recorder of history the sessions as they are after the step, and keeps what it writes with the step:
+    /// for each, its owner, what started it, the station it plays for and whether its owner keeps history.
+    fn record_history(&mut self) {
+        let now = self.clock.now();
+        let seen: Vec<history::Seen<'_>> = (self.playback.sessions())
+            .map(|(output, session)| {
+                let station = match &session.whose.origin {
+                    SessionOrigin::Station { station, .. } => Some(station),
+                    _ => (self.stations.iter())
+                        .find(|known| known.output == *output)
+                        .map(|known| &known.key),
+                };
+                let origin = match &session.whose.origin {
+                    _ if session.by_itself => history::Origin::Queue,
+                    SessionOrigin::Station { .. } => history::Origin::Device,
+                    SessionOrigin::User { .. } => history::Origin::Remote,
+                    SessionOrigin::Rule { rule } => history::Origin::Rule(rule.clone()),
+                };
+                history::Seen {
+                    output,
+                    session: session.started,
+                    item: session.item(),
+                    title: session.title(),
+                    owner: &session.whose.owner,
+                    station,
+                    origin,
+                    audible: session.was_audible(),
+                    heard: session.state() == SessionState::Playing,
+                    recorded: (self.profiles.get(&session.whose.owner))
+                        .is_some_and(|profile| profile.history),
+                }
+            })
+            .collect();
+        let (identifiers, clock) = (&mut self.identifiers, &self.clock);
+        let writes = self.history.settle(now.as_ref(), &seen, || {
+            identifiers.make(RecordKind::Session, clock.now().map(|now| now.unix_ms))
+        });
+        self.pending.extend(writes);
     }
 
     /// The inactivity of a station starts again when its output plays nothing any more, so that what played before
