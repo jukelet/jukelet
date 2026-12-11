@@ -365,3 +365,38 @@ fn a_node_started_without_a_place_for_changes_refuses_them() {
     assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
     assert!(refused.contains("no-managed-layer"), "{refused}");
 }
+
+/// The packs the household imported are read from the folder `packs` in the node's state folder, each in its
+/// namespace, and a pack that changes is applied as an edited file is.
+#[test]
+fn the_packs_in_the_state_folder_are_read_and_watched() {
+    let (folder, configuration) = household("packs-run");
+    let state = folder.join(".state");
+    let pack = state.join("packs/classic-tales");
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(
+        pack.join("pack.yaml"),
+        "schema: 1\nid: classic-tales\nname: { en: Classic fairy tales }\nversion: 1.0.0\n",
+    )
+    .unwrap();
+    let screens = "schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements:\n      \
+                   wolf: { order: 10, label: The wolf }\n";
+    std::fs::write(pack.join("stories.yaml"), screens).unwrap();
+    std::fs::write(
+        folder.join("home.yaml"),
+        configuration.replace("home: tunes", "home: classic-tales/stories"),
+    )
+    .unwrap();
+
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    assert!(node.screen().contains(r#""label":"The wolf""#));
+
+    std::fs::write(
+        pack.join("stories.yaml"),
+        screens.replace("The wolf", "The fox"),
+    )
+    .unwrap();
+    until("the pack's renamed tile shows", || {
+        node.screen().contains(r#""label":"The fox""#)
+    });
+}

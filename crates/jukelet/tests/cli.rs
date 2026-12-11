@@ -608,6 +608,63 @@ fn pack_check_says_whether_a_pack_may_be_imported() {
 }
 
 #[test]
+fn the_config_commands_read_the_packs_imported_in_their_namespaces() {
+    let (folder, _) = folder("packs", HOUSEHOLD, None);
+    for (file, text) in [
+        ("pack.yaml", PACK_MANIFEST),
+        ("screens/stories.yaml", PACK_SCREENS),
+        ("more.yml", PACK_MORE),
+    ] {
+        let path = folder.join(".state/packs/classic-tales").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let arguments = ["config", "check", ".", "--packs", ".state/packs"];
+    let (code, _, problems) = jukelet(&folder, &arguments);
+    assert_eq!((code, problems.as_str()), (Some(0), ""));
+
+    let arguments = [
+        "config",
+        "show",
+        ".",
+        "--packs",
+        ".state/packs",
+        "--origins",
+    ];
+    let (code, out, problems) = jukelet(&folder, &arguments);
+    assert_eq!((code, problems.as_str()), (Some(0), ""));
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        lines.contains(
+            &"screens.classic-tales/stories.placements.grimm.screen: \"classic-tales/grimm\"  \
+              # packs: .state/packs/classic-tales/screens/stories.yaml:6:49"
+        ),
+        "{out}"
+    );
+    assert!(
+        lines.contains(
+            &"screens.classic-tales/stories.placements.tales.explore: \"classic-tales/tales\"  \
+              # packs: .state/packs/classic-tales/screens/stories.yaml:7:54"
+        ),
+        "{out}"
+    );
+
+    // A pack that says what a pack may not is refused where it says it, and so is the configuration.
+    std::fs::write(
+        folder.join(".state/packs/classic-tales/more.yml"),
+        PACK_MORE.replace("ours: { name", "ours: { $remove: true, name"),
+    )
+    .unwrap();
+    let arguments = ["config", "check", ".", "--packs", ".state/packs"];
+    let (code, _, problems) = jukelet(&folder, &arguments);
+    assert_eq!(code, Some(1));
+    assert!(
+        problems.starts_with(".state/packs/classic-tales/more.yml:3:"),
+        "{problems}"
+    );
+}
+
+#[test]
 fn pack_check_refuses_what_a_pack_may_not_say() {
     let check = |name: &str, extra: &[(&str, &str)]| {
         let mut files = vec![

@@ -43,8 +43,8 @@ fn absent(managed: Option<&Path>) -> String {
 }
 
 /// `config check`: whether a node would apply the configuration.
-pub fn check(files: &Path, managed: Option<&Path>) -> Said {
-    let layers = match Layers::read(files, managed) {
+pub fn check(files: &Path, managed: Option<&Path>, packs: Option<&Path>) -> Said {
+    let layers = match Layers::read_with_packs(files, managed, packs) {
         Ok(layers) => layers,
         Err(diagnostics) => {
             return Said {
@@ -134,8 +134,8 @@ fn leaves<'a>(value: &'a Value, path: String, found: &mut Vec<(String, &'a Value
 
 /// `config show`: the effective configuration, as JSON or as one line per value with where it is written.
 /// The merge is printed also when it is not valid, and then what is wrong with it is said as well.
-pub fn show(files: &Path, managed: Option<&Path>, origins: bool) -> Said {
-    let layers = match Layers::read(files, managed) {
+pub fn show(files: &Path, managed: Option<&Path>, packs: Option<&Path>, origins: bool) -> Said {
+    let layers = match Layers::read_with_packs(files, managed, packs) {
         Ok(layers) => layers,
         Err(diagnostics) => {
             return Said {
@@ -208,12 +208,12 @@ fn line(found: &Overridden) -> String {
 /// `config diff`: what the managed layer overrides, value by value. The overrides are listed also when the
 /// configuration is not valid, and then what is wrong with it is said as well: a marker that is written wrongly
 /// is no override, and an override may be the reason that a node refuses the configuration.
-pub fn diff(files: &Path, managed: &Path) -> Said {
+pub fn diff(files: &Path, managed: &Path, packs: Option<&Path>) -> Said {
     let unlisted = |diagnostics: Vec<Diagnostic>| Said {
         problems: problems(&diagnostics, "the overrides cannot be listed"),
         ..Said::default()
     };
-    let layers = match Layers::read(files, Some(managed)) {
+    let layers = match Layers::read_with_packs(files, Some(managed), packs) {
         Ok(layers) => layers,
         Err(diagnostics) => return unlisted(diagnostics),
     };
