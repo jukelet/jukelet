@@ -24,7 +24,7 @@ use crate::status::{Problem, command_or_reason, query_or_reason};
 use catalogue::Tool;
 use jukelet_api::Kind;
 use serde_json::{Map, Value, json};
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::time::{Duration, Instant};
 
 /// The revision that is spoken request by request.
@@ -67,6 +67,9 @@ const REFUSAL_IS_DATA: &str = "The node refused, in the words of its API, as JSO
 
 /// The beginning of the name of a screen that asks for the PIN of a profile, as `surface.screen` gives it.
 const PIN_SCREEN: &str = "@pin/";
+
+/// The longest line read from the client, in bytes.
+const LINE_AT_MOST: usize = 1 << 20;
 
 const INSTRUCTIONS: &str = "\
 Jukelet is a home jukebox. A surface (a Stream Deck, or the virtual one in the WebUI) shows tiles on its keys; a \
@@ -238,6 +241,8 @@ impl Server {
             }
             None => match self.legacy {
                 Some(version) => Era::Legacy(version),
+                // The revisions with a handshake let a ping come before `initialize`; it is answered as theirs.
+                None if method == "ping" => Era::Legacy(LEGACY[0]),
                 None => {
                     return failure(
                         id,
@@ -609,23 +614,53 @@ fn bounded(answer: &Value) -> String {
     )
 }
 
+/// Reads what is left of a line, to its end, and keeps none of it.
+fn skip_line(input: &mut impl BufRead) -> std::io::Result<()> {
+    loop {
+        let buffer = input.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok(());
+        }
+        match buffer.iter().position(|byte| *byte == b'\n') {
+            Some(end) => {
+                input.consume(end + 1);
+                return Ok(());
+            }
+            None => {
+                let length = buffer.len();
+                input.consume(length);
+            }
+        }
+    }
+}
+
 /// Serves the node at `node` to the client on `input` and `output` until the client closes `input`.
 pub fn serve(node_address: &str, input: &mut impl BufRead, output: &mut impl Write) -> Said {
     let mut server = Server::new(node(node_address));
     let mut line = Vec::new();
     loop {
         line.clear();
-        match input.read_until(b'\n', &mut line) {
+        let read = Read::take(&mut *input, LINE_AT_MOST as u64 + 1).read_until(b'\n', &mut line);
+        let unreadable = |error: std::io::Error| Said {
+            problems: format!("jukelet: standard input cannot be read: {error}\n"),
+            ..Said::default()
+        };
+        match read {
             Ok(0) => return Said::default(),
             Ok(_) => {}
-            Err(error) => {
-                return Said {
-                    problems: format!("jukelet: standard input cannot be read: {error}\n"),
-                    ..Said::default()
-                };
-            }
+            Err(error) => return unreadable(error),
+        }
+        let too_long = line.len() > LINE_AT_MOST && line.last() != Some(&b'\n');
+        if too_long && let Err(error) = skip_line(input) {
+            return unreadable(error);
         }
         let answer = match std::str::from_utf8(&line) {
+            _ if too_long => Some(failure(
+                &Value::Null,
+                INVALID_REQUEST,
+                &format!("a message is at most {LINE_AT_MOST} bytes long"),
+                None,
+            )),
             Ok(text) if text.trim().is_empty() => continue,
             Ok(text) => server.answer(text),
             Err(_) => Some(failure(
@@ -1125,6 +1160,11 @@ mod tests {
         );
         let ping = server.answer(&modern(10, "ping", json!({}))).unwrap();
         assert_eq!(ping["result"]["resultType"], "complete");
+        // The revisions with a handshake let a ping come before `initialize`.
+        let early = server
+            .answer(r#"{"jsonrpc":"2.0","id":11,"method":"ping"}"#)
+            .unwrap();
+        assert_eq!(early["result"], json!({}));
     }
 
     #[test]
@@ -1149,4 +1189,23 @@ mod tests {
         }
     }
 
+    /// A line longer than a message may be is refused without being kept whole, and the lines after it are read.
+    #[test]
+    fn a_line_too_long_is_refused_and_the_next_is_read() {
+        let input = format!(
+            "{}\n{}\n",
+            "x".repeat(LINE_AT_MOST * 2 + 5),
+            modern(2, "ping", json!({}))
+        );
+        let mut output = Vec::new();
+        let said = serve("127.0.0.1:1", &mut input.as_bytes(), &mut output);
+        assert_eq!(said, Said::default());
+        let output = String::from_utf8(output).unwrap();
+        let lines: Vec<Value> = (output.lines())
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(lines.len(), 2, "{output}");
+        assert_eq!(lines[0]["error"]["code"], INVALID_REQUEST);
+        assert_eq!(lines[1]["id"], 2);
+    }
 }
