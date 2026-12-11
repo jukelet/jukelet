@@ -2140,3 +2140,202 @@ fn a_profile_denied_everything_pauses_what_someone_else_plays_and_cannot_go_on()
         Some(jukelet_plugin_api::output::Transport::Playing)
     );
 }
+
+/// The household of S-21: Mia's room and the living room, each with its deck and an output of its own, and a
+/// streaming service whose items only its own clients play, with the accounts `family` and `kids`. Mia listens with
+/// `kids` where `mia` says so. `outputs` are the two outputs' lines.
+fn two_rooms(mia: &str, outputs: &str) -> String {
+    format!(
+        r#"
+schema: 1
+sources:
+  streaming:
+    plugin: simulated-source
+    settings: {{ service: true, by-service: spotify }}
+    accounts:
+      family: {{ label: "The family's plan" }}
+      kids: {{}}
+    default-account: family
+outputs:
+{outputs}
+stations:
+  kids-room:
+    surfaces:
+      - {{ plugin: virtual-surface, settings: {{ id: kids, rows: 1, columns: 3, size: 72 }} }}
+    output: upstairs/tab
+    default-profile: mia
+  living-room:
+    surfaces:
+      - {{ plugin: virtual-surface, settings: {{ id: living, rows: 1, columns: 3, size: 72 }} }}
+    output: downstairs/tab
+    default-profile: family
+profiles:
+  family: {{ name: Rodzina, home: music }}
+  mia: {{ name: Mia, home: music{mia} }}
+screens:
+  music:
+    name: Music
+    placements:
+      song: {{ order: 10, item: {{ source: streaming, path: songs/1 }} }}
+      tune: {{ order: 20, item: {{ source: streaming, path: tune }} }}
+      toggle: {{ order: 30, action: playback.play-pause }}
+"#
+    )
+}
+
+/// Two devices that play with the account a request names, as the devices a service's app plays on do.
+const CONNECT: &str = "  upstairs: { plugin: simulated-output, settings: { services: [spotify] } }\n  \
+                       downstairs: { plugin: simulated-output, settings: { services: [spotify] } }";
+
+/// Mia listens with the account `kids`.
+const MIA_KIDS: &str = ", behaviours: { core.account.streaming: kids }";
+
+/// The node of `config`, with both accounts signed in.
+fn rooms(config: &str) -> (Node, Simulators) {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.sign_in("kids");
+    let config = parse(config, "home.yaml").unwrap();
+    let node = Node::start(&config, &plugins, None).expect("the node starts");
+    (node, plugins)
+}
+
+/// Presses a key of a room's deck, `kids` or `living`, and lets both outputs start what they were asked for.
+fn press_in(node: &mut Node, plugins: &Simulators, room: &str, column: u8) -> Vec<Event> {
+    let deck = match room {
+        "kids" => plugins.surfaces.borrow()[0].clone(),
+        _ => plugins.surfaces.borrow()[1].clone(),
+    };
+    deck.borrow_mut().press(room, 0, column).unwrap();
+    node.pump();
+    for _ in 0..2 {
+        for output in plugins.outputs.borrow().iter() {
+            output.borrow_mut().tick();
+        }
+        node.pump();
+    }
+    node.take_events()
+}
+
+/// What an output plays, and in what state, as the API says it.
+fn playing_on(node: &Node, output: &str) -> Option<(String, jukelet_api::playback::State)> {
+    let playing = node.now_playing(&jukelet_api::playback::NowPlaying {
+        output: output.parse().unwrap(),
+    });
+    playing.unwrap().now.map(|now| (now.title, now.state))
+}
+
+/// What the API says of a room's key.
+fn room_key(node: &Node, room: &str, column: usize) -> jukelet_api::surface::Key {
+    let shown = node.screen(&Screen {
+        surface: room.parse().unwrap(),
+    });
+    shown.unwrap().keys[column].clone()
+}
+
+const ROOM_SONG: u8 = 0;
+const ROOM_TUNE: u8 = 1;
+
+/// S-21, "Two rooms, two accounts", as `docs/scenarios.md` words it: Mia plays in her room with the account
+/// `kids` while the living room plays with `family`, on devices that play with the account a request names, and both
+/// streams play. With one account, the second start is refused at once with feedback on its key, the first stream goes
+/// on, and the API says why: the account streams on the other room's output. Speakers that play with an account of
+/// their own play with the one their output names, so two of them named with two accounts both play.
+#[test]
+fn s_21_two_rooms_two_accounts() {
+    use jukelet_api::playback::State;
+    use jukelet_api::rules::RefusedBecause;
+    use jukelet_api::surface::KeyRefusal;
+
+    let (mut node, plugins) = rooms(&two_rooms(MIA_KIDS, CONNECT));
+    assert!(played(&press_in(&mut node, &plugins, "kids", ROOM_SONG)));
+    assert!(played(&press_in(&mut node, &plugins, "living", ROOM_TUNE)));
+    assert_eq!(
+        playing_on(&node, "upstairs/tab"),
+        Some(("First song".into(), State::Playing))
+    );
+    assert_eq!(
+        playing_on(&node, "downstairs/tab"),
+        Some(("Tune".into(), State::Playing))
+    );
+
+    // Both rooms with the family's account: the living room's start is refused, and Mia's song goes on.
+    let (mut node, plugins) = rooms(&two_rooms("", CONNECT));
+    assert!(played(&press_in(&mut node, &plugins, "kids", ROOM_SONG)));
+    node.take_log();
+    let tune = press_in(&mut node, &plugins, "living", ROOM_TUNE);
+    assert!(!played(&tune), "{tune:?}");
+    assert_eq!(
+        playing_on(&node, "upstairs/tab"),
+        Some(("First song".into(), State::Playing))
+    );
+    assert_eq!(playing_on(&node, "downstairs/tab"), None);
+    let key = room_key(&node, "living", usize::from(ROOM_TUNE));
+    assert_eq!(key.live, jukelet_api::surface::Live::Refused);
+    assert_eq!(
+        key.refused,
+        Some(KeyRefusal {
+            because: RefusedBecause::AccountBusy,
+            source: Some("streaming".parse().unwrap()),
+            account: Some("family".parse().unwrap()),
+            rule: None,
+            output: Some("upstairs/tab".parse().unwrap()),
+        })
+    );
+    assert_eq!(
+        node.take_log(),
+        [
+            "'Tune' would stream with the account 'family' of the source 'streaming', which streams on \
+             'upstairs/tab'; the key was refused"
+        ]
+    );
+    // Paused, Mia's song lets the living room play, and then waits its turn.
+    press_in(&mut node, &plugins, "kids", 2);
+    assert_eq!(
+        playing_on(&node, "upstairs/tab"),
+        Some(("First song".into(), State::Paused))
+    );
+    assert!(played(&press_in(&mut node, &plugins, "living", ROOM_TUNE)));
+    assert_eq!(
+        room_key(&node, "living", usize::from(ROOM_TUNE)).refused,
+        None
+    );
+    let on = press_in(&mut node, &plugins, "kids", 2);
+    assert!(
+        (on.iter()).any(|event| matches!(
+            event,
+            Event::PlayRefused {
+                reason: Refusal::AccountBusy { .. },
+                ..
+            }
+        )),
+        "{on:?}"
+    );
+    assert_eq!(
+        playing_on(&node, "upstairs/tab"),
+        Some(("First song".into(), State::Paused))
+    );
+
+    // Speakers that hold their own account, both of the household's account for nobody in particular: whoever
+    // listens, the second is refused.
+    let speakers = |upstairs: &str, downstairs: &str| {
+        let settings = "settings: { services: [spotify], own-accounts: [spotify] }";
+        format!(
+            "  upstairs: {{ plugin: simulated-output, {settings}{upstairs} }}\n  \
+             downstairs: {{ plugin: simulated-output, {settings}{downstairs} }}"
+        )
+    };
+    let (mut node, plugins) = rooms(&two_rooms(MIA_KIDS, &speakers("", "")));
+    assert!(played(&press_in(&mut node, &plugins, "kids", ROOM_SONG)));
+    assert!(!played(&press_in(&mut node, &plugins, "living", ROOM_TUNE)));
+    // Named with two accounts, both play.
+    let (mut node, plugins) = rooms(&two_rooms(
+        "",
+        &speakers(
+            ", accounts: { streaming: kids }",
+            ", accounts: { streaming: family }",
+        ),
+    ));
+    assert!(played(&press_in(&mut node, &plugins, "kids", ROOM_SONG)));
+    assert!(played(&press_in(&mut node, &plugins, "living", ROOM_TUNE)));
+}

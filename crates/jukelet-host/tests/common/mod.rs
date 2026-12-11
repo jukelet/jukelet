@@ -273,6 +273,22 @@ pub fn service() -> SimulatedSource {
     SimulatedSource::new(service_entries())
 }
 
+/// The entries with every form of a track in the place of an item of `service` named after the track.
+fn by_service(entries: Vec<Entry>, service: &str) -> Vec<Entry> {
+    (entries.into_iter())
+        .map(|mut entry| {
+            if !entry.forms.is_empty() {
+                entry.forms = vec![PlayableForm::ServiceUri(ServiceUri {
+                    service: service.into(),
+                    uri: format!("{service}:track:{}", entry.id.replace('/', "-")),
+                })];
+            }
+            entry.children = by_service(entry.children, service);
+            entry
+        })
+        .collect()
+}
+
 fn service_entries() -> Vec<Entry> {
     vec![
         Entry::folder(
@@ -631,6 +647,8 @@ pub struct Simulators {
     pub requests: RefCell<BTreeMap<ConfigKey, jukelet_host::http::Requests>>,
     pub fickle: RefCell<Option<Rc<RefCell<FickleState>>>>,
     pub output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
+    /// Every simulated output created, in order.
+    pub outputs: RefCell<Vec<Rc<RefCell<SimulatedOutput>>>>,
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
     /// Every surface instance created, in order.
     pub surfaces: RefCell<Vec<Rc<RefCell<VirtualSurface>>>>,
@@ -671,6 +689,13 @@ impl Plugins for Simulators {
                                 "Many",
                                 (1..=many).map(track).collect(),
                             ));
+                        }
+                        // `by-service: <service>` makes its tracks items of that service, which only a client of the
+                        // service plays, as a streaming service's are.
+                        if let Some(by) =
+                            settings.get("by-service").and_then(|value| value.as_str())
+                        {
+                            entries = by_service(entries, by);
                         }
                         SimulatedSource::new(entries)
                             .with_accounts(self.accounts.clone())
@@ -790,6 +815,7 @@ impl Plugins for Simulators {
         };
         let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
         *self.output.borrow_mut() = Some(output.clone());
+        self.outputs.borrow_mut().push(output.clone());
         Ok(Box::new(Shared(output)))
     }
 
