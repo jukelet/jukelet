@@ -4539,6 +4539,7 @@ impl Node {
                         | Event::SkipRefused { .. }
                         | Event::PlayPauseRefused { .. }
                         | Event::ProfileSwitchRefused { .. }
+                        | Event::SwitchHeld { .. }
                         | Event::FavouriteRefused { .. }
                         | Event::SayRefused { .. }
                         | Event::ItemNotPinned { .. }

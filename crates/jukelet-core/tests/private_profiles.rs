@@ -1,0 +1,360 @@
+//! Private profiles (ADR 0013; F-PRF-3, F-PRF-8, F-PRF-12; scenarios S-08 and S-17): no station offers one, only a
+//! client of the API makes one active, a device switches away from one only if it allows it, and a station always goes
+//! back from one to its default, while what it plays stays its own.
+
+use jukelet_core::profile::{PRIVATE_RETURN_AFTER, Profile, Profiles};
+use jukelet_core::{
+    Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Switch,
+    SwitchRefusal, Transport,
+};
+use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_domain::item::Item;
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Target};
+use jukelet_domain::tile::{BadgeKind, Live, Tile};
+use std::collections::BTreeMap;
+
+const DECK: SurfaceId = SurfaceId(1);
+const SONG: &str = "itm_0000000000000000000000000a";
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+fn song() -> ItemId {
+    SONG.parse().unwrap()
+}
+
+fn placement(key: &str, order: i32, target: Target) -> Placement {
+    Placement {
+        key: key.parse().unwrap(),
+        order,
+        label: String::new(),
+        icon: None,
+        target: Some(target),
+        gestures: Default::default(),
+    }
+}
+
+/// The family's home has keys of Mia and of Dad and the switcher; Dad's has the song, keys of the family and of Mia,
+/// and the switcher.
+fn screens() -> BTreeMap<ConfigKey, Screen> {
+    let stories = [
+        placement("to-mia", 0, Target::Profile(key("mia"))),
+        placement("to-dad", 1, Target::Profile(key("dad"))),
+        placement("switcher", 2, Target::Action(Action::Switcher)),
+    ];
+    let music = [
+        placement("song", 0, Target::Item(song())),
+        placement("to-family", 1, Target::Profile(key("family"))),
+        placement("to-mia", 2, Target::Profile(key("mia"))),
+        placement("switcher", 3, Target::Action(Action::Switcher)),
+    ];
+    BTreeMap::from([
+        (
+            key("stories"),
+            Screen::new(key("stories"), "Stories", stories).unwrap(),
+        ),
+        (
+            key("music"),
+            Screen::new(key("music"), "Music", music).unwrap(),
+        ),
+    ])
+}
+
+fn family() -> Profile {
+    Profile::new(key("family"), "Family", key("stories"))
+}
+
+fn mia() -> Profile {
+    Profile::new(key("mia"), "Mia", key("stories"))
+}
+
+/// Dad's private profile, which keeps the devices from switching away from it.
+fn dad() -> Profile {
+    Profile::new(key("dad"), "Dad", key("music")).kept_private()
+}
+
+/// A station that offers the family and Mia, of a household that also has `dad`.
+fn setup(dad: Profile) -> Setup {
+    Setup {
+        stations: vec![StationSetup::new(
+            key("home"),
+            Profiles::new(vec![family(), mia()], &key("family")).unwrap(),
+            key("speaker"),
+        )],
+        profiles: BTreeMap::from([
+            (key("family"), family()),
+            (key("mia"), mia()),
+            (key("dad"), dad),
+        ]),
+        screens: screens(),
+        items: vec![Item {
+            id: song(),
+            title: "So What".into(),
+            forms: vec![Form::HttpStream {
+                scheme: Scheme::Http,
+                url: "http://files.example/so-what.mp3".into(),
+                encoding: Encoding::default(),
+                live: false,
+            }],
+            item_type: None,
+            has_children: false,
+            artwork: false,
+            policy: Default::default(),
+            ancestors: Vec::new(),
+        }],
+        ..Default::default()
+    }
+}
+
+fn start(dad: Profile) -> Core {
+    let mut core = Core::new(setup(dad));
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(2, 2).unwrap(),
+        name: "deck".into(),
+        station: key("home"),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core
+}
+
+fn switch(profile: &str) -> Input {
+    Input::SwitchProfile {
+        station: key("home"),
+        profile: key(profile),
+    }
+}
+
+fn press(key: usize) -> Input {
+    Input::KeyPressed { surface: DECK, key }
+}
+
+fn active(core: &Core) -> ConfigKey {
+    core.active_profile(&key("home")).unwrap().key.clone()
+}
+
+fn events(outputs: &[Output]) -> Vec<&Event> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(event) => Some(event),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The screen and the tiles last sent to the deck in these outputs.
+fn sent(outputs: &[Output]) -> Option<(ScreenId, Vec<Tile>)> {
+    outputs.iter().rev().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles { screen, tiles, .. }) => {
+            Some((screen.clone(), tiles.clone()))
+        }
+        _ => None,
+    })
+}
+
+fn unavailable(tile: &Tile) -> bool {
+    (tile.badges.iter()).any(|badge| badge.kind == BadgeKind::Unavailable)
+}
+
+/// The API makes a private profile active although no station offers it, and the station shows the profile's screens
+/// (S-08).
+#[test]
+fn only_the_api_makes_a_private_profile_active() {
+    let mut core = start(dad());
+    assert!(
+        (core.profiles(&key("home")).unwrap().selectable().iter())
+            .all(|profile| profile.key != key("dad"))
+    );
+
+    let outputs = core.step(switch("dad"));
+    assert!(
+        events(&outputs).contains(&&Event::ProfileSwitched {
+            station: key("home"),
+            profile: key("dad"),
+            from: key("family"),
+            why: Switch::Asked,
+        }),
+        "{outputs:?}"
+    );
+    assert_eq!(active(&core), key("dad"));
+    assert_eq!(
+        sent(&outputs).map(|(screen, _)| screen),
+        Some(ScreenId::Library(key("music")))
+    );
+    // Asking again changes nothing.
+    assert_eq!(core.step(switch("dad")), []);
+}
+
+/// A key of a private profile is refused as one of a profile the station does not offer, where the configuration has
+/// not refused it already.
+#[test]
+fn a_device_does_not_make_a_private_profile_active() {
+    let mut core = start(dad());
+    let outputs = core.step(press(1));
+    assert!(
+        events(&outputs).iter().any(|event| matches!(
+            event,
+            Event::ProfileSwitchRefused {
+                why: SwitchRefusal::Unselectable,
+                ..
+            }
+        )),
+        "{outputs:?}"
+    );
+    assert_eq!(active(&core), key("family"));
+}
+
+/// While a private profile that does not let the devices switch away from it is active, its keys of profiles and its
+/// switcher are marked unavailable, and a press on one is refused; one that lets them switches as a public profile does
+/// (F-PRF-3, S-08).
+#[test]
+fn a_private_profile_keeps_the_devices_from_switching_away_unless_it_lets_them() {
+    let mut core = start(dad());
+    let outputs = core.step(switch("dad"));
+    let (_, tiles) = sent(&outputs).expect("the deck went to Dad's home");
+    assert!(!unavailable(&tiles[0]), "the song plays");
+    assert!(tiles[1..].iter().all(unavailable), "{tiles:?}");
+
+    for key_of in [1, 3] {
+        let outputs = core.step(press(key_of));
+        assert_eq!(
+            events(&outputs),
+            [&Event::SwitchHeld {
+                station: key("home"),
+                surface: DECK,
+            }],
+            "{outputs:?}"
+        );
+        let (_, tiles) = sent(&outputs).expect("the key is marked");
+        assert_eq!(tiles[key_of].live, Live::Refused);
+        assert_eq!(active(&core), key("dad"));
+    }
+
+    let mut core = start(dad().switching_back());
+    let outputs = core.step(switch("dad"));
+    let (_, tiles) = sent(&outputs).unwrap();
+    assert!(!tiles.iter().any(unavailable), "{tiles:?}");
+    let outputs = core.step(press(1));
+    assert!(
+        events(&outputs).contains(&&Event::ProfileSwitched {
+            station: key("home"),
+            profile: key("family"),
+            from: key("dad"),
+            why: Switch::Asked,
+        }),
+        "{outputs:?}"
+    );
+    // The switcher opens again on the family's home, which only offers public profiles.
+    core.step(switch("dad"));
+    let outputs = core.step(press(3));
+    assert_eq!(
+        sent(&outputs).map(|(screen, _)| screen),
+        Some(ScreenId::Profiles)
+    );
+}
+
+fn report(play: PlayId, state: Transport) -> Input {
+    Input::TransportChanged {
+        output: key("speaker"),
+        play,
+        state,
+    }
+}
+
+/// A station left alone goes back from a private profile after half an hour, also one that would stay while its own
+/// session plays; what it plays keeps playing and stays its own (S-17).
+#[test]
+fn a_forgotten_private_profile_returns_and_its_session_stays_its_own() {
+    let mut core = start(dad().staying_while_playing());
+    core.step(switch("dad"));
+    let outputs = core.step(press(0));
+    let play = (outputs.iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::Play { play, .. }) => Some(*play),
+            _ => None,
+        })
+        .expect("the song was asked to play");
+    core.step(report(play, Transport::Playing));
+
+    let half_an_hour = PRIVATE_RETURN_AFTER * 1000;
+    core.step(Input::TimePassed {
+        millis: half_an_hour - 1,
+    });
+    assert_eq!(active(&core), key("dad"));
+    let outputs = core.step(Input::TimePassed { millis: 1 });
+    assert!(
+        events(&outputs).contains(&&Event::ProfileSwitched {
+            station: key("home"),
+            profile: key("family"),
+            from: key("dad"),
+            why: Switch::Returned,
+        }),
+        "{outputs:?}"
+    );
+    assert!(
+        !(outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::Stop { .. }))),
+        "{outputs:?}"
+    );
+    let session = core.session(&key("speaker")).expect("the song plays on");
+    assert_eq!((session.owner, session.item), (key("dad"), song()));
+
+    // A private profile with a time of its own returns after it.
+    let mut core = start(dad().returning_after(600));
+    core.step(switch("dad"));
+    core.step(Input::TimePassed { millis: 599_999 });
+    assert_eq!(active(&core), key("dad"));
+    core.step(Input::TimePassed { millis: 1 });
+    assert_eq!(active(&core), key("family"));
+}
+
+/// A change of the configuration keeps a private profile active as the change has it while it is a private profile of
+/// the household's, and goes back to the default when it is gone or no longer private, as no station offers it.
+#[test]
+fn a_change_keeps_a_private_profile_active_while_the_household_has_it() {
+    let changed = |core: &mut Core, dad: Option<Profile>| {
+        let mut setup = setup(dad.clone().unwrap_or_else(self::dad));
+        if dad.is_none() {
+            setup.profiles.remove(&key("dad"));
+        }
+        core.step(Input::SetupChanged {
+            setup: Box::new(setup),
+        })
+    };
+    let mut core = start(dad());
+    core.step(switch("dad"));
+
+    let renamed = Profile::new(key("dad"), "Papa", key("music")).kept_private();
+    let outputs = changed(&mut core, Some(renamed));
+    assert!(
+        !events(&outputs)
+            .iter()
+            .any(|event| matches!(event, Event::ProfileSwitched { .. })),
+        "{outputs:?}"
+    );
+    assert_eq!(core.active_profile(&key("home")).unwrap().name, "Papa");
+
+    let public = Profile::new(key("dad"), "Dad", key("music"));
+    let outputs = changed(&mut core, Some(public));
+    assert!(
+        events(&outputs).contains(&&Event::ProfileSwitched {
+            station: key("home"),
+            profile: key("family"),
+            from: key("dad"),
+            why: Switch::Unselectable,
+        }),
+        "{outputs:?}"
+    );
+
+    core.step(switch("dad"));
+    changed(&mut core, None);
+    assert_eq!(active(&core), key("family"));
+}
