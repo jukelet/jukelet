@@ -26,6 +26,7 @@ mod proxy;
 pub use http::reach_a_test_server;
 #[cfg(feature = "native")]
 pub mod server;
+pub mod setup;
 pub mod speech;
 #[cfg(feature = "native")]
 pub mod storage;
