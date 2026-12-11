@@ -143,6 +143,16 @@ impl<P: Output + ?Sized> Output for Faulty<P> {
         self.faults.strike("output.set-volume");
         self.plugin.set_volume(device, percent)
     }
+
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
+        self.faults.strike("output.join");
+        self.plugin.join(device, coordinator)
+    }
+
+    fn leave(&mut self, device: String) -> Result<(), Error> {
+        self.faults.strike("output.leave");
+        self.plugin.leave(device)
+    }
 }
 
 impl<P: Surface + ?Sized> Surface for Faulty<P> {

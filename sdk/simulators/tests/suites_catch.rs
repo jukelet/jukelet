@@ -620,6 +620,10 @@ enum OutputFault {
     KeepsSilentAboutPausingOthers,
     StopsOthers,
     OwnsAnAccountOfAServiceItDoesNotPlay,
+    HidesItsGroups,
+    KeepsSilentAboutGroups,
+    SpeaksForTheMember,
+    LeavesItsMembersBehind,
 }
 
 /// A host in front of the recorder that lets a broken output misreport.
@@ -630,7 +634,9 @@ struct Meddling {
 
 impl HostEvents for Meddling {
     fn devices_changed(&mut self) {
-        self.host.devices_changed();
+        if self.fault != OutputFault::KeepsSilentAboutGroups {
+            self.host.devices_changed();
+        }
     }
 
     fn key_down(&mut self, device: String, row: u8, column: u8) {
@@ -706,27 +712,57 @@ fn broken_output(fault: OutputFault) -> BrokenOutput {
         },
         ..AcceptedForms::default()
     };
-    let device = OutputDevice {
-        id: "speaker".into(),
-        name: "Speaker".into(),
-        accepts,
+    // An output whose groups are broken has two speakers that group; any other has one that groups nothing.
+    let groups = matches!(
+        fault,
+        OutputFault::HidesItsGroups
+            | OutputFault::KeepsSilentAboutGroups
+            | OutputFault::SpeaksForTheMember
+            | OutputFault::LeavesItsMembersBehind
+    );
+    let device = |id: &str| OutputDevice {
+        id: id.into(),
+        name: id.to_uppercase(),
+        accepts: accepts.clone(),
         volume: true,
         announce: Default::default(),
+        grouping: groups,
+        coordinator: None,
+    };
+    let devices = match groups {
+        true => vec![device("speaker"), device("other")],
+        false => vec![device("speaker")],
     };
     let meddling = Meddling {
         host: host.clone(),
         fault,
     };
     BrokenOutput {
-        inner: SimulatedOutput::new(vec![device], Box::new(meddling)),
+        inner: SimulatedOutput::new(devices, Box::new(meddling)),
         host,
         fault,
     }
 }
 
+impl BrokenOutput {
+    /// The coordinator of the group the device is a member of, if it is one.
+    fn coordinator_of(&mut self, device: &str) -> Option<String> {
+        let devices = self.inner.devices().ok()?;
+        let device = devices.into_iter().find(|listed| listed.id == device)?;
+        device.coordinator
+    }
+}
+
 impl Output for BrokenOutput {
     fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
-        self.inner.devices()
+        let mut devices = self.inner.devices()?;
+        // It joins and leaves groups, but never says which.
+        if self.fault == OutputFault::HidesItsGroups {
+            for device in &mut devices {
+                device.coordinator = None;
+            }
+        }
+        Ok(devices)
     }
 
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
@@ -745,7 +781,15 @@ impl Output for BrokenOutput {
     }
 
     fn pause(&mut self, device: String) -> Result<(), Error> {
-        self.inner.pause(device)
+        let coordinator = self.coordinator_of(&device);
+        let answer = self.inner.pause(device.clone());
+        // It says that the member paused, besides its coordinator.
+        if self.fault == OutputFault::SpeaksForTheMember
+            && let Some((play, _)) = coordinator.and_then(|of| self.inner.current(&of))
+        {
+            (self.host.clone()).transport_changed(device, play, Transport::Paused);
+        }
+        answer
     }
 
     fn resume(&mut self, device: String) -> Result<(), Error> {
@@ -758,6 +802,21 @@ impl Output for BrokenOutput {
 
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.inner.set_volume(device, percent)
+    }
+
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
+        self.inner.join(device, coordinator)
+    }
+
+    fn leave(&mut self, device: String) -> Result<(), Error> {
+        // A coordinator says that its group changed, and keeps its members.
+        if self.fault == OutputFault::LeavesItsMembersBehind
+            && self.coordinator_of(&device).is_none()
+        {
+            self.host.clone().devices_changed();
+            return Ok(());
+        }
+        self.inner.leave(device)
     }
 }
 
@@ -990,6 +1049,41 @@ fn an_output_that_owns_an_account_of_a_service_it_does_not_play() {
     output::check(&mut broken_output(
         OutputFault::OwnsAnAccountOfAServiceItDoesNotPlay,
     ));
+}
+
+#[test]
+#[should_panic(
+    expected = "'other' names 'speaker' as its coordinator after joining it, and 'speaker' names none"
+)]
+fn an_output_that_does_not_say_which_groups_its_devices_are_in() {
+    output::check_grouping(&mut broken_output(OutputFault::HidesItsGroups));
+}
+
+#[test]
+#[should_panic(expected = "'other' reports devices-changed when it joins 'speaker'")]
+fn an_output_that_does_not_say_that_its_groups_changed() {
+    output::check_grouping(&mut broken_output(OutputFault::KeepsSilentAboutGroups));
+}
+
+#[test]
+#[should_panic(expected = "'other' is a member of a group and reported TransportChanged")]
+fn an_output_whose_member_reports_what_its_group_plays() {
+    output::check_grouping(&mut broken_output(OutputFault::SpeaksForTheMember));
+}
+
+#[test]
+#[should_panic(expected = "'speaker' splits its group up when it leaves it")]
+fn an_output_whose_coordinator_leaves_its_members_grouped() {
+    output::check_grouping(&mut broken_output(OutputFault::LeavesItsMembersBehind));
+}
+
+/// The grouping suite does not pass an output that has no two devices to group, as it could check nothing of it.
+#[test]
+#[should_panic(
+    expected = "the grouping suite needs two devices that declare grouping and are in no group, and has 0"
+)]
+fn the_grouping_suite_needs_devices_that_group() {
+    output::check_grouping(&mut broken_output(OutputFault::NeverStarts));
 }
 
 #[test]

@@ -5,7 +5,8 @@ use crate::output::{Foreign, NowPlaying, Position, Transport};
 use alloc::string::String;
 
 pub trait HostEvents {
-    /// The answer of `devices` has changed: a device arrived, left or changed what it declares.
+    /// The answer of `devices` has changed: a device arrived, left, changed what it declares, or joined or left a
+    /// group (contract 0.16).
     fn devices_changed(&mut self);
     fn key_down(&mut self, device: String, row: u8, column: u8);
     fn key_up(&mut self, device: String, row: u8, column: u8);

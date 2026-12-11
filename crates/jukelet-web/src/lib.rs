@@ -252,6 +252,9 @@ impl Plugins for Browser {
                         when_silent: true,
                         ..AnnounceStrategies::default()
                     },
+                    // The browser is the only device, with nothing to group with.
+                    grouping: false,
+                    coordinator: None,
                 };
                 let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
                 self.simulated.borrow_mut().push(Rc::downgrade(&output));
@@ -328,6 +331,12 @@ impl Output for Shared {
     }
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), PluginError> {
         self.0.borrow_mut().set_volume(device, percent)
+    }
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), PluginError> {
+        self.0.borrow_mut().join(device, coordinator)
+    }
+    fn leave(&mut self, device: String) -> Result<(), PluginError> {
+        self.0.borrow_mut().leave(device)
     }
 }
 

@@ -273,6 +273,14 @@ impl Output for Contained<dyn Output> {
             output.set_volume(device, percent)
         })
     }
+
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), PluginError> {
+        self.ask("output.join", |output| output.join(device, coordinator))
+    }
+
+    fn leave(&mut self, device: String) -> Result<(), PluginError> {
+        self.ask("output.leave", |output| output.leave(device))
+    }
 }
 
 impl Surface for Contained<dyn Surface> {

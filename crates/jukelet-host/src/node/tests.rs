@@ -79,6 +79,8 @@ impl Plugins for Simulated {
             accepts: Default::default(),
             volume: false,
             announce: Default::default(),
+            grouping: false,
+            coordinator: None,
         };
         Ok(Box::new(SimulatedOutput::new(vec![speaker], host)))
     }

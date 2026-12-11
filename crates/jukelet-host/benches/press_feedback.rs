@@ -228,6 +228,8 @@ impl Plugins for Bench {
             accepts,
             volume: false,
             announce: Default::default(),
+            grouping: false,
+            coordinator: None,
         };
         let inner = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
         *self.output.borrow_mut() = Some(inner.clone());
