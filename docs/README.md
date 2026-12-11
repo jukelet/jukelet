@@ -32,6 +32,7 @@ Read in this order:
 | 9 | [`plan-0.5.md`](plan-0.5.md) | The working plan of milestone 0.5: people and sessions, history, backups, debts of M0 |
 | 9 | [`plan-0.6.md`](plan-0.6.md) | The working plan of milestone 0.6, begun with the MQTT plugin and content packs |
 | 9 | [`plan-browser-demo.md`](plan-browser-demo.md) | The working plan of the demo in the browser (ADR 0037), beside the milestones |
+| 9 | [`plan-documentation.md`](plan-documentation.md) | The working plan of the documentation site (ADR 0041), beside the milestones |
 
 ## Requirement identifiers introduced by this set
 
@@ -61,7 +62,7 @@ To be merged into the next revision of `requirements.md`.
 
 ## Open work before the set is final
 
-1. ADRs 0002 to 0007, 0009 to 0024 and 0026 to 0037 are accepted; 0001, 0008, 0025 and 0038 to 0040 await the
+1. ADRs 0002 to 0007, 0009 to 0024 and 0026 to 0037 are accepted; 0001, 0008, 0025 and 0038 to 0041 await the
    owner's acceptance.
 2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.16, is valid WIT in
    `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft; the part that is read is listed
@@ -76,8 +77,8 @@ To be merged into the next revision of `requirements.md`.
    with the press-feedback benchmark). Still open:
    - the repository is public since 2026-12-04, but no issue carries the "good first issue" label yet (the third
      exit criterion);
-   - the documentation site is built in CI with mdBook and is published nowhere; its Mermaid diagrams show as
-     source;
+   - the documentation site is built in CI with mdBook; it is published at `jukelet.org/docs/` by the website's own
+     build, from a revision set there by hand. ADR 0041 proposes `docs.jukelet.org`, built here;
    - the demo plays generated tunes; a demo pack with real public-domain content is not chosen;
    - the API listens on the node's own machine only until sign-in exists (ADR 0023), which is narrower than
      NF-SEC-8; since milestone 0.1 a network speaker fetches local files from a second listener,
