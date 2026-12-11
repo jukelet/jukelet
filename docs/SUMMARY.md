@@ -78,6 +78,7 @@
   - [0037. The demo's node runs in the visitor's browser](adr/0037-demo-node-in-the-browser.md)
   - [0038. A key whose list is awaited shows the busy mark](adr/0038-busy-mark-for-an-awaited-list.md)
   - [0039. The sign-in relay page has a repository and a name of its own](adr/0039-sign-in-relay-page-of-its-own.md)
+  - [0040. The storage port erases a range of a journal, reads its last position and purges](adr/0040-journal-erasure-and-purge.md)
 
 # About
 
