@@ -102,11 +102,11 @@ history" (`scenarios.md:79`) is in the same state (`scenarios_0_4.rs:1945`). Row
 
 ## 2. Decisions
 
-Only the owner decides these. On 2026-12-11 the owner accepted ADRs 0017 and 0023 and handed over the merging of
-this plan's pull requests once their review is answered and CI is green. The owner was asked whether the decisions
-below may be built as recommended and confirmed afterwards, as 0.4's were, and has not answered: until then each is
-**put to the owner, not decided**, a row builds it as recommended, and says so in its pull request. A row that
-would have to go against a recommendation stops and asks.
+Only the owner decides these. On 2026-12-11 the owner accepted ADRs 0017 and 0023, handed over the merging of this
+plan's pull requests once their review is answered and CI is green, and said of the decisions below and of those a
+row meets later: build as recommended ("realizuj wg rekomendacji"). So each is **taken as recommended**, as 0.4's
+were, and a row says in its pull request which ones it built; the owner confirms or changes them afterwards. A row
+that would have to go against a recommendation or an accepted ADR still stops and asks.
 
 A decision number names one decision in the whole project. D235 to D252 belong to rows of
 [`plan-0.4.md`](plan-0.4.md) that were open on 2026-12-11. This plan has D253 to D297;
