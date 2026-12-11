@@ -1282,6 +1282,8 @@ profiles:
   no statistics, whatever `statistics` says; it is not refused, so that one layer can switch history off without
   touching the statistics another one switched on.
 - A profile without history keeps its progress and the counters of its limits all the same (C-06).
+- Switching history off, for the household or for a profile, records nothing more from then on. What was recorded
+  before is kept until its period runs out or it is deleted.
 - `retention.detail` and `retention.totals` are periods: a whole number above 0 and `d` for days or `y` for years, up
   to 100 years. A period of days keeps that many household dates, today among them; a period of years keeps the dates
   since the same date that many years before (the 1st of March for the 29th of February of a year without one).
