@@ -139,6 +139,7 @@ fn start(config: &Config) -> Core {
         trees: Vec::new(),
         modes: Vec::new(),
         rules: config.rules.clone(),
+        output_accounts: Default::default(),
     });
     core.step(Input::OutputAttached {
         output: output(),

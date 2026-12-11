@@ -174,6 +174,7 @@ fn start(config: &Config) -> (Core, Vec<Output>) {
         trees: Vec::new(),
         rules: config.rules.clone(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     });
     for collection in jukelet_core::RESTORED {
         core.step(Input::Restored {

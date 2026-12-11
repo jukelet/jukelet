@@ -108,6 +108,7 @@ fn setup(rule: FinishedRule) -> Setup {
         collections: Vec::new(),
         trees: Vec::new(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     }
 }
 

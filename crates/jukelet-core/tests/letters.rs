@@ -111,6 +111,7 @@ fn start(config: &Config, columns: u8, rows: u8) -> Core {
         collections: Vec::new(),
         trees: config.trees.clone(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

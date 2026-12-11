@@ -139,6 +139,7 @@ fn setup(config: &Config) -> Setup {
         collections: Vec::new(),
         trees: Vec::new(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     }
 }
 

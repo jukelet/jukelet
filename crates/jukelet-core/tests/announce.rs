@@ -120,6 +120,7 @@ fn node_at(strategies: Strategies, ceiling: u8) -> Core {
         trees: Vec::new(),
         rules: Default::default(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

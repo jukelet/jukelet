@@ -1290,6 +1290,7 @@ impl Node {
             collections: config.collections.clone(),
             trees: config.trees.clone(),
             modes: config.modes.clone(),
+            output_accounts: config.output_accounts.clone(),
         });
         let mut node = Self {
             core,
@@ -2314,6 +2315,7 @@ impl Node {
                 collections: config.collections.clone(),
                 trees: config.trees.clone(),
                 modes: config.modes.clone(),
+                output_accounts: config.output_accounts.clone(),
             }),
         });
         self.restoring = false;

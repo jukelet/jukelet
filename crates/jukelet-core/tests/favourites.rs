@@ -91,6 +91,7 @@ fn start() -> Core {
         collections: Vec::new(),
         trees: Vec::new(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,
