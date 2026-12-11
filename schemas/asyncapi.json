@@ -177,6 +177,17 @@
           "live": {
             "$ref": "#/components/schemas/Live"
           },
+          "refused": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeyRefusal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last press on the key did not play, while the key shows it (`live` is `refused`): said of a play that\nwas refused, not of a key refused for something else, as a volume already at its ceiling."
+          },
           "text": {
             "description": "The tile in words, for assistive technology and as the accessible name of the button: \"Fireman Sam,\nplaying\". Empty for an empty key.",
             "type": "string"
@@ -192,6 +203,47 @@
           "live",
           "text",
           "double-press"
+        ],
+        "type": "object"
+      },
+      "KeyRefusal": {
+        "additionalProperties": false,
+        "description": "Why a press on a key did not play, in the words of the rule log, and what the reason names.",
+        "properties": {
+          "account": {
+            "description": "That account; none for `authorisation-needed` when the source's service refuses whichever is asked for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "because": {
+            "$ref": "#/components/schemas/RefusedBecause"
+          },
+          "output": {
+            "description": "The output that streams with the account (`account-busy`), or the one that is not attached\n(`output-unavailable`). Whose session plays there is not said: a profile may be private (F-SES-6).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rule": {
+            "description": "The rule that denies the item (`restricted`), or that would play it at a set time (`no-alarm`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "The source whose account it needs (`authorisation-needed`) or that streams elsewhere (`account-busy`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "because"
         ],
         "type": "object"
       },
@@ -341,6 +393,86 @@
           "selectable"
         ],
         "type": "object"
+      },
+      "RefusedBecause": {
+        "description": "Why an action was not done.",
+        "oneOf": [
+          {
+            "const": "restricted",
+            "description": "A rule denies it to the active profile.",
+            "type": "string"
+          },
+          {
+            "const": "unknown-item",
+            "description": "The item is not one the node knows.",
+            "type": "string"
+          },
+          {
+            "const": "output-unavailable",
+            "description": "The output is not attached.",
+            "type": "string"
+          },
+          {
+            "const": "not-playable",
+            "description": "The item cannot reach the output.",
+            "type": "string"
+          },
+          {
+            "const": "offline",
+            "description": "The item needs a connection that is away.",
+            "type": "string"
+          },
+          {
+            "const": "authorisation-needed",
+            "description": "The item needs an account of its source that is not signed in.",
+            "type": "string"
+          },
+          {
+            "const": "at-ceiling",
+            "description": "The volume is at the ceiling already.",
+            "type": "string"
+          },
+          {
+            "const": "silent",
+            "description": "The volume is at 0 already.",
+            "type": "string"
+          },
+          {
+            "const": "volume-unknown",
+            "description": "The output has not said its volume.",
+            "type": "string"
+          },
+          {
+            "const": "no-clock",
+            "description": "A timer needs the time, and the node has not read a clock.",
+            "type": "string"
+          },
+          {
+            "const": "not-running",
+            "description": "The timer to cancel does not run.",
+            "type": "string"
+          },
+          {
+            "const": "unselectable",
+            "description": "The profile is not one of the station's selectable profiles.",
+            "type": "string"
+          },
+          {
+            "const": "locked",
+            "description": "The profile asks for a PIN, and wrong PINs locked switching to it for a while.",
+            "type": "string"
+          },
+          {
+            "const": "no-alarm",
+            "description": "The rule is set off by the clock, and the item's source does not let it play by itself at a set time\n(`no-alarm`).",
+            "type": "string"
+          },
+          {
+            "const": "account-busy",
+            "description": "The item would stream with an account of its source that streams on another output, and one account of a\nservice streams in one place at a time (F-OUT-6).",
+            "type": "string"
+          }
+        ]
       },
       "Shown": {
         "additionalProperties": false,

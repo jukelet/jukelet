@@ -176,6 +176,7 @@ fn because(reason: RefusedBecause) -> &'static str {
         RefusedBecause::Unselectable => "the profile cannot be chosen on the station",
         RefusedBecause::Locked => "switching to the profile is locked after wrong PINs",
         RefusedBecause::NoAlarm => "its source does not let the item play by itself at a set time",
+        RefusedBecause::AccountBusy => "the item's account streams on another output",
     }
 }
 

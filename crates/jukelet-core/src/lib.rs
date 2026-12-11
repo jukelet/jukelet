@@ -2833,6 +2833,13 @@ impl Core {
             .or_else(|| self.busy(output, surface, item, owner))
     }
 
+    /// The key of `surface` marked as refused and why its play was refused, while the mark stays. Nothing for a
+    /// key whose press was refused for something other than a play, as a volume at its ceiling.
+    pub fn refusal(&self, surface: SurfaceId) -> Option<(usize, &Refusal)> {
+        let s = self.station_of(surface)?;
+        self.stations[s].navigation.refusal(surface)
+    }
+
     /// What an attached output declared that it plays.
     pub fn accepts(&self, output: &ConfigKey) -> Option<&Accepts> {
         self.playback.accepts(output)
@@ -7900,6 +7907,23 @@ impl Core {
         let locked: Vec<navigation::Unlocked> = (0..self.stations.len())
             .map(|s| self.locked_entries(s))
             .collect();
+        // A key marked as refused says why its play was refused, for the API to say (F-OUT-5).
+        for event in &events {
+            if let Output::Event(Event::PlayRefused {
+                surface: Some(surface),
+                reason,
+                ..
+            }) = event
+                && let Some(s) = self.station_of(*surface)
+            {
+                self.stations[s]
+                    .navigation
+                    .refused_because(*surface, reason);
+            }
+        }
+        for station in &mut self.stations {
+            station.navigation.marked();
+        }
         let mut tiles = Vec::new();
         for (s, (station, denials)) in self.stations.iter_mut().zip(&denials).enumerate() {
             let profiles = &station.profiles;

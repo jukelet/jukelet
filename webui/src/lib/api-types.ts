@@ -994,12 +994,32 @@ export interface components {
             label: string;
             live: components["schemas"]["Live"];
             /**
+             * @description Why the last press on the key did not play, while the key shows it (`live` is `refused`): said of a play that
+             *     was refused, not of a key refused for something else, as a volume already at its ceiling.
+             */
+            refused?: components["schemas"]["KeyRefusal"] | null;
+            /**
              * @description The tile in words, for assistive technology and as the accessible name of the button: "Fireman Sam,
              *     playing". Empty for an empty key.
              */
             text: string;
             /** @description The content hash of the rendered tile; the image is at `/api/v1/tiles/{hash}` and never changes. */
             tile: string;
+        };
+        /** @description Why a press on a key did not play, in the words of the rule log, and what the reason names. */
+        KeyRefusal: {
+            /** @description That account; none for `authorisation-needed` when the source's service refuses whichever is asked for. */
+            account?: string | null;
+            because: components["schemas"]["RefusedBecause"];
+            /**
+             * @description The output that streams with the account (`account-busy`), or the one that is not attached
+             *     (`output-unavailable`). Whose session plays there is not said: a profile may be private (F-SES-6).
+             */
+            output?: string | null;
+            /** @description The rule that denies the item (`restricted`), or that would play it at a set time (`no-alarm`). */
+            rule?: string | null;
+            /** @description The source whose account it needs (`authorisation-needed`) or that streams elsewhere (`account-busy`). */
+            source?: string | null;
         };
         /**
          * @description The live state of a tile: `starting` while what a press asked for is not there yet, an item that is not audible
@@ -1220,7 +1240,7 @@ export interface components {
             series: string;
         };
         /** @description Why an action was not done. */
-        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked" | "no-alarm";
+        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked" | "no-alarm" | "account-busy";
         /** @description What came of an HTTP request a rule sent. */
         RequestOutcome: {
             /** @constant */

@@ -6,8 +6,9 @@ use jukelet_api::node::{
     SourceOffers, Unplayable,
 };
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
+use jukelet_api::rules::RefusedBecause;
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
-use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
+use jukelet_api::surface::{Gesture, Key, KeyRefusal, Live, Press, Screen, Shown};
 use jukelet_api::{Kind, Operation};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -38,6 +39,7 @@ fn shown() -> Shown {
                 text: "Strażak Sam, playing".into(),
                 double_press: true,
                 artwork_as_given: false,
+                refused: None,
             },
             Key {
                 tile: "06285bd1355d6429".into(),
@@ -46,6 +48,7 @@ fn shown() -> Shown {
                 text: String::new(),
                 double_press: false,
                 artwork_as_given: false,
+                refused: None,
             },
         ],
         long_press_ms: 600,
@@ -116,6 +119,37 @@ fn a_screen() {
                   "double-press": false },
             ],
             "long-press-ms": 600, "double-press-ms": 300,
+        }),
+    );
+}
+
+/// A key whose press was refused says why, with what the reason names.
+#[test]
+fn a_refused_key() {
+    let key = Key {
+        tile: "0d3f5b8c2e7a9146".into(),
+        label: "Album".into(),
+        live: Live::Refused,
+        text: "Album, cannot be played".into(),
+        double_press: false,
+        artwork_as_given: false,
+        refused: Some(KeyRefusal {
+            because: RefusedBecause::AccountBusy,
+            source: Some("spotify".parse().unwrap()),
+            account: Some("family".parse().unwrap()),
+            rule: None,
+            output: Some("connect/kids-room".parse().unwrap()),
+        }),
+    };
+    is_written_as(
+        &key,
+        json!({
+            "tile": "0d3f5b8c2e7a9146", "label": "Album", "live": "refused",
+            "text": "Album, cannot be played", "double-press": false,
+            "refused": {
+                "because": "account-busy", "source": "spotify", "account": "family",
+                "output": "connect/kids-room"
+            }
         }),
     );
 }
