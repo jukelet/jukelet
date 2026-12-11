@@ -27,9 +27,9 @@ are those of that commit. Three things found then:
 
 ## 2. Decisions
 
-Put to the owner and not decided, as section 2 of [`plan-0.5.md`](plan-0.5.md) says: a row builds what is
-recommended and says so in its pull request. They are the numbered points under each stage's table, D298 to
-D310.
+Taken as recommended, as section 2 of [`plan-0.5.md`](plan-0.5.md) says (the owner, 2026-12-11): a row builds what
+is recommended and says so in its pull request, and the owner confirms or changes it afterwards. They are the
+numbered points under each stage's table, D298 to D310, and those rows added later.
 
 ## 3. Stages
 
