@@ -250,6 +250,30 @@ impl Identity {
         self.change(|now| now.pins.remove(profile).is_some())
     }
 
+    /// Reads a copy of identity data from the file at `path`, as `jukeletd backup` writes one, and checks it as
+    /// [`open`](Self::open) checks a node's own (F-CFG-10). A file that is not there is an error here.
+    pub fn read_copy(path: &Path) -> Result<Self, String> {
+        if !path.is_file() {
+            return Err(format!(
+                "the identity data '{}' cannot be read: there is no such file",
+                path.display()
+            ));
+        }
+        Self::read(path.to_owned())
+    }
+
+    /// Makes the identity data of the state folder `folder` those of `copy`, every PIN, secret, webhook and sign-in,
+    /// and writes the file, readable by its owner only, as every change is written. What the folder had is not read,
+    /// so a file that cannot be read any more is replaced too.
+    pub fn put_back(folder: &Path, copy: Self) -> Result<(), String> {
+        let put = Self {
+            path: folder.join(IDENTITY),
+            ..copy
+        };
+        let _held = put.hold()?;
+        put.write()
+    }
+
     /// Changes the identity data and writes the file, so that no change of another program is undone: nobody else
     /// changes the file meanwhile, and the change is made to what the file has now, not to what this program read
     /// before. Afterwards these are the data as written; a change that cannot be written is not made.
@@ -263,6 +287,20 @@ impl Identity {
     /// As [`change`](Self::change), for a change that says, beside its answer, whether it changed anything: the
     /// file is written only if it did.
     fn change_if<T>(&mut self, change: impl FnOnce(&mut Self) -> (T, bool)) -> Result<T, String> {
+        let _held = self.hold()?;
+        let mut now = Self::read(self.path.clone())?;
+        let (out, changed) = change(&mut now);
+        if changed {
+            now.write()?;
+        }
+        *self = now;
+        // The file is let go when `_held` is dropped, here.
+        Ok(out)
+    }
+
+    /// Waits until this program holds the file beside the data that programs wait at, and returns it: the system lets
+    /// go of it when it is dropped. Where the system cannot lock a file, it is returned without waiting.
+    fn hold(&self) -> Result<std::fs::File, String> {
         let cannot = |error: std::io::Error| {
             format!(
                 "the identity data '{}' cannot be held for a change: {error}",
@@ -285,14 +323,7 @@ impl Identity {
             }
             _ => {}
         }
-        let mut now = Self::read(self.path.clone())?;
-        let (out, changed) = change(&mut now);
-        if changed {
-            now.write()?;
-        }
-        *self = now;
-        // The file is let go when `held` is dropped, here.
-        Ok(out)
+        Ok(held)
     }
 
     /// Writes the file whole: beside itself first, readable by its owner only and made durable, and then in its
