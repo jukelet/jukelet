@@ -1255,7 +1255,8 @@ Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got 
 ### History as built
 
 Since milestone 0.5 the configuration says whether the node keeps history and statistics, and for how long (F-STAT-1,
-F-STAT-5, F-STAT-6, ADR 0017). Nothing records history yet; recording, reading and trimming it come later in 0.5.
+F-STAT-5, F-STAT-6, ADR 0017). The node records what each profile listens to, as the end of this section says;
+reading it, the records of interactions and trimming come later in 0.5.
 
 ```yaml
 household:
@@ -1282,8 +1283,9 @@ profiles:
   no statistics, whatever `statistics` says; it is not refused, so that one layer can switch history off without
   touching the statistics another one switched on.
 - A profile without history keeps its progress and the counters of its limits all the same (C-06).
-- Switching history off, for the household or for a profile, records nothing more from then on. What was recorded
-  before is kept until its period runs out or it is deleted.
+- Switching history off, for the household or for a profile, records nothing more from then on: what plays for the
+  profile at that moment ends in its history then, with the time it was heard until then. What was recorded before
+  is kept until its period runs out or it is deleted.
 - `retention.detail` and `retention.totals` are periods: a whole number above 0 and `d` for days or `y` for years, up
   to 100 years. A period of days keeps that many household dates, today among them; a period of years keeps the dates
   since the same date that many years before (the 1st of March for the 29th of February of a year without one).
@@ -1291,7 +1293,13 @@ profiles:
   long as detail; a year counts as 365¼ days where one period is in days and the other in years.
 - Without `retention.detail`, detail is kept for 90 days on every device: the node does not know whether it runs as
   a full, a lite or an embedded node, for which ADR 0017 gives 90 days, 30 days and none.
-- The household's profile that the node makes, where `household.profile` names none, keeps no history yet.
+- The household's profile that the node makes, where `household.profile` names none, keeps what the household keeps,
+  as a profile that says nothing of history does.
+- Where a profile's history is kept, the node notes when something it plays for the profile is first heard: the
+  item and its title, the speaker, the station, what started it (a press on the device, the remote, a rule, or a
+  queue that went on by itself) and the time. When the playing ends, is replaced or the node shuts down, it notes
+  how long the item was heard, pauses and announcements left out, and whether the profile finished it. Nothing is
+  noted for something that never became audible, for announcements, or for what another app plays on a speaker.
 
 ### Favourites as built
 

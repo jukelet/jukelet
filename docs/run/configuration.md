@@ -46,7 +46,7 @@ The node writes only into its state folder, named with `--state` (`/var/lib/juke
 | In the state folder | What it is |
 |---|---|
 | `managed.yaml` | The changes made in the WebUI. |
-| `state.db` | What the household did: where each story was left, favourites, counts for limits. |
+| `state.db` | What the household did: where each story was left, favourites, counts for limits, and what each profile listened to where history is switched on. |
 | `identity.json` | PIN hashes, secrets and sign-ins to services. Readable by the node's account only. |
 | `cache/` | What the sources said of their items, and their pictures. Safe to delete. |
 | `speech/` | Spoken messages made by the voice engine. Made again when missing. |
