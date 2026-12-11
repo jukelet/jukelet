@@ -30,6 +30,13 @@ fn lines(node: &str) -> Result<String, String> {
             let _ = writeln!(out, "{}", line(entry));
         }
         match trail.more_after {
+            // A node that answers a position it was already asked after would be asked the same for ever.
+            Some(more) if after.is_some_and(|after| more <= after) => {
+                let after = after.unwrap_or_default();
+                return Err(format!(
+                    "the node answered audit.log after {after} with more after {more}, which does not read on"
+                ));
+            }
             Some(more) => after = Some(more),
             None => break,
         }
