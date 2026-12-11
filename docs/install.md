@@ -192,6 +192,13 @@ sudo -u jukelet jukeletd hook <name> --state /var/lib/jukelet
 sudo systemctl restart jukelet
 ```
 
+A user who lost the password, the administrator too, is given a new one the same way, over SSH; the running node takes
+it at once, without a restart. There is no other way back to a lost password:
+
+```sh
+sudo -u jukelet jukeletd user password <name> --state /var/lib/jukelet
+```
+
 Until the WebUI signs an account in, a Spotify account is signed in with `jukelet accounts spotify-app` and
 `jukelet accounts sign-in spotify <account>` on the machine, over SSH. The browser opens the address the command
 prints, and is sent back to an address that does not load; copy that address from the browser's address bar into

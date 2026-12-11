@@ -1180,6 +1180,10 @@ configuration document, an export or a log (F-CFG-10, D340):
   log, never returned by the API, and nothing the node prints shows it or its hash.
 - A node always keeps one administrator at least: removing the last one, or giving it another role, is refused
   (`last-administrator`, D345).
+- A lost password, the administrator's too, is replaced only on the machine, by whoever can log in to it (D347):
+  `jukeletd user password <name> --state <folder>` reads the new one from the first line of standard input, asked
+  twice and not shown on a terminal, holds it to the rule above and keeps its hash, under the lock; a running node
+  takes it at once. Neither the API nor the WebUI replaces a forgotten password.
 - Going back to a program older than this row needs a hand, as for sign-ins: such a program refuses an `identity.json`
   with a `users` block. Stop the node and take the block out of the file, keeping the file's mode; the users are made
   again after coming forward.
