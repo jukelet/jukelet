@@ -5,14 +5,16 @@
 //! that until nothing is left to do.
 //!
 //! This first node is single-threaded and synchronous: a plugin call runs to its end before the next thing
-//! happens. That is enough for simulators and for tests, which decide when time passes. Running effects
-//! concurrently, with deadlines, and containing a plugin that panics or hangs (F-PLG-4) come with the
-//! asynchronous runtime, in front of the same `pump`.
+//! happens. That is enough for simulators and for tests, which decide when time passes. A plugin that panics is
+//! contained at the boundary of its calls (the module `contain`, F-PLG-4); running effects concurrently, with
+//! deadlines, and containing a plugin that hangs come with the asynchronous runtime, in front of the same `pump`.
 
 mod api;
+mod contain;
 mod marks;
 mod trace;
 pub use api::Media;
+use contain::Contained;
 
 /// What a sound is for (F-ACT-11): the announcement it becomes once it is made, with the text it says, or none, as it
 /// is made ahead of time for the configuration of this number.
@@ -350,7 +352,7 @@ struct SignInSaid {
 /// keep playback going, and refuses a play itself when its service really said to wait. Once it refused such a call
 /// itself, it is not asked for a play either until the seconds it said have passed (`held`).
 struct Watched {
-    inner: Box<dyn Source>,
+    inner: Contained<dyn Source>,
     /// The plugin of the source, by which its items are identified, and the node's cache: what the source says of
     /// how long an item may be kept is noted there with every item it answers with, whatever asked
     /// ([`Cache::lifetime`]).
@@ -698,7 +700,7 @@ struct SourceInstance {
 impl SourceInstance {
     fn new(
         instance: config::SourceInstance,
-        plugin: Box<dyn Source>,
+        plugin: Contained<dyn Source>,
         requests: crate::http::Requests,
         cache: Option<Cache>,
     ) -> Self {
@@ -786,7 +788,7 @@ impl Budget {
 struct OutputInstance {
     key: ConfigKey,
     instance: PluginInstance,
-    plugin: Box<dyn Output>,
+    plugin: Contained<dyn Output>,
     /// The attached devices: the plugin's identifier and the key the core knows the device by.
     devices: BTreeMap<String, ConfigKey>,
     /// What each attached device declared it accepts, so that a change of it is seen.
@@ -802,7 +804,7 @@ struct SurfaceInstance {
     /// two instances whose devices have the same identifier, as virtual surfaces do, keep their own places,
     /// and an instance that a change replaces in its place gives its devices the same names.
     place: String,
-    plugin: Box<dyn Surface>,
+    plugin: Contained<dyn Surface>,
     devices: BTreeMap<String, (SurfaceId, KeyGrid)>,
 }
 
@@ -1229,7 +1231,7 @@ impl Node {
         let mut sources = BTreeMap::new();
         for (key, instance) in &config.sources {
             let requests = crate::http::Requests::default();
-            match plugins.source_of(key, instance, &requests) {
+            match contain::made(|| plugins.source_of(key, instance, &requests)) {
                 Ok(plugin) => {
                     let instance =
                         SourceInstance::new(instance.clone(), plugin, requests, cache.clone());
@@ -2077,7 +2079,7 @@ impl Node {
                 continue;
             }
             let requests = crate::http::Requests::default();
-            match plugins.source_of(key, instance, &requests) {
+            match contain::made(|| plugins.source_of(key, instance, &requests)) {
                 Ok(plugin) => {
                     let mut made =
                         SourceInstance::new(instance.clone(), plugin, requests, self.cache.clone());
@@ -2659,11 +2661,13 @@ impl Node {
                 continue;
             }
             let unknown = !self.items.contains_key(&id) && !self.missing.contains(&id);
-            let kept = match (&self.cache, unknown && !self.not_in_cache.contains(&id)) {
+            // What the cache kept of an item whose source failed is not shown: the item is unavailable.
+            let cached = unknown && !self.not_in_cache.contains(&id) && !self.of_failed_source(id);
+            let kept = match (&self.cache, cached) {
                 (Some(cache), true) => cache.kept(id, now),
                 _ => None,
             };
-            if unknown && kept.is_none() {
+            if cached && kept.is_none() {
                 self.not_in_cache.insert(id);
             }
             if let Some(cache) = &self.cache
@@ -2734,6 +2738,7 @@ impl Node {
             unreached,
             away,
             missing,
+            failed,
             kept,
             unwritten,
             urls,
@@ -2846,6 +2851,19 @@ impl Node {
                 gone.push(id);
             } else if first {
                 // The core is told of one it never knew too: a queue that took it in passes over it (D230).
+                gone.push(id);
+            }
+        }
+        // An item of a source whose plugin failed is unavailable, as one its source does not have, and is asked for
+        // again as such an item is; the log said why once, and the cache keeps what it kept of it.
+        for id in failed {
+            let first = self.missing.insert(id);
+            self.ask_after.insert(id, self.running + DESCRIBE_EVERY);
+            self.unreached.remove(&id);
+            self.away.remove(&id);
+            self.from_cache.remove(&id);
+            self.said.remove(&id);
+            if self.items.remove(&id).is_some() || first {
                 gone.push(id);
             }
         }
@@ -3025,6 +3043,8 @@ impl Node {
     /// Handles everything the plugins have reported, and what follows from it, until nothing is left. Returns
     /// how many reports were handled.
     pub fn pump(&mut self) -> usize {
+        // What a plugin that panicked had is taken for gone first: what it reported before is dropped with it.
+        self.contain();
         self.fetch_artwork(ARTWORK_AT_ONCE);
         self.take_pictures();
         self.take_pin_checks();
@@ -3437,6 +3457,8 @@ impl Node {
             let image = for_device(image, shift, background);
             taken[index] = match plugin.set_key_image(device.clone(), row, column, image) {
                 Ok(()) => Some((hash.clone(), shift)),
+                // The failure of the surface is said once, not for every key.
+                Err(_) if plugin.failed() => None,
                 Err(error) => {
                     log.push(format!(
                         "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
@@ -5816,6 +5838,10 @@ impl Node {
         let Some(instance) = self.outputs.get_mut(&index) else {
             return;
         };
+        // An instance that failed has no devices until it is made anew.
+        if instance.plugin.failed() {
+            return;
+        }
         let devices = match instance.plugin.devices() {
             Ok(devices) => devices,
             Err(error) => {
@@ -5985,6 +6011,10 @@ impl Node {
         let Some(instance) = self.surfaces.get_mut(&index) else {
             return;
         };
+        // An instance that failed has no devices until it is made anew.
+        if instance.plugin.failed() {
+            return;
+        }
         let devices = match instance.plugin.devices() {
             Ok(devices) => devices,
             Err(error) => {
@@ -6137,6 +6167,8 @@ impl Node {
             let image = for_device(image, shift, background);
             taken[index] = match plugin.set_key_image(device.clone(), row, column, image) {
                 Ok(()) => Some(sent),
+                // The failure of the surface is said once, not for every key.
+                Err(_) if plugin.failed() => None,
                 Err(error) => {
                     self.log.push(format!(
                         "the surface '{device}' refused the image of key {row}, {column}: {error:?}"
@@ -7003,7 +7035,7 @@ fn new_output(
         queue: queue.clone(),
         origin: Origin::Output(number),
     });
-    match plugins.output(&instance.plugin, &instance.settings, sink) {
+    match contain::made(|| plugins.output(&instance.plugin, &instance.settings, sink)) {
         Ok(plugin) => Ok((
             number,
             OutputInstance {
@@ -7033,7 +7065,7 @@ fn new_surface(
         queue: queue.clone(),
         origin: Origin::Surface(number),
     });
-    match plugins.surface(&instance.plugin, &instance.settings, sink) {
+    match contain::made(|| plugins.surface(&instance.plugin, &instance.settings, sink)) {
         Ok(plugin) => Ok((
             number,
             SurfaceInstance {
@@ -7220,6 +7252,7 @@ fn describe(
     let mut unreached = BTreeSet::new();
     let mut away = BTreeSet::new();
     let mut missing = BTreeSet::new();
+    let mut failed = BTreeSet::new();
     let mut kept = Vec::new();
     let mut unwritten = None;
     let mut urls = BTreeMap::new();
@@ -7240,6 +7273,11 @@ fn describe(
         let kind = instance.instance.plugin.clone();
         let source = &mut instance.plugin;
         asked.insert(item.id);
+        // A source whose plugin failed is asked nothing until it is made anew (F-PLG-4).
+        if source.inner.failed() {
+            failed.insert(item.id);
+            continue;
+        }
         let (account, stands_in) = account_to_describe(config, signed_in, &item.source, item.id);
         let answer = match refused.contains(&item.source) {
             true => Err(PluginError::AuthorisationNeeded),
@@ -7343,6 +7381,7 @@ fn describe(
         unreached,
         away,
         missing,
+        failed,
         kept,
         unwritten,
         urls,
@@ -7432,6 +7471,8 @@ struct Described {
     unreached: BTreeSet<ItemId>,
     away: BTreeSet<ItemId>,
     missing: BTreeSet<ItemId>,
+    /// The items of sources whose plugins failed, which were not asked for.
+    failed: BTreeSet<ItemId>,
     /// What the cache kept of items whose sources could not say them now.
     kept: Vec<Item>,
     /// Why the cache could not keep what a source said, the first time since it last could: said whatever became of
