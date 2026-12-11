@@ -733,26 +733,26 @@ external-programs: []
 - **Linked plugins** implement Rust traits that a test keeps in step with the same WIT (ADR 0027) and run the
   same suites.
 
-## 14. Contract 0.14 as built
+## 14. Contract 0.15 as built
 
 The WIT in this document is a draft of the whole contract. The part that exists is
-`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.14.0: the interfaces `types`, `source`, `tree-provider`, `output`,
+`crates/jukelet-plugin-api/wit/plugin.wit`, version 0.15.0: the interfaces `types`, `source`, `tree-provider`, `output`,
 `surface` and `host-events`, each cut down to what milestones 0.1 to 0.4 use so far. When the draft first met
 `wasm-tools` 1.252.0 on 2026-11-29 it did not parse as one package: the worlds import host interfaces (`host-log`,
 `host-store` and others) that section 10 shows only as a selection. The contract therefore imports `host-events` alone.
 
 What the contract changed with respect to the draft above, in 0.1 (the walking skeleton), in 0.2 (row C1 of
 [`plan-0.1.md`](plan-0.1.md), 2026-12-01), in 0.3 (row C9, the same day) and in 0.4 (milestone 0.2: row C3 of
-[`plan-0.2.md`](plan-0.2.md), the item's kind; and row D2, the start position of D25) and in 0.5 (row D4, the
-numbers and dates that series order by, D61), in 0.6 (milestone 0.3: row E1a of [`plan-0.3.md`](plan-0.3.md), the
-tree provider port of ADR 0032), in 0.7 (row D2 of the same plan: announcements and the content policy), in 0.8
-(D99 of the same plan: the containers an item is in) and in 0.9 (milestone 0.4: row B1 of
-[`plan-0.4.md`](plan-0.4.md), the accounts of a source, D167), in 0.10 (row B2 of the same plan: the sign-in of an
-account, D87), in 0.11 (row C1 of the same plan: the account of a call, D182 to D184; what a service's terms ask
-of an item, D90, D169 and D185), in 0.12 (row D4 of the same plan: what someone else plays on an output, D196
-and D197), in 0.13 (row C2 of the same plan: a search of a source's catalogue and a favourite marked at an
-account, decided by the owner on 2026-12-07) and in 0.14 (row D3 of the same plan: the account of a play request,
-D210):
+[`plan-0.2.md`](plan-0.2.md), the item's kind; and row D2, the start position of D25) and in 0.5 (row D4, the numbers
+and dates that series order by, D61), in 0.6 (milestone 0.3: row E1a of [`plan-0.3.md`](plan-0.3.md), the tree provider
+port of ADR 0032), in 0.7 (row D2 of the same plan: announcements and the content policy), in 0.8 (D99 of the same plan:
+the containers an item is in) and in 0.9 (milestone 0.4: row B1 of [`plan-0.4.md`](plan-0.4.md), the accounts of a
+source, D167), in 0.10 (row B2 of the same plan: the sign-in of an account, D87), in 0.11 (row C1 of the same plan: the
+account of a call, D182 to D184; what a service's terms ask of an item, D90, D169 and D185), in 0.12 (row D4 of the same
+plan: what someone else plays on an output, D196 and D197), in 0.13 (row C2 of the same plan: a search of a source's
+catalogue and a favourite marked at an account, decided by the owner on 2026-12-07), in 0.14 (row D3 of the same plan:
+the account of a play request, D210) and in 0.15 (row D5 of the same plan: the services a device plays with an account
+of its own, D208):
 
 | Draft | Contract as built | Why |
 |---|---|---|
@@ -785,6 +785,7 @@ D210):
 | `rate-limited(u32)`: "retry after this many seconds" | The service's own wait only, as with HTTP 429 or a spent quota, and the host holds the source back for it; a plugin that paces itself answers `timeout` and asks when its count has room (stated on 2026-12-08, still 0.13: a meaning written down, no type changed) | Row C1 of `plan-0.4.md`, D172 and D176: the Spotify plugin answered its own ceiling with `rate-limited`, so the host held the whole source back and logged that the service asked to wait, which it had not, and a press waited behind it. The host takes `rate-limited` as the service's word: it holds the source, or the marks of an account, for that long and says so in the log |
 | `output.play-request` without an account (0.1 to 0.13): what plays a service's item is the output's own sign-in at the service | `play-request.account: option<account-id>` (0.14) | Row D3 of `plan-0.4.md`, D210: a Spotify Connect device plays with an account of the service, and the household wants it to be the account of whoever listens, as the listing and the marks already are (F-SRC-10). The host names the account at the item's source that the owner of the session hears the item with, under the mode of the station whose output it is (`core.account.<source>`, as for a favourite's mark), whichever part of the core asked for the request; none for a source without accounts and for an announcement's clip. An output that plays with a sign-in of its own ignores it: a Sonos speaker plays a Spotify item with the account the speaker holds (D88), whoever listens, as before. The Spotify Connect output plays with it and refuses a request for an account that does not see the device. The output suite names the account its harness gives (`Harness::account`, none by default) |
 | `timeout` without a meaning for an output | An output's `timeout` to `play` is "not now": it cannot take the request at this moment, and it is no sign of the network (stated on 2026-12-08, 0.14: a meaning written down, no type changed) | Row D3 of `plan-0.4.md`: the Spotify Connect output paces the app's requests and refuses a listener's command it has no room for at once, with `timeout`, never `rate-limited`, which is the service's wait (the row above). The host plays nothing, says in its log that the output could not take the request now and that this is no sign of the network, asks no probe of the network as it does for a start that failed otherwise (ADR 0018), and the item's tiles say for a while that it did not play, as after any start that failed (D18). How long until the output can is the output's to say: the Spotify Connect output says it in its own log line, from its count |
+| `accepted-service.account-on-device`, a flag on each service a device plays | `accepted-forms.own-accounts: list<string>` (0.15): of `services`, those the device plays with an account it holds itself, whatever account a request names | Row D5 of `plan-0.4.md`, D208: one account of a service streams in one place at a time, so the host must know which account each of its sessions streams with. A Sonos speaker plays Spotify with the account its household added to it and ignores the request's account (D88), while a Spotify Connect device plays with the account the request names (D210); the core could not tell them apart from `services`, and it may not tell them apart by the device's type (F-OUT-0). The household's configuration says which of a source's accounts a device that lists the service plays with (`outputs.<output>.accounts`), the source's account for nobody in particular without it. The Sonos plugin lists `spotify` where it lists the service, the Spotify Connect output and the local output list nothing. The output suite checks that a service listed here is one of `services`. The draft's list of `accepted-service` records is not taken: the services stay a list of words, as before |
 | Paging totals | Left out | Added with the first plugin that needs them |
 
 ### Containers and codecs

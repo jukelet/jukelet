@@ -3095,7 +3095,13 @@ fn the_speakers_of_a_household_without_the_service_do_not_say_they_play_it() {
         Box::new(Recorder::new()),
     );
     with.poll_at(Instant::now());
-    assert_eq!(with.devices().unwrap()[0].accepts.services, ["spotify"]);
+    let accepts = &with.devices().unwrap()[0].accepts;
+    assert_eq!(accepts.services, ["spotify"]);
+    assert_eq!(
+        accepts.own_accounts,
+        ["spotify"],
+        "a speaker plays the service with the account its household added, whatever a request names"
+    );
 
     let mut without = Sonos::on(
         speakers.clone(),
@@ -3107,6 +3113,7 @@ fn the_speakers_of_a_household_without_the_service_do_not_say_they_play_it() {
     without.poll_at(Instant::now());
     let devices = without.devices().unwrap();
     assert!(devices[0].accepts.services.is_empty());
+    assert!(devices[0].accepts.own_accounts.is_empty());
     assert_eq!(
         devices[0].accepts.http_schemes,
         ["http"],

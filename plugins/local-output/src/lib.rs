@@ -55,6 +55,7 @@ fn accepted() -> AcceptedForms {
         local_files: true,
         containers: words(&CONTAINERS),
         codecs: words(&CODECS),
+        own_accounts: Vec::new(),
     }
 }
 

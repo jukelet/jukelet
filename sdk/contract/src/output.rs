@@ -60,6 +60,7 @@ pub trait Harness {
 ///   (contract 0.12). An output that cannot tell says nothing of it.
 /// - Answer `not-supported` to an announcement in a way the device does not declare, changing nothing (contract 0.7).
 /// - Answer `device-gone` for a device it does not have.
+/// - List among the services it plays with an account of its own only services it plays (contract 0.15).
 pub fn check(harness: &mut dyn Harness) {
     let devices = harness.output().devices().expect("devices succeeds");
     assert_eq!(
@@ -79,6 +80,14 @@ pub fn check(harness: &mut dyn Harness) {
             assert!(
                 crate::is_word(word),
                 "'{}' names what it plays in words, not '{word}'",
+                device.id
+            );
+        }
+        // A service played with an account of the device's own is a service the device plays (contract 0.15).
+        for service in &accepts.own_accounts {
+            assert!(
+                accepts.services.contains(service),
+                "'{}' plays '{service}' with an account of its own, but does not list it among its services",
                 device.id
             );
         }

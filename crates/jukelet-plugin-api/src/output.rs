@@ -21,6 +21,10 @@ pub struct AcceptedForms {
     /// that is not listed is not accepted; one that does not say is accepted and may fail when it is played.
     pub containers: Vec<String>,
     pub codecs: Vec<String>,
+    /// Of `services`, those whose items the device plays with an account it holds itself, whatever account a
+    /// request names (contract 0.15): a network speaker to which its household added the service. A service the
+    /// device plays with the account of the request, as a device that a service's app plays on does, is not listed.
+    pub own_accounts: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

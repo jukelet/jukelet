@@ -114,7 +114,8 @@ pub const NAME_LONGEST: usize = 64;
 /// How often the position counted on between reads is reported.
 pub const POSITION_EVERY: Duration = Duration::from_secs(1);
 
-/// What a device accepts: the service's items, which it plays with an account's client of its own.
+/// What a device accepts: the service's items, which it plays with the account the request names, not with an
+/// account of its own, so it lists none among `own_accounts` (contract 0.15).
 fn accepted() -> AcceptedForms {
     AcceptedForms {
         services: vec![SERVICE.into()],

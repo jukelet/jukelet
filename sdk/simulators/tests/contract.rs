@@ -409,7 +409,8 @@ fn speakers() -> Speakers {
     };
     let host = Recorder::new();
     let devices = vec![
-        // A network speaker: plain HTTP and its own client for one service.
+        // A network speaker: plain HTTP and its own client for one service, which plays with the account the speaker
+        // holds.
         device(
             "living-room",
             AcceptedForms {
@@ -418,6 +419,7 @@ fn speakers() -> Speakers {
                 local_files: false,
                 containers: vec!["mp3".into(), "mp4".into()],
                 codecs: vec!["aac".into(), "mp3".into()],
+                own_accounts: vec!["spotify".into()],
             },
         ),
         // The node's own audio output.
@@ -429,6 +431,7 @@ fn speakers() -> Speakers {
                 local_files: true,
                 containers: vec!["mp3".into(), "ogg".into()],
                 codecs: vec!["mp3".into(), "opus".into(), "vorbis".into()],
+                own_accounts: vec![],
             },
         ),
         // The browser of demo mode: anything over HTTP, and no other form is left to refuse but one it cannot
@@ -441,6 +444,7 @@ fn speakers() -> Speakers {
                 local_files: true,
                 containers: vec!["mp3".into()],
                 codecs: vec!["mp3".into()],
+                own_accounts: vec![],
             },
         ),
     ];

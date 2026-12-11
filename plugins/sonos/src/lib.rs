@@ -72,14 +72,18 @@ pub fn check_host(text: &str) -> Result<(), String> {
 
 /// What every speaker accepts. A speaker does not say whether its household has added the Spotify service, so the
 /// speakers are taken to play the service's items unless the settings say that the household has none (`spotify`);
-/// one that cannot refuses the item when it is handed over.
+/// one that cannot refuses the item when it is handed over. A speaker plays the service's items with the account its
+/// household added to it, whatever account a request names, so it says that it plays them with an account of
+/// its own (contract 0.15).
 fn accepted(spotify: bool) -> AcceptedForms {
     let words = |list: &[&str]| list.iter().map(|word| String::from(*word)).collect();
+    let services: Vec<String> = match spotify {
+        true => vec![speaker::SPOTIFY.into()],
+        false => Vec::new(),
+    };
     AcceptedForms {
-        services: match spotify {
-            true => vec![speaker::SPOTIFY.into()],
-            false => Vec::new(),
-        },
+        own_accounts: services.clone(),
+        services,
         http_schemes: vec!["http".into()],
         local_files: false,
         containers: words(&CONTAINERS),

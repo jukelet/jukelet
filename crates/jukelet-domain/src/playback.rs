@@ -78,6 +78,10 @@ pub struct Accepts {
     /// consequences).
     pub containers: Vec<Slug>,
     pub codecs: Vec<Slug>,
+    /// Of `services`, those whose items the output plays with an account it holds itself, whatever account a request
+    /// names, as a network speaker does (contract 0.15). The household's configuration says which account that is
+    /// (F-OUT-6); a service not listed is played with the account of whoever listens.
+    pub own_accounts: Vec<Slug>,
 }
 
 impl Accepts {
@@ -484,6 +488,7 @@ mod tests {
             local_files: false,
             containers: words(&["adts", "mp3", "mp4"]),
             codecs: words(&["aac", "mp3"]),
+            own_accounts: vec![service("spotify")],
         }
     }
 
@@ -495,6 +500,7 @@ mod tests {
             local_files: true,
             containers: words(&["mp3", "ogg"]),
             codecs: words(&["mp3", "opus"]),
+            own_accounts: vec![],
         }
     }
 

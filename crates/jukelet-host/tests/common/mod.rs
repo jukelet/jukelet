@@ -750,12 +750,21 @@ impl Plugins for Simulators {
             .flatten()
             .filter_map(|word| word.as_str().map(String::from))
             .collect();
+        // With `own-accounts: [spotify, …]`, the device plays these services with an account it holds itself, as a
+        // network speaker to which its household added the service does (contract 0.15).
+        let own_accounts: Vec<String> = (settings.get("own-accounts"))
+            .and_then(|services| services.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|word| word.as_str().map(String::from))
+            .collect();
         let accepts = AcceptedForms {
             services,
             http_schemes: schemes.into_iter().map(Into::into).collect(),
             local_files,
             containers: plays.clone(),
             codecs: plays,
+            own_accounts,
         };
         let device = Speaker {
             id: "tab".into(),
