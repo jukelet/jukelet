@@ -866,6 +866,69 @@ fn a_session_keeps_its_account_when_a_mode_names_another() {
     assert!(!played(&ended), "{ended:?}");
 }
 
+/// The setup of `document` with the folder of the service, as [`start_with_folder`] has it.
+fn setup_with_folder(document: Json) -> Setup {
+    let mut setup = setup(&config(document));
+    let mut folder = track(FOLDER, "Songs", ItemType::Folder);
+    (folder.forms, folder.has_children) = (Vec::new(), true);
+    setup.items.push(folder);
+    setup
+}
+
+/// A session forgets the account it took when a change of the configuration takes the account away: its next entry
+/// takes the account its owner hears the source with now, and waits for that one's sign-in, rather than naming one
+/// that no sign-in mends. A change that leaves the account there leaves it to the session.
+#[test]
+fn a_session_forgets_an_account_that_the_configuration_takes_away() {
+    // Mia's account `kids` goes, and she hears the service with `teens` instead.
+    let mut without_kids = with_folder();
+    without_kids["sources"]["service"]["accounts"] =
+        json!({ "family": { "label": "Family" }, "teens": {} });
+    without_kids["profiles"]["mia"]["behaviours"] = json!({ "core.account.service": "teens" });
+    let (mut core, home) = start_with_folder(with_folder());
+    core.step(signed_out(&[]));
+    let (one, _) = play_entry(&mut core, &home, "One");
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup_with_folder(without_kids.clone())),
+    });
+    let session = core.session(&output()).expect("the entry plays on");
+    assert_eq!(session.accounts, BTreeMap::new());
+    core.step(signed_out(&["teens"]));
+    let ended = ends(&mut core, one);
+    assert_eq!(refused(&ended), Some(&needs("teens")), "{ended:?}");
+
+    let (mut core, home) = start_with_folder(with_folder());
+    core.step(signed_out(&[]));
+    let (one, _) = play_entry(&mut core, &home, "One");
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup_with_folder(without_kids)),
+    });
+    core.step(signed_out(&[]));
+    let ended = ends(&mut core, one);
+    assert_eq!(
+        requested(&ended),
+        Some((id(TWO), Some(slug("teens")))),
+        "{ended:?}"
+    );
+
+    // Mia hears the service with the family's account from now on, and `kids` stays: her session keeps it.
+    let mut with_kids = with_folder();
+    with_kids["profiles"]["mia"]["behaviours"] = json!({ "core.account.service": "family" });
+    let (mut core, home) = start_with_folder(with_folder());
+    core.step(signed_out(&[]));
+    let (one, _) = play_entry(&mut core, &home, "One");
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup_with_folder(with_kids)),
+    });
+    core.step(signed_out(&[]));
+    let ended = ends(&mut core, one);
+    assert_eq!(
+        requested(&ended),
+        Some((id(TWO), Some(slug("kids")))),
+        "{ended:?}"
+    );
+}
+
 /// The favourite records of a step.
 fn favourites_kept(outputs: &[Output]) -> Vec<Record> {
     (outputs.iter())

@@ -393,6 +393,13 @@ impl Whose {
             accounts: BTreeMap::new(),
         }
     }
+
+    /// Forgets the account of each source that `kept` does not keep, so that the session's next request for an item
+    /// of the source takes the account anew.
+    pub(crate) fn keep_accounts(&mut self, kept: &impl Fn(&ConfigKey, &Slug) -> bool) {
+        self.accounts
+            .retain(|source, account| kept(source, account));
+    }
 }
 
 /// What account a session streams with, as its request was made.
@@ -1593,6 +1600,21 @@ impl Playback {
     /// The session of an output, if it has one.
     pub(crate) fn session(&self, output: &ConfigKey) -> Option<&Session> {
         self.outputs.get(output)?.playing.as_ref()
+    }
+
+    /// Forgets the accounts that `kept` does not keep in every session and in all that goes on as one: the queue that
+    /// waits to go on, and what an output let go of while it was paused.
+    pub(crate) fn keep_accounts(&mut self, kept: &impl Fn(&ConfigKey, &Slug) -> bool) {
+        let sessions = (self.outputs.values_mut()).filter_map(|attached| attached.playing.as_mut());
+        for session in sessions {
+            session.whose.keep_accounts(kept);
+        }
+        if let Some(following) = self.following.as_mut() {
+            following.whose.keep_accounts(kept);
+        }
+        for left in self.last.values_mut().filter_map(|last| last.left.as_mut()) {
+            left.whose.keep_accounts(kept);
+        }
     }
 
     /// Notes that the session of `output` streams the items of `source` with `account`, if it took none for the source
