@@ -10,16 +10,22 @@
 //! (`VACUUM`) and truncates the log. Neither reaches what the file system or the storage medium keeps of blocks
 //! the database once used.
 
-use jukelet_core::storage::{Entry, Purge, Record, StoreError, Write, validate};
-/// The port and the store of tests and of a node that keeps nothing, for programs that start a node.
-pub use jukelet_core::storage::{MemoryStore, Store};
+use jukelet_core::storage::{Entry, Purge, Record, StoreError, validate};
+/// The port, its writes and the store of tests and of a node that keeps nothing, for programs that start a node.
+pub use jukelet_core::storage::{MemoryStore, Store, Write};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
 use std::time::Duration;
 
 /// The version of the tables below, kept in the database's `user_version`. A change to the tables raises it
 /// and adds a migration.
-const SCHEMA: i64 = 1;
+pub const SCHEMA: i64 = 1;
+
+/// The collection of the replacements of automatic snapshots that deletions owe (NF-PRIV-1). A deletion that a person
+/// asked for puts a record here in its batch, under a key of its own, such as the deletion's record identifier; the
+/// program that keeps the snapshots replaces those taken before with one taken after, and then deletes the record. So
+/// a replacement owed when the program stopped is made when it runs again.
+pub const SNAPSHOTS_OWED: &str = "snapshots-owed";
 
 const TABLES: &str = "
     CREATE TABLE records (
@@ -402,6 +408,37 @@ pub fn check(path: &Path) -> Result<(), StoreError> {
         )));
     }
     Ok(())
+}
+
+/// What is wrong with the state database at `path`, as SQLite's quick check finds it, or nothing when it finds the
+/// database whole; a file that is not a database at all is damaged too. It reads every page once, so it takes time in
+/// proportion to the database's size. A database that cannot be looked at for another reason, as a file this program
+/// may not read, is an error and not damage: nothing need be wrong with it. The file is opened only to be read.
+pub fn damage(path: &Path) -> Result<Option<String>, StoreError> {
+    let connection = read_only(path)?;
+    // The first problem the check finds, or "ok".
+    let checked = connection.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0));
+    match checked {
+        Ok(checked) if checked == "ok" => Ok(None),
+        Ok(problem) => Ok(Some(problem)),
+        Err(error)
+            if matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
+            ) =>
+        {
+            Ok(Some(error.to_string()))
+        }
+        Err(error) => Err(failed(error)),
+    }
+}
+
+/// The version of the schema of the state database at `path`, which is there; 0 for a database without tables. The
+/// file is opened only to be read.
+pub fn schema(path: &Path) -> Result<i64, StoreError> {
+    read_only(path)?
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(failed)
 }
 
 /// Marks the state database at `path`, a copy that is to replace a node's, as put back from a copy, so that the node's
