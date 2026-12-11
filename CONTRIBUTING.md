@@ -77,6 +77,9 @@ files value by value and never rewrite them (the layers of ADR 0005; `docs/confi
 keeps its state in memory. `jukeletd pin <profile> --state <folder>` reads a PIN of four digits from standard input,
 without showing it when that is a terminal, and keeps its Argon2id hash in `identity.json` in that folder, readable by
 its owner only, for a profile whose configuration says `switch: { pin: required }`; `--clear` takes it away.
+`jukeletd user password <name> --state <folder>` gives a user of the node a new password, read the same way (asked
+twice on a terminal) and kept as a hash beside the PINs: the way back to a lost password, the administrator's too, for
+whoever can log in to the machine, and the only one; a running node takes it at once.
 `jukeletd backup --state <folder> --to <file>` copies `state.db`, also while a node runs on the folder, whole as it was
 at one moment, and `--identity <file>` copies `identity.json` into a file readable by its owner only.
 Nothing else of the folder is copied: `managed.yaml` is configuration, which the node writes whole, so copy it as a file

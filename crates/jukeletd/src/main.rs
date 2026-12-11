@@ -24,6 +24,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd pin <profile> --state <folder> [--clear]
        jukeletd secret <name> --state <folder> [--clear]
        jukeletd hook <name> --state <folder> [--clear]
+       jukeletd user password <name> --state <folder>
        jukeletd backup --state <folder> [--to <file>] [--identity <file>]
        jukeletd restore --state <folder> [--from <file>] [--identity <file>]
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
@@ -75,6 +76,11 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  keep it in identity.json in the node's state folder, and print the path to call:
                  /hooks/<token>, at the address of --hooks. With --clear, take the webhook away.
                  A node reads the tokens when it starts.
+  user password  Give a user of the node a new password, as when it is lost, the administrator's too:
+                 8 to 128 characters, read from the first line of standard input, asked twice and not
+                 shown when that is a terminal, kept as a hash in identity.json in the node's state
+                 folder. It is the only way to a lost password, and it needs someone who can log in to
+                 the machine. A running node takes the new password at once.
   backup         Copy the state and the identity data of a node's state folder, also while the node
                  runs, each into a new file: with --to, the state database, whole as it was at one
                  moment; with --identity, the identity data (identity.json: the PINs, secrets, tokens
@@ -147,6 +153,11 @@ enum Command {
         name: String,
         state: PathBuf,
         clear: bool,
+    },
+    /// A new password for a user (ADR 0023), as when it is lost.
+    UserPassword {
+        name: String,
+        state: PathBuf,
     },
     Query {
         name: String,
@@ -233,6 +244,39 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 state: state
                     .ok_or("pin needs --state: the node's state folder, where PINs are kept")?,
                 clear,
+            })
+        }
+        Some("user") => {
+            match arguments.next() {
+                Some("password") => {}
+                Some(other) => {
+                    return Err(format!("user has no command '{other}'; it has password"));
+                }
+                None => return Err("user needs a command: password".into()),
+            }
+            let (mut name, mut state) = (None, None);
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--state" => {
+                        let folder = arguments.next().ok_or("--state needs a value")?;
+                        state = Some(PathBuf::from(folder));
+                    }
+                    option if option.starts_with('-') => {
+                        return Err(format!("user password has no option '{option}'"));
+                    }
+                    named if name.is_none() => name = Some(named.to_owned()),
+                    extra => {
+                        return Err(format!(
+                            "user password takes one name; '{extra}' is one more"
+                        ));
+                    }
+                }
+            }
+            Ok(Command::UserPassword {
+                name: name.ok_or("user password needs the name of a user")?,
+                state: state.ok_or(
+                    "user password needs --state: the node's state folder, where users are kept",
+                )?,
             })
         }
         Some(command @ ("backup" | "restore")) => {
@@ -519,6 +563,12 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+        Ok(Command::UserPassword { name, state }) => {
+            if let Err(problem) = user_password(&name, &state) {
+                eprintln!("jukeletd: {}", shown(&problem));
+                return ExitCode::FAILURE;
+            }
+        }
         Ok(Command::Backup {
             state,
             to,
@@ -608,6 +658,49 @@ fn pin(profile: &str, state: &std::path::Path, clear: bool) -> Result<(), String
         "The profile '{profile}' has a new PIN. Its key is not checked against the configuration: it is the key \
          of the profile whose configuration says `switch: {{ pin: required }}`."
     );
+    Ok(())
+}
+
+/// Gives a user a new password in the identity data of the state folder `state`, as when it is lost: the only way to
+/// one, for whoever can log in to the machine. The password is the first line of standard input; from a terminal it is
+/// not shown and is asked twice, so that a slip of a finger does not lock the user out.
+fn user_password(name: &str, state: &std::path::Path) -> Result<(), String> {
+    use jukelet_host::users::{Users, valid_password};
+    let users = Users::in_folder(state);
+    // Asked first, so that no one types a password for a name that is no user's.
+    if users
+        .get(name)
+        .map_err(|refused| refused.to_string())?
+        .is_none()
+    {
+        return Err(format!(
+            "there is no user '{name}' in the identity data of {}",
+            state.display()
+        ));
+    }
+    let terminal = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let read = |asked: &str| {
+        let line = if terminal {
+            eprint!("{asked}");
+            rpassword::read_password()
+        } else {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).map(|_| line)
+        };
+        line.map(|line| line.trim_end_matches(['\r', '\n']).to_owned())
+            .map_err(|error| format!("the password cannot be read from standard input: {error}"))
+    };
+    let password = read(&format!(
+        "New password of '{name}' (8 to 128 characters, not shown): "
+    ))?;
+    valid_password(&password)?;
+    if terminal && read("The same again: ")? != password {
+        return Err("the two passwords differ; nothing was changed".into());
+    }
+    users
+        .set_password(name, &password)
+        .map_err(|refused| refused.to_string())?;
+    println!("The user '{name}' has a new password.");
     Ok(())
 }
 
@@ -858,6 +951,35 @@ mod tests {
         assert!(command("secret ha-token").is_err());
         assert!(command("secret a b --state s").is_err());
         assert!(command("secret --state s").is_err());
+    }
+
+    #[test]
+    fn a_users_password_is_set_in_the_state_folder() {
+        assert_eq!(
+            command("user password ada --state /var/lib/jukelet"),
+            Ok(Command::UserPassword {
+                name: "ada".into(),
+                state: "/var/lib/jukelet".into(),
+            })
+        );
+        assert_eq!(
+            command("user password --state s ada"),
+            Ok(Command::UserPassword {
+                name: "ada".into(),
+                state: "s".into(),
+            })
+        );
+        assert_eq!(
+            command("user password ada"),
+            Err(
+                "user password needs --state: the node's state folder, where users are kept".into()
+            )
+        );
+        assert!(command("user password --state s").is_err());
+        assert!(command("user password ada bob --state s").is_err());
+        assert!(command("user password ada --clear --state s").is_err());
+        assert!(command("user remove ada --state s").is_err());
+        assert!(command("user").is_err());
     }
 
     #[test]
