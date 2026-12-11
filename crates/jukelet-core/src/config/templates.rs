@@ -658,6 +658,113 @@ fn time_of_day(written: &str) -> bool {
     super::minute(written).is_some()
 }
 
+/// A template's rule with a value in every hole, for checking what the template itself says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sampled {
+    /// The template's name.
+    pub template: String,
+    pub rule: Map<String, Value>,
+    /// Where in the rule a hole was filled, as the keys that lead there: `then.0.with.profile`.
+    pub holes: Vec<String>,
+}
+
+/// Every template of `document` that is read whole, made into a rule with a value in every hole: the parameter's
+/// default, or else a made-up value of its kind. What such a rule refers to outside its holes is what the template
+/// itself refers to, whoever makes a rule from it. A template that is wrong is left out; [`expand`] says why.
+#[must_use]
+pub fn sampled(document: &Map<String, Value>) -> Vec<Sampled> {
+    let Some(Value::Object(written)) = document.get(SECTION) else {
+        return Vec::new();
+    };
+    let mut made = Vec::new();
+    for (name, template) in written {
+        let Some(template) = read("", template, &mut |_, _| {}) else {
+            continue;
+        };
+        let mut values = BTreeMap::new();
+        values.insert(String::from(RULE_HOLE), Some(Value::String(name.clone())));
+        for (parameter, read) in &template.parameters {
+            values.insert(parameter.clone(), Some(read.sample()));
+        }
+        let mut holes = Vec::new();
+        let rule = (template.rule.iter())
+            .filter_map(|(field, value)| {
+                let value = filled(value, &values, field, &mut holes)?;
+                Some((field.clone(), value))
+            })
+            .collect();
+        made.push(Sampled {
+            template: name.clone(),
+            rule,
+            holes,
+        });
+    }
+    made
+}
+
+/// A value with its holes filled, noting where, as [`fill`] makes it.
+fn filled(
+    value: &Value,
+    values: &BTreeMap<String, Option<Value>>,
+    at: &str,
+    holes: &mut Vec<String>,
+) -> Option<Value> {
+    match value {
+        Value::String(text) => match hole(text).and_then(|name| values.get(name)) {
+            Some(value) => {
+                holes.push(at.into());
+                value.clone()
+            }
+            None => Some(value.clone()),
+        },
+        Value::Array(list) => Some(Value::Array(
+            (list.iter().enumerate())
+                .filter_map(|(index, value)| filled(value, values, &format!("{at}.{index}"), holes))
+                .collect(),
+        )),
+        Value::Object(map) => Some(Value::Object(
+            (map.iter())
+                .filter_map(|(key, value)| {
+                    Some((
+                        key.clone(),
+                        filled(value, values, &format!("{at}.{key}"), holes)?,
+                    ))
+                })
+                .collect(),
+        )),
+        _ => Some(value.clone()),
+    }
+}
+
+impl Parameter {
+    /// A value the parameter takes: its default, or else one of its kind within its range.
+    fn sample(&self) -> Value {
+        if let Some(default) = &self.default {
+            return default.clone();
+        }
+        let bound = (self.min.as_ref())
+            .or(self.max.as_ref())
+            .map(|(_, written)| written.clone());
+        let text = |text: &str| Value::String(text.into());
+        match self.kind {
+            Kind::Number => bound.unwrap_or(Value::from(0)),
+            Kind::Duration => bound.unwrap_or_else(|| text("1m")),
+            Kind::Boolean => Value::Bool(false),
+            Kind::Time => text("00:00"),
+            Kind::Item => text(SAMPLE_ITEM),
+            Kind::Items => Value::Array(alloc::vec![text(SAMPLE_ITEM)]),
+            Kind::Types => Value::Array(alloc::vec![text("episode")]),
+            Kind::Days => Value::Array(alloc::vec![text("mon")]),
+            Kind::Profile => text("profile"),
+            Kind::Key => text("key"),
+            Kind::Words => Value::Object(Map::from_iter([("en".into(), text("…"))])),
+        }
+    }
+}
+
+/// An item's identifier, for a sample of a parameter that takes an item.
+const SAMPLE_ITEM: &str = "itm_00000000000000000000000000";
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,11 +12,12 @@
 //! - They remove nothing: the layers below a pack's are not its own.
 //!
 //! [`manifest`] checks a manifest as written; [`gather`] reads a pack's documents as one layer and refuses what a pack
-//! may not say; [`validate`] checks what they define as a configuration is checked, once the host has made it into the
-//! model; [`provided`] checks the manifest's list of what the pack provides against what it defines. Hosts read the
-//! files.
+//! may not say; [`sample_templates`] puts the rules of the pack's templates beside what it defines, so that
+//! [`validate`] checks them with the rest, as a configuration is checked, once the host has made it into the model;
+//! [`provided`] checks the manifest's list of what the pack provides against what it defines. Hosts read the files.
 
 use super::layers::REMOVE;
+use super::templates::{self, SECTION as TEMPLATES};
 use super::{Document, Problem, SCHEMA};
 use alloc::collections::BTreeMap;
 use alloc::collections::btree_map::Entry;
@@ -453,6 +454,7 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                         place.insert(number);
                         let mut value = value.clone();
                         markers(&mut value, &at, &mut problem);
+                        actions(&value, &at, section == TEMPLATES, &mut problem);
                         let section = (document.entry(section.clone()))
                             .or_insert_with(|| Value::Object(Map::new()));
                         if let Value::Object(section) = section {
@@ -490,6 +492,149 @@ fn markers(value: &mut Value, path: &str, problem: &mut impl FnMut(String, Strin
         }
         _ => {}
     }
+}
+
+/// The actions a rule of a template of a pack may not do, whatever values a household gives it, and why.
+const REFUSED_IN_TEMPLATES: [(&str, &str); 2] = [
+    (
+        "http.request",
+        "a pack's template cannot send an HTTP request: a pack sends nothing over the network, and the requests are the \
+         household's",
+    ),
+    (
+        "profile.switch",
+        "a pack's template cannot switch the profile: the profiles are the household's",
+    ),
+];
+
+/// Refuses the actions a pack may not do in a value written at `path`: in a template's rule (`templated`), those of
+/// [`REFUSED_IN_TEMPLATES`]; anywhere, a `mode.stop` without its mode, which stops whatever mode is on, the
+/// household's too. An action is a map that names it in `do`, as a step does, or in `action`.
+fn actions(value: &Value, path: &str, templated: bool, problem: &mut impl FnMut(String, String)) {
+    match value {
+        Value::Object(map) => {
+            for field in ["do", "action"] {
+                let Some(name) = map.get(field).and_then(Value::as_str) else {
+                    continue;
+                };
+                let at = format!("{path}.{field}");
+                let refused = REFUSED_IN_TEMPLATES
+                    .iter()
+                    .find(|(refused, _)| *refused == name);
+                if let (true, Some((_, why))) = (templated, refused) {
+                    problem(at, String::from(*why));
+                } else if name == "mode.stop"
+                    && map.get("with").and_then(|with| with.get("mode")).is_none()
+                {
+                    let message = "a pack stops a mode of its own, named in `mode`: without it, `mode.stop` stops \
+                                   whatever mode is on, the household's too";
+                    problem(at, message.into());
+                }
+            }
+            for (key, inner) in map {
+                actions(inner, &format!("{path}.{key}"), templated, problem);
+            }
+        }
+        Value::Array(elements) => {
+            for (number, inner) in elements.iter().enumerate() {
+                actions(inner, &format!("{path}.{number}"), templated, problem);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The rules that a pack's templates were made into by [`sample_templates`]: for each template, by its name, where
+/// in its rule a hole was filled.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sampled {
+    holes: BTreeMap<String, Vec<String>>,
+}
+
+/// The section the rules of [`sample_templates`] are put in: a pack has no rules of its own.
+const SAMPLED: &str = "rules";
+
+/// Puts into a pack's document a rule for each of its templates, made with a value in every hole, under `rules`,
+/// which a pack does not otherwise have, by the template's name. Validated with the rest of the pack, these rules
+/// show what each template itself refers to: within the pack only, as everything else of a pack, while what a hole
+/// stands for is the household's to give in the rule it makes from the template, and is checked there. [`placed`]
+/// takes a problem of such a rule back to its template.
+pub fn sample_templates(document: &mut Map<String, Value>) -> Sampled {
+    let mut rules = Map::new();
+    let mut holes = BTreeMap::new();
+    for sampled in templates::sampled(document) {
+        // A template's name that is no key is said by the expansion of the templates.
+        if sampled
+            .template
+            .parse::<jukelet_domain::id::ConfigKey>()
+            .is_err()
+        {
+            continue;
+        }
+        let mut rule = sampled.rule;
+        // The household's rule writes its own scope; the whole household's stands for any.
+        rule.insert("scope".into(), Value::from("household"));
+        let mut rule = Value::Object(rule);
+        harmless(&mut rule);
+        rules.insert(sampled.template.clone(), rule);
+        holes.insert(sampled.template, sampled.holes);
+    }
+    if !rules.is_empty() {
+        document.insert(SAMPLED.into(), Value::Object(rules));
+    }
+    Sampled { holes }
+}
+
+/// Puts a step that refers to nothing in the place of each action of [`REFUSED_IN_TEMPLATES`], which [`gather`]
+/// refused already: what it would refer to is not said again, and the steps keep their places.
+fn harmless(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for field in ["do", "action"] {
+                let name = map.get(field).and_then(Value::as_str);
+                if name.is_some_and(|name| {
+                    REFUSED_IN_TEMPLATES
+                        .iter()
+                        .any(|(refused, _)| *refused == name)
+                }) {
+                    *map = Map::from_iter([(String::from(field), Value::from("playback.stop"))]);
+                    return;
+                }
+            }
+            map.values_mut().for_each(harmless);
+        }
+        Value::Array(elements) => elements.iter_mut().for_each(harmless),
+        _ => {}
+    }
+}
+
+/// A problem of what a pack defines, at the template it is about when it is about a rule of [`sample_templates`];
+/// nothing when it is about a value a hole stood for, which the rule a household makes is checked for.
+#[must_use]
+pub fn placed(sampled: &Sampled, problem: Problem) -> Option<Problem> {
+    let Some(rest) = (problem.path.strip_prefix(SAMPLED)).and_then(|rest| rest.strip_prefix('.'))
+    else {
+        return Some(problem);
+    };
+    let (template, inside) = rest.split_once('.').unwrap_or((rest, ""));
+    let Some(holes) = sampled.holes.get(template) else {
+        return Some(problem);
+    };
+    // At a hole, inside the value it stood for, or around it, where the values given together may be what is wrong,
+    // as a window of time that ends when it starts.
+    let at_hole = (holes.iter()).any(|hole| {
+        inside == hole
+            || inside.starts_with(&format!("{hole}."))
+            || (!inside.is_empty() && hole.starts_with(&format!("{inside}.")))
+    });
+    if at_hole {
+        return None;
+    }
+    let path = match inside {
+        "" => format!("{TEMPLATES}.{template}.rule"),
+        inside => format!("{TEMPLATES}.{template}.rule.{inside}"),
+    };
+    Some(Problem { path, ..problem })
 }
 
 /// What is wrong with what a pack defines, read as a configuration of its own: the document of [`gather`], with the

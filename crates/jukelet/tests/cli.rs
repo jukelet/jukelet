@@ -677,6 +677,30 @@ classic-tales/extra.yaml:7:43: screens.extra.placements.radio.item.source: there
 "
     );
 
+    // A rule template that names what the household defines, which a rule of the household would then do.
+    let template = "\
+schema: 1
+rule-templates:
+  bedtime:
+    parameters: { at: { type: time } }
+    rule:
+      when: { time: $at }
+      then:
+        - { do: http.request, with: { request: front-door } }
+        - { do: volume.set, with: { percent: 100 } }
+        - { do: mode.start, with: { mode: household-mode } }
+";
+    assert_eq!(
+        check("template", &[("bedtime.yaml", template)]),
+        "\
+classic-tales/bedtime.yaml:8:17: rule-templates.bedtime.rule.then.0.do: a pack's template cannot send an HTTP \
+request: a pack sends nothing over the network, and the requests are the household's
+classic-tales/bedtime.yaml:10:43: rule-templates.bedtime.rule.then.2.with.mode: there is no mode 'household-mode' in \
+modes
+2 problems; the pack cannot be imported
+"
+    );
+
     // A key that the schema does not know, in the manifest and in a document.
     let folder = pack(
         "unknown",

@@ -47,17 +47,27 @@ fn refused(gathered: &Gathered) -> Vec<String> {
 /// What is wrong with what the documents define, as a host finds it: the rules of templates made, the model read and
 /// validated.
 fn validated(documents: &[Value]) -> Vec<String> {
+    let (refused, validated) = checked(documents);
+    assert_eq!(refused, Vec::<String>::new());
+    validated
+}
+
+/// What a pack may not say, and what is wrong with what it defines, as a host finds them: each template made into a
+/// rule as it is, the rules of templates made, the model read and validated.
+fn checked(documents: &[Value]) -> (Vec<String>, Vec<String>) {
     let mut gathered = gathered(documents);
-    assert_eq!(refused(&gathered), Vec::<String>::new());
+    let sampled = pack::sample_templates(&mut gathered.document);
     let expanded = templates::expand(&mut gathered.document);
-    let document: Document =
-        serde_json::from_value(Value::Object(gathered.document)).expect("the pack has the shape");
-    (expanded
+    let document: Document = serde_json::from_value(Value::Object(gathered.document.clone()))
+        .expect("the pack has the shape");
+    let validated = (expanded
         .problems
         .into_iter()
         .chain(pack::validate(&document)))
+    .filter_map(|problem| pack::placed(&sampled, problem))
     .map(|problem| format!("{}: {}", problem.path, problem.message))
-    .collect()
+    .collect();
+    (refused(&gathered), validated)
 }
 
 fn the_manifest() -> Value {
@@ -461,6 +471,86 @@ fn a_pack_refers_to_nothing_the_household_defines() {
             "modes.bedtime.screens.0: there is no screen 'music' in screens",
         ]
     );
+}
+
+#[test]
+fn a_template_of_a_pack_refers_only_to_the_pack() {
+    // A template that sends the household's request, sets the volume and starts a mode of the household's whenever a
+    // rule of the household is made from it.
+    let household = json!({
+        "schema": 1,
+        "rule-templates": {
+            "bedtime": {
+                "parameters": { "at": { "type": "time" } },
+                "rule": {
+                    "when": { "time": "$at" },
+                    "then": [
+                        { "do": "http.request", "with": { "request": "front-door" } },
+                        { "do": "volume.set", "with": { "percent": 100 } },
+                        { "do": "mode.start", "with": { "mode": "household-mode" } },
+                        { "do": "scene.run", "with": { "scene": "lights-down" } },
+                    ],
+                },
+            },
+        },
+    });
+    assert_eq!(
+        checked(&[household]),
+        (
+            vec![
+                "0: rule-templates.bedtime.rule.then.0.do: a pack's template cannot send an HTTP request: a pack sends \
+                 nothing over the network, and the requests are the household's"
+                    .into()
+            ],
+            vec![
+                "rule-templates.bedtime.rule.then.2.with.mode: there is no mode 'household-mode' in modes".into(),
+                "rule-templates.bedtime.rule.then.3.with.scene: there is no scene 'lights-down'".into(),
+            ]
+        )
+    );
+
+    // What a hole stands for is the household's to give, in the rule it makes; what the template names itself is
+    // the pack's. The profile is the household's, whoever names it, and so is the mode `mode.stop` stops without one.
+    let own = json!({
+        "schema": 1,
+        "scenes": { "lights-down": { "steps": [{ "do": "playback.stop" }] } },
+        "modes": { "quiet": { "name": "Quiet" } },
+        "rule-templates": {
+            "evening": {
+                "parameters": {
+                    "at": { "type": "time" },
+                    "scene": { "type": "key" },
+                    "who": { "type": "profile", "optional": true },
+                    "story": { "type": "item" },
+                    "loud": { "type": "number", "min": 10, "max": 60 },
+                },
+                "rule": {
+                    "when": { "time": "$at" },
+                    "then": [
+                        { "do": "scene.run", "with": { "scene": "$scene" } },
+                        { "do": "scene.run", "with": { "scene": "lights-down" } },
+                        { "do": "mode.start", "with": { "mode": "quiet", "for": "1h" } },
+                        { "do": "profile.switch", "with": { "profile": "$who" } },
+                        { "do": "mode.stop" },
+                        { "do": "mode.stop", "with": { "mode": "quiet" } },
+                        { "do": "play", "with": { "item": "$story" } },
+                        { "do": "volume.set", "with": { "percent": "$loud" } },
+                    ],
+                },
+            },
+        },
+    });
+    let (refused, validated) = checked(&[own]);
+    assert_eq!(
+        refused,
+        [
+            "0: rule-templates.evening.rule.then.3.do: a pack's template cannot switch the profile: the profiles are \
+             the household's",
+            "0: rule-templates.evening.rule.then.4.do: a pack stops a mode of its own, named in `mode`: without it, \
+             `mode.stop` stops whatever mode is on, the household's too",
+        ]
+    );
+    assert_eq!(validated, Vec::<String>::new());
 }
 
 #[test]
