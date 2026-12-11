@@ -1,0 +1,95 @@
+//! The MQTT plugin (F-ACT-12, C-15): the node's state and commands on a broker of the household, where Home Assistant
+//! discovers them.
+//!
+//! This part is the client: [`Client`] keeps a connection to the broker of the [`Settings`] on a thread of its own,
+//! so that a call from the node's thread never waits for the network, and the rest of the plugin uses it through
+//! [`Link`]. MQTT 3.1.1 over TCP, without TLS.
+//!
+//! - The node says whether it is connected at `<base>/status`, retained: the broker publishes `offline` there for it
+//!   when the connection is lost (its last will), the client publishes `online` on every connection and `offline`
+//!   before it disconnects. These are the payloads Home Assistant takes for available and not available by default.
+//! - The session is clean: the broker keeps nothing for the node while it is away, so that no command waits there to
+//!   be run late. After each [`Event::Connected`], the client has subscribed again to every filter, and what the
+//!   plugin keeps retained is its to publish again.
+//! - A message goes at most once. One published while the client is not connected is refused rather than kept, and
+//!   one the client took just before a connection broke may be lost; the state published again on the next
+//!   connection replaces it.
+//! - A connection that breaks or cannot be made is tried again after a pause that doubles from
+//!   [`Timing::first_retry`] up to [`Timing::longest_retry`], and starts again from the first once a connection has
+//!   lasted as long as the longest pause.
+
+pub mod client;
+pub mod settings;
+
+pub use client::{Client, Timing};
+pub use settings::{Broker, Password, Settings};
+
+use std::fmt;
+use std::time::Duration;
+
+/// What the plugin needs of a connection to a broker. The plugin uses [`Client`]; tests of what the plugin publishes
+/// and how it answers put a connection of their own in its place.
+pub trait Link {
+    /// Publishes a message that the broker hands to the subscribers of the topic now, and keeps for none.
+    fn publish(&self, topic: &str, payload: &[u8]) -> Result<(), Refused>;
+    /// Publishes a message that the broker keeps for the topic and hands to every later subscriber, in place of the
+    /// one it kept. An empty payload takes the kept message away.
+    fn publish_retained(&self, topic: &str, payload: &[u8]) -> Result<(), Refused>;
+    /// Subscribes to the topics a filter matches (`+` one level, `#` every level below): now when connected, and on
+    /// every later connection. A filter subscribed to twice is one subscription.
+    fn subscribe(&self, filter: &str) -> Result<(), Refused>;
+    /// What happened since the last call, in order, without waiting.
+    fn events(&mut self) -> Vec<Event>;
+}
+
+/// What happened to the connection, or came through it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    /// The broker took a connection. The client has said `online` and subscribed to every filter again.
+    Connected,
+    /// A connection broke, or the broker could not be reached or refused the node; the client tries again after
+    /// `again_in`.
+    Disconnected { reason: String, again_in: Duration },
+    /// A message on a topic one of the filters matches. `retained` is set for a message the broker kept from
+    /// before the subscription.
+    Message {
+        topic: String,
+        payload: Vec<u8>,
+        retained: bool,
+    },
+}
+
+/// Why a message was not published or a filter not subscribed to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refused {
+    /// The topic or the filter is not one MQTT allows.
+    Topic(String),
+    /// The message is larger than the client sends ([`client::LARGEST`]).
+    TooLarge,
+    /// The client is not connected; nothing is kept for later.
+    NotConnected,
+    /// More is waiting to be sent than the client keeps.
+    Full,
+    /// The client has stopped.
+    Stopped,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refused::Topic(why) => f.write_str(why),
+            Refused::TooLarge => write!(
+                f,
+                "the message is larger than the {} bytes the client sends",
+                client::LARGEST
+            ),
+            Refused::NotConnected => f.write_str("the client is not connected to the broker"),
+            Refused::Full => {
+                f.write_str("more is waiting to be sent to the broker than the client keeps")
+            }
+            Refused::Stopped => f.write_str("the client has stopped"),
+        }
+    }
+}
+
+impl std::error::Error for Refused {}

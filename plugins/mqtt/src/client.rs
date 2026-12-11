@@ -1,0 +1,464 @@
+//! The connection to the broker, kept on a thread of the client's own.
+//!
+//! The thread runs rumqttc's blocking client, which drives the connection in a tokio runtime of its own on that
+//! thread: the node needs no runtime for it, and the node's thread only puts requests into a channel and takes
+//! events out of another, neither of which waits.
+
+use crate::settings::{Password, Settings};
+use crate::{Event, Link, Refused};
+use rumqttc::{ConnectReturnCode, ConnectionError, LastWill, MqttOptions, Outgoing, Packet, QoS};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// What `<base>/status` says while the node is connected.
+pub const ONLINE: &str = "online";
+
+/// What `<base>/status` says when the node is not connected: published by the broker as the node's last will, or by
+/// the client before it disconnects.
+pub const OFFLINE: &str = "offline";
+
+/// How many messages and subscriptions wait at most to be sent. Enough for the state and discovery of a household
+/// published at once on a connection.
+pub const WAITING: usize = 256;
+
+/// The largest packet the client sends or takes, 256 KiB: much more than the discovery of a household needs, and
+/// less than any broker's own limit.
+pub const LARGEST: usize = 256 * 1024;
+
+/// How long a client that is dropped waits for its thread to say `offline` and disconnect.
+const ENDING: Duration = Duration::from_secs(2);
+
+/// How often a client that is dropped looks whether its thread has ended.
+const LOOK: Duration = Duration::from_millis(10);
+
+/// The times of a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timing {
+    /// How long the connection may be quiet before the client asks the broker whether it is still there; the broker
+    /// takes the node for lost after one and a half times as long without a word, and then publishes its last will.
+    /// At least a second.
+    pub keep_alive: Duration,
+    /// The pause before the first attempt to connect again.
+    pub first_retry: Duration,
+    /// The longest pause between attempts to connect.
+    pub longest_retry: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Timing {
+        Timing {
+            keep_alive: Duration::from_secs(30),
+            first_retry: Duration::from_secs(1),
+            longest_retry: Duration::from_secs(60),
+        }
+    }
+}
+
+/// What the client and its thread share.
+struct Shared {
+    /// Whether the broker has taken the connection and it has not broken since.
+    connected: AtomicBool,
+    /// The filters subscribed to, made again on every connection. Changed together with `connected`, so that a
+    /// filter added while a connection begins is subscribed to once at least.
+    filters: Mutex<BTreeSet<String>>,
+    /// Whether the client was dropped.
+    ending: AtomicBool,
+    /// Whether the client, when dropped, asked for the connection to be closed: the thread then sends what it was
+    /// given before it ends.
+    parting: AtomicBool,
+}
+
+impl Shared {
+    fn filters(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.filters.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A connection to a broker, made and made again on a thread of its own until the client is dropped.
+pub struct Client {
+    requests: rumqttc::Client,
+    shared: Arc<Shared>,
+    events: Receiver<Event>,
+    wake: Sender<()>,
+    status: String,
+    working: Option<JoinHandle<()>>,
+}
+
+impl Client {
+    /// Starts a client with the settings and the usual times. It connects on its own thread, and says so with
+    /// [`Event::Connected`].
+    pub fn start(settings: &Settings) -> Result<Client, String> {
+        Client::start_with(settings, Timing::default())
+    }
+
+    pub fn start_with(settings: &Settings, timing: Timing) -> Result<Client, String> {
+        settings.check()?;
+        if timing.keep_alive < Duration::from_secs(1) {
+            return Err("the keep-alive of MQTT is at least a second".into());
+        }
+        if timing.first_retry.is_zero() || timing.first_retry > timing.longest_retry {
+            return Err("the first pause before connecting again is not zero, and not longer than the longest".into());
+        }
+        let status = settings.status_topic();
+        let mut options = MqttOptions::new(
+            settings.client_id(),
+            settings.broker.host.as_str(),
+            settings.broker.port,
+        );
+        options
+            .set_keep_alive(timing.keep_alive)
+            .set_clean_session(true)
+            .set_max_packet_size(LARGEST, LARGEST)
+            .set_last_will(LastWill::new(&status, OFFLINE, QoS::AtLeastOnce, true));
+        if let Some(user) = &settings.user {
+            let password = settings.password.as_ref().map(Password::reveal);
+            options.set_credentials(user.as_str(), password.unwrap_or_default());
+        }
+        let shared = Arc::new(Shared {
+            connected: AtomicBool::new(false),
+            filters: Mutex::new(BTreeSet::new()),
+            ending: AtomicBool::new(false),
+            parting: AtomicBool::new(false),
+        });
+        let (said, events) = mpsc::channel();
+        let (wake, woken) = mpsc::channel();
+        let (hand, handed) = mpsc::channel();
+        let worker = Worker {
+            shared: Arc::clone(&shared),
+            said,
+            woken,
+            status: status.clone(),
+            timing,
+        };
+        let working = (std::thread::Builder::new().name("mqtt".into()))
+            .spawn(move || {
+                // Made on this thread, which its runtime then belongs to.
+                let (requests, connection) = rumqttc::Client::new(options, WAITING);
+                if hand.send(requests.clone()).is_ok() {
+                    worker.run(requests, connection);
+                }
+            })
+            .map_err(|error| format!("the MQTT client's thread could not start: {error}"))?;
+        let requests = (handed.recv()).map_err(|_| "the MQTT client could not start".to_owned())?;
+        Ok(Client {
+            requests,
+            shared,
+            events,
+            wake,
+            status,
+            working: Some(working),
+        })
+    }
+
+    /// Whether the broker has taken the connection and it has not broken since.
+    pub fn connected(&self) -> bool {
+        self.shared.connected.load(Ordering::SeqCst)
+    }
+
+    fn send(&self, topic: &str, payload: &[u8], retain: bool) -> Result<(), Refused> {
+        check_topic(topic)?;
+        // The fixed header, the topic's length and the topic come before the payload.
+        if 5 + 2 + topic.len() + payload.len() > LARGEST {
+            return Err(Refused::TooLarge);
+        }
+        if !self.connected() {
+            return Err(Refused::NotConnected);
+        }
+        (self
+            .requests
+            .try_publish(topic, QoS::AtMostOnce, retain, payload))
+        .map_err(|_| self.not_taken())
+    }
+
+    /// Why the channel to the thread took no request: the thread ended, or the channel is full.
+    fn not_taken(&self) -> Refused {
+        if self.working.as_ref().is_none_or(JoinHandle::is_finished) {
+            Refused::Stopped
+        } else {
+            Refused::Full
+        }
+    }
+}
+
+impl Link for Client {
+    fn publish(&self, topic: &str, payload: &[u8]) -> Result<(), Refused> {
+        self.send(topic, payload, false)
+    }
+
+    fn publish_retained(&self, topic: &str, payload: &[u8]) -> Result<(), Refused> {
+        self.send(topic, payload, true)
+    }
+
+    fn subscribe(&self, filter: &str) -> Result<(), Refused> {
+        check_filter(filter)?;
+        let mut filters = self.shared.filters();
+        if !filters.insert(filter.to_owned()) {
+            return Ok(());
+        }
+        if self.connected()
+            && self
+                .requests
+                .try_subscribe(filter, QoS::AtMostOnce)
+                .is_err()
+        {
+            // The filter stays: it is subscribed to on the next connection.
+            return Err(self.not_taken());
+        }
+        Ok(())
+    }
+
+    fn events(&mut self) -> Vec<Event> {
+        self.events.try_iter().collect()
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.shared.ending.store(true, Ordering::SeqCst);
+        if self.connected() {
+            let offline = self
+                .requests
+                .try_publish(&self.status, QoS::AtMostOnce, true, OFFLINE);
+            if offline.is_ok() && self.requests.try_disconnect().is_ok() {
+                self.shared.parting.store(true, Ordering::SeqCst);
+            }
+        }
+        let _ = self.wake.send(());
+        let until = Instant::now() + ENDING;
+        if let Some(working) = self.working.take() {
+            while !working.is_finished() && Instant::now() < until {
+                std::thread::sleep(LOOK);
+            }
+            if working.is_finished() {
+                let _ = working.join();
+            }
+        }
+    }
+}
+
+/// The client's thread.
+struct Worker {
+    shared: Arc<Shared>,
+    said: Sender<Event>,
+    woken: Receiver<()>,
+    status: String,
+    timing: Timing,
+}
+
+impl Worker {
+    fn run(self, requests: rumqttc::Client, mut connection: rumqttc::Connection) {
+        let mut pause = self.timing.first_retry;
+        let mut since: Option<Instant> = None;
+        loop {
+            let polled = connection.recv();
+            let ending = self.shared.ending.load(Ordering::SeqCst);
+            let parting = self.shared.parting.load(Ordering::SeqCst);
+            match polled {
+                // The thread holds a sender of requests itself, so the channel does not close; kept for safety.
+                Err(_) => return,
+                Ok(Err(error)) => {
+                    self.lost();
+                    if ending {
+                        return;
+                    }
+                    if since
+                        .take()
+                        .is_some_and(|since| since.elapsed() >= self.timing.longest_retry)
+                    {
+                        pause = self.timing.first_retry;
+                    }
+                    let reason = reason(&error);
+                    let _ = self.said.send(Event::Disconnected {
+                        reason,
+                        again_in: pause,
+                    });
+                    match self.woken.recv_timeout(pause) {
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                    pause = (pause * 2).min(self.timing.longest_retry);
+                }
+                Ok(Ok(rumqttc::Event::Outgoing(Outgoing::Disconnect))) => {
+                    self.lost();
+                    return;
+                }
+                // Dropped without a disconnection asked for: closing the connection lets the broker publish the
+                // last will.
+                Ok(Ok(_)) if ending && !parting => return,
+                Ok(Ok(rumqttc::Event::Incoming(Packet::ConnAck(_)))) => {
+                    since = Some(Instant::now());
+                    let filters = self.shared.filters();
+                    let _ = requests.try_publish(&self.status, QoS::AtMostOnce, true, ONLINE);
+                    for filter in filters.iter() {
+                        let _ = requests.try_subscribe(filter.as_str(), QoS::AtMostOnce);
+                    }
+                    self.shared.connected.store(true, Ordering::SeqCst);
+                    drop(filters);
+                    let _ = self.said.send(Event::Connected);
+                }
+                Ok(Ok(rumqttc::Event::Incoming(Packet::Publish(publish)))) => {
+                    let _ = self.said.send(Event::Message {
+                        topic: publish.topic,
+                        payload: publish.payload.to_vec(),
+                        retained: publish.retain,
+                    });
+                }
+                Ok(Ok(_)) => {}
+            }
+        }
+    }
+
+    fn lost(&self) {
+        let _filters = self.shared.filters();
+        self.shared.connected.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Why a connection broke or could not be made, in words.
+fn reason(error: &ConnectionError) -> String {
+    match error {
+        ConnectionError::ConnectionRefused(code) => match code {
+            ConnectReturnCode::BadUserNamePassword => {
+                "the broker refused the node: the user or the password is wrong".into()
+            }
+            ConnectReturnCode::NotAuthorized => "the broker refused the node: it may not connect".into(),
+            ConnectReturnCode::BadClientId => {
+                "the broker refused the node: it does not take the base topic as the client's identifier".into()
+            }
+            ConnectReturnCode::ServiceUnavailable => "the broker refused the node: it is not available".into(),
+            ConnectReturnCode::RefusedProtocolVersion => {
+                "the broker refused the node: it does not speak MQTT 3.1.1".into()
+            }
+            ConnectReturnCode::Success => "the broker answered the connection oddly".into(),
+        },
+        ConnectionError::NetworkTimeout => "the broker did not answer in time".into(),
+        ConnectionError::Io(error) => format!("the connection to the broker failed: {error}"),
+        other => format!("the connection to the broker failed: {other}"),
+    }
+}
+
+/// Checks a topic to publish to: not empty, no wildcard, no NUL, at most 65535 bytes.
+pub fn check_topic(topic: &str) -> Result<(), Refused> {
+    let refused = |why: &str| {
+        Err(Refused::Topic(format!(
+            "'{topic}' is not a topic to publish to: {why}"
+        )))
+    };
+    if topic.is_empty() {
+        return refused("it is empty");
+    }
+    if topic.contains(['+', '#']) {
+        return refused("`+` and `#` are wildcards, for subscribing");
+    }
+    if topic.contains('\0') {
+        return refused("it contains NUL");
+    }
+    if topic.len() > usize::from(u16::MAX) {
+        return refused("it is longer than 65535 bytes");
+    }
+    Ok(())
+}
+
+/// Checks a filter to subscribe to: a topic whose levels may be `+`, and whose last level may be `#`.
+pub fn check_filter(filter: &str) -> Result<(), Refused> {
+    let refused = |why: &str| {
+        Err(Refused::Topic(format!(
+            "'{filter}' is not a filter to subscribe to: {why}"
+        )))
+    };
+    if filter.is_empty() {
+        return refused("it is empty");
+    }
+    if filter.contains('\0') {
+        return refused("it contains NUL");
+    }
+    if filter.len() > usize::from(u16::MAX) {
+        return refused("it is longer than 65535 bytes");
+    }
+    let levels: Vec<&str> = filter.split('/').collect();
+    for (index, level) in levels.iter().enumerate() {
+        if level.contains('#') && (*level != "#" || index + 1 != levels.len()) {
+            return refused("`#` is a level of its own, and the last");
+        }
+        if level.contains('+') && *level != "+" {
+            return refused("`+` is a level of its own");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topics_and_filters_are_checked() {
+        assert_eq!(check_topic("jukelet/output/salon/state"), Ok(()));
+        assert_eq!(check_topic("jukelet/ąę"), Ok(()));
+        for topic in ["", "jukelet/+/state", "jukelet/#", "a\0b"] {
+            assert!(
+                matches!(check_topic(topic), Err(Refused::Topic(_))),
+                "{topic:?}"
+            );
+        }
+        assert!(matches!(
+            check_topic(&"a".repeat(65536)),
+            Err(Refused::Topic(_))
+        ));
+        for filter in [
+            "jukelet/command/#",
+            "#",
+            "+",
+            "jukelet/+/set",
+            "+/+/#",
+            "jukelet/status",
+        ] {
+            assert_eq!(check_filter(filter), Ok(()), "{filter}");
+        }
+        for filter in [
+            "",
+            "jukelet/#/set",
+            "jukelet/a#",
+            "jukelet/a+",
+            "jukelet/+a/b",
+            "a\0b",
+        ] {
+            assert!(
+                matches!(check_filter(filter), Err(Refused::Topic(_))),
+                "{filter:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn times_are_checked() {
+        let settings = Settings::new(crate::Broker::parse("mqtt://127.0.0.1:9").unwrap());
+        let start = |timing: Timing| Client::start_with(&settings, timing).err();
+        let usual = Timing::default();
+        assert!(
+            start(Timing {
+                keep_alive: Duration::from_millis(500),
+                ..usual
+            })
+            .is_some()
+        );
+        assert!(
+            start(Timing {
+                first_retry: Duration::ZERO,
+                ..usual
+            })
+            .is_some()
+        );
+        assert!(
+            start(Timing {
+                first_retry: Duration::from_secs(61),
+                ..usual
+            })
+            .is_some()
+        );
+    }
+}
