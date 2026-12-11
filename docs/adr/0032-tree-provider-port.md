@@ -1,6 +1,6 @@
 # 0032. The tree provider port in the plugin contract
 
-- Status: accepted (2026-12-03, by the project owner, as decision D48 of `plan-0.3.md`)
+- Status: accepted (2026-12-03, by the project owner, as decision D48 of [`plan-0.3.md`][plan-0.3])
 - Date: 2026-12-03
 - Requirements: F-EXP-1 to F-EXP-9, F-SRC-5; ADR 0016, ADR 0027
 
@@ -11,9 +11,9 @@ page)` returning nodes *or* entries, and `search(node, prefix, page)`. The draft
 section 5) has four functions instead: `roots`, `child-nodes`, `entries` and `entries-by-prefix`, and its world
 `source-plugin` exports `tree-provider` beside `source`, so that every source plugin would have to provide a tree.
 
-Row E1 of `plan-0.3.md` is the first to build the port, for the radio directory, local files and podcasts. A folder
-of files has both subfolders and files, which one `children` returning nodes or entries cannot give. A node's name
-is translatable in ADR 0016, and the catalogue that would translate it (ADR 0024) is not built in 0.3.
+Row E1 of [`plan-0.3.md`][plan-0.3] is the first to build the port, for the radio directory, local files and podcasts. A
+folder of files has both subfolders and files, which one `children` returning nodes or entries cannot give. A node's
+name is translatable in ADR 0016, and the catalogue that would translate it (ADR 0024) is not built in 0.3.
 
 This ADR settles the shape of the port. It changes ADR 0016 only where the two differ; the rest of ADR 0016 stands.
 
@@ -71,3 +71,5 @@ world tree-source-plugin {
 - Configured trees (row E2) and later packs use the same port as the trees of sources.
 - `plugin-api.md` section 5 and the worlds of section 11 are corrected to this shape when E1 builds it, and the Rust
   form of the contract follows (ADR 0027).
+
+[plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md

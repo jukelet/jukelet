@@ -1,6 +1,6 @@
 # 0034. Messages are formatted on hosts; the Embedded variant formats only the core's own
 
-- Status: accepted (2026-12-04, by the project owner, as decision D125 of `plan-0.3.md`)
+- Status: accepted (2026-12-04, by the project owner, as decision D125 of [`plan-0.3.md`][plan-0.3])
 - Date: 2026-12-04
 - Requirements: NF-I18N-1, F-ACT-10, F-ACT-11, F-PLG-3; ADR 0024, ADR 0003
 
@@ -11,8 +11,8 @@ ADR 0024 chose Fluent for every text the node says and shows, and asked for form
 formats the same messages as a host. Plugins and packs would bring messages too, and the Embedded variant would refuse
 those it cannot format.
 
-Row D3 of `plan-0.3.md` (the speech service) was to check whether a Fluent crate builds for the core's targets, and
-to stop and ask if none does (D36). As checked on 2026-12-04, none does:
+Row D3 of [`plan-0.3.md`][plan-0.3] (the speech service) was to check whether a Fluent crate builds for the core's
+targets, and to stop and ask if none does (D36). As checked on 2026-12-04, none does:
 
 - The `fluent` crates need `std`.
 - ICU4X's `icu_plurals` 2.4 builds for `riscv32imafc-unknown-none-elf` without `std`. A formatter of the subset
@@ -59,3 +59,5 @@ keys, where messages live, language selection, spoken templates as messages, and
 - One message format stays across the stack. The ESP32 formatter covers only the core's own messages, which the
   project writes, so it can refuse a message it does not support when the firmware is built rather than at run time.
 - A household on the Embedded variant gets texts in the core's languages only, and no speech.
+
+[plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md

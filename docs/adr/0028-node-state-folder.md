@@ -12,9 +12,9 @@ secrets and identity. Neither says where on disk any of it is. Until milestone 0
 state is still in memory, and the managed layer could be read from a file named with `--managed` and was written
 by nobody.
 
-Row A6 of the plan of 0.1 makes the API write the managed layer, so the first file the node writes needs a place.
-The same question comes back with each thing ADR 0006 lists, and answering it file by file would give a node whose
-data is spread over options.
+Row A6 of the [plan of 0.1][plan-0.1] makes the API write the managed layer, so the first file the node writes
+needs a place. The same question comes back with each thing ADR 0006 lists, and answering it file by file would give
+a node whose data is spread over options.
 
 ## Decision drivers
 
@@ -82,3 +82,5 @@ against the platforms of ADR 0025.
 
 The folder is an option of the program and the names inside it are few. Moving to a default folder later is
 adding a fallback; moving the managed layer elsewhere is moving one file at an upgrade.
+
+[plan-0.1]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.1.md
