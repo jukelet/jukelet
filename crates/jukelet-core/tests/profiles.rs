@@ -1,7 +1,7 @@
 //! Core scenarios for the station's active profile (ADR 0013; F-PRF-2, F-PRF-5, F-PRF-7, F-PRF-9): it starts as the
 //! default, it can be switched to a selectable profile, and it decides the home screen and the volume ceiling.
 
-use jukelet_core::config::{Config, validate};
+use jukelet_core::config::{Config, HistorySettings, Period, validate};
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId, Switch, SwitchRefusal,
@@ -591,4 +591,121 @@ fn a_profile_keyed_household_is_the_household_s() {
     let us = Profile::new(key("household"), "Us", key("stories"));
     let core = Core::new(setup(vec![family(), us.clone()]));
     assert_eq!(core.household_profile(), &us);
+}
+
+/// Whether the profile `key` of `config` keeps its history and its statistics, as the household's profiles and its
+/// station have it.
+fn keeps(config: &Config, key_of: &str) -> (bool, bool) {
+    let profile = &config.profiles[&key(key_of)];
+    if let Some(offered) =
+        (config.stations[0].profiles.selectable().iter()).find(|offered| offered.key == profile.key)
+    {
+        assert_eq!(
+            offered, profile,
+            "the station offers the profile as the household has it"
+        );
+    }
+    (profile.history, profile.statistics)
+}
+
+/// Nothing is recorded until the household switches history on (F-STAT-1, NF-PRIV-1), and the periods are 90 days of
+/// detail and 3 years of totals.
+#[test]
+fn history_is_off_until_the_household_switches_it_on() {
+    for written in [json!({}), json!({ "history": false, "statistics": true })] {
+        let config = validated(household(written));
+        assert_eq!(config.history, HistorySettings::default());
+        assert!(!config.history.history && !config.history.statistics);
+        for profile in ["mia", "dad", "guest"] {
+            assert_eq!(keeps(&config, profile), (false, false), "{profile}");
+        }
+    }
+    let default = HistorySettings::default();
+    assert_eq!(
+        (default.detail, default.totals),
+        (Period::Days(90), Period::Years(3))
+    );
+}
+
+/// Once the household keeps history every profile keeps its own, unless it switches it off (F-STAT-6); statistics are
+/// kept for those that keep history, where the household and the profile both switch them on.
+#[test]
+fn profiles_keep_what_the_household_keeps_unless_they_say_otherwise() {
+    let mut document = household(json!({ "history": true, "statistics": true }));
+    document["profiles"]["dad"]["history"] = json!(false);
+    document["profiles"]["dad"]["statistics"] = json!(true);
+    document["profiles"]["guest"]["statistics"] = json!(false);
+    let config = validated(document);
+    assert!(config.history.history && config.history.statistics);
+    assert_eq!(keeps(&config, "mia"), (true, true));
+    assert_eq!(
+        keeps(&config, "dad"),
+        (false, false),
+        "no statistics without history"
+    );
+    assert_eq!(keeps(&config, "guest"), (true, false));
+
+    // Without the household's switch of statistics, history alone.
+    let mut document = household(json!({ "history": true }));
+    document["profiles"]["mia"]["statistics"] = json!(true);
+    let config = validated(document);
+    assert!(!config.history.statistics);
+    assert_eq!(keeps(&config, "mia"), (true, false));
+    assert_eq!(keeps(&config, "dad"), (true, false));
+}
+
+/// The household's periods, in days or in years (F-STAT-5).
+#[test]
+fn the_household_sets_how_long_history_is_kept() {
+    let config = validated(household(json!({
+        "retention": { "detail": "30d", "totals": "10y" }
+    })));
+    assert_eq!(config.history.detail, Period::Days(30));
+    assert_eq!(config.history.totals, Period::Years(10));
+    assert!(!config.history.history, "periods do not switch history on");
+
+    let config = validated(household(json!({
+        "retention": { "detail": "1y", "totals": "36525d" }
+    })));
+    assert_eq!(config.history.detail, Period::Years(1));
+    assert_eq!(config.history.totals, Period::Days(36_525));
+
+    let config = validated(household(json!({ "retention": { "totals": "100y" } })));
+    assert_eq!(config.history.detail, Period::Days(90));
+    assert_eq!(config.history.totals, Period::Years(100));
+}
+
+#[test]
+fn a_period_that_is_not_one_is_refused() {
+    for written in [
+        "0d",
+        "0y",
+        "90",
+        "d",
+        "3m",
+        "4h",
+        "+5d",
+        "-5d",
+        " 9d",
+        "1.5y",
+        "101y",
+        "36526d",
+        "99999999999d",
+        "5D",
+    ] {
+        let found = problems(household(json!({ "retention": { "detail": written } })));
+        assert_eq!(
+            found,
+            [(
+                "household.retention.detail".to_string(),
+                format!(
+                    "a period is a whole number above 0 and 'd' for days or 'y' for years, up to 100 years, as in \
+                     '90d' or '3y'; found '{written}'"
+                )
+            )],
+            "{written}"
+        );
+    }
+    let found = problems(household(json!({ "retention": { "totals": "3w" } })));
+    assert_eq!(found[0].0, "household.retention.totals");
 }
