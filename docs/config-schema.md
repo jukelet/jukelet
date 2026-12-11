@@ -1601,7 +1601,10 @@ screens:
         business: { order: 30, explore: business/podcasts }
   ```
 
-  - A tree has at least one root. Its key is not a source's: a placement names either by its key.
+  - A tree has at least one root. Its key is not a source's: a placement names either by its key. A pack's tree has its
+    pack's namespace in its key (`classic-tales/tales`), and a placement explores it, or a node of it, as
+    `classic-tales/tales` and `classic-tales/tales/grimm`: where the first word names neither a source nor a tree, the
+    first two are the tree's key (row B2 of `plan-0.6.md`, D362).
   - A node has a `key`, unique in its tree (lower-case letters, digits and hyphens), a `name`, and at least one of:
     - `children`: its child nodes, in their order;
     - `items`: items, written as a placement's `item` is;
@@ -1952,12 +1955,14 @@ rules:
     output stops playing, and a change of the configuration does not fire such a rule again; `playback: started |
     ended | stopped`, with the optional `items` and `types` of D95: started is when the output reports the item audible,
     ended when it came to its end by itself, stopped when it stopped before (stopped, taken over or replaced);
-    `press: <screen>/<placement>`, a placement of a screen of the configuration, after the press is handled;
+    `press: <screen>/<placement>`, a placement of a screen of the configuration, after the press is handled (a pack's
+    screen as `classic-tales/stories/calm`);
     `profile: switched`, with an optional `to: <profile>`; `timer: <name>`, when a timer that a rule started runs
-    out; and since row C2 `webhook: <name>`, when the incoming webhook of that name is called, on every station the
-    rule binds (see "Incoming webhooks as built"). Cards and entities of Home Assistant come with their rows; a
-    change of mode is no trigger (row B5): the rule that starts a mode does what goes with it, and a mode's own rules
-    bind while it is active.
+    out, its name one lower-case word or, for a pack's timer, its namespace and one (`classic-tales/sleep`); and
+    since row C2 `webhook: <name>`, when the incoming webhook of that name is called, on every station the rule binds
+    (see "Incoming webhooks as built"). Cards and entities of Home Assistant come with their rows; a change of mode is
+    no trigger (row B5): the rule that starts a mode does what goes with it, and a mode's own rules bind while it is
+    active.
   - The actions are `volume.set` (`percent`), `volume.step` (`by`), `playback.stop`, `play` (`item`, a reference as a
     placement's `item` writes it), `profile.switch` (`profile`), `timer.start` (`timer`, a name, and `after`, a time)
     and `timer.cancel` (`timer`), and since row C2 `http.request` (`request`, a key of `http-requests`; see "HTTP
@@ -2450,7 +2455,8 @@ rules:
 ### Layers as built
 
 Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults`, `files` and `managed`
-(ADR 0005); `packs/<namespace>` and `subscription` are not built.
+(ADR 0005), and since milestone 0.6 (row B2 of `plan-0.6.md`, 2026-12-12) with `packs` between `defaults` and `files`,
+as "Packs as built" says; `subscription` is not built.
 
 - `defaults` is one document inside the program (`crates/jukelet-host/src/config/defaults.yaml`); it says its schema and
   nothing else yet.
@@ -2458,6 +2464,10 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
   `.yml` is a document, also in the folders inside it (the owner's choice, 2026-11-30). Names that start with a dot are
   passed over, files and folders alike, and so is a link to a folder. A folder without a document is an error. A copy of
   a document left in a folder below is therefore read too, and is refused as an entity in two documents.
+- `packs` is the folder `packs` in the folder that `jukeletd run --state <folder>` names, or the folder that `jukelet
+  config` names with `--packs <folder>`. ADR 0005 writes a layer `packs/<namespace>` for each pack; their keys are in
+  their own namespaces and cannot meet, so they are one layer of the merge here, and two documents of two packs never
+  define one entity (D364).
 - `managed` is one file: `managed.yaml` in the folder that `jukeletd run --state <folder>` names (ADR 0028),
   or the file that `--managed <file>` names. It need not exist. The node writes it when the configuration is changed
   through the API (`config.change`): the edits are made in the document, the layers with it are validated as a whole,
@@ -2491,7 +2501,8 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
   only `true` and `false` are booleans (YAML 1.2); `yes`, `no`, `on` and `off` are text.
 - A key of a map is always text, so a screen may be called `1`; a reference to it is a value and is written `home: "1"`.
   The message for `home: 1` is the general one about a wrong type and does not say to quote.
-- A managed file that lies among the documents of the `files` layer is refused, because it would be read as both layers.
+- A managed file that lies among the documents of the `files` layer is refused, because it would be read as both layers,
+  and so is a folder of packs there.
     A folder below the configuration folder that the program is not allowed to read is passed over, as a volume's own
   `lost+found` is (the owner's choice, 2026-11-30); `jukeletd run` names it when it starts and `jukelet config check`,
   `show` and `diff` when they read, because a document in it is not part of the configuration. Any other failure to read
@@ -2523,8 +2534,9 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
 
 Since milestone 0.6 (row B1 of `plan-0.6.md`, 2026-12-11) a content pack in a folder is read and checked, and `jukelet
 pack check <folder>` says whether it could be imported, or what is wrong with it with the file and the line, as `jukelet
-config check` does for a household's configuration. Nothing imports a pack yet, and the archive of section 7 is not
-read: a pack is a folder.
+config check` does for a household's configuration. Since row B2 (2026-12-12) the packs in the node's folder of packs
+are a layer of its configuration, each in its namespace. Nothing imports a pack yet, and the archive of section 7 is
+not read: a pack is a folder, put into the folder of packs by hand.
 
 - The folder has the manifest, `pack.yaml`, at the top, and the pack's documents in and below it: every other file
   whose name ends in `.yaml` or `.yml`, found as the layer `files` finds its documents, with names that start with a dot
@@ -2563,9 +2575,9 @@ read: a pack is a folder.
   household's `sources`, `outputs`, `stations`, `profiles`, `rules`, `http-requests`, `household` and `behaviours`,
   `plugins` and `packs`, and for now `items` and `speech` (D314, below).
 - The keys of a pack's entities are written without a namespace (`stories`, not `classic-tales/stories`); a key with
-  one is refused, and so is one of the entities inside an entity, as the rules of a mode. The node is to put them in
-  the pack's namespace when it reads the pack as a layer (D305), which is not built yet. Within a pack, as within a
-  household's layer, an entity is in one document, and every document says `schema: 1`.
+  one is refused, and so is one of the entities inside an entity, as the rules of a mode. The node puts them in the
+  pack's namespace when it reads the pack as a layer (D305), below. Within a pack, as within a household's layer, an
+  entity is in one document, and every document says `schema: 1`.
 - A pack removes nothing: `$remove` is refused wherever it is written in a pack, since the layers below a pack's are not
   its own.
 - What a pack defines is read into the model and validated as a household's configuration is, on its own. A reference
@@ -2586,13 +2598,41 @@ read: a pack is a folder.
   switch the profile (`profile.switch`), as the profiles are the household's, whatever values are given. Anywhere in a
   pack, `mode.stop` names the mode it stops, one of the pack's: without it, it stops whatever mode is on. Changes of the
   volume and rules with times are allowed; the import lists them for review (threat model 4.6, row B4).
-- A pack names no timer: no `timer.start` or `timer.cancel`, no `playback.stop` with `after`, which starts the timer
-  `sleep` unless it names another, and no rule that listens to a timer (`when: { timer }`). A timer is named by one
-  lower-case word, the same for the household and every pack, so a pack's `sleep` would be the household's, which the
-  household's rules start, cancel and listen to. A pack's timers are to be its own, in its namespace as its keys are,
-  once the pack layer puts them there (row B2), for which a timer's name has to take a namespace. Where a hole without a
-  default names the timer in a template's rule, the household names it in the rule it makes, and that is allowed.
+- A pack's timers are its own: `timer.start`, `timer.cancel`, `playback.stop` with `after` and a rule that listens to a
+  timer (`when: { timer }`) name a timer by one lower-case word, and the layer puts it in the pack's namespace, so the
+  pack's `sleep` is not the household's. `playback.stop` with `after` and no `timer` runs the pack's `sleep`. Where a
+  hole without a default names the timer in a template's rule, the household names it in the rule it makes.
+- A pack's rule listens to no webhook (`when: { webhook }`): a webhook is named by the household and called with a
+  token the node keeps in its identity data, so a pack has none of its own. Where a hole names it in a template's rule,
+  the household names it in the rule it makes.
 - The pictures and recordings that a pack's documents name are not looked for in its folder.
+
+The layer `packs`:
+
+- The node reads the folder `packs` of its state folder (`jukeletd run --state <folder>`), and `jukelet config check`,
+  `show` and `diff` the folder named with `--packs <folder>`. A folder of packs that is not there holds none. Each
+  folder in it whose name does not start with a dot is a pack, read as `jukelet pack check` reads one, and is named
+  after the `id` of its manifest; a folder with another name is refused (D360). A name with a dot is passed over, so
+  that an import can write a pack beside the folder and put it in place in one step, and keep the version before.
+- A pack that `jukelet pack check` would refuse, or whose folder is misnamed, refuses the configuration, with the file
+  and the line in the pack, as a broken document of the household's does; a node runs on as it was (D361). The layer is
+  what the household imported, and leaving out a pack quietly would take its screens from under the household's
+  references to them.
+- The layer puts every key the pack defines in its namespace, `stories` as `classic-tales/stories`, and every value
+  that names one of them: a placement's `screen`, `series`, `series-entries`, `collection` and `explore`, a screen's
+  layout `template`, a mode's `screens` and the keys of its rules, a rule's `template`, the values it gives the
+  template's parameters of the kind `key` and their defaults, the `scene`, `mode`, `rule` and `timer` of an action, a
+  condition's `mode`, a `when: { press }` and a `when: { timer }`, and the series of an `unlock` and the nodes of an
+  `explore: deny`. A hole
+  (`$name`) is left as it is. The household refers to a pack's entities in the namespace: `home: classic-tales/stories`.
+- The household's files and the managed layer are above the packs and override what a pack says, value by value, as
+  they override the defaults: `screens: { classic-tales/stories: { name: Bajki } }` renames the pack's screen.
+- `jukelet config show --origins` names a pack's file and line for what it says, found as the pack writes it, without
+  the namespace; so does a problem of the merged configuration that is in a pack's document.
+- The node watches the folder of packs as it watches the household's files: a pack's document that changes is read
+  within about a second, and a pack that comes or goes within about ten seconds.
+- A timer kept by the node through a restart is recorded with its station and name apart by a space, which neither has.
+  One recorded before, with a `/` between them, is read as it was and recorded again the new way (D363).
 
 Where the draft of section 7 met the code:
 
@@ -2617,8 +2657,8 @@ Where the draft of section 7 met the code:
 - "Speech recordings": refused for now, with `speech` as a whole. A recording is said in the place of its text, as the
   node would say it (`speech.recorded`, "Speech as built"), whoever says the text, so a pack's recording of the text of
   a PIN prompt would be said in its place; a pack's own messages cannot be told apart from the node's and the
-  household's before the layer puts the pack in its namespace (row B2). A voice (`speech.voices`) runs a program, and a
-  pack is data. Decision D314, as above.
+  household's, since the layer puts a pack's keys in its namespace (row B2) and a message's text has none. A voice
+  (`speech.voices`) runs a program, and a pack is data. Decision D314, as above.
 - `requires.schema` is not read: the manifest's `schema` and every document's say it already.
 - `attach-suggestion` is not read: the profile template that it names is nowhere in the schema. Which profiles a pack is
   attached to is the import's to say (row B4).
