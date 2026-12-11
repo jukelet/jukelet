@@ -1129,9 +1129,11 @@ profiles:
   that is starting, playing or interrupted; a paused session does not hold the account, and going on with it passes the
   same check. The account of a session is the one whoever listens hears the item with, where the device plays with the
   request's account, and the output's, as above, where it holds its own. The refusal is `account-busy`, with the source,
-  the account and the output that plays: the key is marked as refused, the node's log says why, and the rule log says it
-  of a rule's action (D235). What someone else plays on a device, and a stream of the account outside Jukelet, are not
-  known: the service may still stop one stream for another.
+  the account and the output that plays: the key is marked as refused, and `surface.screen` says why on the key, as
+  `refused` (`because`, with `source`, `account` and `output`), while the mark stays; the node's log says it as well,
+  and the rule log of a rule's action (D235). Every play that is refused says why on its key the same way. What someone
+  else plays on a device, and a stream of the account outside Jukelet, are not known: the service may still stop one
+  stream for another.
 
 ### Progress as built
 

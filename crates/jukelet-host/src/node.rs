@@ -3413,6 +3413,10 @@ impl Node {
         });
         let Some(plugin) = plugin else { return };
         let mut log = Vec::new();
+        let refused = self.core.refusal(surface);
+        let refusal_at = |index| {
+            (refused.filter(|(key, _)| *key == index)).map(|(_, why)| api::key_refusal(why))
+        };
         let taken = self.taken.entry(surface).or_default();
         taken.resize(tiles.len(), None);
         for (index, image, hash, given) in drawn {
@@ -3433,7 +3437,7 @@ impl Node {
                 .get_mut(&surface)
                 .and_then(|shown| shown.keys.get_mut(index))
             {
-                *key = api::key(&tiles[index], hash, given);
+                *key = api::key(&tiles[index], hash, given, refusal_at(index));
             }
         }
         self.log.extend(log);
@@ -6053,8 +6057,11 @@ impl Node {
         let mut shown = Vec::with_capacity(tiles.len());
         let mut taken = self.taken.remove(&surface).unwrap_or_default();
         taken.resize(tiles.len(), None);
+        let refused = self.core.refusal(surface);
         for (index, (tile, ((image, hash), given))) in tiles.iter().zip(drawn).enumerate() {
-            shown.push(api::key(tile, hash.clone(), given));
+            let why =
+                (refused.filter(|(key, _)| *key == index)).map(|(_, why)| api::key_refusal(why));
+            shown.push(api::key(tile, hash.clone(), given, why));
             let sent = (hash, shift);
             if taken[index].as_ref() == Some(&sent) {
                 continue;

@@ -7,7 +7,7 @@
 use crate::{Kind, Operation};
 use alloc::string::String;
 use alloc::vec::Vec;
-use jukelet_domain::id::ConfigKey;
+use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_domain::screen::ScreenId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -105,6 +105,34 @@ pub struct Key {
     /// over it either, no shade and no mark. Not said while the image has no picture, as before the node has it.
     #[serde(default, skip_serializing_if = "core::ops::Not::not")]
     pub artwork_as_given: bool,
+    /// Why the last press on the key did not play, while the key shows it (`live` is `refused`): said of a play that
+    /// was refused, not of a key refused for something else, as a volume already at its ceiling.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<KeyRefusal>,
+}
+
+/// Why a press on a key did not play, in the words of the rule log, and what the reason names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct KeyRefusal {
+    pub because: crate::rules::RefusedBecause,
+    /// The source whose account it needs (`authorisation-needed`) or that streams elsewhere (`account-busy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub source: Option<ConfigKey>,
+    /// That account; none for `authorisation-needed` when the source's service refuses whichever is asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub account: Option<Slug>,
+    /// The rule that denies the item (`restricted`), or that would play it at a set time (`no-alarm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub rule: Option<ConfigKey>,
+    /// The output that streams with the account (`account-busy`), or the one that is not attached
+    /// (`output-unavailable`). Whose session plays there is not said: a profile may be private (F-SES-6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub output: Option<ConfigKey>,
 }
 
 /// The live state of a tile: `starting` while what a press asked for is not there yet, an item that is not audible

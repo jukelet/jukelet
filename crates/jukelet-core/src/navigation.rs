@@ -158,6 +158,11 @@ struct Shown {
     /// The key whose last press was refused. The mark stays until the next press on the surface; the core counts
     /// time now (for starts that time out), but letting the mark fade by itself is not built.
     refused: Option<usize>,
+    /// Why the press on the refused key did not play, if it was a play that was refused: what the API says of the key
+    /// (F-OUT-5).
+    because: Option<crate::Refusal>,
+    /// Whether the key was marked as refused in the step under way, so that only a refusal of that step says why.
+    marked_now: bool,
     /// The key that was pressed and waits to see whether a second press follows (D58); drawn as pressed until it acts
     /// or the surface's screen changes.
     pressed: Option<usize>,
@@ -330,6 +335,7 @@ impl Navigation {
         for (&surface, shown) in &mut self.surfaces {
             if !marks {
                 shown.refused = None;
+                shown.because = None;
                 shown.pressed = None;
                 shown.awaited = None;
                 shown.view = shown.view.wrapping_add(1);
@@ -373,6 +379,7 @@ impl Navigation {
             return Vec::new();
         };
         shown.refused = None;
+        shown.because = None;
         shown.pressed = None;
         shown.awaited = None;
         shown.view = shown.view.wrapping_add(1);
@@ -421,6 +428,7 @@ impl Navigation {
                 continue;
             }
             shown.refused = None;
+            shown.because = None;
             shown.pressed = None;
             shown.awaited = None;
             shown.view = shown.view.wrapping_add(1);
@@ -540,6 +548,7 @@ impl Navigation {
         let mut events = Vec::new();
         for (&surface, shown) in &mut self.surfaces {
             shown.refused = None;
+            shown.because = None;
             shown.pressed = None;
             shown.awaited = None;
             shown.view = shown.view.wrapping_add(1);
@@ -583,6 +592,8 @@ impl Navigation {
                 grid,
                 trail,
                 refused: None,
+                because: None,
+                marked_now: false,
                 pressed: None,
                 awaited: None,
                 view,
@@ -624,6 +635,7 @@ impl Navigation {
             return Pressed::Handled(Vec::new());
         };
         shown.refused = None;
+        shown.because = None;
         shown.pressed = None;
         shown.awaited = None;
         let Some((screen, current)) = resolve(&self.screens, &shown.trail.at, shown.grid) else {
@@ -881,13 +893,38 @@ impl Navigation {
     pub(crate) fn forget_refusal(&mut self, surface: SurfaceId) {
         if let Some(shown) = self.surfaces.get_mut(&surface) {
             shown.refused = None;
+            shown.because = None;
         }
     }
 
     pub(crate) fn refuse(&mut self, surface: SurfaceId, key: usize) {
         if let Some(shown) = self.surfaces.get_mut(&surface) {
             shown.refused = Some(key);
+            shown.because = None;
+            shown.marked_now = true;
         }
+    }
+
+    /// Says why the key of the surface that the step marked as refused did not play.
+    pub(crate) fn refused_because(&mut self, surface: SurfaceId, reason: &crate::Refusal) {
+        let marked = (self.surfaces.get_mut(&surface))
+            .filter(|shown| shown.marked_now && shown.refused.is_some());
+        if let Some(shown) = marked {
+            shown.because = Some(reason.clone());
+        }
+    }
+
+    /// The step is over: a refusal of a later one says nothing of the keys marked in it.
+    pub(crate) fn marked(&mut self) {
+        for shown in self.surfaces.values_mut() {
+            shown.marked_now = false;
+        }
+    }
+
+    /// The key of the surface marked as refused and why it did not play, if a play was refused.
+    pub(crate) fn refusal(&self, surface: SurfaceId) -> Option<(usize, &crate::Refusal)> {
+        let shown = self.surfaces.get(&surface)?;
+        Some((shown.refused?, shown.because.as_ref()?))
     }
 
     /// Composes the tiles of every surface from the screens and from what is playing, and returns an effect

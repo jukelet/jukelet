@@ -363,6 +363,9 @@ pub enum RefusedBecause {
     /// The rule is set off by the clock, and the item's source does not let it play by itself at a set time
     /// (`no-alarm`).
     NoAlarm,
+    /// The item would stream with an account of its source that streams on another output, and one account of a
+    /// service streams in one place at a time (F-OUT-6).
+    AccountBusy,
 }
 
 /// What a press asked for that a rule restricted.

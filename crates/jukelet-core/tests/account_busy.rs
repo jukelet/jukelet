@@ -347,8 +347,15 @@ fn a_start_on_an_account_that_streams_elsewhere_is_refused_and_that_stream_goes_
         !touched(&pressed, &kids),
         "the first stream goes on: {pressed:?}"
     );
+    // The key says why while it shows the refusal, for the API (F-OUT-5); the next press takes both away.
+    assert_eq!(
+        home.core.refusal(LIVING),
+        Some((ALBUM_KEY, &busy("family", &kids)))
+    );
+    assert_eq!(home.core.refusal(KIDS), None);
     // What needs no account plays.
     assert!(asked(&home.press(LIVING, RADIO_KEY)).is_some());
+    assert_eq!(home.core.refusal(LIVING), None);
 }
 
 /// A paused session holds no account: another room plays with it, and going on with the paused one is then a start

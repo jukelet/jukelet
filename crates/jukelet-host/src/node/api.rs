@@ -29,7 +29,7 @@ use jukelet_api::station::{
     StartMode, StopMode, SwitchProfile,
 };
 use jukelet_api::stream;
-use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
+use jukelet_api::surface::{Gesture, Key, KeyRefusal, Live, Press, Screen, Shown};
 use jukelet_core::behaviour::{BehaviourKey, Context};
 use jukelet_core::rules::Limit;
 use jukelet_core::{Event, Input, SurfaceId, Transport};
@@ -1682,8 +1682,53 @@ pub(super) fn hash(image: &Image) -> String {
         .collect()
 }
 
-/// A key of a screen as the API describes it; `given` when its image has a picture that is shown as given.
-pub(super) fn key(tile: &Tile, hash: String, given: bool) -> Key {
+/// Why a press on a key did not play, as the API says it (F-OUT-5).
+pub(super) fn key_refusal(refusal: &jukelet_core::Refusal) -> KeyRefusal {
+    use jukelet_core::Refusal;
+    let mut said = KeyRefusal {
+        because: rules::RefusedBecause::NotPlayable,
+        source: None,
+        account: None,
+        rule: None,
+        output: None,
+    };
+    said.because = match refusal {
+        Refusal::UnknownItem => rules::RefusedBecause::UnknownItem,
+        Refusal::OutputUnavailable { output } => {
+            said.output = Some(output.clone());
+            rules::RefusedBecause::OutputUnavailable
+        }
+        Refusal::NotPlayable(_) => rules::RefusedBecause::NotPlayable,
+        Refusal::Offline => rules::RefusedBecause::Offline,
+        Refusal::AuthorisationNeeded { source, account } => {
+            (said.source, said.account) = (Some(source.clone()), account.clone());
+            rules::RefusedBecause::AuthorisationNeeded
+        }
+        Refusal::Restricted { rule, .. } => {
+            said.rule = Some(rule.clone());
+            rules::RefusedBecause::Restricted
+        }
+        Refusal::NoAlarm { rule } => {
+            said.rule = Some(rule.clone());
+            rules::RefusedBecause::NoAlarm
+        }
+        Refusal::AccountBusy {
+            source,
+            account,
+            output,
+        } => {
+            said.source = Some(source.clone());
+            said.account = Some(account.clone());
+            said.output = Some(output.clone());
+            rules::RefusedBecause::AccountBusy
+        }
+    };
+    said
+}
+
+/// A key of a screen as the API describes it; `given` when its image has a picture that is shown as given, and
+/// `refused` why its last press did not play, said while the tile shows the refusal.
+pub(super) fn key(tile: &Tile, hash: String, given: bool, refused: Option<KeyRefusal>) -> Key {
     let live = Live::from(tile.live);
     // The tile in words. A tile with an icon only has no words yet; the emoji stands in until tiles carry a
     // name for assistive technology, also the one a picture gives to stand in for it. A picture alone has none.
@@ -1740,6 +1785,7 @@ pub(super) fn key(tile: &Tile, hash: String, given: bool) -> Key {
         text,
         double_press: tile.double_press,
         artwork_as_given: given,
+        refused: refused.filter(|_| tile.live == TileLive::Refused),
     }
 }
 
