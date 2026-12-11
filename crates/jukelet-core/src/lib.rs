@@ -76,12 +76,13 @@ use volume::Volumes;
 /// What a node is set up with. The configuration is read into this by the host. A core is created from one,
 /// and is given another when the configuration changes ([`Input::SetupChanged`]).
 ///
-/// The default is a household with nothing set up: no station, screen, item, transformer, series, collection, tree,
-/// mode, rule or account of an output, no behaviour known, and the times of the keys and the rule of when an item is
-/// finished that a household has when it sets none. A core made from it starts and refuses every surface, as it has
-/// no station. A configuration always has a station, so none is read into the default as it is; a setup made in code
-/// names the fields it needs and takes the rest from the default, so that a field added here changes only the setups
-/// that set it. The host names every field, so that a new one is read from the configuration.
+/// The default is a household with nothing set up: no station, profile, screen, item, transformer, series, collection,
+/// tree, mode, rule or account of an output, no behaviour known, the household's profile that the core makes, and the
+/// times of the keys and the rule of when an item is finished that a household has when it sets none. A core made from
+/// it starts and refuses every surface, as it has no station. A configuration always has a station, so none is read
+/// into the default as it is; a setup made in code names the fields it needs and takes the rest from the default, so
+/// that a field added here changes only the setups that set it. The host names every field, so that a new one is read
+/// from the configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Setup {
     /// The library screens, by key. Every screen that a placement opens is among them, and so is `home`; the
@@ -91,6 +92,14 @@ pub struct Setup {
     /// volume ceiling and presses act on its output alone; a surface is attached to one of them
     /// ([`Input::SurfaceAttached`]). A configuration has at least one; its validation sees to it.
     pub stations: Vec<StationSetup>,
+    /// Every profile of the household, offered on a station or not, by key (F-SES-1, F-SES-9): whom a session may
+    /// belong to. A configuration's stations offer only profiles among them; a profile that a station offers and that
+    /// is not here is taken as one of the household's too, so that a setup made in code need not name it twice.
+    pub profiles: BTreeMap<ConfigKey, Profile>,
+    /// The household's profile, which owns what plays when nobody names a profile for it (F-SES-9, ADR 0014): the one
+    /// of `profiles` that the household names, or, with none, the one the core makes ([`Profile::household`]). A key
+    /// that is no profile of the household's counts as none.
+    pub household_profile: Option<ConfigKey>,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
     /// The transformers this node runs, in its order of preference (ADR 0015).
@@ -1366,6 +1375,10 @@ pub enum RequestOutcome {
 pub struct Core {
     /// The node's stations, in the order of the setup.
     stations: Vec<Station>,
+    /// Every profile of the household, by key, the household's own among them ([`Core::profile`]).
+    profiles: BTreeMap<ConfigKey, Profile>,
+    /// The key of the household's profile ([`Core::household_profile`]).
+    household: ConfigKey,
     /// The station each attached surface belongs to.
     surfaces: BTreeMap<SurfaceId, ConfigKey>,
     /// The screens as the configuration has them; each station's navigation has them as its active profile sees them.
@@ -1801,11 +1814,15 @@ pub const ANSWER_WITHIN_MS: u64 = 10_000;
 
 impl Core {
     pub fn new(setup: Setup) -> Self {
+        let (profiles, household) =
+            household_profiles(setup.profiles, setup.household_profile, &setup.stations);
         let stations = (setup.stations.into_iter())
             .map(|station| Station::new(station, &setup.screens, &setup.behaviours))
             .collect();
         let mut core = Self {
             stations,
+            profiles,
+            household,
             surfaces: BTreeMap::new(),
             screens: setup.screens,
             behaviours: setup.behaviours,
@@ -3252,6 +3269,18 @@ impl Core {
             state: session.state(),
             surface: session.surface,
         })
+    }
+
+    /// The household's profile of the key, offered on a station or not, the household's own profile among them
+    /// (F-SES-9); nothing for a key that is no profile of the household's.
+    pub fn profile(&self, key: &ConfigKey) -> Option<&Profile> {
+        self.profiles.get(key)
+    }
+
+    /// The household's profile (F-SES-9, ADR 0014): the owner of what plays when nobody names a profile for it. It is
+    /// the one the household names, or the one the core makes ([`Profile::household`]).
+    pub fn household_profile(&self) -> &Profile {
+        &self.profiles[&self.household]
     }
 
     /// What `output` plays that Jukelet did not start, as the core keeps it (F-SES-8): nothing while a request of
@@ -7714,6 +7743,8 @@ impl Core {
                 let Setup {
                     screens,
                     stations,
+                    profiles,
+                    household_profile,
                     items,
                     transformers,
                     behaviours,
@@ -7727,6 +7758,8 @@ impl Core {
                     modes,
                     output_accounts,
                 } = *setup;
+                (self.profiles, self.household) =
+                    household_profiles(profiles, household_profile, &stations);
                 self.output_accounts = output_accounts;
                 self.counters.set(counters_of(&rules));
                 self.rules = rules;
@@ -8913,6 +8946,33 @@ pub const RESTORED: &[&str] = &[
 /// alone, as a node kept it while it ran one station, is read as the first station's once and taken away.
 const PIN: &str = "pin";
 const LOCKOUT: &str = "lockout";
+
+/// Every profile of the household, by key, and the key of the household's profile: `profiles`, with the profiles the
+/// stations offer that are not among them, and the household's profile, which is the one `named` if it is among them
+/// and otherwise the one the core makes ([`Profile::household`]). A profile of `profiles` keeps its place over one a
+/// station offers with the same key.
+fn household_profiles(
+    mut profiles: BTreeMap<ConfigKey, Profile>,
+    named: Option<ConfigKey>,
+    stations: &[StationSetup],
+) -> (BTreeMap<ConfigKey, Profile>, ConfigKey) {
+    for profile in stations
+        .iter()
+        .flat_map(|station| station.profiles.selectable())
+    {
+        (profiles.entry(profile.key.clone())).or_insert_with(|| profile.clone());
+    }
+    let household = match named.filter(|named| profiles.contains_key(named)) {
+        Some(named) => named,
+        None => {
+            let made = Profile::household();
+            let key = made.key.clone();
+            profiles.entry(key.clone()).or_insert(made);
+            key
+        }
+    };
+    (profiles, household)
+}
 
 /// The screens as `profile` sees them: those attached to it, with the slots of its template, without the placements
 /// it hides and those of items hidden for it (`core.hidden`, F-SRC-6).
