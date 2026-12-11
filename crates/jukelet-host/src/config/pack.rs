@@ -275,8 +275,8 @@ fn files_below(
         let path = inside.join(entry.file_name());
         let shown = folder.join(&path);
         // What the entry is itself: a link is not followed.
-        let (kind, length) = match entry.metadata() {
-            Ok(metadata) => (metadata.file_type(), metadata.len()),
+        let (kind, length, names) = match entry.metadata() {
+            Ok(metadata) => (metadata.file_type(), metadata.len(), names(&metadata)),
             Err(error) => {
                 diagnostics.push(about(&shown, format!("the file cannot be read: {error}")));
                 continue;
@@ -291,6 +291,8 @@ fn files_below(
         } else if !kind.is_file() {
             let message = "neither a file nor a folder, which is all a pack has".into();
             diagnostics.push(about(&shown, message));
+        } else if names > 1 {
+            diagnostics.push(about(&shown, ANOTHER_NAME.into()));
         } else {
             *bytes = bytes.saturating_add(length);
             let document = (path.extension())
@@ -307,6 +309,23 @@ fn files_below(
     }
 }
 
+/// Why a file with more than one name is refused: a hard link, whose other name may be outside the pack.
+const ANOTHER_NAME: &str = "a file with another name too (a hard link), which may be outside the pack: everything of a pack is in its folder";
+
+/// How many names the file of `metadata` has in its file system. Where the system does not say, as Windows does
+/// not to the standard library, it is taken as one.
+fn names(metadata: &std::fs::Metadata) -> u64 {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::MetadataExt::nlink(metadata)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        1
+    }
+}
+
 /// The text of the document at `inside` in the pack's folder, opened without following a link or waiting on a pipe,
 /// and read up to [`DOCUMENT_BYTES`]; or what is wrong.
 fn read_document(folder: &Path, inside: &Path) -> Result<String, String> {
@@ -315,6 +334,9 @@ fn read_document(folder: &Path, inside: &Path) -> Result<String, String> {
         (opened.metadata()).map_err(|error| format!("the file cannot be read: {error}"))?;
     if !metadata.is_file() {
         return Err("it is not a file".into());
+    }
+    if names(&metadata) > 1 {
+        return Err(ANOTHER_NAME.into());
     }
     // The file may grow while it is read; no more than the limit is taken.
     let mut bytes = Vec::new();

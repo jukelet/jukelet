@@ -880,6 +880,29 @@ classic-tales/more: a link, which a pack does not have: everything of a pack is 
 "
     );
 
+    // A hard link to a document outside the pack, and one to a recording: a file with another name, which may be
+    // outside, is not read.
+    let folder = pack("hard-links", &files);
+    let outside = folder.join("outside.yaml");
+    std::fs::write(&outside, "schema: 1\nscreens:\n  b: { name: B }\n").unwrap();
+    std::fs::hard_link(&outside, folder.join("classic-tales/b.yaml")).unwrap();
+    std::fs::write(folder.join("tale.ogg"), "OggS").unwrap();
+    std::fs::hard_link(
+        folder.join("tale.ogg"),
+        folder.join("classic-tales/tale.ogg"),
+    )
+    .unwrap();
+    assert_eq!(
+        check(&folder),
+        "\
+classic-tales/b.yaml: a file with another name too (a hard link), which may be outside the pack: everything of a pack \
+is in its folder
+classic-tales/tale.ogg: a file with another name too (a hard link), which may be outside the pack: everything of a \
+pack is in its folder
+2 problems; the pack cannot be imported
+"
+    );
+
     // A named pipe in the place of the manifest, which is not waited on.
     let folder = pack("pipe", &files[1..]);
     let made = std::process::Command::new("mkfifo")

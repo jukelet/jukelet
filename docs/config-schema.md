@@ -2465,8 +2465,11 @@ read: a pack is a folder.
   passed over. Unlike in `files`, a folder of the pack that cannot be read is an error, since all of a pack is its
   author's. A pack without a document besides its manifest is refused. Everything of a pack is inside its folder: a
   link, to a file or a folder, and anything that is neither a file nor a folder, as a named pipe or a device, are
-  refused wherever they are in it, and nothing is read through one. A document, the manifest included, has at most
-  1 MiB, and the files of a pack together, its pictures and recordings included, at most 256 MiB.
+  refused wherever they are in it, and nothing is read through one. So is a file with another name too, a hard link,
+  whose other name may be outside the pack, where the system says how many names a file has: Unix-like systems do,
+  and on Windows the standard library does not, so there it is not checked. A pack unpacked from an archive (row B8)
+  is written by the node, each file under one name. A document, the manifest included, has at most 1 MiB, and the
+  files of a pack together, its pictures and recordings included, at most 256 MiB.
 - The manifest:
 
   ```yaml
