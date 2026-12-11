@@ -3,7 +3,7 @@
 mod broker;
 
 use broker::{Broker, Seen, Will};
-use jukelet_plugin_mqtt::client::LARGEST;
+use jukelet_plugin_mqtt::client::{LARGEST, WAITING};
 use jukelet_plugin_mqtt::{
     Broker as Address, Client, Event, Link, Password, Refused, Settings, Timing,
 };
@@ -394,4 +394,33 @@ fn says_when_the_connection_to_the_broker_fails() {
         "{said:?}"
     );
     assert!(!client.connected());
+}
+
+#[test]
+fn says_offline_and_disconnects_when_dropped_while_it_sends() {
+    // Dropped while its thread still sends what it was given: the thread sees events of the connection while the
+    // client ends, and must part cleanly all the same.
+    for _ in 0..100 {
+        let broker = Broker::start();
+        let mut client = start(&settings(&broker));
+        until(&mut client, connected);
+        // Nearly as many as the client keeps, so that its thread is still sending when the client ends, and room is
+        // left for `offline` and the disconnection. (With none left, the client closes the connection, and the broker
+        // says `offline` with the will.)
+        for number in 0..WAITING - 16 {
+            client
+                .publish("jukelet/event", number.to_string().as_bytes())
+                .unwrap();
+        }
+        drop(client);
+        let seen = broker.wait_for(|seen| {
+            seen.iter()
+                .any(|seen| matches!(seen, Seen::Disconnected { .. } | Seen::Lost { .. }))
+        });
+        assert!(!seen.iter().any(|seen| matches!(seen, Seen::Lost { .. })));
+        assert!(
+            seen.iter()
+                .any(|seen| published(seen, "jukelet/status", b"offline"))
+        );
+    }
 }
