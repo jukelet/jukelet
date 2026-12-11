@@ -1,6 +1,7 @@
 //! Core scenarios for the station's active profile (ADR 0013; F-PRF-2, F-PRF-5, F-PRF-7, F-PRF-9): it starts as the
 //! default, it can be switched to a selectable profile, and it decides the home screen and the volume ceiling.
 
+use jukelet_core::config::{Config, validate};
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId, Switch, SwitchRefusal,
@@ -12,6 +13,7 @@ use jukelet_domain::playback::Accepts;
 use jukelet_domain::screen::ScreenId;
 use jukelet_domain::screen::{Action, Placement, Screen, Target};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile, Widget};
+use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
@@ -461,5 +463,118 @@ fn a_return_that_a_change_brings_counts_from_the_change() {
             why: Switch::Returned,
         }),
         "{outputs:?}"
+    );
+}
+
+/// A household of three profiles, two of them offered on its station, with `household` as written.
+fn household(household: Json) -> Json {
+    json!({
+        "schema": 1,
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": {
+            "output": "speaker/one",
+            "default-profile": "mia",
+            "selectable-profiles": ["mia", "dad"]
+        } },
+        "profiles": {
+            "mia": { "name": "Mia", "home": "home" },
+            "dad": { "name": "Dad", "home": "home" },
+            "guest": { "name": "Guest", "home": "home" }
+        },
+        "screens": { "home": { "name": "Home", "placements": {} } },
+        "household": household
+    })
+}
+
+fn validated(document: Json) -> Config {
+    validate(&serde_json::from_value(document).unwrap()).expect("the document is valid")
+}
+
+fn problems(document: Json) -> Vec<(String, String)> {
+    validate(&serde_json::from_value(document).unwrap())
+        .expect_err("the document is not valid")
+        .into_iter()
+        .map(|problem| (problem.path, problem.message))
+        .collect()
+}
+
+/// The setup of the configuration's station, with every profile and the household's.
+fn setup_of(config: &Config) -> Setup {
+    Setup {
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            key("speaker/one"),
+        )],
+        profiles: config.profiles.clone(),
+        household_profile: config.household_profile.clone(),
+        screens: config.screens.clone(),
+        ..Default::default()
+    }
+}
+
+/// Every profile of the household is in the core, offered on a station or not (F-SES-1), and so is the household's
+/// profile (F-SES-9): without `household.profile` the core makes one, which sees no screen and has no volume ceiling.
+#[test]
+fn the_core_knows_every_profile_and_makes_the_household_s() {
+    let config = validated(household(json!({})));
+    assert_eq!(
+        config.profiles.keys().collect::<Vec<_>>(),
+        [&key("dad"), &key("guest"), &key("mia")]
+    );
+    assert_eq!(config.household_profile, None);
+    let core = Core::new(setup_of(&config));
+    assert_eq!(
+        core.profile(&key("guest")).map(|guest| guest.name.as_str()),
+        Some("Guest")
+    );
+    let made = core.household_profile();
+    assert_eq!(made, &Profile::household());
+    assert_eq!(made.key, key("household"));
+    assert!(!made.screens.sees(&key("home")));
+    assert_eq!(made.volume_ceiling, jukelet_core::LOUDEST);
+    assert_eq!(core.profile(&key("household")), Some(made));
+
+    // A setup made in code that names no profile has those its stations offer.
+    let core = Core::new(setup(vec![family(), mia()]));
+    assert_eq!(core.profile(&key("mia")), Some(&mia()));
+    assert_eq!(core.household_profile().key, key("household"));
+}
+
+/// `household.profile` makes one of the household's profiles the household's, also one that no station offers, and
+/// the core makes none; a change of the configuration changes it.
+#[test]
+fn the_household_names_its_profile() {
+    let config = validated(household(json!({ "profile": "guest" })));
+    assert_eq!(config.household_profile, Some(key("guest")));
+    let mut core = Core::new(setup_of(&config));
+    assert_eq!(core.household_profile().key, key("guest"));
+    assert_eq!(core.profile(&key("household")), None);
+
+    let unnamed = validated(household(json!({})));
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup_of(&unnamed)),
+    });
+    assert_eq!(core.household_profile(), &Profile::household());
+}
+
+/// A `household.profile` that is no profile of the household's is refused, and so is a profile with the key of the one
+/// the core makes, which would be taken for it.
+#[test]
+fn a_household_profile_that_is_not_there_and_a_profile_keyed_household_are_refused() {
+    assert_eq!(
+        problems(household(json!({ "profile": "nobody" }))),
+        [(
+            "household.profile".to_owned(),
+            "there is no profile 'nobody'".to_owned()
+        )]
+    );
+    let mut written = household(json!({}));
+    written["profiles"]["household"] = json!({ "name": "Us", "home": "home" });
+    let found = problems(written);
+    assert_eq!(
+        (found.iter().map(|(path, _)| path.as_str())).collect::<Vec<_>>(),
+        ["profiles.household"],
+        "{found:?}"
     );
 }

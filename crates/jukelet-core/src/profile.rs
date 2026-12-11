@@ -170,6 +170,27 @@ impl Profile {
         self.screens = screens;
         self
     }
+
+    /// The household's profile as the core makes it where the household names none of its own (F-SES-9, ADR 0014):
+    /// the owner of what plays when nobody names a profile for it. Its key is [`HOUSEHOLD`], which the configuration
+    /// keeps for it. It sees no screen and has no volume ceiling, as no station offers it and no rule is written for
+    /// it; it is never active on a station, so its home is never shown.
+    pub fn household() -> Self {
+        let key = household_key();
+        Profile::new(key.clone(), "Household", key).with_screens(ProfileScreens {
+            attached: Some(BTreeSet::new()),
+            ..ProfileScreens::default()
+        })
+    }
+}
+
+/// The key of the profile the core makes for the household where the household names none of its own
+/// ([`Profile::household`]). The configuration gives no profile of its own this key.
+pub const HOUSEHOLD: &str = "household";
+
+/// [`HOUSEHOLD`] as a key.
+pub fn household_key() -> ConfigKey {
+    ConfigKey::local(HOUSEHOLD.parse().expect("the household's key is a slug"))
 }
 
 /// The profiles of a station: those that can be chosen on it, in the order the configuration lists them, and the one

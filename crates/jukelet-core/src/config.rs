@@ -27,7 +27,7 @@ use crate::gesture::{self, Timings};
 use crate::light::{Dim, Light};
 use crate::message::{self, Language};
 use crate::mode::Mode;
-use crate::profile::{Lockout, Profile, ProfileScreens, Profiles};
+use crate::profile::{HOUSEHOLD, Lockout, Profile, ProfileScreens, Profiles};
 use crate::progress::FinishedRule;
 use crate::request::{self, Request, RequestDocument};
 use crate::rules::{
@@ -584,6 +584,10 @@ pub struct HouseholdDocument {
     /// The household's voice, by its key in `speech.voices`: the voice of a profile that names none.
     #[serde(default)]
     pub voice: Option<ConfigKey>,
+    /// The household's profile, by its key in `profiles`: the owner of what plays when nobody names a profile for it
+    /// (F-SES-9). Without it the node makes one ([`Profile::household`]).
+    #[serde(default)]
+    pub profile: Option<ConfigKey>,
 }
 
 /// The household's times of the gestures, as written: `600ms`, `1s`.
@@ -1668,6 +1672,11 @@ pub struct Config {
     pub output_accounts: BTreeMap<ConfigKey, BTreeMap<ConfigKey, Slug>>,
     /// The stations, in the order of their keys; there is at least one (ADR 0013).
     pub stations: Vec<Station>,
+    /// Every profile of the household, offered on a station or not, by key (F-SES-1).
+    pub profiles: BTreeMap<ConfigKey, Profile>,
+    /// The household's profile that `household.profile` names, one of `profiles`; nothing for the one the node makes
+    /// (F-SES-9).
+    pub household_profile: Option<ConfigKey>,
     /// The screens, with every item reference resolved to an identifier.
     pub screens: BTreeMap<ConfigKey, Screen>,
     /// The items that placements refer to at a source, each once. The host asks the sources for them.
@@ -3543,6 +3552,16 @@ pub fn validate_with(
         .filter(|key| voice("household.voice", key, &mut problem));
     let mut profiles = BTreeMap::new();
     for (key, profile) in &document.profiles {
+        // The household's profile that the node makes has its key, so that no profile is taken for it by mistake.
+        if key.namespace().is_none() && key.name().as_str() == HOUSEHOLD {
+            problem(
+                format!("profiles.{key}"),
+                format!(
+                    "'{HOUSEHOLD}' is the key of the household's profile that the node makes; give the profile \
+                     another key, and name it in household.profile to make it the household's"
+                ),
+            );
+        }
         let icon = (profile.icon.as_ref())
             .and_then(|written| self::icon(&format!("profiles.{key}.icon"), written, &mut problem));
         let volume_ceiling = match &profile.volume {
@@ -3616,6 +3635,20 @@ pub fn validate_with(
             );
         }
     }
+
+    // The household's profile is one of the household's profiles, offered on a station or not.
+    let household_profile = (document.household.as_ref())
+        .and_then(|household| household.profile.clone())
+        .filter(|key| {
+            let known = document.profiles.contains_key(key);
+            if !known {
+                problem(
+                    "household.profile".into(),
+                    format!("there is no profile '{key}'"),
+                );
+            }
+            known
+        });
 
     // The stations, in the order of their keys.
     if document.stations.is_empty() {
@@ -3817,11 +3850,11 @@ pub fn validate_with(
     }
 
     // Behaviour values (ADR 0010), each read with the definition of its behaviour.
-    let profiles: BTreeSet<&ConfigKey> = document.profiles.keys().collect();
+    let profile_keys: BTreeSet<&ConfigKey> = document.profiles.keys().collect();
     let mut behaviours = Behaviours::new(definitions.clone());
     let mut reader = Reader {
         definitions,
-        profiles: &profiles,
+        profiles: &profile_keys,
         problem: &mut problem,
     };
     behaviours.set_household(reader.household("behaviours", &document.behaviours));
@@ -3878,6 +3911,8 @@ pub fn validate_with(
                 .collect(),
             output_accounts,
             stations,
+            profiles,
+            household_profile,
             screens,
             items: items.into_values().collect(),
             behaviours,
