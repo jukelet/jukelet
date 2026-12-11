@@ -8,8 +8,10 @@
 //! did (D104). `jukelet accounts` lists what the node has to say about the accounts of its sources, signs one in,
 //! and walks through the registration of a household's Spotify app. `jukelet pack check` reads a content pack in a
 //! folder and says whether it may be imported (F-COL-2).
+//! `jukelet audit log` prints who changed what on the node (ADR 0023).
 
 mod accounts;
+mod audit;
 mod config;
 mod counters;
 mod matrix;
@@ -30,6 +32,7 @@ Usage: jukelet config check <configuration> [--managed <file>]
        jukelet matrix [--node <host:port>]
        jukelet counters reset <counter> --profile <profile> [--node <host:port>]
        jukelet rules log [--station <station>] [--rule <rule>] [--node <host:port>]
+       jukelet audit log [--node <host:port>]
        jukelet accounts notices [--node <host:port>]
        jukelet accounts sign-in <source> <account> [--node <host:port>]
        jukelet accounts sign-out <source> <account> [--node <host:port>]
@@ -51,6 +54,8 @@ Usage: jukelet config check <configuration> [--managed <file>]
                  allows one more story.
   rules log      Print what the rules of a running node did, oldest first: what fired, what each action came
                  to, the schedules skipped and the presses a rule restricted, of one station or rule if asked.
+  audit log      Print the audit trail of a running node, oldest first: who changed its configuration and who
+                 signed accounts of its sources in and out, with what they changed but not the values.
   accounts notices
                  List what a running node has to say about the accounts of its sources: which are not signed
                  in, which sign-ins run out soon, which are not kept.
@@ -100,6 +105,9 @@ enum Command {
     RulesLog {
         station: Option<String>,
         rule: Option<String>,
+        node: String,
+    },
+    AuditLog {
         node: String,
     },
     ResetCounter {
@@ -305,6 +313,21 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 folder: folder.ok_or("pack check needs a pack's folder")?,
             })
         }
+        Some("audit") => {
+            match arguments.next() {
+                Some("log") => {}
+                Some(other) => return Err(format!("there is no command 'audit {other}'")),
+                None => return Err("audit needs one of: log".into()),
+            }
+            let mut node = "127.0.0.1:7878".to_string();
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+                    other => return Err(format!("audit log has no argument '{other}'")),
+                }
+            }
+            Ok(Command::AuditLog { node })
+        }
         Some("config") => {
             let action = arguments
                 .next()
@@ -394,6 +417,7 @@ fn main() -> ExitCode {
             rule,
             node,
         }) => rules::log(&node, station.as_deref(), rule.as_deref()),
+        Ok(Command::AuditLog { node }) => audit::log(&node),
         Ok(Command::Notices { node }) => accounts::notices(&node),
         Ok(Command::SignIn {
             source,
@@ -624,6 +648,27 @@ mod tests {
             Err("there is no command 'pack import'".into())
         );
         assert_eq!(command("pack"), Err("pack needs one of: check".into()));
+        assert_eq!(
+            command("audit log --node 127.0.0.1:9000"),
+            Ok(Command::AuditLog {
+                node: "127.0.0.1:9000".into()
+            })
+        );
+        assert_eq!(
+            command("audit log"),
+            Ok(Command::AuditLog {
+                node: "127.0.0.1:7878".into()
+            })
+        );
+        assert_eq!(
+            command("audit log --since yesterday"),
+            Err("audit log has no argument '--since'".into())
+        );
+        assert_eq!(command("audit"), Err("audit needs one of: log".into()));
+        assert_eq!(
+            command("audit clear"),
+            Err("there is no command 'audit clear'".into())
+        );
         assert_eq!(command("serve"), Err("there is no command 'serve'".into()));
     }
 }
