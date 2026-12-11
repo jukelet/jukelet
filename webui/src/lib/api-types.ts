@@ -735,6 +735,29 @@ export interface components {
             /** @description When it ends by itself, in UTC as RFC 3339 writes it; none when it ends only when it is stopped. */
             until?: string | null;
         };
+        /** @description One edit of a change of the managed layer, by its path alone. */
+        AuditEdit: {
+            set: {
+                path: string[];
+            };
+        } | {
+            drop: {
+                path: string[];
+            };
+        };
+        /**
+         * @description An entry of the audit trail: its position in the journal; when, as the time service had it, in UTC as RFC 3339
+         *     writes it, with the confidence of that time, which is missing for the system's time before the node read a
+         *     clock; who; and what, to what.
+         */
+        AuditEntry: {
+            at: string;
+            confidence?: components["schemas"]["Confidence"] | null;
+            /** Format: uint64 */
+            position: number;
+            what: components["schemas"]["AuditWhat"];
+            who: components["schemas"]["AuditWho"];
+        };
         /**
          * @description `audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and
          *     out. Each entry says what was done and to what, never the content: no value of the configuration, nothing a person
@@ -748,9 +771,19 @@ export interface components {
             /** Format: uint64 */
             after?: number | null;
         };
+        /** @description Entries of the audit trail. */
+        AuditTrail: {
+            entries: components["schemas"]["AuditEntry"][];
+            /**
+             * Format: uint64
+             * @description The position to ask `after` to read on from, when the trail may have more than this answer gave. A further
+             *     answer may then be empty. Missing when the answer read the trail to its end.
+             */
+            "more-after"?: number | null;
+        };
         /** @description What was done, and to what. */
-        Audited: {
-            edits: components["schemas"]["Edited"][];
+        AuditWhat: {
+            edits: components["schemas"]["AuditEdit"][];
             /** @constant */
             kind: "config-changed";
         } | {
@@ -763,6 +796,15 @@ export interface components {
             /** @constant */
             kind: "signed-out";
             source: string;
+        };
+        /** @description Who did what an entry says. */
+        AuditWho: {
+            /** @constant */
+            kind: "local";
+        } | {
+            /** @constant */
+            kind: "user";
+            name: string;
         };
         /**
          * @description `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before
@@ -957,16 +999,6 @@ export interface components {
                 path: string[];
             };
         };
-        /** @description One edit of a change of the managed layer, by its path alone. */
-        Edited: {
-            set: {
-                path: string[];
-            };
-        } | {
-            drop: {
-                path: string[];
-            };
-        };
         /** @description What an override does to the layers below. */
         Effect: ("changes" | "removes") | "adds" | "changes-nothing" | "removes-nothing";
         /**
@@ -978,21 +1010,8 @@ export interface components {
             profile?: string | null;
             series: string;
         };
-        /**
-         * @description An entry of the audit trail: its position in the journal; when, as the time service had it, in UTC as RFC 3339
-         *     writes it, with the confidence of that time, which is missing for the system's time before the node read a
-         *     clock; who; and what, to what.
-         */
-        Entry: {
-            at: string;
-            confidence?: components["schemas"]["Confidence"] | null;
-            /** Format: uint64 */
-            position: number;
-            what: components["schemas"]["Audited"];
-            who: components["schemas"]["Who"];
-        };
         /** @description An entry of a series. */
-        Entry2: {
+        Entry: {
             item: string;
             /** @description Its source no longer lists it; it is kept so that its place and progress stay (ADR 0012). */
             lost?: boolean;
@@ -1720,7 +1739,7 @@ export interface components {
         SearchState: "pending" | "found";
         /** @description A series as the household sees it. */
         Series: {
-            entries: components["schemas"]["Entry2"][];
+            entries: components["schemas"]["Entry"][];
             name: string;
             /**
              * Format: int64
@@ -1978,16 +1997,6 @@ export interface components {
             /** @constant */
             topic: "station";
         };
-        /** @description Entries of the audit trail. */
-        Trail: {
-            entries: components["schemas"]["Entry"][];
-            /**
-             * Format: uint64
-             * @description The position to ask `after` to read on from, when the trail may have more than this answer gave. A further
-             *     answer may then be empty. Missing when the answer read the trail to its end.
-             */
-            "more-after"?: number | null;
-        };
         /** @description Items of a source that an output does not play for one reason. */
         Unplayable: {
             because: components["schemas"]["NotPlayableBecause"];
@@ -2027,15 +2036,6 @@ export interface components {
          */
         Users: {
             screen: string;
-        };
-        /** @description Who did what an entry says. */
-        Who: {
-            /** @constant */
-            kind: "local";
-        } | {
-            /** @constant */
-            kind: "user";
-            name: string;
         };
     };
     responses: never;
@@ -2785,7 +2785,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Trail"];
+                    "application/json": components["schemas"]["AuditTrail"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
