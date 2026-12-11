@@ -867,6 +867,27 @@ impl Exploration {
             })
     }
 
+    /// The rule that denies exploring any node of the tree of `source`, the first that does: one that selects the top
+    /// of the tree, or a node of the tree that it names and does not except. A search of the source's catalogue finds
+    /// what every branch of its tree holds, so this is what refuses it: a profile limited to some branches of a
+    /// source, or kept from one of them, does not search the source. The source's own tree only: a tree of the
+    /// configuration that lists the source's nodes is another tree, which the source's search does not open.
+    pub fn denial_of_source(&self, source: &ConfigKey) -> Option<Denial> {
+        let top = NodeAt {
+            source: source.clone(),
+            node: None,
+        };
+        (self.denies.iter())
+            .find(|(_, _, filter)| {
+                let named = (filter.nodes.iter()).filter(|named| named.source == *source);
+                (core::iter::once(&top).chain(named)).any(|node| filter.selects(node, &[]))
+            })
+            .map(|(rule, feedback, _)| Denial {
+                rule: rule.clone(),
+                feedback: feedback.clone(),
+            })
+    }
+
     /// The rule that refuses opening `node`, reached through `route`: as [`denial`](Self::denial) says, except that the
     /// top of a tree that shows the branches the rules let be explored opens (D124).
     pub fn refusal(&self, node: &NodeAt, route: &[NodeAt]) -> Option<Denial> {

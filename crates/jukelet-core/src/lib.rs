@@ -2043,6 +2043,84 @@ impl Core {
         })
     }
 
+    /// The rule `explore: deny` that keeps `profile`, as it acts on `station`, from searching the catalogue of
+    /// `source`: one that binds it there and selects any node of the source's own tree, since a search finds what
+    /// every branch holds ([`rules::Exploration::denial_of_source`]). Nothing when no rule does, and for a station the
+    /// core does not run.
+    pub fn search_denial(
+        &self,
+        station: &ConfigKey,
+        profile: &ConfigKey,
+        source: &ConfigKey,
+    ) -> Option<rules::Denial> {
+        let s = self.station(station)?;
+        if self.rules.is_empty() {
+            return None;
+        }
+        (self.rules.exploration(&self.facts(s, profile))).denial_of_source(source)
+    }
+
+    /// The rule that would refuse `profile`, as it acts on `station`, an item a source found for a search, which the
+    /// node need not know: a `play: deny` that selects the item, its type, a container its source keeps it in
+    /// (`ancestors`, the nearest first, by the identifiers the node gives them) or one the node knows it or such a
+    /// container was listed through; or else the `unlock` that keeps it as an entry of a series. The rules a press on
+    /// it would meet, so that what a search shows as refused is what a press refuses. Nothing when no rule does, and
+    /// for a station the core does not run.
+    pub fn found_denial(
+        &self,
+        station: &ConfigKey,
+        profile: &ConfigKey,
+        item: ItemId,
+        item_type: Option<ItemType>,
+        ancestors: &[ItemId],
+    ) -> Option<rules::Denial> {
+        let s = self.station(station)?;
+        if self.rules.is_empty() {
+            return None;
+        }
+        let mut containers: Vec<ItemId> = Vec::new();
+        let known = self.playback.ancestors(item);
+        for container in ancestors.iter().chain(&known) {
+            for container in core::iter::once(container).chain(self.playback.through(*container)) {
+                if *container != item && !containers.contains(container) {
+                    containers.push(*container);
+                }
+            }
+        }
+        let played = rules::Played {
+            item,
+            item_type: item_type
+                .or_else(|| self.playback.item(item).and_then(|known| known.item_type)),
+            ancestors: &containers,
+            through: self.playback.through(item),
+        };
+        (self.rules.denial(&self.facts(s, profile), &played))
+            .or_else(|| self.locked(s, profile, item))
+    }
+
+    /// The account at `source` that `core.account.<source>` names for `profile` under the active mode of `station`,
+    /// for no item in particular: the household's and the profile's values, and the mode's, but none set only for an
+    /// item or an item type. Whom a search of the source's catalogue asks for. Nothing for a source without accounts
+    /// and for a station the core does not run.
+    pub fn account_on(
+        &self,
+        source: &ConfigKey,
+        station: &ConfigKey,
+        profile: &ConfigKey,
+    ) -> Option<Slug> {
+        let s = self.station(station)?;
+        let context = Context {
+            profile: Some(profile),
+            mode: self.modes.active(&self.stations[s].key),
+            ..Context::default()
+        };
+        let key = behaviour::account_key(source.name());
+        match self.behaviours.value(&key, &context) {
+            Some(Value::Text(account)) => account.parse().ok(),
+            _ => None,
+        }
+    }
+
     /// The rule that refuses to play `item` on the station `s` for `profile`, who acts there: the item as the node
     /// knows it, with the containers its source keeps it in (D99) and those it was listed through (D95); or else the
     /// `unlock` that keeps it, which passes over what a `play: deny` refuses (D155).
