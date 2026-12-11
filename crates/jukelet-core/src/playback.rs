@@ -362,9 +362,21 @@ pub(crate) struct Session {
     pub(crate) by_itself: bool,
     /// What the output last said it plays within the request, as the song a radio station names (F-ACT-8).
     pub(crate) told: Told,
-    /// The account of a source's service that it streams with, if it plays an item of a source with accounts by
-    /// the service: what its request was made with, set at the end of the step that made it.
-    pub(crate) held: Option<Held>,
+    /// The account of a source's service that it streams with: what its request was made with, noted at the end of
+    /// the step that made it.
+    pub(crate) held: Holds,
+}
+
+/// What account a session streams with, as its request was made.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum Holds {
+    /// Not noted yet: the session was asked for in the step under way.
+    #[default]
+    Unnoted,
+    /// None: it fetches a stream, reads a file, or plays an item of a source without accounts.
+    Nothing,
+    /// The account it streams with from the service of an item's source.
+    Account(Held),
 }
 
 /// An account of a source that a session streams with from the source's service. One account of a service streams
@@ -955,7 +967,7 @@ impl Playback {
             detached: false,
             cause: self.cause,
             told: Told::default(),
-            held: None,
+            held: Holds::Unnoted,
         });
         let mut outputs: Vec<Output> = clip.into_iter().collect();
         outputs.extend([
@@ -1554,12 +1566,15 @@ impl Playback {
         self.outputs.get(output)?.playing.as_ref()
     }
 
-    /// Notes the account the session of `output` streams with, as its request was made.
+    /// Notes the account the session of `output` streams with, as its request was made: none, if `held` is none.
     pub(crate) fn hold(&mut self, output: &ConfigKey, held: Option<Held>) {
         if let Some(session) =
             (self.outputs.get_mut(output)).and_then(|attached| attached.playing.as_mut())
         {
-            session.held = held;
+            session.held = match held {
+                Some(held) => Holds::Account(held),
+                None => Holds::Nothing,
+            };
         }
     }
 

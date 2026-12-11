@@ -426,7 +426,13 @@ fn what_an_output_fetches_as_a_stream_holds_no_account() {
     let mut home = start(shared(document("connect", "browser")));
     home.plays(KIDS, SONG_KEY);
     home.plays(LIVING, TUNE_KEY);
-    // Nor does it hold one against a start of the service.
+    // Nor does it hold one against a start of the service, also once the output says it plays the service too: it
+    // goes on with the stream it fetches.
+    let living = home.living.clone();
+    home.core.step(Input::OutputDeclared {
+        output: living,
+        accepts: accepts("connect"),
+    });
     home.plays(KIDS, ALBUM_KEY);
 }
 
