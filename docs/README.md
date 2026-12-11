@@ -84,9 +84,11 @@ To be merged into the next revision of `requirements.md`.
      NF-SEC-8; since milestone 0.1 a network speaker fetches local files from a second listener,
      `jukeletd run --media`, which serves those files and nothing else;
    - a plugin that hangs is not contained (F-PLG-4): the server survives it, the node does not. One that panics
-     is, in the native programs, in the node's calls and in those the program makes as it polls devices: it is
-     dropped and made anew only when the node starts again or the configuration changes it, and what a failed
-     output's devices were playing is not stopped; the node in a web browser aborts on a panic;
+     is, in the native programs, in the node's calls, in making it and in those the program makes as it polls
+     devices: it is dropped and made anew after a wait of 1 s that doubles up to 5 min, and given up after 5
+     failures in 10 minutes until the node starts again or the configuration changes it. What a failed output's
+     devices were playing is stopped by the output made anew, if its plugin can stop what an earlier instance
+     started. The node in a web browser aborts on a panic;
    - `requirements.md` has not been revised to 1.0 with the decisions and identifiers of this set (M-1).
 5. Milestones 0.1 and 0.2: every row of [`plan-0.1.md`](plan-0.1.md) and [`plan-0.2.md`](plan-0.2.md) is merged.
    Their exit criteria were shown: 0.1's by hand on the project's devices on 2026-12-03 (row F1); 0.2's scenarios
