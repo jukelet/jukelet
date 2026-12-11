@@ -70,6 +70,11 @@ impl Store for MemoryStore {
         Ok(entries.collect())
     }
 
+    fn last(&self, journal: &str) -> Result<u64, StoreError> {
+        check(journal)?;
+        Ok(self.journals.get(journal).map_or(0, |journal| journal.last))
+    }
+
     fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
         // Nothing below can fail, so a batch that passes this check is applied whole.
         validate(&batch)?;
@@ -95,6 +100,18 @@ impl Store for MemoryStore {
                 Write::Truncate { journal, before } => {
                     if let Some(journal) = self.journals.get_mut(&journal) {
                         journal.entries = journal.entries.split_off(&before);
+                    }
+                }
+                Write::Erase {
+                    journal,
+                    from,
+                    before,
+                } => {
+                    if let Some(journal) = self.journals.get_mut(&journal)
+                        && from < before
+                    {
+                        let mut erased = journal.entries.split_off(&from);
+                        journal.entries.append(&mut erased.split_off(&before));
                     }
                 }
             }

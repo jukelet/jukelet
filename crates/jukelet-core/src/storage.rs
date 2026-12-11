@@ -2,8 +2,10 @@
 //!
 //! Everything the core keeps is a **record** or a **journal** entry. A record is a value under a key in a
 //! collection: progress, counters, remembered sessions. A journal is a list that only grows at its end:
-//! history, the audit trail. A **batch** applies several writes together or not at all, which is how the core
-//! keeps, say, a history entry and the counter it changes in step when the power is cut (NF-REL-2).
+//! history, the audit trail. Its oldest entries are dropped by truncation, which keeps it within its
+//! retention, and any range of its entries by erasure, which is how a person's deletion of a period is carried
+//! out (F-STAT-5). A **batch** applies several writes together or not at all, which is how the core keeps, say,
+//! a history entry and the counter it changes in step when the power is cut (NF-REL-2).
 //!
 //! The port is narrow on purpose: no query language, so that a database file on a Raspberry Pi and a flash
 //! store on an ESP32 can both implement it. Hosts execute the core's storage effects with a [`Store`];
@@ -37,6 +39,13 @@ pub enum Write {
     Append { journal: String, entry: Vec<u8> },
     /// Drops the entries of the journal before the position. Positions are not reused.
     Truncate { journal: String, before: u64 },
+    /// Drops the entries of the journal at or after `from` and before `before`, wherever they are in it; nothing
+    /// happens if `from` is not before `before`. Positions are not reused.
+    Erase {
+        journal: String,
+        from: u64,
+        before: u64,
+    },
 }
 
 /// A record as a scan returns it.
@@ -89,6 +98,10 @@ pub trait Store {
     /// at 1 and grow by one with every append.
     fn read(&self, journal: &str, from: u64, limit: usize) -> Result<Vec<Entry>, StoreError>;
 
+    /// The position of the last entry ever appended to the journal, or 0 if none was. Truncation and erasure do
+    /// not lower it: the next append gets the position after it.
+    fn last(&self, journal: &str) -> Result<u64, StoreError>;
+
     /// Applies all the writes, in order, or none of them. Returns the position of each appended entry, in the
     /// order of the appends. When this returns, the writes survive a loss of power.
     fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError>;
@@ -98,7 +111,9 @@ pub trait Store {
 pub fn validate(batch: &[Write]) -> Result<(), StoreError> {
     let named = batch.iter().all(|write| match write {
         Write::Put { collection, .. } | Write::Delete { collection, .. } => !collection.is_empty(),
-        Write::Append { journal, .. } | Write::Truncate { journal, .. } => !journal.is_empty(),
+        Write::Append { journal, .. }
+        | Write::Truncate { journal, .. }
+        | Write::Erase { journal, .. } => !journal.is_empty(),
     });
     if named {
         Ok(())
