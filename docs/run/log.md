@@ -30,7 +30,9 @@ ten minutes of its last failure is asked to stop what Jukelet was playing on its
 can depends on the plugin. The API's `node.overview` lists each plugin that is set aside under `failed`, with what
 happened and when it is tried again; the WebUI does not show it yet.
 
-A plugin that hangs is not set aside: the node waits until it answers.
+A plugin that hangs is not set aside: the node waits until it answers, and takes no press meanwhile. Once a call has
+held the node for a second, the log names the plugin and the call, and says so again when the call returns. A request
+to the API that the node does not answer within five seconds is told which call holds it.
 
 ## Options
 
