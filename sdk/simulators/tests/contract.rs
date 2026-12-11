@@ -505,6 +505,29 @@ impl output::Harness for Speakers {
         self.output.take_over(&device.id).unwrap();
         true
     }
+
+    fn regroup_elsewhere(
+        &mut self,
+        device: &OutputDevice,
+        coordinator: Option<&OutputDevice>,
+    ) -> bool {
+        match coordinator {
+            Some(coordinator) => (self.output).join_elsewhere(&device.id, &coordinator.id),
+            None => self.output.leave_elsewhere(&device.id),
+        }
+        .unwrap();
+        true
+    }
+
+    fn hand_over(&mut self, coordinator: &OutputDevice, to: &OutputDevice) -> bool {
+        self.output.hand_over(&coordinator.id, &to.id).unwrap();
+        true
+    }
+
+    fn remove(&mut self, device: &OutputDevice) -> bool {
+        self.output.remove(&device.id).unwrap();
+        true
+    }
 }
 
 #[test]
@@ -515,6 +538,87 @@ fn the_simulated_output_passes_the_output_suite() {
 #[test]
 fn the_simulated_output_passes_the_grouping_suite() {
     output::check_grouping(&mut speakers());
+}
+
+/// The output suite takes a member of a group made outside the host as a part of its group: it plays on the
+/// coordinator only, and sets the member's own volume.
+#[test]
+fn the_simulated_output_passes_the_output_suite_with_a_group() {
+    let mut grouped = speakers();
+    grouped
+        .output
+        .join_elsewhere("kitchen", "living-room")
+        .unwrap();
+    grouped
+        .output
+        .join_elsewhere("bedroom", "living-room")
+        .unwrap();
+    grouped.host.take();
+    output::check(&mut grouped);
+}
+
+/// A member that takes a group over outside the host plays on what the group played, under the request's number,
+/// and says so at once; the old coordinator says nothing more of it, and what someone else played on the group goes
+/// over too (contract 0.16).
+#[test]
+fn a_simulated_group_taken_over_by_a_member_plays_on() {
+    let Speakers { mut output, host } = speakers();
+    output.play("living-room".into(), radio(1)).unwrap();
+    while output.tick() {}
+    output.join("kitchen".into(), "living-room".into()).unwrap();
+    output.join("bedroom".into(), "living-room".into()).unwrap();
+    host.take();
+    output.hand_over("living-room", "kitchen").unwrap();
+    assert_eq!(
+        host.take(),
+        [
+            Reported::DevicesChanged,
+            Reported::TransportChanged {
+                device: "kitchen".into(),
+                play: 1,
+                state: Transport::Playing
+            },
+        ]
+    );
+    let coordinators: Vec<_> = (output.devices().unwrap().into_iter())
+        .filter(|device| ROOMS.contains(&device.id.as_str()))
+        .map(|device| device.coordinator)
+        .collect();
+    assert_eq!(coordinators, [None, None, Some("kitchen".into())]);
+    assert_eq!(output.current("kitchen"), Some((1, true)));
+    assert_eq!(output.current("living-room"), None);
+    assert_eq!(
+        output.hand_over("living-room", "bedroom"),
+        Err(Error::NotSupported),
+        "only a member of the coordinator's group takes it over"
+    );
+
+    // What someone else plays goes over likewise.
+    output.take_over("kitchen").unwrap();
+    host.take();
+    output.hand_over("kitchen", "bedroom").unwrap();
+    let reported = host.take();
+    assert_eq!(reported[0], Reported::DevicesChanged);
+    assert_eq!(
+        reported[1],
+        Reported::ForeignChanged {
+            device: "kitchen".into(),
+            playing: None
+        }
+    );
+    assert!(
+        matches!(&reported[2], Reported::ForeignChanged { device, playing: Some(_) } if device == "bedroom"),
+        "{reported:?}"
+    );
+
+    // A coordinator that goes away leaves its members in no group.
+    output.join("kitchen".into(), "bedroom".into()).unwrap();
+    host.take();
+    output.remove("bedroom").unwrap();
+    assert_eq!(host.take(), [Reported::DevicesChanged]);
+    let devices = output.devices().unwrap();
+    assert!(devices.iter().all(|device| device.id != "bedroom"));
+    assert!(devices.iter().all(|device| device.coordinator.is_none()));
 }
 
 /// A request for a simulated output, with this number, of a stream the network speakers play.
@@ -735,6 +839,19 @@ impl output::Harness for Chatty {
     fn take_over(&mut self, device: &OutputDevice) -> bool {
         self.1.remove(&device.id);
         self.0.take_over(device)
+    }
+    fn regroup_elsewhere(
+        &mut self,
+        device: &OutputDevice,
+        coordinator: Option<&OutputDevice>,
+    ) -> bool {
+        self.0.regroup_elsewhere(device, coordinator)
+    }
+    fn hand_over(&mut self, coordinator: &OutputDevice, to: &OutputDevice) -> bool {
+        self.0.hand_over(coordinator, to)
+    }
+    fn remove(&mut self, device: &OutputDevice) -> bool {
+        self.0.remove(device)
     }
 }
 
