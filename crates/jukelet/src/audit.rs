@@ -91,16 +91,25 @@ fn what(what: &Audited) -> String {
             format!("set the node up with the setup code: {user} is its first administrator")
         }
         Audited::UserCreated { user, role } => {
-            format!("made the user {user}, {}", role_name(*role))
+            format!("created the user {user} as {}", role_name(*role))
         }
         Audited::UserRemoved { user } => format!("took the user {user} away"),
         Audited::UserRoleSet { user, role } => {
-            format!("made the user {user} {}", role_name(*role))
+            format!("changed {user}'s role to {}", role_word(*role))
         }
         Audited::UserPasswordSet { user } => format!("gave the user {user} a new password"),
         Audited::UsersNotChanged { entry } => {
             format!("the change of the users of entry {entry} was not made after all")
         }
+    }
+}
+
+/// A role in a word, as the API writes it.
+fn role_word(role: Role) -> &'static str {
+    match role {
+        Role::Administrator => "administrator",
+        Role::Member => "member",
+        Role::Guest => "guest",
     }
 }
 
@@ -191,8 +200,8 @@ mod tests {
             lines,
             [
                 "set the node up with the setup code: ada is its first administrator",
-                "made the user bob, a member",
-                "made the user bob a guest",
+                "created the user bob as a member",
+                "changed bob's role to guest",
                 "gave the user bob a new password",
                 "took the user bob away",
                 "the change of the users of entry 7 was not made after all",
