@@ -11,10 +11,12 @@ use jukelet_host::identity::Identity;
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
 use jukelet_host::storage::{MemoryStore, SqliteStore, Store};
+use jukelet_host::users::Users;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// How often the files of the configuration are looked at. A change is applied after two looks that read the
@@ -34,7 +36,7 @@ pub fn run(
     let _held =
         (state.map(crate::backup::hold_for_a_node).transpose()).map_err(|reason| vec![reason])?;
     let ending = crate::listen_for_the_end();
-    let server = start(files, state, managed, port, (media, hooks), untrusted_clock)?;
+    let (server, console) = start(files, state, managed, port, (media, hooks), untrusted_clock)?;
     ending.serving();
     let media = server.media_address().map(|media| media.to_string());
     let hooks = server.hooks_address().map(|hooks| hooks.to_string());
@@ -45,6 +47,8 @@ pub fn run(
         (media.as_deref(), hooks.as_deref()),
     );
     // Whoever started the program may have stopped reading; the node is what matters.
+    // The setup code of a node without users comes with it, in one write, as one text.
+    let banner = banner + &crate::console_text(console);
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
     // The server and the node run on their own threads; this one waits for the end.
@@ -98,7 +102,9 @@ fn banner(
 /// layers of ADR 0005: `files` is a file or the documents of a folder, `managed` a file that need not exist.
 /// With `state`, the node keeps its state in the database `state.db` in that folder (ADR 0006, ADR 0028), which is
 /// created with the folder when there is none; without it, the node keeps its state in memory. The node reads the
-/// machine's clock, and never trusts it with `untrusted_clock` (ADR 0018).
+/// machine's clock, and never trusts it with `untrusted_clock` (ADR 0018). Its users are kept with the identity data of
+/// `state`, or in memory. What the node had to say on the console when it started comes with the server, for whoever
+/// started the program: the setup code of a node without users.
 pub fn start(
     files: &Path,
     state: Option<&Path>,
@@ -106,7 +112,7 @@ pub fn start(
     port: u16,
     (media, hooks): (Option<SocketAddr>, Option<SocketAddr>),
     untrusted_clock: bool,
-) -> Result<Server, Vec<String>> {
+) -> Result<(Server, Vec<String>), Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
     let layers = Layers::read(files, managed).map_err(said)?;
     for line in layers.passed_over() {
@@ -137,7 +143,10 @@ pub fn start(
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     // The sign-ins of the sources' accounts are kept with the identity data (F-CFG-10).
     let sign_ins = state.map(Path::to_owned);
-    Server::start_listening(address, pages(), media, hooks, move |media| {
+    let users = state.map_or_else(Users::in_memory, Users::in_folder);
+    let console = Arc::new(Mutex::new(Vec::new()));
+    let told = console.clone();
+    let server = Server::start_listening(address, pages(), media, hooks, move |media| {
         let plugins =
             Rc::new(Linked::keeping(sign_ins.as_deref()).with_untrusted_clock(untrusted_clock));
         let store: Box<dyn Store> = match &database {
@@ -163,6 +172,8 @@ pub fn start(
         if let Some(identity) = identity {
             node.use_identity(identity);
         }
+        node.use_users(users);
+        *told.lock().unwrap_or_else(PoisonError::into_inner) = node.take_console();
         if let Some(folder) = speech {
             node.use_speech_folder(folder);
         }
@@ -188,7 +199,9 @@ pub fn start(
             }));
         }
         Ok((node, plugins.ticker(Some(watcher))))
-    })
+    })?;
+    let console = std::mem::take(&mut *console.lock().unwrap_or_else(PoisonError::into_inner));
+    Ok((server, console))
 }
 
 /// The name of the folder of the sounds of speech in the node's state folder.

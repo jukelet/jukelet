@@ -1180,6 +1180,32 @@ configuration document, an export or a log (F-CFG-10, D340):
   log, never returned by the API, and nothing the node prints shows it or its hash.
 - A node always keeps one administrator at least: removing the last one, or giving it another role, is refused
   (`last-administrator`, D345).
+- A node that starts with no user makes a setup code (D343): 8 characters of Crockford's base32 (40 random bits), shown
+  as two groups of four, as `7KQM-2XRB`, kept in memory only, and made anew each time a node starts without a user. It
+  is said in the node's log and on its console, on standard output after what the program says when it runs, as "No one
+  is set up yet. Open Jukelet's web page and enter the setup code 7KQM-2XRB." (D344), and nowhere else; `jukeletd demo`
+  says one too, since its users are in memory. It is entered without regard to case, spaces or the hyphen, with `I` and
+  `L` read as `1` and `O` as `0`, and compared in constant time. After 5 wrong entries the node makes a new code and
+  says it again, and the control surfaces that show the code show the new one. Once the first administrator is made,
+  the node makes no code until it starts again without a user.
+- The control surfaces show the code only when the page of the setup asks for it (`setup.show-code`, D344): every
+  surface attached then shows, in place of what it shows, a screen of its own (`@notice`) with the words "Setup code"
+  on its first key and each group of the code on a row of its own, one character a key, as large as an icon, where
+  every surface of the station has 4 columns and 3 rows at least, as a Stream Deck of 15 or 32 keys; on a smaller one,
+  each group is one key. A dimmed surface wakes and stays lit. A press on any of its keys leaves it on that surface and
+  does nothing else; after two minutes, or when the first administrator is made, every surface shows again what it
+  showed before. A surface that attaches meanwhile does not show it.
+- The API has these operations (D346); who may call which is decided by row B5, and until then they answer whoever
+  reaches the API, which listens on the machine only. `setup.status` says whether the node waits for its first
+  administrator (`needed`). `setup.show-code` shows the code on the surfaces, refused with `conflict` once the node has
+  a user (`setup-done`). `setup.finish { code, name, password }` makes the first administrator and answers with it;
+  refused with `validation` for a name or a password that breaks the rules (`invalid-name`, `invalid-password`), with
+  `permission` for a wrong code (`setup-code-wrong`), and with `conflict` once there is a user (`setup-done`).
+  `user.list` gives each user's name, role, acting profile and two lists of profiles, never a password or its hash.
+  `user.create { name, role, password }` (refused `user-exists`, and `setup-needed` before the first administrator),
+  `user.remove { name }`, `user.set-role { name, role }` and `user.set-password { name, password }` (each refused
+  `no-such-user` for a name that is no user's) change them, and say so in the log, without the password. A body of
+  `setup.finish`, `user.create` or `user.set-password` that cannot be read is refused without what it holds.
 - A lost password, the administrator's too, is replaced only on the machine, by whoever can log in to it (D347):
   `jukeletd user password <name> --state <folder>` reads the new one from the first line of standard input, asked
   twice and not shown on a terminal, holds it to the rule above and keeps its hash, under the lock; a running node

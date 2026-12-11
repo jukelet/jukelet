@@ -30,6 +30,7 @@ pub mod rules;
 pub mod screen;
 pub mod search;
 pub mod series;
+pub mod setup;
 pub mod station;
 pub mod stream;
 pub mod surface;

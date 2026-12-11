@@ -7,9 +7,11 @@ use crate::sound::{notes, wav};
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_host::server::{Pages, Server};
+use jukelet_host::users::Users;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The tunes of the demo: file name below the media folder, seconds per beat, and the notes.
 const TUNES: [(&str, f32, &str); 4] = [
@@ -103,7 +105,7 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("jukelet-demo"));
     let pages = pages();
     let ending = crate::listen_for_the_end();
-    let server = start(port, &folder, pages.clone())?;
+    let (server, console) = start(port, &folder, pages.clone())?;
     ending.serving();
     let address = server.address();
     let media = folder.join("media");
@@ -133,6 +135,8 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     );
     // Whoever started the demo may have stopped reading, as `jukeletd demo | head -1` does. The node is what
     // matters; it keeps running whether or not the banner could be written.
+    // The setup code of a node without users comes with it, in one write, as one text.
+    let banner = banner + &crate::console_text(console);
     let _ = std::io::stdout().write_all(banner.as_bytes());
     let _ = std::io::stdout().flush();
     // The server and the node run on their own threads; this one waits for the end.
@@ -141,8 +145,10 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     Ok(())
 }
 
-/// Writes the tunes, reads the configuration and starts a server with the node on this machine.
-pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<Server, Vec<String>> {
+/// Writes the tunes, reads the configuration and starts a server with the node on this machine. The node keeps its
+/// users in memory, so that it starts without one each time and its setup can be tried; what it had to say on the
+/// console, its setup code, comes with the server.
+pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<(Server, Vec<String>), Vec<String>> {
     let media = folder.join("media");
     for (name, beat, tune) in TUNES {
         let file = media.join(name);
@@ -163,16 +169,22 @@ pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<Server, Vec<Strin
         .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
 
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    Server::start_with_pages(address, pages, move |media| {
+    let console = Arc::new(Mutex::new(Vec::new()));
+    let told = console.clone();
+    let server = Server::start_with_pages(address, pages, move |media| {
         let plugins = Linked::default();
         let mut node = Node::start(&config, &plugins, Some(media))?;
         node.log_in_detail(crate::log::detailed());
         node.use_clock(Box::new(jukelet_host::clock::SystemClock::new()));
+        node.use_users(Users::in_memory());
+        *told.lock().unwrap_or_else(PoisonError::into_inner) = node.take_console();
         // What went wrong at the start is worth a line; a demo that plays nothing should say why.
         for line in node.take_lines() {
             crate::say(&line);
         }
         // The demo's configuration is inside the program: there is no file to watch.
         Ok((node, std::rc::Rc::new(plugins).ticker(None)))
-    })
+    })?;
+    let console = std::mem::take(&mut *console.lock().unwrap_or_else(PoisonError::into_inner));
+    Ok((server, console))
 }
