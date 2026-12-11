@@ -45,7 +45,7 @@ section 4. No test in CI reaches Spotify; CI runs the scenarios against the simu
 
 Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names
 one decision in the whole project: a new one takes the number after the highest in all of `docs/plan-*.md` (the
-highest is D239; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
+highest is D246; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
 
 Every decision below was taken as recommended unless its State says otherwise, so the Decision column gives what
 holds. "Built first" means it was built before the owner decided and confirmed as built.
@@ -72,6 +72,12 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 - **E1**: what a press on an artist does; `core.on-enter`, `core.sort` and `core.next` do not apply to the type
   `artist`, and the PoC's artist settings wait for it (P7, P18).
 - **ADR 0038** (D224) is proposed, for the owner to accept.
+- **ADR 0023** is proposed; B4 and B5 build it, so they start when the owner accepts it or says what changes.
+- **ADR 0039** (D241) is proposed, for the owner to accept.
+- **D246**: which part of ADR 0023 comes in 0.4 (the recommendation is in the row).
+- **D242**: the hosts the relay page returns a browser to: an IP address of a loopback, private or link-local range,
+  or a name that public DNS does not give out (one label, `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`,
+  `.localhost`); anything else gets the view to copy from.
 - **D94**: the owner's marks in section 5 are not made yet.
 
 ### All decisions
@@ -79,8 +85,8 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 | No. | Question | Decision | Needed by | State |
 |---|---|---|---|---|
 | D85 | The Spotify app and accounts the project develops and tests against | Not as recommended (a new development-mode app): the PoC's own app and the owner's Premium account, whose credentials are on the household's machine. That app predates 2026-02-11, so the plugin is built to what a new app gets (A1, D171), not to what it answers. There is no second listed account, which S-21 by hand (G2) needs. No credential, account name or address goes into the repository | A2, G2 | owner, 2026-12-04 |
-| D86 | Where the relay page of the sign-in is served (Q-03) | A static page under a domain of the project the owner names, served from the repository's site; it hands the code to the node the listener names and keeps nothing. Until then the paste fallback alone | B3 | owner, 2026-12-04 |
-| D87 | How a household registers its app, signs in and hears that a sign-in ran out, before the panel (0.5) | Through the CLI and the API: `jukelet accounts` walks through the registration, starts the sign-in and lists the notices; tokens are kept with the identity data (F-CFG-10) | B2 | owner, 2026-12-04; built |
+| D86 | Where the relay page of the sign-in is served (Q-03) | A static page under a domain of the project the owner names, served from the repository's site; it hands the code to the node the listener names and keeps nothing. Until then the paste fallback alone | B3 | owner, 2026-12-04; where and from which repository changed by D240 and D241 (2026-12-11) |
+| D87 | How a household registers its app, signs in and hears that a sign-in ran out, before the panel (0.5) | Through the CLI and the API: `jukelet accounts` walks through the registration, starts the sign-in and lists the notices; tokens are kept with the identity data (F-CFG-10) | B2 | owner, 2026-12-04; built; changed by D242 (2026-12-11): in the WebUI, the CLI for makers |
 | D88 | How a Spotify item plays on Sonos: the speaker's own service over UPnP (path S) or Spotify Connect (path C) | Chosen from A2's record (section 4): on Sonos path S only, with the account the speaker holds (D2). The Web API refuses the speaker as a restricted device, so the Connect output (D3) is for devices the Web API controls, and a Connect session on a Sonos speaker is a foreign session (D4) | D2, D3 | owner, 2026-12-04 and 2026-12-05 |
 | D89 | Spotify on the node's own output through the official headless client (Q-11, R-15) | A3 evaluates it and appends to R-15; an output plugin only if the owner moves it into [1.0]; not an exit criterion | A3 | owner, 2026-12-04; asked again with A3's result |
 | D90 | How long Spotify's metadata and artwork stay in the persistent cache | The plugin states a lifetime with every item (`item.cache-for`, contract 0.11): 24 hours (owner, 2026-12-05); the cache honours it (D185) | C1 | built |
@@ -157,19 +163,23 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 | D237 | What a search does with an item a rule keeps from the profile | Found and marked with the rule and its badge (`denied-by`, `badge`), as its key is on a device: `play: deny` by the item, its type, its ancestors or what the node listed them through, and `unlock` of a series (S-28) | E3 | owner, 2026-12-11; built |
 | D238 | A slow service and the request budget for a search | A page counts in the source's `requests-per-second` (D118) as a page of a tree; a source's `timeout` and an empty budget are `pending`, and the client sends the same query again, as for `account.sign-in.finish`; a service's wait (D172) is `unavailable`, `rate-limited`, with its seconds | E3 | owner, 2026-12-11; built |
 | D239 | Whether what a search finds becomes known to the node | No (D230, NF-PERF-2): a found item is placed by `config.change` with its `source` and `path`; `favourite.set` and `rules.explain` refuse it (`unknown-item`, `no-such-item`) until a surface shows it | E3 | owner, 2026-12-11; built |
+| D240 | Where the relay page is served (D86) | `https://auth.jukelet.org/callback`, exactly there and without a redirect; a household registers this address with its app at the service | B3 | owner, 2026-12-11; `jukelet.org/oauth/callback` first, then a name of its own |
+| D241 | Where the relay page's source lives | A public repository of its own, `jukelet/auth.jukelet.org` (MIT OR Apache-2.0), deployed to Cloudflare from there; ADR 0039 (proposed) changes the row of ADR 0019 that put it in the website's repository | B3 | owner, 2026-12-11: "the project should be open source too" |
+| D242 | How a household signs in without a terminal (the owner: "I do not want sign-in over SSH; most users do not know what SSH is") | In the WebUI. The node begins the sign-in with the address the browser reached it at in `state`; the relay page sends the browser back there, and to no address outside a local network; the WebUI finishes the sign-in. A `state` without an address gets the view that shows the whole address to copy, which `jukelet accounts` keeps for makers. Registering the household's app moves to the WebUI too. Changes D87 | B3, B6 | owner, 2026-12-11 |
+| D246 | Whether the WebUI serves the local network before 0.5 | Yes: users, roles, sessions and the setup code of ADR 0023 move from 0.5 to 0.4 (the owner: "the full scope now"), so that D242's sign-in works from a phone. Recommended: API tokens, confirmations outside a conversation (F-MCP-7), surface credentials, the first-run wizard (F-WEB-3) and the admin panel stay in 0.5 | B4, B5 | owner, 2026-12-11; the part that stays in 0.5 is recommended and not confirmed |
 
 ## 3. Stages
 
 A row is one pull request unless the work shows it must be split. "Hardware" says whether the work needs a real
 device or a real account; such runs need the owner's permission (`AGENTS.md`).
 
-Order: A first; B2 needs B1 and A1; B3 needs D86; C needs B2; D1 needs C1; D2 and D3 need D1 and A2; D4 needs D2
-or D3; D5 needs D4 and B1; D6 needs D2 or D3; E1 needs C2; E2 needs E1; F1 and F2 at any time; F3 needs D93; F4
-needs everything the owner marks "before the switch" (D94); F5 comes before the runs that look for F4's defects. G is
-last.
+Order: A first; B2 needs B1 and A1; B3 needs D240 to D242; B4 needs ADR 0023; B5 needs B4; B6 needs B3 and B5; C needs
+B2; D1 needs C1; D2 and D3 need D1 and A2; D4 needs D2 or D3; D5 needs D4 and B1; D6 needs D2 or D3; E1 needs C2; E2
+needs E1; F1 and F2 at any time; F3 needs D93; F4 needs everything the owner marks "before the switch" (D94); F5 comes
+before the runs that look for F4's defects. G is last.
 
 **State on 2026-12-11.** Done: A1, A2, B1, B2, C1, C2, D1 to D4, D6, E1 to E3, F1, F2, F5. Partly: A3, G1. Not done:
-B3, D5, F3, F4, G2, G3.
+B3 to B6, D5, F3, F4, G2, G3.
 
 ### A. What is true today
 
@@ -190,13 +200,16 @@ B3, D5, F3, F4, G2, G3.
 - **A3** remains: the owner makes a key in the dashboard and accepts its terms; the program is installed on a Linux
   machine and its local interface driven (R-15 lists what to try).
 
-### B. Accounts and authorisation (F-SRC-9, F-SRC-10; S-19)
+### B. Accounts and authorisation (F-SRC-9, F-SRC-10, F-USR-1, NF-SEC-1; S-19)
 
 | No. | Pull request | Hardware | Done |
 |---|---|---|---|
 | B1 | Source accounts and the state "authorisation needed": accounts chosen through the cascade, the badge, a refused press, recovery without a restart; the simulated source with accounts | no | yes (2026-12-05): contract 0.9 `source.accounts()` (D167), `core.account.<source>` (D166), the badge `authorisation-needed`, `node.overview` with the accounts, `SimulatedSource::with_accounts`; S-19's test |
 | B2 | The Spotify plugin's sign-in (R-01, D87): PKCE, the paste fallback, tokens with the identity data, renewal, the end told beforehand, several accounts | yes | yes (2026-12-05; the first real sign-in 2026-12-07, section 4): `plugins/spotify`; contract 0.10 `begin-auth`, `continue-auth`, `end-auth`; the API's `account.sign-in.begin`, `account.sign-in.finish`, `account.sign-out`, `account.notices`; `jukelet accounts` with `spotify-app`; tokens in `identity.json` under `sign_ins`; D173 to D175, D180, D181 |
-| B3 | The relay page (D86): a static page of the project's site, with a test that it sends nothing anywhere but to the node named | no | |
+| B3 | The relay page (D86, D240 to D242) in `jukelet/auth.jukelet.org`: it returns the browser to the node named in `state`, to no address outside a local network, and shows the address to copy otherwise; a test in a browser that it keeps nothing and sends nothing anywhere else; a check under the Workers runtime before a deploy and on the live site after one | no | |
+| B4 | Users and the setup code (ADR 0023, D246): users with the roles of ADR 0036, passwords hashed with a memory-hard function and kept with the identity data (F-CFG-10); a node without users shows a setup code where a person at the device sees it (its log, the console, the control surface) and makes the first administrator with it | no | |
+| B5 | Sessions and the API on the local network (ADR 0023, NF-SEC-3, D246): signing in and out in the WebUI, an HTTP-only same-site cookie, the origin checked and an anti-forgery token on every change; the API and the WebUI listen on the local network with ADR 0023's checks of the sender, of forwarding headers and of `Host`; every command and query checked against the role, with a test of the whole matrix | no | |
+| B6 | The household's sign-in in the WebUI (D242): the app registered there (the redirect address shown to copy), a sign-in begun, finished on the page the relay page returns to, the accounts and their notices; `sign_in::REDIRECT` becomes D240's address once the page is live and the household's app has it; `jukelet accounts` stays for makers; a test end to end in a browser against a made-up service | no (yes for the first real sign-in) | |
 
 - **B1**: every way to a play asks for the sign-in, the key of play and pause and a queue going on too; a queue ends
   at such an entry as at one that is offline. Not gated: the session an announcement interrupted. The demo has no
