@@ -88,36 +88,59 @@ impl Written {
     }
 
     /// The document as data. A document that is not valid YAML gives one diagnostic, at the first such place.
-    ///
-    /// The layers are merged as data before the model reads them, so a value is what its writing makes it
-    /// and not what the model expects: `label: 123` is a number, and a text that reads as one is quoted. That
-    /// is the JSON data model which ADR 0005 restricts documents to, and what an editor with the JSON Schema
-    /// shows. Of YAML's words for true and false only `true` and `false` are taken as such, as in YAML 1.2.
     fn content(&self) -> Result<Map<String, Value>, Diagnostic> {
-        let options = serde_saphyr::options! { strict_booleans: true };
-        let read = serde_saphyr::from_str_with_options::<Value>(&self.text, options);
-        let content = read.map_err(|error| {
-            let position = error
-                .location()
-                .map(|location| (location.line(), location.column()));
-            // The reader's own text ends with the position; the diagnostic carries it itself.
-            let message = error.without_snippet().to_string();
-            let message = match position {
-                Some((line, column)) => message
-                    .strip_suffix(&format!(" at line {line}, column {column}"))
-                    .unwrap_or(&message),
-                None => &message,
-            };
-            self.diagnostic(position, message.trim().into())
-        })?;
-        match content {
-            Value::Object(content) => Ok(content),
-            _ => Err(self.diagnostic(
-                None,
-                "a document is a map of sections that says its schema, as in 'schema: 1'".into(),
-            )),
-        }
+        data(&self.text).map_err(|(position, message)| self.diagnostic(position, message))
     }
+}
+
+/// Where a document cannot be read, if the reader says so, and why.
+type Unreadable = (Option<(u64, u64)>, String);
+
+/// A document as data, or where and why it cannot be read: at the first place that is not valid YAML, or nowhere for a
+/// document that is not a map.
+///
+/// The layers are merged as data before the model reads them, so a value is what its writing makes it and not what the
+/// model expects: `label: 123` is a number, and a text that reads as one is quoted. That is the JSON data model which
+/// ADR 0005 restricts documents to, and what an editor with the JSON Schema shows. Of YAML's words for true and false
+/// only `true` and `false` are taken as such, as in YAML 1.2.
+fn data(text: &str) -> Result<Map<String, Value>, Unreadable> {
+    let options = serde_saphyr::options! { strict_booleans: true };
+    let read = serde_saphyr::from_str_with_options::<Value>(text, options);
+    let content = read.map_err(|error| {
+        let position = error
+            .location()
+            .map(|location| (location.line(), location.column()));
+        // The reader's own text ends with the position; the diagnostic carries it itself.
+        let message = error.without_snippet().to_string();
+        let message = match position {
+            Some((line, column)) => message
+                .strip_suffix(&format!(" at line {line}, column {column}"))
+                .unwrap_or(&message),
+            None => &message,
+        };
+        (position, message.trim().into())
+    })?;
+    match content {
+        Value::Object(content) => Ok(content),
+        _ => Err((
+            None,
+            "a document is a map of sections that says its schema, as in 'schema: 1'".into(),
+        )),
+    }
+}
+
+/// The keys that lead to where a value did not fit the model, as a problem's path writes them: elements of a list by
+/// their number, counted from 0.
+fn keys(path: &serde_path_to_error::Path) -> String {
+    let keys: Vec<String> = (path.iter())
+        .filter_map(|segment| match segment {
+            Segment::Seq { index } => Some(index.to_string()),
+            Segment::Map { key } => Some(key.clone()),
+            Segment::Enum { variant } => Some(variant.clone()),
+            Segment::Unknown => None,
+        })
+        .collect();
+    keys.join(".")
 }
 
 /// The documents a configuration is written in, layer by layer (ADR 0005). The layer `defaults` is always
@@ -330,15 +353,7 @@ impl Layers {
                 })),
             },
             Err(error) => {
-                let path: Vec<String> = (error.path().iter())
-                    .filter_map(|segment| match segment {
-                        Segment::Seq { index } => Some(index.to_string()),
-                        Segment::Map { key } => Some(key.clone()),
-                        Segment::Enum { variant } => Some(variant.clone()),
-                        Segment::Unknown => None,
-                    })
-                    .collect();
-                let (path, message) = made(path.join("."), error.inner().to_string());
+                let (path, message) = made(keys(error.path()), error.inner().to_string());
                 diagnostics.push(found.diagnostic(None, path, message));
             }
         }
@@ -624,14 +639,8 @@ impl<'a> Finder<'a> {
             .places
             .entry(number)
             .or_insert_with(|| places(&document.text));
-        // A key the model does not know is shown at the key; everything else at the value.
-        let unknown = message.starts_with("unknown field");
-        let position = match places.get(&path) {
-            Some(place) if unknown => Some(place.key.unwrap_or(place.shown)),
-            _ => place(places, &path),
-        };
         Diagnostic {
-            position,
+            position: shown(places, &path, &message),
             path: (!path.is_empty()).then_some(path),
             ..document.diagnostic(None, message)
         }
@@ -671,6 +680,17 @@ struct Place {
     /// Where a problem with the value is shown: at the value, or at its key for a value that starts on a later
     /// line (a map or a list in block style, a text in block style) and for every map and list.
     shown: (u64, u64),
+}
+
+/// Where a problem at a path is shown: a key the model does not know at the key, everything else at the value
+/// ([`place`]).
+fn shown(places: &BTreeMap<String, Place>, path: &str, message: &str) -> Option<(u64, u64)> {
+    match places.get(path) {
+        Some(place) if message.starts_with("unknown field") => {
+            Some(place.key.unwrap_or(place.shown))
+        }
+        _ => place(places, path),
+    }
 }
 
 /// Where the value at a path is written, or the nearest value around it that is: a problem with something
