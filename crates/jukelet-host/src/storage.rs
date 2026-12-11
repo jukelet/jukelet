@@ -391,32 +391,7 @@ pub fn copy(database: &Path, into: &Path) -> Result<(), StoreError> {
 /// opened only to be read.
 pub fn check(path: &Path) -> Result<(), StoreError> {
     let connection = read_only(path)?;
-    let version: i64 = connection
-        .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .map_err(failed)?;
-    if version > SCHEMA {
-        return Err(StoreError::Failed(format!(
-            "it has schema {version} and this program knows schema {SCHEMA}; it was written by a newer version"
-        )));
-    }
-    if version < 1 {
-        return Err(StoreError::Failed(format!(
-            "it is not a state database: its schema is {version}, which is none of Jukelet's"
-        )));
-    }
-    // Each table with the columns that `apply` and the reads name: a statement that names one that is not there is not
-    // prepared. A schema that a later version migrates from is checked here as that version reads it.
-    for columns in [
-        "SELECT collection, key, value FROM records",
-        "SELECT journal, last FROM journals",
-        "SELECT journal, position, entry FROM entries",
-    ] {
-        connection.prepare(columns).map_err(|error| {
-            StoreError::Failed(format!(
-                "it is not a state database of schema {version}: {error}"
-            ))
-        })?;
-    }
+    known(&connection)?;
     // The first problem the check finds, or "ok".
     let checked: String = connection
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
@@ -465,6 +440,127 @@ pub fn checkpoint(path: &Path) -> Result<(), StoreError> {
         ));
     }
     Ok(())
+}
+
+/// The schema of the database of `connection`, if it is a state database of a schema this program knows: its tables
+/// have every column that `apply` and the reads name, as the schema has them.
+fn known(connection: &Connection) -> Result<i64, StoreError> {
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(failed)?;
+    if version > SCHEMA {
+        return Err(StoreError::Failed(format!(
+            "it has schema {version} and this program knows schema {SCHEMA}; it was written by a newer version"
+        )));
+    }
+    if version < 1 {
+        return Err(StoreError::Failed(format!(
+            "it is not a state database: its schema is {version}, which is none of Jukelet's"
+        )));
+    }
+    // A statement that names a table or a column that is not there is not prepared. A schema that a later version
+    // migrates from is checked here as that version reads it.
+    for columns in [
+        "SELECT collection, key, value FROM records",
+        "SELECT journal, last FROM journals",
+        "SELECT journal, position, entry FROM entries",
+    ] {
+        connection.prepare(columns).map_err(|error| {
+            StoreError::Failed(format!(
+                "it is not a state database of schema {version}: {error}"
+            ))
+        })?;
+    }
+    Ok(version)
+}
+
+/// A state database read as it was at one moment, also while a node writes it, and never changed: what every read of
+/// it gives was committed before the moment, and nothing committed after it is seen. In write-ahead mode the readers
+/// keep no writer waiting, but the log is not moved into the database past the moment until the snapshot is dropped,
+/// so it grows meanwhile with what the node writes.
+///
+/// The records and the entries are handed on one at a time, as SQLite reads them, so a journal of any length is read in
+/// little memory.
+pub struct Snapshot {
+    connection: Connection,
+    schema: i64,
+}
+
+impl Snapshot {
+    /// Reads the database at `path`, which must be there, from this moment on. A database of a schema this program does
+    /// not know is refused.
+    pub fn open(path: &Path) -> Result<Self, StoreError> {
+        let connection = read_only(path)?;
+        // One read transaction for every read that follows; it takes its moment at the first of them, which reads the
+        // schema.
+        connection.execute_batch("BEGIN").map_err(failed)?;
+        let schema = known(&connection)?;
+        Ok(Self { connection, schema })
+    }
+
+    /// The version of the database's tables.
+    pub fn schema(&self) -> i64 {
+        self.schema
+    }
+
+    /// Hands every record to `each`, as its collection, its key and its value, in the order of their collections and,
+    /// in each, of their keys, both by their bytes. Stops at the first error `each` returns.
+    pub fn records<E: From<StoreError>>(
+        &self,
+        mut each: impl FnMut(&str, &str, &[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut statement = (self.connection)
+            .prepare("SELECT collection, key, value FROM records ORDER BY collection, key")
+            .map_err(failed)?;
+        let mut rows = statement.query([]).map_err(failed)?;
+        while let Some(row) = rows.next().map_err(failed)? {
+            let text = |column: usize| -> Result<&str, StoreError> {
+                let bytes = row.get_ref(column).and_then(|value| Ok(value.as_bytes()?));
+                std::str::from_utf8(bytes.map_err(failed)?)
+                    .map_err(|_| StoreError::Failed("a stored name or key is not text".into()))
+            };
+            let value = (row.get_ref(2))
+                .and_then(|value| Ok(value.as_bytes()?))
+                .map_err(failed)?;
+            each(text(0)?, text(1)?, value)?;
+        }
+        Ok(())
+    }
+
+    /// The journals, by their names in the order of their bytes, each with the position of the last entry ever
+    /// appended to it, also one that was dropped since.
+    pub fn journals(&self) -> Result<Vec<(String, u64)>, StoreError> {
+        let mut statement = (self.connection)
+            .prepare("SELECT journal, last FROM journals ORDER BY journal")
+            .map_err(failed)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? as u64))
+            })
+            .map_err(failed)?;
+        rows.map(|row| row.map_err(failed)).collect()
+    }
+
+    /// Hands every entry of the journal `journal` to `each`, as its position and the entry, in order. Stops at the
+    /// first error `each` returns.
+    pub fn entries<E: From<StoreError>>(
+        &self,
+        journal: &str,
+        mut each: impl FnMut(u64, &[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut statement = (self.connection)
+            .prepare("SELECT position, entry FROM entries WHERE journal = ?1 ORDER BY position")
+            .map_err(failed)?;
+        let mut rows = statement.query(params![journal]).map_err(failed)?;
+        while let Some(row) = rows.next().map_err(failed)? {
+            let position = row.get::<_, i64>(0).map_err(failed)? as u64;
+            let entry = (row.get_ref(1))
+                .and_then(|entry| Ok(entry.as_bytes()?))
+                .map_err(failed)?;
+            each(position, entry)?;
+        }
+        Ok(())
+    }
 }
 
 /// A connection that only reads the database at `path`, which must be there.
