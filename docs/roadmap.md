@@ -294,9 +294,10 @@ and knob gestures, until the project has a Plus – in a milestone before 1.0 if
 
 **Scope**
 - Firmware host for ESP32-P4 (then S3, reduced): executor, network through the co-processor, flash store chosen
-  by a wear and power-cut test and able to erase a range from the middle of a journal, as the storage port's
-  contract suite asks (F-STAT-5), linked plugins (radio, files on SD, Sonos or generic renderer, I2S output, Stream
-  Deck over USB host, SPI/I2C card readers), reduced API server, remote and small settings panel.
+  by a wear and power-cut test and able to erase a range from the middle of a journal and to erase the sectors that
+  hold deleted items, as the storage port asks (F-STAT-5, ADR 0040), linked plugins (radio, files on SD, Sonos or
+  generic renderer, I2S output, Stream Deck over USB host, SPI/I2C card readers), reduced API server, remote and
+  small settings panel.
 - Measurements first (R-10): USB image upload, heap under TLS and artwork decoding, flash wear.
 - Remote configuration by URL with verification and rollback (F-CFG-9); the `subscription` layer.
 - Simplified mode with large areas (F-CS-7); satellite role of an ESP32 for a Linux node.
