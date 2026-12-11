@@ -263,27 +263,38 @@ fn a_restart_takes_the_pictures_the_cache_kept_without_fetching_them() {
         cover: "",
     };
     let config = jukelet_host::config::parse(DOCUMENT, "home.yaml").unwrap();
-    let run = |plugins: &Addressed, wait_for: usize| {
+    // A run lasts at least `least`, and until the cache keeps the picture of each item from the address its source
+    // names now. The server counts a picture as it is asked for, and the node keeps it a moment after the answer: a
+    // run that ended on the server's count could let the node go before it kept the last picture, which the next run
+    // would then fetch again.
+    let run = |plugins: &Addressed, least: Duration| {
         let cache = jukelet_host::cache::Cache::open(&folder.join("cache")).unwrap();
         let store = Box::new(jukelet_core::storage::MemoryStore::default());
-        let mut node = Node::start_cached(&folder, store, cache, &config, plugins, None).unwrap();
+        let mut node =
+            Node::start_cached(&folder, store, cache.clone(), &config, plugins, None).unwrap();
+        let kept = || {
+            config.items.iter().all(|item| {
+                let name = item.external.replace('/', "-");
+                let url = format!("{}/{name}{}.png", plugins.server, plugins.cover);
+                cache.has_artwork_from(item.id, Some(&url))
+            })
+        };
         let began = Instant::now();
-        while began.elapsed() < Duration::from_secs(2)
-            && (fetched.load(std::sync::atomic::Ordering::SeqCst) < wait_for
-                || began.elapsed() < Duration::from_millis(500))
-        {
+        while began.elapsed() < least || (!kept() && began.elapsed() < Duration::from_secs(20)) {
             node.advance(Duration::from_millis(20));
             node.pump();
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(kept(), "the cache keeps each picture");
     };
-    run(&plugins, 4);
+    run(&plugins, Duration::ZERO);
     assert_eq!(
         fetched.load(std::sync::atomic::Ordering::SeqCst),
         4,
         "the first run fetches each"
     );
-    run(&plugins, usize::MAX);
+    // Long enough for a node that fetches to have asked for each picture.
+    run(&plugins, Duration::from_secs(2));
     assert_eq!(
         fetched.load(std::sync::atomic::Ordering::SeqCst),
         4,
@@ -294,7 +305,7 @@ fn a_restart_takes_the_pictures_the_cache_kept_without_fetching_them() {
         cover: "-new",
         ..plugins
     };
-    run(&moved, 8);
+    run(&moved, Duration::ZERO);
     assert_eq!(
         fetched.load(std::sync::atomic::Ordering::SeqCst),
         8,
