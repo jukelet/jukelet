@@ -1154,6 +1154,8 @@ pub struct Node {
     restarts: BTreeMap<contain::Named, contain::Restarts>,
     /// What the devices of each output, by its key, were left playing when an instance of the output failed.
     left_playing: BTreeMap<ConfigKey, contain::LeftPlaying>,
+    /// Whether the node shuts down: it makes no failed instance anew.
+    shutting_down: bool,
     /// What the clients of the stream were last told about each output's playback.
     published: BTreeMap<ConfigKey, Option<Now>>,
     /// Each station's profiles as clients of the stream were last told them.
@@ -1459,6 +1461,7 @@ impl Node {
             playing: BTreeMap::new(),
             restarts: BTreeMap::new(),
             left_playing: BTreeMap::new(),
+            shutting_down: false,
             published: BTreeMap::new(),
             published_profiles: BTreeMap::new(),
             streams: BTreeMap::new(),
@@ -3384,9 +3387,11 @@ impl Node {
         ));
     }
 
-    /// The node is about to stop: where every session is in its item is kept, as a pause keeps it (ADR 0012), and the
-    /// marks of favourites kept to send are given up. The program that runs the node calls it before it ends.
+    /// The node is about to stop: where every session is in its item is kept, as a pause keeps it (ADR 0012), the
+    /// marks of favourites kept to send are given up, and no instance that failed is made anew. The program that runs
+    /// the node calls it before it ends.
     pub fn shut_down(&mut self) {
+        self.shutting_down = true;
         self.step(Input::ShuttingDown);
         // The marks kept to send are in memory only: each is given up, and the log says where it stays.
         self.give_up_marks(": the node stopped");

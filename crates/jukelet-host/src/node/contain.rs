@@ -810,6 +810,11 @@ impl Node {
     /// that does not runs without an instance that failed until the node starts again or the configuration changes
     /// it.
     pub fn make_anew(&mut self, plugins: &dyn Plugins) {
+        // The program may let time pass once more after the shutdown, to say what the node logged: an instance made
+        // then would only be let go again.
+        if self.shutting_down {
+            return;
+        }
         let now = self.running;
         self.restarts.retain(|_, restarts| !restarts.spent(now));
         self.forget_old_left_playing();
