@@ -8,11 +8,13 @@
 //! SQLite's busy timeout and then stops with nothing changed. The records and the entries are written one at a time as
 //! SQLite reads them, so a journal of any length is exported in little memory.
 //!
-//! It holds no identity data: the PINs, secrets, tokens of webhooks and sign-ins are in `identity.json`, which the
-//! export does not open, and the state database never holds them (F-CFG-6). Every address in the entries of the rule
-//! log is shown as the log shows it, without what grants access to it (NF-OBS-2), and an entry of the rule log that is
-//! not JSON is left out. The rest is what the household did: progress, favourites, counters, the rule log, the
-//! interactions stations blocked. The file is readable by its owner only, as a backup is.
+//! It gives every collection and journal the database holds, without naming them. It holds no identity data: the PINs,
+//! secrets, tokens of webhooks and sign-ins are in `identity.json`, which the export does not open, and the state
+//! database never holds them (F-CFG-6). The node's identifier is in the export: it names the node and grants nothing,
+//! and an import needs it to be the same node. Every address in the entries of the rule log is shown as the log shows
+//! it, without what grants access to it (NF-OBS-2), and an entry of the rule log that is not JSON is left out. The rest
+//! is what the household did: progress, favourites, counters, history, the rule log, the interactions stations blocked.
+//! The file is readable by its owner only, as a backup is.
 
 use crate::backup;
 use crate::run::STATE_DATABASE;
