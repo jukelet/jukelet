@@ -1538,8 +1538,8 @@ export interface components {
             /** @description The profile the station starts with. */
             default: string;
             /**
-             * @description The profiles that can be chosen on the station, in the order it offers them; the default and the active one
-             *     are among them.
+             * @description The profiles that can be chosen on the station, in the order it offers them; the default is among them, and so
+             *     is the active one unless it is a private profile, which no station offers (F-PRF-3).
              */
             selectable: components["schemas"]["Named"][];
             station: string;
@@ -2047,7 +2047,9 @@ export interface components {
         /**
          * @description `station.switch-profile`: make a profile the active one of a station (F-PRF-2). Every surface of the station goes to
          *     the first page of that profile's home screen. Switching to the profile that is active already changes nothing and
-         *     succeeds. A profile that cannot be chosen on the station is refused with `not-selectable`.
+         *     succeeds. A profile that cannot be chosen on the station is refused with `not-selectable`. A private profile, which
+         *     no station offers, is made active only by a caller permitted to activate it (F-PRF-3); for any other it is refused
+         *     with the kind `permission` and the reason `not-permitted`.
          */
         SwitchProfile: {
             profile: string;

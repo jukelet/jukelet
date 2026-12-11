@@ -9,9 +9,10 @@ use jukelet_api::station::{Named, Profile, Profiles, SwitchProfile};
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Press, Screen};
 use jukelet_domain::id::ConfigKey;
-use jukelet_host::caller::Caller;
+use jukelet_host::caller::{Caller, Role};
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 fn key(text: &str) -> ConfigKey {
@@ -192,6 +193,61 @@ fn a_profile_that_cannot_be_chosen_and_a_station_that_is_not_there_are_refused()
         )
         .unwrap_err();
     assert_eq!(error.reason.as_deref(), Some("no-such-station"));
+}
+
+/// A private profile, which the station does not offer, is made active only by a caller permitted to activate it
+/// (F-PRF-3): a member its own, and whoever uses the API on this machine any.
+#[test]
+fn only_a_caller_permitted_to_activate_a_private_profile_makes_it_active() {
+    let private = document().replacen(
+        "  leo: { name: Leo, home: stories }\n",
+        "  leo: { name: Leo, home: stories }\n  dad: { name: Dad, home: mia, visibility: private }\n",
+        1,
+    );
+    let mut home = household(&private);
+    let member = |own: &[&str]| {
+        Caller::user(
+            "someone",
+            Role::Member,
+            None,
+            own.iter().map(|profile| key(profile)).collect(),
+            BTreeSet::new(),
+        )
+        .unwrap()
+    };
+
+    for caller in [member(&[]), member(&["leo"])] {
+        let error = home
+            .node
+            .switch_profile(&caller, &switch("dad"))
+            .unwrap_err();
+        assert_eq!(
+            (error.kind, error.reason.as_deref()),
+            (ErrorKind::Permission, Some("not-permitted"))
+        );
+        assert_eq!(shown_screen(&home), key("stories"));
+    }
+
+    home.node
+        .switch_profile(&member(&["dad"]), &switch("dad"))
+        .unwrap();
+    assert_eq!(shown_screen(&home), key("mia"));
+    let profiles = home
+        .node
+        .station_profile(&Caller::local(), &query())
+        .unwrap();
+    assert_eq!(
+        (profiles.active, profiles.selectable.len()),
+        (named("dad", "Dad"), 2)
+    );
+
+    home.node
+        .switch_profile(&Caller::local(), &switch("family"))
+        .unwrap();
+    home.node
+        .switch_profile(&Caller::local(), &switch("dad"))
+        .unwrap();
+    assert_eq!(shown_screen(&home), key("mia"));
 }
 
 #[test]
