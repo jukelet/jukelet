@@ -386,6 +386,7 @@ struct Remote {
     searching: Rc<std::cell::Cell<u32>>,
     short: Rc<std::cell::Cell<bool>>,
     unsearched: Rc<std::cell::Cell<bool>>,
+    loose: Rc<std::cell::Cell<bool>>,
     calls: Rc<std::cell::Cell<usize>>,
 }
 
@@ -473,6 +474,13 @@ impl Source for Remote {
         if self.waiting.get() > 0 {
             self.waiting.set(self.waiting.get() - 1);
             return Err(Error::Timeout);
+        }
+        if self.loose.get() {
+            let all = jukelet_plugin_api::types::Page {
+                cursor: None,
+                limit: u32::MAX,
+            };
+            return self.reach()?.search(query, Vec::new(), all, account);
         }
         self.reach()?.search(query, kinds, page, account)
     }
@@ -607,6 +615,9 @@ pub struct Simulators {
     pub short: Rc<std::cell::Cell<bool>>,
     /// While set, the sources and their trees answer that they do not search, as the local files do.
     pub unsearched: Rc<std::cell::Cell<bool>>,
+    /// While set, a search of a source answers all it finds on one page, of every type, as a source that heeds
+    /// neither the types nor the size of a page asked for.
+    pub loose: Rc<std::cell::Cell<bool>>,
     /// How many calls the sources and their trees were made, of every kind.
     pub calls: Rc<std::cell::Cell<usize>>,
     /// The accounts of the sources with `settings: { service: true }`, for the test to sign in and to let run out.
@@ -686,6 +697,7 @@ impl Plugins for Simulators {
                     searching: self.searching.clone(),
                     short: self.short.clone(),
                     unsearched: self.unsearched.clone(),
+                    loose: self.loose.clone(),
                     calls: self.calls.clone(),
                 }))
             }

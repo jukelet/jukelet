@@ -1027,7 +1027,7 @@ impl Node {
         let kind = instance.instance.plugin.clone();
         let asked = instance.plugin.search(
             query.query.clone(),
-            kinds,
+            kinds.clone(),
             jukelet_plugin_api::types::Page {
                 cursor: query.cursor.clone(),
                 limit,
@@ -1073,7 +1073,13 @@ impl Node {
                 ));
             }
         };
-        let items = (found.items.into_iter())
+        // What a source gives beyond what was asked, of another type or past the size of the page, is left out.
+        let mut items = found.items;
+        if !kinds.is_empty() {
+            items.retain(|item| item.kind.is_some_and(|kind| kinds.contains(&kind)));
+        }
+        items.truncate(limit as usize);
+        let items = (items.into_iter())
             .map(|item| {
                 let id = ItemId::derive(&kind, &item.external);
                 let item_type = item.kind.map(super::item_type);

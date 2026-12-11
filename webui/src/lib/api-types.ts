@@ -1404,7 +1404,8 @@ export interface components {
          *     station's active mode, a value set only for an item or an item type not counting; what it finds comes in its
          *     order, and the rules that bind the profile there are heeded.
          *
-         *     Words that are empty or only spaces find nothing, and the source is not asked.
+         *     Words that are empty or only spaces find nothing, and the source is not asked. What a source gives beyond what
+         *     was asked, an item of another type or more than `limit`, is left out.
          *
          *     A source that asks its service answers `pending` first: the same query is sent again, a moment later, until the
          *     answer is another; the source's requests a second (`requests-per-second`) count each page, as they count a page

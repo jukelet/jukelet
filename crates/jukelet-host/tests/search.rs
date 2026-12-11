@@ -487,6 +487,30 @@ fn an_empty_query_finds_nothing_without_asking_the_source() {
     assert_eq!(plugins.calls.get(), calls);
 }
 
+/// What a source gives beyond what was asked, of another type or more than a page holds, is left out.
+#[test]
+fn what_a_source_gives_beyond_what_was_asked_is_left_out() {
+    let (mut node, plugins) = start(SERVICE);
+    plugins.loose.set(true);
+    let page = found(
+        &mut node,
+        &Search {
+            types: Some("track".into()),
+            limit: Some(2),
+            ..search("One")
+        },
+    );
+    assert_eq!(paths(&page), ["band/one/1", "band/one/2"]);
+    let page = found(
+        &mut node,
+        &Search {
+            limit: Some(1),
+            ..search("song")
+        },
+    );
+    assert_eq!(paths(&page), ["songs"]);
+}
+
 /// A source out of reach, and one that does not search, are said so.
 #[test]
 fn a_source_out_of_reach_or_without_a_search_is_said_so() {
