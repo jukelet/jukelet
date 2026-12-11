@@ -323,6 +323,38 @@ fn requests_that_another_site_makes_a_browser_send_are_refused() {
     }
 }
 
+#[test]
+fn requests_that_a_proxy_passed_on_are_refused() {
+    let server = serve();
+    let at = server.address();
+    let press = "/api/v1/commands/surface.press";
+    let body = json!({ "surface": "deck", "key": 1 }).to_string();
+    // A proxy on this machine connects from a loopback address, with this server's name, and says whom it passes the
+    // request on for (ADR 0023).
+    for header in [
+        "X-Forwarded-For: 192.168.1.20",
+        "Forwarded: for=192.168.1.20;host=jukelet.example",
+        "X-Real-IP: 192.168.1.20",
+    ] {
+        let reply = request(at, "POST", press, &[header], &body);
+        assert_eq!(
+            (reply.status, reply.json()["reason"].as_str()),
+            (403, Some("forwarded")),
+            "{header}"
+        );
+    }
+    let playing = get(
+        at,
+        "/api/v1/queries/playback.now-playing?output=browser/tab",
+    )
+    .json();
+    assert_eq!(
+        playing["now"],
+        Value::Null,
+        "nothing of that pressed the key"
+    );
+}
+
 type Socket = tungstenite::WebSocket<TcpStream>;
 
 fn open_stream(address: SocketAddr) -> Socket {
