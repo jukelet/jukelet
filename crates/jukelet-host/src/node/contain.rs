@@ -541,8 +541,7 @@ pub(super) enum Named {
 }
 
 /// The failures of an instance and when it is made anew. It is kept until the instance has run for [`WINDOW`] without
-/// failing, the configuration changes it or the node starts again; so is what the devices of a failed output were left
-/// playing.
+/// failing, the configuration changes it or the node starts again.
 #[derive(Debug, Default)]
 pub(super) struct Restarts {
     /// When it failed within [`WINDOW`] of its last failure, in the node's time, the earliest first.
@@ -590,6 +589,16 @@ impl Restarts {
         !self.failed_now()
             && (self.failed_at.back()).is_none_or(|at| now.saturating_sub(*at) >= WINDOW)
     }
+}
+
+/// The devices of an output that were left playing what Jukelet played when an instance of it failed, and when it
+/// last failed: the instance made anew stops them when it lists them, within [`WINDOW`] of that failure. A device it
+/// finds later may play what someone else started by then, which is not Jukelet's to stop.
+#[derive(Debug, Default)]
+pub(super) struct LeftPlaying {
+    devices: BTreeSet<String>,
+    /// When the output last failed, in the node's time.
+    at: Duration,
 }
 
 /// What follows a failure, for the log: when the instance is made anew, or that it is not.
@@ -697,16 +706,24 @@ impl Node {
             .map(|(id, _)| id.clone())
             .collect();
         if !left.is_empty() {
-            (self.left_playing.entry(output.key.clone()))
-                .or_default()
-                .extend(left);
+            let noted = self.left_playing.entry(output.key.clone()).or_default();
+            noted.devices.extend(left);
+            noted.at = self.running;
         }
+    }
+
+    /// Forgets what devices were left playing by an output that failed [`WINDOW`] ago or longer.
+    pub(super) fn forget_old_left_playing(&mut self) {
+        let now = self.running;
+        self.left_playing
+            .retain(|_, noted| now.saturating_sub(noted.at) < WINDOW);
     }
 
     /// The devices of an output that failed detach: a press that would play on them is refused, as on a device that
     /// is gone, and the core ends what played there. What a device was playing of Jukelet's is noted: nothing is left
     /// to stop it now, and a stream goes on while the node takes the speaker for silent, so the instance made anew
-    /// stops it as soon as it finds the device again.
+    /// stops it as soon as it finds the device again. An output that is given up forgets it: whenever it comes back,
+    /// what its devices play then is not known to be Jukelet's.
     fn output_failed(&mut self, number: usize, failure: &Failure, next: Option<Duration>) {
         let Some(output) = self.outputs.get_mut(&number) else {
             return;
@@ -718,13 +735,10 @@ impl Node {
             .filter(|(_, key)| matches!(playing.get(*key), Some(Some(_))))
             .map(|(device, _)| device.clone())
             .collect();
-        // Those noted as the call that failed answered, before the node took their requests for ended.
+        // Those noted as the call that failed answered, before the node took their requests for ended, and those
+        // that an instance of the output that failed before left playing, which none made anew has stopped yet.
         if let Some(noted) = self.left_playing.get(&output.key) {
-            left.extend(
-                (noted.iter())
-                    .filter(|id| devices.contains_key(*id))
-                    .cloned(),
-            );
+            left.extend(noted.devices.iter().cloned());
         }
         let devices_now = match (next.is_some(), left.is_empty()) {
             (true, true) => "; until then its devices count as gone",
@@ -745,10 +759,12 @@ impl Node {
             failure.happened(),
             what_follows(next)
         ));
-        if !left.is_empty() {
-            (self.left_playing.entry(output.key.clone()))
-                .or_default()
-                .extend(left);
+        if next.is_none() {
+            self.left_playing.remove(&output.key);
+        } else if !left.is_empty() {
+            let noted = self.left_playing.entry(output.key.clone()).or_default();
+            noted.devices.extend(left);
+            noted.at = self.running;
         }
         for (_, device) in devices {
             self.step(Input::OutputDetached { output: device });
@@ -796,15 +812,7 @@ impl Node {
     pub fn make_anew(&mut self, plugins: &dyn Plugins) {
         let now = self.running;
         self.restarts.retain(|_, restarts| !restarts.spent(now));
-        // What a device was left playing is stopped only while the failures of its output are kept: a device that
-        // the output made anew finds later may play what someone else started by then, which is not Jukelet's to stop.
-        let (outputs, restarts) = (&self.outputs, &self.restarts);
-        self.left_playing.retain(|key, _| {
-            (outputs.iter()).any(|(number, output)| {
-                output.key == *key
-                    && (output.plugin.failed() || restarts.contains_key(&Named::Output(*number)))
-            })
-        });
+        self.forget_old_left_playing();
         let due: Vec<Named> = (self.restarts.iter())
             .filter(|(_, restarts)| restarts.due.is_some_and(|due| due <= now))
             .map(|(named, _)| named.clone())
@@ -1010,8 +1018,11 @@ impl Node {
     }
 
     /// Stops, with the output `index` made anew, what the devices it lists now were left playing when an instance of
-    /// it failed: Jukelet started it, and the core took it for ended.
+    /// it failed: Jukelet started it, and the core took it for ended. Only within [`WINDOW`] of the output's last
+    /// failure, whether the instance was made anew as time went by, by a change of the configuration or finds the
+    /// device later.
     pub(super) fn stop_what_was_left_playing(&mut self, index: usize, listed: &[String]) {
+        self.forget_old_left_playing();
         let Some(output) = self.outputs.get_mut(&index) else {
             return;
         };
@@ -1019,7 +1030,7 @@ impl Node {
             return;
         };
         for device in listed {
-            if !left.remove(device) {
+            if !left.devices.remove(device) {
                 continue;
             }
             match output.plugin.stop(device.clone()) {
@@ -1034,7 +1045,7 @@ impl Node {
                 )),
             }
         }
-        if left.is_empty() {
+        if left.devices.is_empty() {
             self.left_playing.remove(&output.key);
         }
     }

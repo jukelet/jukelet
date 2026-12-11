@@ -500,14 +500,16 @@ fn an_instance_that_keeps_failing_waits_longer_each_time_and_is_given_up() {
         assert_eq!(node.take_log(), Vec::<String>::new(), "after {waited} s");
         wait(&mut node, &plugins, Duration::from_millis(1));
         let line = format!(
-            "{made_again} It is made anew in {next} s; until then its devices count as gone"
+            "{made_again} It is made anew in {next} s; until then its devices count as gone, and what Jukelet \
+             played on them, which may play on, is stopped when the output made anew finds them"
         );
         assert_eq!(node.take_log(), [line]);
     }
     wait(&mut node, &plugins, Duration::from_secs(8));
     let given_up = format!(
         "{made_again} It failed 5 times within 10 minutes and is not made anew until the node starts again or the \
-         configuration changes it: its devices count as gone"
+         configuration changes it: its devices count as gone, and what Jukelet played on them may play on, as \
+         nothing is left to stop it"
     );
     assert_eq!(node.take_log(), [given_up]);
     let failed = FailedInstance {
@@ -547,6 +549,90 @@ fn an_instance_that_keeps_failing_waits_longer_each_time_and_is_given_up() {
                 && line.contains("made anew in 1 s")),
         "{log:#?}"
     );
+}
+
+/// The household's change of the output's settings, which makes it anew.
+fn browser_changed() -> jukelet_host::config::Config {
+    let changed = HOUSE.replacen(
+        "settings: { name: browser }",
+        "settings: { name: browser, again: true }",
+        1,
+    );
+    parse(&changed, "home.yaml").expect("the document is valid")
+}
+
+const STOPPED_LEFT: &str =
+    "output 'browser': stopped what the device 'tab' was left playing when the output failed";
+
+/// What an output that failed left playing is stopped by one made anew only within ten minutes of its last failure: a
+/// device found later may play what someone started since, which is not Jukelet's to stop. Here the program does not
+/// make instances anew as time goes by, and a change of the configuration does.
+#[test]
+fn what_an_output_left_playing_is_not_stopped_ten_minutes_after_it_failed() {
+    for (waited, stopped) in [
+        (Duration::from_millis(10 * 60 * 1000 - 1), 1),
+        (Duration::from_secs(10 * 60), 0),
+    ] {
+        let plugins = Faulted::default();
+        let mut node = start(&plugins);
+        press(&mut node, "deck", 1);
+        let browser = plugins.faults("browser");
+        browser.arm("output.play", Fault::Panic);
+        press(&mut node, "deck", 0);
+        assert_eq!(node.take_log(), [OUTPUT_FAILED]);
+        let before = stops(&browser);
+
+        node.advance(waited);
+        node.pump();
+        node.take_log();
+        assert_eq!(node.apply(&browser_changed(), &plugins), Ok(true));
+        assert_eq!(
+            node.overview(&Caller::local()).outputs,
+            [key("browser/tab")]
+        );
+        let log = node.take_log();
+        assert_eq!(
+            said(&log, STOPPED_LEFT),
+            stopped,
+            "after {waited:?}: {log:#?}"
+        );
+        assert_eq!(stops(&browser), before + stopped, "after {waited:?}");
+    }
+}
+
+/// An output that is given up forgets what its devices were left playing: whenever a change of the configuration
+/// brings it back, what they play then is not known to be Jukelet's, and is not stopped.
+#[test]
+fn an_output_given_up_does_not_stop_its_devices_when_the_configuration_brings_it_back() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    press(&mut node, "deck", 1);
+    let browser = plugins.faults("browser");
+    browser.arm("output.play", Fault::Panic);
+    press(&mut node, "deck", 0);
+    plugins.breaking.borrow_mut().insert("browser".into());
+    for waited in [1, 2, 4, 8] {
+        wait(&mut node, &plugins, Duration::from_secs(waited));
+    }
+    let log = node.take_log();
+    assert!(
+        (log.last()).is_some_and(|line| line.contains("It failed 5 times within 10 minutes")
+            && line.ends_with("may play on, as nothing is left to stop it")),
+        "{log:#?}"
+    );
+    let before = stops(&browser);
+
+    // A minute later, well within ten minutes of its last failure, the household brings it back.
+    plugins.breaking.borrow_mut().clear();
+    wait(&mut node, &plugins, Duration::from_secs(60));
+    assert_eq!(node.apply(&browser_changed(), &plugins), Ok(true));
+    assert_eq!(
+        node.overview(&Caller::local()).outputs,
+        [key("browser/tab")]
+    );
+    let log = node.take_log();
+    assert_eq!(said(&log, STOPPED_LEFT), 0, "{log:#?}");
+    assert_eq!(stops(&browser), before);
 }
 
 /// An instance that fails in a call as the configuration lets it go is said, though the node does not have it after.
