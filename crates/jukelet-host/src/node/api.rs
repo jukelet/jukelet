@@ -1665,6 +1665,7 @@ impl Node {
 
     /// What changed since the last call, for the event stream: each change carries the new state in full.
     pub fn take_changes(&mut self) -> Vec<stream::Event> {
+        self.keep_unhanded();
         std::mem::take(&mut self.changes)
     }
 

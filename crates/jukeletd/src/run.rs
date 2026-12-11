@@ -198,6 +198,8 @@ pub fn start(
             true => SystemClock::untrusted(),
             false => SystemClock::new(),
         }));
+        // An integration whose settings name a secret is made now that the node has them, or said not to be.
+        node.integrate(&*plugins);
         node.use_users(users);
         *told.lock().unwrap_or_else(PoisonError::into_inner) = node.take_console();
         if let Some(folder) = speech {

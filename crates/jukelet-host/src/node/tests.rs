@@ -4,11 +4,14 @@
 use super::*;
 use crate::caller::Caller;
 use crate::config::parse;
+use jukelet_api::Kind;
 use jukelet_api::surface::Screen;
 use jukelet_domain::tile::Live;
 use jukelet_plugin_api::output::Device as Speaker;
 use jukelet_plugin_api::surface::Device as Deck;
-use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
+use jukelet_plugin_simulators::{
+    Fault, Faults, Faulty, SimulatedIntegration, SimulatedOutput, VirtualSurface,
+};
 use jukelet_render::RenderError;
 
 const HOUSEHOLD: &str = "
@@ -30,10 +33,49 @@ screens:
       d: { order: 4, label: Jazz }
 ";
 
-/// A simulated output and a virtual deck of 2 × 3 keys, which the test keeps a hand on.
+/// A simulated output, a virtual deck of 2 × 3 keys and a simulated integration, which the test keeps a hand on, the
+/// integration with the settings it was made with and the faults it is made to have.
 #[derive(Default)]
 struct Simulated {
     deck: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
+    bridge: RefCell<Option<Made>>,
+    /// How many turns the eager integration was given.
+    turns: Rc<std::cell::Cell<u32>>,
+}
+
+/// An integration that asks the node to switch the profile at every turn.
+struct Eager {
+    host: Box<dyn HostApi>,
+    turns: Rc<std::cell::Cell<u32>>,
+}
+
+impl Integration for Eager {
+    fn changed(&mut self, _: String) {}
+    fn answered(&mut self, _: u64, _: Result<String, String>) {}
+    fn poll(&mut self) {
+        self.turns.set(self.turns.get() + 1);
+        let input = r#"{"station":"home","profile":"everyone"}"#;
+        self.host
+            .command("station.switch-profile".into(), input.into());
+    }
+}
+
+/// The integration the node was handed, the settings it was made with and the faults it is made to have.
+type Made = (Rc<RefCell<SimulatedIntegration>>, Settings, Faults);
+
+/// The integration, lent to the node.
+struct Bridge(Rc<RefCell<SimulatedIntegration>>);
+
+impl Integration for Bridge {
+    fn changed(&mut self, event: String) {
+        self.0.borrow_mut().changed(event)
+    }
+    fn answered(&mut self, request: u64, answer: Result<String, String>) {
+        self.0.borrow_mut().answered(request, answer)
+    }
+    fn poll(&mut self) {
+        self.0.borrow_mut().poll()
+    }
 }
 
 /// The deck, lent to the node.
@@ -105,6 +147,37 @@ impl Plugins for Simulated {
         let deck = Rc::new(RefCell::new(VirtualSurface::new(vec![deck], host)));
         *self.deck.borrow_mut() = Some(deck.clone());
         Ok(Box::new(Lent(deck)))
+    }
+
+    fn integration(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostApi>,
+    ) -> Result<Box<dyn Integration>, String> {
+        if plugin.as_str() == "eager-integration" {
+            let turns = self.turns.clone();
+            return Ok(Box::new(Eager { host, turns }));
+        }
+        if plugin.as_str() != "simulated-integration" {
+            return Err(format!("no integration '{plugin}' here"));
+        }
+        let bridge = Rc::new(RefCell::new(SimulatedIntegration::new(host)));
+        let faults = Faults::new();
+        *self.bridge.borrow_mut() = Some((bridge.clone(), settings.clone(), faults.clone()));
+        Ok(Box::new(Faulty::new(Box::new(Bridge(bridge)), faults)))
+    }
+}
+
+impl Simulated {
+    /// The integration the node was handed last.
+    fn bridge(&self) -> Rc<RefCell<SimulatedIntegration>> {
+        let bridge = self.bridge.borrow();
+        bridge
+            .as_ref()
+            .expect("the node made the integration")
+            .0
+            .clone()
     }
 }
 
@@ -1328,4 +1401,265 @@ fn without_random_bytes_the_clock_makes_the_node_identifier() {
     assert_eq!(node, NodeId::new(1_800_000_000_123_456_789));
     let said = said.expect("the log says so");
     assert!(said.contains("no random bytes"), "{said}");
+}
+
+/// The household with an integration.
+fn bridged(settings: &str) -> String {
+    format!("{HOUSEHOLD}integrations:\n  bridge: {{ plugin: simulated-integration{settings} }}\n")
+}
+
+/// The kind of each event handed, with the key of what it is of.
+fn kinds(events: &[String]) -> Vec<String> {
+    (events.iter())
+        .map(|event| {
+            let event: serde_json::Value = serde_json::from_str(event).unwrap();
+            let of = ["surface", "playing", "profiles"]
+                .iter()
+                .find_map(|field| event.get(*field))
+                .map(|of| match of {
+                    serde_json::Value::String(surface) => surface.clone(),
+                    of => (of.get("output").or(of.get("station")))
+                        .and_then(|key| key.as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                })
+                .unwrap_or_default();
+            format!("{} {of}", event["event"].as_str().unwrap())
+        })
+        .collect()
+}
+
+/// An integration is handed the state the node reported first, one event of each surface, output and station, then
+/// every change; what it asks is performed at the next step as the integration's caller and answered, and what it may
+/// not ask, does not name or names wrongly is refused as the API refuses it (contract 0.17).
+#[test]
+fn an_integration_follows_the_node_and_is_answered() {
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    // As the server does: the changes of the start are the state of the first subscription.
+    let start: Vec<String> = (node.take_changes().iter())
+        .map(|event| serde_json::to_string(event).unwrap())
+        .collect();
+    node.pump();
+    let bridge = plugins.bridge();
+    let handed = bridge.borrow_mut().take_changes();
+    let mut expected: Vec<String> = Vec::new();
+    for (event, kind) in start.iter().zip(kinds(&start)) {
+        match kinds(&expected).iter().position(|known| *known == kind) {
+            Some(at) => expected[at] = event.clone(),
+            None => expected.push(event.clone()),
+        }
+    }
+    assert!(
+        !expected.is_empty(),
+        "the node reported its state at the start"
+    );
+    assert_eq!(handed, expected, "the state, one event of each");
+
+    // A change of the configuration that keeps the integration as it was keeps its instance, which is handed what
+    // changed.
+    let renamed = bridged("").replace("name: Music", "name: Songs");
+    node.apply(&parse(&renamed, "home.yaml").unwrap(), &plugins)
+        .unwrap();
+    node.pump();
+    assert!(Rc::ptr_eq(&bridge, &plugins.bridge()), "the same instance");
+    let handed = bridge.borrow_mut().take_changes();
+    assert!(
+        (handed.iter()).any(|event| event.contains("surface-changed") && event.contains("Songs")),
+        "{handed:?}"
+    );
+
+    let asks = [
+        (Kind::Query, "station.profile", r#"{"station":"home"}"#),
+        (
+            Kind::Command,
+            "station.switch-profile",
+            r#"{"station":"home","profile":"everyone"}"#,
+        ),
+        (Kind::Command, "config.change", r#"{"set":[]}"#),
+        (Kind::Query, "account.notices", "{}"),
+        (Kind::Command, "playback.volume", "{}"),
+        (Kind::Command, "station.profile", r#"{"station":"home"}"#),
+        (Kind::Query, "station.profile", "[]"),
+    ];
+    for (kind, name, input) in asks {
+        bridge.borrow_mut().send(kind, name, input);
+    }
+    node.pump();
+    let answers = bridge.borrow_mut().take_answers();
+    let said: Vec<(u64, &str, String)> = (answers.iter())
+        .map(|(request, name, answer)| {
+            let said = match answer {
+                Ok(output) => {
+                    let output: serde_json::Value = serde_json::from_str(output).unwrap();
+                    match output.get("station") {
+                        Some(station) => format!("ok {station}"),
+                        None => format!("ok {output}"),
+                    }
+                }
+                Err(error) => {
+                    let error: jukelet_api::error::Error = serde_json::from_str(error).unwrap();
+                    format!("{:?} {}", error.kind, error.reason.unwrap_or_default())
+                }
+            };
+            (*request, name.as_str(), said)
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (1, "station.profile", "ok \"home\"".into()),
+            (2, "station.switch-profile", "ok null".into()),
+            (3, "config.change", "Permission not-for-integrations".into()),
+            (
+                4,
+                "account.notices",
+                "Permission not-for-integrations".into()
+            ),
+            (5, "playback.volume", "Validation no-such-operation".into()),
+            (6, "station.profile", "Validation no-such-operation".into()),
+            (7, "station.profile", "Validation malformed".into()),
+        ]
+    );
+    assert_eq!(bridge.borrow().waiting(), 0);
+
+    // An integration the configuration no longer has is dropped.
+    let without = HOUSEHOLD.replace("name: Music", "name: Songs");
+    node.apply(&parse(&without, "home.yaml").unwrap(), &plugins)
+        .unwrap();
+    assert_eq!(Rc::strong_count(&bridge), 2, "the node let its instance go");
+}
+
+/// Every operation the API documents is performed by its name, and none of another kind; those of users and of the
+/// setup are refused to an integration.
+#[test]
+fn every_operation_of_the_api_is_performed_by_its_name() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for (name, kind) in jukelet_api::document::names() {
+        if name.starts_with("user.") || name.starts_with("setup.") {
+            let answer = node.operate_for_integration(kind, name, "{}");
+            let reason = answer.err().and_then(|error| error.reason);
+            assert_eq!(reason.as_deref(), Some("not-for-integrations"), "'{name}'");
+            continue;
+        }
+        let other = match kind {
+            Kind::Command => Kind::Query,
+            Kind::Query => Kind::Command,
+        };
+        let answer = node.operate(&Caller::local(), kind, name, r#""a text""#);
+        let reason = answer.err().and_then(|error| error.reason);
+        assert_eq!(
+            reason.as_deref(),
+            Some("malformed"),
+            "'{name}' reads its input"
+        );
+        let answer = node.operate(&Caller::local(), other, name, "{}");
+        let reason = answer.err().and_then(|error| error.reason);
+        assert_eq!(
+            reason.as_deref(),
+            Some("no-such-operation"),
+            "'{name}' is no operation of the other kind"
+        );
+    }
+}
+
+/// The settings of an integration have the secrets they name filled in from the identity data: the integration waits
+/// for the identity data, and one whose secret is not set is not made, which the log says (contract 0.17).
+#[test]
+fn an_integration_is_made_with_its_secrets() {
+    let named = ", settings: { broker: mqtt://broker.example, login: { user: jukelet, password: { secret: broker-password } } }";
+    let config = parse(&bridged(named), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let lines = node.take_lines();
+    assert!(
+        !lines.iter().any(|line| line.contains("integration")),
+        "{lines:?}"
+    );
+    assert!(
+        plugins.bridge.borrow().is_none(),
+        "it waits for the identity data"
+    );
+    node.integrate(&plugins);
+    let lines = node.take_lines();
+    assert!(
+        (lines.iter()).any(|line| line.contains(
+            "integration 'bridge' is not made: the secret 'broker-password' cannot be read"
+        )),
+        "{lines:?}"
+    );
+
+    let folder = scratch("integration-secrets");
+    node.use_identity(crate::identity::Identity::open(&folder.0).unwrap());
+    node.integrate(&plugins);
+    assert!(plugins.bridge.borrow().is_none());
+    let lines = node.take_lines();
+    assert!(
+        (lines.iter()).any(|line| line
+            .contains("integration 'bridge' is not made: the secret 'broker-password' is not set")),
+        "{lines:?}"
+    );
+
+    let mut identity = crate::identity::Identity::open(&folder.0).unwrap();
+    identity
+        .set_secret("broker-password", "made-up-password")
+        .unwrap();
+    node.use_identity(identity);
+    node.integrate(&plugins);
+    let made = plugins.bridge.borrow();
+    let (_, settings, _) = made.as_ref().expect("it is made once the secret is set");
+    assert_eq!(
+        serde_json::Value::Object(settings.clone()),
+        serde_json::json!({
+            "broker": "mqtt://broker.example",
+            "login": { "user": "jukelet", "password": "made-up-password" }
+        })
+    );
+}
+
+/// An integration that panics is said in the log and asked nothing more; what it asked is not performed.
+#[test]
+fn an_integration_that_panics_is_let_go() {
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    node.take_lines();
+    let bridge = plugins.bridge();
+    let faults = plugins.bridge.borrow().as_ref().unwrap().2.clone();
+    bridge.borrow_mut().send(
+        Kind::Command,
+        "station.switch-profile",
+        r#"{"station":"home","profile":"everyone"}"#,
+    );
+    faults.arm("integration.answered", Fault::Panic);
+    node.pump();
+    node.pump();
+    let lines = node.take_lines();
+    assert!(
+        (lines.iter()).any(|line| line.starts_with(
+            "integration 'bridge' (plugin 'simulated-integration') panicked in integration.answered"
+        )),
+        "{lines:?}"
+    );
+    assert!(faults.dropped(), "the node let it go");
+    let calls = faults.calls();
+    node.pump();
+    assert_eq!(faults.calls(), calls, "it is asked nothing more");
+}
+
+/// An integration that asks at every turn is given one turn at each step, though what it asks steps the node too.
+#[test]
+fn an_integration_that_asks_at_every_turn_has_one_turn_a_step() {
+    let household = bridged("").replace("simulated-integration", "eager-integration");
+    let config = parse(&household, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for _ in 0..3 {
+        node.pump();
+    }
+    assert_eq!(plugins.turns.get(), 3);
 }

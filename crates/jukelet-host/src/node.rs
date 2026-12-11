@@ -11,7 +11,9 @@
 
 mod api;
 mod contain;
+mod integrations;
 mod marks;
+mod operate;
 mod trace;
 mod users;
 pub use api::Media;
@@ -76,7 +78,9 @@ use jukelet_domain::playback::{
 use jukelet_domain::screen::ScreenId;
 use jukelet_domain::tile::{Icon, ImageRef, Tile};
 use jukelet_domain::tree::{Node as TreeNode, NodeAt};
+use jukelet_plugin_api::host_api::HostApi;
 use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::integration::Integration;
 use jukelet_plugin_api::output::{
     AcceptedForms, Clip, Foreign as ForeignReported, NowPlaying, Output, Overlay, PlayRequest,
     Position, Transport as Reported,
@@ -154,6 +158,29 @@ pub trait Plugins {
     ) -> Result<Box<dyn Output>, String> {
         let _ = fuse;
         self.output(plugin, settings, host)
+    }
+    /// An instance of the integration plugin `plugin` (contract 0.17), which asks the node through `host`; its settings
+    /// have the secrets they name filled in. A program without integration plugins has none, as this default says.
+    fn integration(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostApi>,
+    ) -> Result<Box<dyn Integration>, String> {
+        let _ = (settings, host);
+        Err(format!("this program has no integration plugin '{plugin}'"))
+    }
+    /// The integration the node makes, as [`integration`](Self::integration) makes it, with its `fuse` as for
+    /// [`fused_output`](Self::fused_output).
+    fn fused_integration(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostApi>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Integration>, String> {
+        let _ = fuse;
+        self.integration(plugin, settings, host)
     }
     /// The surface the node makes, as [`surface`](Self::surface) makes it, with its `fuse` as for
     /// [`fused_output`](Self::fused_output).
@@ -1170,6 +1197,17 @@ pub struct Node {
     streams: BTreeMap<ConfigKey, String>,
     /// What changed for clients of the API since they last asked.
     changes: Vec<stream::Event>,
+    /// The integrations, by their keys (F-ACT-12).
+    integrations: BTreeMap<ConfigKey, integrations::IntegrationInstance>,
+    /// How many of `changes` the integrations were handed, and the changes they were not handed before the clients
+    /// of the API took them.
+    handed: usize,
+    unhanded: Vec<stream::Event>,
+    /// The state the node last reported of each surface, output and station, in the order they were first reported,
+    /// which a new integration is handed first.
+    reported: Vec<(jukelet_api::stream::Topic, stream::Event)>,
+    /// Whether the integrations are being stepped.
+    integrating: bool,
     events: Vec<Event>,
     log: Log,
     /// Whether the log has the lines of its detailed level (NF-OBS-2): every key that goes down and up, every
@@ -1475,6 +1513,11 @@ impl Node {
             published_profiles: BTreeMap::new(),
             streams: BTreeMap::new(),
             changes: Vec::new(),
+            integrations: BTreeMap::new(),
+            handed: 0,
+            unhanded: Vec::new(),
+            reported: Vec::new(),
+            integrating: false,
             events: Vec::new(),
             log: Log::of(log),
             detailed: false,
@@ -1518,6 +1561,8 @@ impl Node {
         // Not at the start's own pump, but at the next, so that a program that gives the node the folder of its
         // sounds right after the start has them made there, not in a temporary folder.
         node.ahead_due = true;
+        // An integration whose settings name a secret waits for the identity data, which the program gives next.
+        node.integrate_quietly(plugins, true);
         Ok(node)
     }
 
@@ -2503,6 +2548,7 @@ impl Node {
                 pending.accounts = accounts;
             }
         }
+        self.integrate(plugins);
         self.pump();
         Ok(true)
     }
@@ -3196,7 +3242,7 @@ impl Node {
         loop {
             // Taken out in its own statement, so that the queue is free while the report is handled.
             let report = self.queue.borrow_mut().pop_front();
-            let Some(report) = report else { return handled };
+            let Some(report) = report else { break };
             handled += 1;
             match report {
                 Report::DevicesChanged(Origin::Output(output)) => self.refresh_output(output),
@@ -3370,6 +3416,8 @@ impl Node {
                 }
             }
         }
+        self.step_integrations();
+        handled
     }
 
     /// Says in the log how far an output says its request played: the first position of a request, and one that
