@@ -163,11 +163,16 @@ Requirements: F-SCR-1 to F-SCR-4, F-CFG-1. Milestone: 0.2.
 ### S-21 Two rooms, two accounts
 Mia plays a Spotify story in her room while Dad plays Spotify music in the living room.
 
-- Mia's profile resolves to the "Kids" source account, Dad's to his own; both streams play.
-- With only one account configured, Dad's play command is told that it would stop the stream in Mia's room and
-  asks before doing so (WebUI) or is refused with feedback (device, when Mia's session is protected).
+- Mia's profile resolves to the "Kids" source account, Dad's to his own; on devices that play with the account of
+  whoever listens, as Spotify Connect devices do, both streams play. Speakers that play the service with an account of
+  their own, as Sonos speakers do, play with the account the configuration names for each, and both streams play when it
+  names two.
+- With only one account, Dad's press is refused at once with feedback on its key, Mia's stream goes on, and the API says
+  why: the account streams in Mia's room.
+- Milestone 0.5 adds the question before a stream is taken over (WebUI) and protected sessions (ADR 0014): then Dad is
+  asked, or refused only when Mia's session is protected.
 
-Requirements: F-SRC-10, F-OUT-6, F-SES-4. Milestone: 0.4.
+Requirements: F-SRC-10, F-OUT-6, F-SES-4. Milestone: 0.4, and 0.5 for the question and protected sessions.
 
 ### S-23 A mode does not reset a limit
 Mia has heard her three stories for today. At 20:00 the Evening mode starts.

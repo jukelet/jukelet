@@ -1113,7 +1113,7 @@ profiles:
   with a sign-in of its own, as a Sonos speaker, ignores.
 - An output says, since contract 0.15, which services its devices play with an account they hold themselves
   (`own-accounts`): the Sonos plugin says it of `spotify`, the Spotify Connect output of nothing. Which account that is
-  the household writes under the output, by the source (row D5, D208):
+  the household writes under the output, by the source (row D5, D208, D243):
   ```yaml
   outputs:
     sonos:
@@ -1131,7 +1131,7 @@ profiles:
   request's account, and the output's, as above, where it holds its own. The refusal is `account-busy`, with the source,
   the account and the output that plays: the key is marked as refused, and `surface.screen` says why on the key, as
   `refused` (`because`, with `source`, `account` and `output`), while the mark stays; the node's log says it as well,
-  and the rule log of a rule's action (D235). Every play that is refused says why on its key the same way. What someone
+  and the rule log of a rule's action (D245). Every play that is refused says why on its key the same way. What someone
   else plays on a device, and a stream of the account outside Jukelet, are not known: the service may still stop one
   stream for another.
 
