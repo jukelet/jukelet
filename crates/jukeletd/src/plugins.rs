@@ -1261,7 +1261,8 @@ screens:
         node.pump();
         let line = "output 'browser' (plugin 'simulated-output') panicked in tick: made to panic in tick. It is \
                     asked nothing more until the node starts again or the configuration changes it: its devices \
-                    count as gone, and what they play goes on until it ends";
+                    count as gone, and what they were playing may go on, as nothing stops it until the output is \
+                    made anew";
         assert_eq!(node.take_log(), [line]);
         assert!(
             node.overview(&jukelet_host::caller::Caller::local())
