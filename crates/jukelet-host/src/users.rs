@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The most characters a user's name has.
 pub const NAME_LENGTH: usize = 32;
@@ -208,12 +208,10 @@ fn verifies(password: &str, hash: &str) -> bool {
 }
 
 /// A hash no password a user may have matches, which a password is checked against when there is no user of the name
-/// given, so that the answer takes as long as for a user and does not say which names are users'.
-fn no_one() -> &'static str {
-    static HASH: OnceLock<String> = OnceLock::new();
-    // Shorter than any password a user may have, so that nothing that passes as one matches it.
-    HASH.get_or_init(|| hash("none").unwrap_or_default())
-}
+/// given, so that the answer takes as long as for a user and does not say which names are users'. It is fixed, made
+/// with the parameters [`hash`] uses, so that it is there and costs the same whatever the node can do when it starts.
+/// It is the hash of a word shorter than any password a user may have.
+const NO_ONE: &str = "$argon2id$v=19$m=19456,t=2,p=1$8cdEdZ4+FVnFHXUAwevpSQ$9VayXJ2Gx/rku+aBQ/4thLsK9f04XFtT8M4z5EqHrCs";
 
 /// The number of administrators among the users.
 fn administrators(users: &BTreeMap<String, Record>) -> usize {
@@ -391,7 +389,7 @@ impl Users {
         Ok(match found {
             Some((user, hash)) => verifies(password, &hash).then_some(user),
             None => {
-                verifies(password, no_one());
+                verifies(password, NO_ONE);
                 None
             }
         })
@@ -682,5 +680,22 @@ mod tests {
         assert_eq!(users.list().unwrap().len(), 7);
         assert!(users.check("ada", "made-up password 5").unwrap().is_some());
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The hash a name that is no user's is checked against is one the verifier takes, made with the parameters a
+    /// user's password is hashed with, so that it costs as much; no password a user may have matches it.
+    #[test]
+    fn a_name_that_is_no_users_is_checked_against_a_hash_that_matches_no_password() {
+        let parsed = PasswordHash::new(NO_ONE).expect("the hash is a PHC string");
+        assert_eq!(parsed.algorithm.as_str(), "argon2id");
+        let made = hash("made-up password").unwrap();
+        let made = PasswordHash::new(&made).unwrap();
+        assert_eq!(parsed.version, made.version);
+        assert_eq!(parsed.params, made.params);
+        for password in ["made-up password", "nonenone", "", "none!"] {
+            assert!(!verifies(password, NO_ONE), "{password}");
+        }
+        let users = Users::in_memory();
+        assert_eq!(users.check("nobody", "made-up password"), Ok(None));
     }
 }
