@@ -988,8 +988,15 @@ fn the_audit_trail() {
                         account: "family".into(),
                     },
                 },
+                Entry {
+                    position: 11,
+                    at: "2026-12-11T19:00:03Z".into(),
+                    confidence: Some(Confidence::Trusted),
+                    who: Who::Local,
+                    what: Audited::ConfigNotChanged { entry: 8 },
+                },
             ],
-            more_after: Some(10),
+            more_after: Some(11),
         },
         json!({
             "entries": [
@@ -1002,8 +1009,10 @@ fn the_audit_trail() {
                   "what": { "kind": "signed-in", "source": "spotify", "account": "family" } },
                 { "position": 10, "at": "2026-12-11T19:00:02Z", "confidence": "uncertain", "who": { "kind": "local" },
                   "what": { "kind": "signed-out", "source": "spotify", "account": "family" } },
+                { "position": 11, "at": "2026-12-11T19:00:03Z", "confidence": "trusted", "who": { "kind": "local" },
+                  "what": { "kind": "config-not-changed", "entry": 8 } },
             ],
-            "more-after": 10,
+            "more-after": 11,
         }),
     );
 }

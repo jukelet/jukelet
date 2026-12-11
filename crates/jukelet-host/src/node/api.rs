@@ -448,15 +448,43 @@ impl Node {
         })
     }
 
-    /// `config.change`: edits the managed layer and applies what results, as a whole or not at all. A change that was
-    /// made is written to the audit trail by the paths it edited, without the values.
+    /// `config.change`: edits the managed layer and applies what results, as a whole or not at all. A change is
+    /// written to the audit trail by the paths it edits, without the values, once it is found valid and before the
+    /// node runs it (see [`audit::Tracing`]): one the trail cannot record is not made, and one that is then not made
+    /// after all gets a second entry that says so.
     pub fn change_configuration(&mut self, caller: &Caller, change: &Change) -> Result<(), Error> {
-        self.change_managed_layer(change)?;
-        // A change of no edits changed nothing.
-        if !change.edits.is_empty() {
-            self.audit(caller, audit::changed(change));
+        // A change of no edits changes nothing.
+        if change.edits.is_empty() {
+            return self.change_managed_layer(change);
         }
-        Ok(())
+        self.tracing = Some(audit::Tracing {
+            caller: caller.clone(),
+            what: audit::changed(change),
+            written: None,
+        });
+        let changed = self.change_managed_layer(change);
+        let written = self.tracing.take().and_then(|tracing| tracing.written);
+        match (changed, written) {
+            (Ok(()), Some(Some(_))) => Ok(()),
+            // Refused before the node was asked to run it, as a change that is not valid: nothing to trace.
+            (Err(refused), None) => Err(refused),
+            (Err(_), Some(None)) => Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: "the change was not made: the audit trail could not record it; the node's log says why"
+                    .into(),
+                reason: Some("not-audited".into()),
+            }),
+            (Err(refused), Some(Some(entry))) => {
+                // Should the trail not take this either, the log says so; the answer is the refusal.
+                let _ = self.audit(caller, Audited::ConfigNotChanged { entry });
+                Err(refused)
+            }
+            // What changes the managed layer made the change without asking the node to run it: written now.
+            (Ok(()), None | Some(None)) => match self.audit(caller, audit::changed(change)) {
+                Some(_) => Ok(()),
+                None => Err(not_audited("the change was made".into())),
+            },
+        }
     }
 
     /// Edits the managed layer and applies what results, as a whole or not at all: for `config.change`, and for what
@@ -1284,14 +1312,18 @@ impl Node {
                 (self.log).push(format!(
                     "the account '{account}' of the source '{source}' was signed in"
                 ));
-                // Who the service knows the account as is the person's, and stays out of the trail.
-                self.audit(
-                    caller,
-                    Audited::SignedIn {
-                        source: source.clone(),
-                        account: account.clone(),
-                    },
-                );
+                // Who the service knows the account as is the person's, and stays out of the trail. The entry
+                // follows the sign-in: an entry for every try would write one for each answer a pending sign-in is
+                // asked for, and for each answer that is wrong.
+                let signed = Audited::SignedIn {
+                    source: source.clone(),
+                    account: account.clone(),
+                };
+                if self.audit(caller, signed).is_none() {
+                    return Err(not_audited(format!(
+                        "the account '{account}' of the source '{source}' was signed in"
+                    )));
+                }
                 Ok(SignInFinished {
                     state: SignInState::SignedIn,
                     who: signed_in.who,
@@ -1348,8 +1380,13 @@ impl Node {
                         "what was kept of the sign-in of the account '{account}' of the source '{source}', \
                          which the configuration does not name, was removed"
                     ));
-                    self.audit(caller, signed_out(source, account));
-                    return Ok(());
+                    return match self.audit(caller, signed_out(source, account)) {
+                        Some(_) => Ok(()),
+                        None => Err(not_audited(format!(
+                            "what was kept of the sign-in of the account '{account}' of the source '{source}' \
+                             was removed"
+                        ))),
+                    };
                 }
                 // Nothing is kept under these keys: the refusal says what the configuration lacks.
                 Ok(false) => {}
@@ -1380,16 +1417,24 @@ impl Node {
             "the account '{account}' of the source '{source}' was signed out"
         ));
         // Signed out even when the source could not take away what it kept.
-        self.audit(caller, signed_out(source, account));
-        ended.map_err(|error| Error {
-            kind: ErrorKind::Unavailable,
-            message: format!(
-                "the account '{account}' of the source '{source}' is signed out, and what was kept of its \
-                 sign-in could not be taken away yet: {}",
-                said_of(&error)
-            ),
-            reason: Some("not-forgotten".into()),
-        })
+        let written = self.audit(caller, signed_out(source, account));
+        let out = format!("the account '{account}' of the source '{source}' is signed out");
+        match (ended, written) {
+            (Ok(()), Some(_)) => Ok(()),
+            (Ok(()), None) => Err(not_audited(out)),
+            (Err(error), written) => Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: format!(
+                    "{out}, and what was kept of its sign-in could not be taken away yet: {}{}",
+                    said_of(&error),
+                    match written {
+                        Some(_) => "",
+                        None => "; the audit trail could not record the sign-out either",
+                    }
+                ),
+                reason: Some("not-forgotten".into()),
+            }),
+        }
     }
 
     /// `account.notices`: the accounts that are not signed in, those whose sign-in runs out within three weeks, as
@@ -1699,6 +1744,19 @@ impl Node {
         if let Some(Some(now)) = self.playing.get_mut(output) {
             now.stream = Some(stream);
         }
+    }
+}
+
+/// The answer to a change that was `made` and that the audit trail could not record: the change stands, and whoever
+/// asked learns that the trail lacks it. Why is the node's log's: the store's words may name where on the node it
+/// keeps things, and the answer is shown to whoever asked.
+fn not_audited(made: String) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: format!(
+            "{made}, and the audit trail could not record it; the node's log says why"
+        ),
+        reason: Some("not-audited".into()),
     }
 }
 

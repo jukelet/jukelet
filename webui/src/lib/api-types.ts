@@ -787,6 +787,11 @@ export interface components {
             /** @constant */
             kind: "config-changed";
         } | {
+            /** Format: uint64 */
+            entry: number;
+            /** @constant */
+            kind: "config-not-changed";
+        } | {
             account: string;
             /** @constant */
             kind: "signed-in";

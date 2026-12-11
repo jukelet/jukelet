@@ -997,8 +997,8 @@ fn audit_log_prints_the_trail_page_by_page_and_says_a_refusal() {
     assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
     assert_eq!(
         out,
-        "2026-12-11T19:00:00Z  this machine: changed the configuration: set screens.stories.name\n\
-         2026-12-11T19:05:00Z  the user mum: signed in the account family of the source spotify\n"
+        "1  2026-12-11T19:00:00Z  this machine: changed the configuration: set screens.stories.name\n\
+         2  2026-12-11T19:05:00Z  the user mum: signed in the account family of the source spotify\n"
     );
 
     let empty = answering(&[("/api/v1/queries/audit.log", "200 OK", r#"{"entries":[]}"#)]);

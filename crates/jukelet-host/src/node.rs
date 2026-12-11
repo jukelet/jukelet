@@ -1060,6 +1060,9 @@ pub struct Node {
     replaced_rules: jukelet_core::rules::Rules,
     /// What changes the configuration through the API, if the program gave the node one.
     configuration: Option<Box<dyn Configuration>>,
+    /// The change of the managed layer a caller asked for, while the configuration makes it: written to the audit
+    /// trail when the node is first asked to apply it (see [`Node::apply`]).
+    tracing: Option<audit::Tracing>,
     sources: BTreeMap<ConfigKey, SourceInstance>,
     /// The output and surface instances, by a number that is never used twice: a plugin reports under its
     /// number, and what an instance that is gone still had to say is dropped.
@@ -1399,6 +1402,7 @@ impl Node {
             queue,
             config: config.clone(),
             configuration: None,
+            tracing: None,
             sources,
             outputs,
             surfaces,
@@ -2109,6 +2113,18 @@ impl Node {
     /// only one instance can hold refuses the change. An instance that was created for a change which is
     /// then refused is dropped again.
     pub fn apply(&mut self, config: &Config, plugins: &dyn Plugins) -> Result<bool, Vec<String>> {
+        // A change a caller asked for is written to the audit trail before the node first runs it, and is not made
+        // when the trail cannot have it: a privileged change is never made without a trace (ADR 0023).
+        if let Some(mut tracing) = self.tracing.take() {
+            if tracing.written.is_none() {
+                tracing.written = Some(self.audit(&tracing.caller, tracing.what.clone()));
+            }
+            let untraced = tracing.written == Some(None);
+            self.tracing = Some(tracing);
+            if untraced {
+                return Err(vec!["the audit trail cannot record the change".into()]);
+            }
+        }
         if *config == self.config {
             return Ok(false);
         }
@@ -5866,17 +5882,19 @@ impl Node {
 
     /// Writes to the audit trail what `caller` did (ADR 0023): who, and what to what, never the content, with the time
     /// service's time and its confidence. The trail is kept as the journal of blocked interactions is: every entry of
-    /// the last [`KEPT_DAYS`] days, and older ones only while it has no more than [`KEPT_ENTRIES`] entries in all. An
-    /// entry the store does not take is lost: it is said in the log and told to the core, as every state not kept is.
-    pub(crate) fn audit(&mut self, caller: &Caller, what: Audited) {
+    /// the last [`KEPT_DAYS`] days, and older ones only while it has no more than [`KEPT_ENTRIES`] entries in all.
+    /// Returns the entry's position. An entry the store does not take is said in the log and told to the core, as
+    /// every state not kept is, and nothing is returned: whoever made the change answers that the trail lacks it.
+    #[must_use = "a change the trail could not record is answered as such"]
+    pub(crate) fn audit(&mut self, caller: &Caller, what: Audited) -> Option<u64> {
         let (at, confidence) = self.stamp();
-        self.audit_stamped(caller, what, at, confidence);
+        self.audit_stamped(caller, what, at, confidence)
     }
 
     /// [`Node::audit`] at the time `at`, in milliseconds since 1970 in UTC, with no confidence.
     #[cfg(test)]
-    fn audit_at(&mut self, caller: &Caller, what: Audited, at: u64) {
-        self.audit_stamped(caller, what, at, None);
+    fn audit_at(&mut self, caller: &Caller, what: Audited, at: u64) -> Option<u64> {
+        self.audit_stamped(caller, what, at, None)
     }
 
     /// [`Node::audit`] at the time `at` with its confidence.
@@ -5886,7 +5904,7 @@ impl Node {
         what: Audited,
         at: u64,
         confidence: Option<Confidence>,
-    ) {
+    ) -> Option<u64> {
         let journaled = audit::Journaled {
             at,
             confidence,
@@ -5900,17 +5918,20 @@ impl Node {
         }]);
         match appended {
             Ok(positions) => {
-                if let Some(&position) = positions.first() {
+                let position = positions.first().copied();
+                if let Some(position) = position {
                     self.trim(audit::JOURNAL, position, at);
                 }
+                position
             }
             Err(error) => {
                 self.log.push(format!(
-                    "an entry of the audit trail was not written: {error}; it is lost"
+                    "an entry of the audit trail was not written: {error}"
                 ));
                 self.step(Input::StoreFailed {
                     reason: error.to_string(),
                 });
+                None
             }
         }
     }
