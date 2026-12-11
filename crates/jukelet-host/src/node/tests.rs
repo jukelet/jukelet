@@ -1076,3 +1076,53 @@ fn the_lines_that_follow_presses_are_kept_to_a_number_until_taken() {
     assert_eq!(lines[2], (true, "press 3".to_owned()));
     assert_eq!(log.take(), []);
 }
+
+/// A queue that ends at an entry whose account streams on another output says so once, as the queue's end, and not
+/// again as a refused press of the key that began the queue; a press refused for it is said as one.
+#[test]
+fn a_queue_that_ends_at_a_busy_account_says_so_once() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.take_log();
+    let item = ItemId::derive(&"simulated-source".parse().unwrap(), "songs/2");
+    node.titles.insert(item, "Second song".into());
+    let busy = jukelet_core::Refusal::AccountBusy {
+        source: "streaming".parse().unwrap(),
+        account: "family".parse().unwrap(),
+        output: "downstairs/tab".parse().unwrap(),
+    };
+    let refused = |surface| {
+        CoreOutput::Event(Event::PlayRefused {
+            surface,
+            item,
+            reason: busy.clone(),
+        })
+    };
+
+    let ended = CoreOutput::Event(Event::QueueEnded {
+        output: "room/speaker".parse().unwrap(),
+        item,
+        reason: busy.clone(),
+    });
+    node.carry_out(vec![refused(Some(jukelet_core::SurfaceId(0))), ended], true);
+    assert_eq!(
+        node.take_log(),
+        [
+            "the queue on 'room/speaker' ended before 'Second song': the account 'family' of the source 'streaming' \
+             streams on 'downstairs/tab'"
+        ]
+    );
+
+    node.carry_out(vec![refused(Some(jukelet_core::SurfaceId(0)))], true);
+    node.carry_out(vec![refused(None)], true);
+    assert_eq!(
+        node.take_log(),
+        [
+            "'Second song' would stream with the account 'family' of the source 'streaming', which streams on \
+             'downstairs/tab'; the key was refused",
+            "'Second song' would stream with the account 'family' of the source 'streaming', which streams on \
+             'downstairs/tab'; a rule's action did not play it",
+        ]
+    );
+}
