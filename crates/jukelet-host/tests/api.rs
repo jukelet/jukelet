@@ -374,7 +374,11 @@ fn profiles(keys: &[&str]) -> BTreeSet<ConfigKey> {
 fn whoever_uses_this_machine_is_the_administrator_without_a_user_and_may_do_everything() {
     let local = Caller::local();
     assert_eq!(local.user_name(), None);
-    assert_eq!(local.role(), Role::Administrator);
+    // The administrator's role, permitted every profile.
+    assert_eq!(
+        local.grants(),
+        &Grants::of(Role::Administrator, &Access::none(), &Access::Every)
+    );
     // What it plays belongs to the household's profile.
     assert_eq!(local.acting_profile(), None);
     assert_eq!(local.grants(), &Grants::every());
@@ -435,8 +439,8 @@ fn a_signed_in_user_is_a_caller_with_the_grants_of_its_role() {
     )
     .expect("a member may act as a profile permitted to it");
     assert_eq!(
-        (mum.user_name(), mum.role(), mum.acting_profile()),
-        (Some("mum"), Role::Member, Some(&key("mum")))
+        (mum.user_name(), mum.acting_profile()),
+        (Some("mum"), Some(&key("mum")))
     );
     assert_eq!(
         mum.grants(),
@@ -530,11 +534,15 @@ fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
         !token.grants().see_profiles.allows(&key("leo"))
             && !token.grants().see_profiles.allows(&key("mum"))
     );
-    // Who asks stays the same.
-    assert_eq!(
-        (token.user_name(), token.role(), token.acting_profile()),
-        (Some("mum"), Role::Member, Some(&key("mum")))
-    );
+    // Who asks stays the same. The member acts as a profile the token may not see, so the token does not.
+    assert_eq!(token.user_name(), Some("mum"));
+    assert_eq!(token.acting_profile(), None);
+    // A token that may see the member's acting profile acts as it.
+    let scoped = mum.clone().within(&Grants {
+        see_profiles: Access::Only(profiles(&["mum"])),
+        ..Grants::every()
+    });
+    assert_eq!(scoped.acting_profile(), Some(&key("mum")));
 
     // A limit that takes nothing away adds nothing either.
     assert_eq!(mum.clone().within(&Grants::every()), mum);
@@ -554,5 +562,4 @@ fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
             ..Grants::every()
         }
     );
-    assert_eq!(local.role(), Role::Administrator);
 }
