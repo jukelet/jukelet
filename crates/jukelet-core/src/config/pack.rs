@@ -587,10 +587,19 @@ fn behaviours(value: &Value, path: &str, problem: &mut impl FnMut(String, String
 
 /// Refuses the actions a pack may not do in a value written at `path`: in a template's rule (`templated`), those of
 /// [`REFUSED_IN_TEMPLATES`]; anywhere, a `mode.stop` without its mode, which stops whatever mode is on, the
-/// household's too. An action is a map that names it in `do`, as a step does, or in `action`.
+/// household's too, and a rule that listens to a webhook. An action is a map that names it in `do`, as a step does, or
+/// in `action`.
 fn actions(value: &Value, path: &str, templated: bool, problem: &mut impl FnMut(String, String)) {
     match value {
         Value::Object(map) => {
+            // A webhook's name and token are the household's; where a hole names it, the household's rule does.
+            let webhook = (map.get("when").and_then(|when| when.get("webhook")))
+                .filter(|webhook| webhook.as_str().and_then(templates::hole).is_none());
+            if webhook.is_some() {
+                let message = "a pack's rule listens to no webhook: an incoming webhook is the household's, called \
+                               with a token the node keeps for it";
+                problem(format!("{path}.when.webhook"), message.into());
+            }
             for field in ["do", "action"] {
                 let Some(name) = map.get(field).and_then(Value::as_str) else {
                     continue;

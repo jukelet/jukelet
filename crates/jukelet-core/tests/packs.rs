@@ -769,6 +769,35 @@ fn a_pack_names_timers_of_its_own() {
 }
 
 #[test]
+fn a_pack_s_rule_listens_to_no_webhook_of_the_household_s() {
+    let pack = gathered(&[json!({
+        "schema": 1,
+        "modes": {
+            "quiet": {
+                "name": "Quiet",
+                "rules": {
+                    "rung": { "scope": "household", "when": { "webhook": "doorbell" }, "then": [{ "do": "playback.stop" }] },
+                },
+            },
+        },
+        "rule-templates": {
+            // Where the household names the webhook, in the rule it makes, it is the household's.
+            "on-call": {
+                "parameters": { "hook": { "type": "key" } },
+                "rule": { "when": { "webhook": "$hook" }, "then": [{ "do": "playback.stop" }] },
+            },
+        },
+    })]);
+    assert_eq!(
+        refused(&pack),
+        [
+            "0: modes.quiet.rules.rung.when.webhook: a pack's rule listens to no webhook: an incoming webhook is the \
+          household's, called with a token the node keeps for it"
+        ]
+    );
+}
+
+#[test]
 fn a_pack_is_put_in_its_namespace_with_what_it_names_of_its_own() {
     let documents = [
         json!({
