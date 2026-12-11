@@ -171,10 +171,10 @@ impl Profile {
         self
     }
 
-    /// The household's profile as the core makes it where the household names none of its own (F-SES-9, ADR 0014):
-    /// the owner of what plays when nobody names a profile for it. Its key is [`HOUSEHOLD`], which the configuration
-    /// keeps for it. It sees no screen and has no volume ceiling, as no station offers it and no rule is written for
-    /// it; it is never active on a station, so its home is never shown.
+    /// The household's profile as the core makes it where the household has none of its own (F-SES-9, ADR 0014): the
+    /// owner of what plays when nobody names a profile for it. Its key is [`HOUSEHOLD`]. It sees no screen and has no
+    /// volume ceiling, as no station offers it and no rule is written for it; it is never active on a station, so its
+    /// home is never shown.
     pub fn household() -> Self {
         let key = household_key();
         Profile::new(key.clone(), "Household", key).with_screens(ProfileScreens {
@@ -184,8 +184,9 @@ impl Profile {
     }
 }
 
-/// The key of the profile the core makes for the household where the household names none of its own
-/// ([`Profile::household`]). The configuration gives no profile of its own this key.
+/// The key of the household's profile where the household names none: a profile of the household's own so keyed is
+/// it, as its key says, and without one the core makes it ([`Profile::household`]). The two share whatever the node
+/// keeps by the key, as progress and favourites.
 pub const HOUSEHOLD: &str = "household";
 
 /// [`HOUSEHOLD`] as a key.

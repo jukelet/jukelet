@@ -558,10 +558,9 @@ fn the_household_names_its_profile() {
     assert_eq!(core.household_profile(), &Profile::household());
 }
 
-/// A `household.profile` that is no profile of the household's is refused, and so is a profile with the key of the one
-/// the core makes, which would be taken for it.
+/// A `household.profile` that is no profile of the household's is refused.
 #[test]
-fn a_household_profile_that_is_not_there_and_a_profile_keyed_household_are_refused() {
+fn a_household_profile_that_is_not_there_is_refused() {
     assert_eq!(
         problems(household(json!({ "profile": "nobody" }))),
         [(
@@ -569,12 +568,27 @@ fn a_household_profile_that_is_not_there_and_a_profile_keyed_household_are_refus
             "there is no profile 'nobody'".to_owned()
         )]
     );
+}
+
+/// A profile of the household's own keyed `household` is the household's profile where `household.profile` names
+/// none, as its key says, whether the configuration or a station of a setup made in code has it; the core makes none.
+/// One that `household.profile` names comes first.
+#[test]
+fn a_profile_keyed_household_is_the_household_s() {
     let mut written = household(json!({}));
     written["profiles"]["household"] = json!({ "name": "Us", "home": "home" });
-    let found = problems(written);
+    let config = validated(written.clone());
+    let core = Core::new(setup_of(&config));
+    assert_eq!(core.household_profile().name, "Us");
+    written["household"] = json!({ "profile": "guest" });
+    let core = Core::new(setup_of(&validated(written)));
+    assert_eq!(core.household_profile().key, key("guest"));
     assert_eq!(
-        (found.iter().map(|(path, _)| path.as_str())).collect::<Vec<_>>(),
-        ["profiles.household"],
-        "{found:?}"
+        core.profile(&key("household")).map(|us| us.name.as_str()),
+        Some("Us")
     );
+
+    let us = Profile::new(key("household"), "Us", key("stories"));
+    let core = Core::new(setup(vec![family(), us.clone()]));
+    assert_eq!(core.household_profile(), &us);
 }
