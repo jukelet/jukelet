@@ -55,7 +55,7 @@ Option 1. The port gains three operations:
 
 | Store | Erase and last position | Purge |
 |---|---|---|
-| SQLite (Full, Lite) | A range delete; `last` is kept in its own table | `VACUUM`, which writes the database again, then `wal_checkpoint(TRUNCATE)`. Neither waits for another connection. The copy that `VACUUM` builds is kept in memory (`temp_store`), not in a temporary file. `secure_delete` stays on, so free space is zeroed between purges |
+| SQLite (Full, Lite) | A range delete; `last` is kept in its own table | `VACUUM`, which writes the database again, then `wal_checkpoint(TRUNCATE)`. No step waits for another connection. One page written into the log before the rewrite finds a reader that is reading when the purge begins. The copy that `VACUUM` builds is kept in memory (`temp_store`), not in a temporary file. `secure_delete` stays on, so free space is zeroed between purges |
 | Memory (tests, demo) | In memory | Nothing to do: freed memory cannot be reached through the store |
 | Embedded (E1) | The flash store must erase a range from the middle of a journal and keep the last position | The flash store must be able to erase, not only mark as deleted, the sectors that hold deleted items, by moving what is kept elsewhere first. This is a criterion for choosing among the stores ADR 0006 names |
 
@@ -76,15 +76,33 @@ cannot check what is left on a medium; each store's own tests do that.
 ### Cost
 
 `VACUUM` writes the whole database once more into the log, and the checkpoint writes it into the database file. It
-needs free space on the medium for a second copy, and memory for the copy it builds. Measured on 2026-12-11 on an
-Apple M3 Pro, with five journals grown side by side: 10 ms for a 3 MB database, 148 ms for 21 MB, 352 ms for 62 MB.
-Not measured on a Raspberry Pi. Because of these writes, only a deletion that a person asked for is purged, not
-retention.
+needs free space on the medium for a second copy, and memory for the copy it builds. Measured on 2026-12-11, on an
+Apple M3 Pro laptop, with five journals grown side by side:
+
+- Time of `VACUUM` with its copy in memory: 10 ms for a 3 MB database, 148 ms for 21 MB, 352 ms for 62 MB.
+- Memory: the review of row H1 saw the process grow from 7.6 MB to 83 MB while a 56 MB database was purged, so about
+  the database's size.
+- Nothing was measured on a Raspberry Pi. The idle memory budget of the Lite variant on a Zero 2 W is 80 MB
+  (`performance-budgets.md`), so a database of a few tens of megabytes would take as much again while it is purged.
+
+A purge holds the database's write lock while it runs. On another connection than the node's, the node's batches
+would wait for it, and fail if it lasts longer than the busy timeout (5 s); on the node's own connection, nothing
+else runs meanwhile, and on a laptop a 62 MB database already takes more than the 100 ms that a press's feedback
+may take (`performance-budgets.md`).
+
+A purge can be held after it wrote the database again, when a reader began while it ran; this cannot be told
+beforehand. The log is then as large as the database and holds the new copy, without what was deleted, while the
+database file still holds what it held before, until a purge is done; each try writes the database again.
 
 ### Consequences
 
 - The writer of a deletion (row H9 of `plan-0.5.md`) keeps that a purge is owed in the deletion's batch, purges after
-  the batch and at start while one is owed, retries while it is held, and reports an error.
+  the batch and at start while one is owed, tries again after a while, not at once, while it is held, and reports an
+  error.
+- A purge runs on the node's connection while the node is idle, never on the path of a press. A database larger
+  than a size that row H9 fixes, after measuring time and memory on a Raspberry Pi, is purged another way, which
+  that row chooses.
+- Only a deletion that a person asked for is purged, not retention, because of the writes above.
 - The power-cut test of that row cuts the power between a deletion and its purge.
 - ADR 0006's list of journal operations is read together with this record.
 
