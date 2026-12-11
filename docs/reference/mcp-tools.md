@@ -76,7 +76,7 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `setup_status` | A person sets the node up, at the device, with the code it shows. |
 | `station_start-mode` | A mode changes which rules bind a station, and no key on the device starts one. |
 | `station_stop-mode` | Ending a mode can lift its rules, and no key on the device stops one. |
-| `station_switch-profile` | The command does not ask for the PIN a profile may have; press the profile's key with `surface_press`, which asks for it on the device. |
+| `station_switch-profile` | The command does not ask for the PIN a profile may have; pressing the profile's key with `surface_press` switches to a profile without a PIN, and opens the PIN screen on the device for one with a PIN, where a person enters it. |
 | `user_create` | Managing users waits for a confirmation outside the conversation. |
 | `user_list` | The household's users are identity data, for an administrator to read. |
 | `user_remove` | Managing users waits for a confirmation outside the conversation. |
