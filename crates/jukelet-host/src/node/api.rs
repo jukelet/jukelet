@@ -995,12 +995,29 @@ impl Node {
             items: Vec::new(),
             next: None,
         };
+        // Words that are only spaces find nothing: the source is not asked.
+        if query.query.trim().is_empty() {
+            return Ok(SearchPage {
+                state: SearchState::Found,
+                ..pending()
+            });
+        }
         let Some(instance) = self.sources.get_mut(source) else {
             return Err(unavailable(
                 "unavailable",
                 format!("the source '{source}' is not running"),
             ));
         };
+        // While its service asked to be left alone, that is the answer, and nothing is spent of the budget.
+        if let Err(error) = instance.plugin.waiting() {
+            return Err(unavailable(
+                "rate-limited",
+                format!(
+                    "the source '{source}' cannot search now: {}",
+                    said_of(&error)
+                ),
+            ));
+        }
         // A page of a search is a request of exploration, as a page of a tree is: nothing is asked while none is
         // left, and one that is asked costs one, whatever it answers.
         if !instance.budget.open() {

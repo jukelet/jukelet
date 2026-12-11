@@ -2467,7 +2467,7 @@
       },
       "Search": {
         "additionalProperties": false,
-        "description": "`source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as\nit acts on a station. The source is asked with the account `core.account.<source>` names for the profile under the\nstation's active mode, a value set only for an item or an item type not counting; what it finds comes in its\norder, and the rules that bind the profile there are heeded.\n\nA source that asks its service answers `pending` first: the same query is sent again, a moment later, until the\nanswer is another; the source's requests a second (`requests-per-second`) count each page, as they count a page\nof a tree, and a query asked while none is left is `pending` too. What is found is not kept by the node: an item\nfound is not known to the node until a surface shows it, so it is placed through `config.change` by its `source`\nand `path`.\n\nRefused with `validation` for a source, a station or a profile the node does not have (`unknown-source`,\n`no-such-station`, `no-such-profile`), for a word of `types` that is no item type and for a `limit` of 0 or more\nthan 50 (`malformed`); with `restriction` when a rule `explore: deny` that binds the profile there selects any\nnode of the source's own tree, since a search finds what every branch holds (`explore-denied`, naming the rule);\nand with `unavailable` when the source is not running (`unavailable`), does not search (`not-supported`), needs the\naccount to be signed in (`sign-in-needed`), cannot reach its service (`unreachable`), is held back for a wait its\nservice asked for (`rate-limited`, with the seconds in the message), or fails otherwise (`failed`).",
+        "description": "`source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as\nit acts on a station. The source is asked with the account `core.account.<source>` names for the profile under the\nstation's active mode, a value set only for an item or an item type not counting; what it finds comes in its\norder, and the rules that bind the profile there are heeded.\n\nWords that are empty or only spaces find nothing, and the source is not asked.\n\nA source that asks its service answers `pending` first: the same query is sent again, a moment later, until the\nanswer is another; the source's requests a second (`requests-per-second`) count each page, as they count a page\nof a tree, and a query asked while none is left is `pending` too. What is found is not kept by the node: an item\nfound is not known to the node until a surface shows it, so it is placed through `config.change` by its `source`\nand `path`.\n\nRefused with `validation` for a source, a station or a profile the node does not have (`unknown-source`,\n`no-such-station`, `no-such-profile`), for a word of `types` that is no item type and for a `limit` of 0 or more\nthan 50 (`malformed`); with `restriction` when a rule `explore: deny` that binds the profile there selects any\nnode of the source's own tree, since a search finds what every branch holds (`explore-denied`, naming the rule);\nand with `unavailable` when the source is not running (`unavailable`), does not search (`not-supported`), needs the\naccount to be signed in (`sign-in-needed`), cannot reach its service (`unreachable`), is held back for a wait its\nservice asked for (`rate-limited`, with the seconds in the message), or fails otherwise (`failed`).",
         "properties": {
           "cursor": {
             "description": "Where to go on, as [`SearchPage::next`] said; without it, the first page.",
@@ -2493,7 +2493,7 @@
             ]
           },
           "query": {
-            "description": "Words as a person types them. A query that is empty or only spaces finds nothing.",
+            "description": "Words as a person types them.",
             "type": "string"
           },
           "source": {
@@ -4303,7 +4303,7 @@
             "name": "query",
             "required": true,
             "schema": {
-              "description": "Words as a person types them. A query that is empty or only spaces finds nothing.",
+              "description": "Words as a person types them.",
               "type": "string"
             }
           },

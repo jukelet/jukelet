@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 /// station's active mode, a value set only for an item or an item type not counting; what it finds comes in its
 /// order, and the rules that bind the profile there are heeded.
 ///
+/// Words that are empty or only spaces find nothing, and the source is not asked.
+///
 /// A source that asks its service answers `pending` first: the same query is sent again, a moment later, until the
 /// answer is another; the source's requests a second (`requests-per-second`) count each page, as they count a page
 /// of a tree, and a query asked while none is left is `pending` too. What is found is not kept by the node: an item
@@ -32,7 +34,7 @@ use serde::{Deserialize, Serialize};
 pub struct Search {
     #[schemars(with = "String")]
     pub source: ConfigKey,
-    /// Words as a person types them. A query that is empty or only spaces finds nothing.
+    /// Words as a person types them.
     pub query: String,
     /// The types of items to find, as the configuration writes them, separated by commas: `artist,album`. Without
     /// it, every type the source finds.
