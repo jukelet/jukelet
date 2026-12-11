@@ -627,7 +627,7 @@ fn history_is_off_until_the_household_switches_it_on() {
     let default = HistorySettings::default();
     assert_eq!(
         (default.detail, default.totals),
-        (Period::Days(90), Period::Years(3))
+        (Some(Period::Days(90)), Period::Years(3))
     );
 }
 
@@ -664,19 +664,85 @@ fn the_household_sets_how_long_history_is_kept() {
     let config = validated(household(json!({
         "retention": { "detail": "30d", "totals": "10y" }
     })));
-    assert_eq!(config.history.detail, Period::Days(30));
+    assert_eq!(config.history.detail, Some(Period::Days(30)));
     assert_eq!(config.history.totals, Period::Years(10));
     assert!(!config.history.history, "periods do not switch history on");
 
     let config = validated(household(json!({
         "retention": { "detail": "1y", "totals": "36525d" }
     })));
-    assert_eq!(config.history.detail, Period::Years(1));
+    assert_eq!(config.history.detail, Some(Period::Years(1)));
     assert_eq!(config.history.totals, Period::Days(36_525));
 
     let config = validated(household(json!({ "retention": { "totals": "100y" } })));
-    assert_eq!(config.history.detail, Period::Days(90));
+    assert_eq!(config.history.detail, Some(Period::Days(90)));
     assert_eq!(config.history.totals, Period::Years(100));
+
+    // Totals only: no detail kept beyond what the totals are made of (ADR 0017), and then totals of any length.
+    let config = validated(household(json!({
+        "retention": { "detail": "none", "totals": "1d" }
+    })));
+    assert_eq!(config.history.detail, None);
+    assert_eq!(config.history.totals, Period::Days(1));
+
+    // Totals as long as detail, also in the other unit.
+    for (detail, totals) in [("30d", "30d"), ("2y", "2y"), ("365d", "1y"), ("1y", "366d")] {
+        validated(household(json!({
+            "retention": { "detail": detail, "totals": totals }
+        })));
+    }
+}
+
+/// Totals are kept at least as long as the detail they are made of (ADR 0017).
+#[test]
+fn totals_shorter_than_detail_are_refused() {
+    for (retention, at, detail, totals) in [
+        (
+            json!({ "detail": "3y", "totals": "30d" }),
+            "totals",
+            "3y",
+            "30d",
+        ),
+        (
+            json!({ "detail": "31d", "totals": "30d" }),
+            "totals",
+            "31d",
+            "30d",
+        ),
+        (
+            json!({ "detail": "2y", "totals": "1y" }),
+            "totals",
+            "2y",
+            "1y",
+        ),
+        (
+            json!({ "detail": "367d", "totals": "1y" }),
+            "totals",
+            "367d",
+            "1y",
+        ),
+        (
+            json!({ "detail": "1y", "totals": "365d" }),
+            "totals",
+            "1y",
+            "365d",
+        ),
+        // Against the totals the household has without them.
+        (json!({ "detail": "4y" }), "detail", "4y", "3y"),
+        (json!({ "totals": "30d" }), "totals", "90d", "30d"),
+    ] {
+        let found = problems(household(json!({ "retention": retention })));
+        assert_eq!(
+            found,
+            [(
+                format!("household.retention.{at}"),
+                format!(
+                    "totals are kept at least as long as detail; detail is kept for {detail}, totals for {totals}"
+                )
+            )],
+            "{retention}"
+        );
+    }
 }
 
 #[test]
@@ -704,12 +770,25 @@ fn a_period_that_is_not_one_is_refused() {
                 "household.retention.detail".to_string(),
                 format!(
                     "a period is a whole number above 0 and 'd' for days or 'y' for years, up to 100 years, as in \
+                     '90d' or '3y', or 'none'; found '{written}'"
+                )
+            )],
+            "{written}"
+        );
+    }
+    // Totals are always kept for a while.
+    for written in ["3w", "none"] {
+        let found = problems(household(json!({ "retention": { "totals": written } })));
+        assert_eq!(
+            found,
+            [(
+                "household.retention.totals".to_string(),
+                format!(
+                    "a period is a whole number above 0 and 'd' for days or 'y' for years, up to 100 years, as in \
                      '90d' or '3y'; found '{written}'"
                 )
             )],
             "{written}"
         );
     }
-    let found = problems(household(json!({ "retention": { "totals": "3w" } })));
-    assert_eq!(found[0].0, "household.retention.totals");
 }
