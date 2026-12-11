@@ -416,14 +416,8 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                     problem(at, MARKER.into());
                     continue;
                 }
-                if let Some((_, name)) = key.rsplit_once('/') {
-                    problem(
-                        at,
-                        format!(
-                            "a pack writes its keys without a namespace, as '{name}': the node puts them in the \
-                             pack's own"
-                        ),
-                    );
+                if let Some(message) = namespaced(key) {
+                    problem(at, message);
                     continue;
                 }
                 let entities = said.entry(section.clone()).or_default();
@@ -441,6 +435,7 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                         place.insert(number);
                         let mut value = value.clone();
                         markers(&mut value, &at, &mut problem);
+                        nested(section, &mut value, &at, &mut problem);
                         actions(&value, &at, section == TEMPLATES, &mut problem);
                         let section = (document.entry(section.clone()))
                             .or_insert_with(|| Value::Object(Map::new()));
@@ -457,6 +452,34 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
         document,
         problems,
         said,
+    }
+}
+
+/// Why a key of a pack's entity cannot be written so: one with a namespace.
+fn namespaced(key: &str) -> Option<String> {
+    let (_, name) = key.rsplit_once('/')?;
+    Some(format!(
+        "a pack writes its keys without a namespace, as '{name}': the node puts them in the pack's own"
+    ))
+}
+
+/// The keyed entities inside an entity of a pack's section, by the field that has them: the rules of a mode.
+const NESTED: [(&str, &str); 1] = [("modes", "rules")];
+
+/// Refuses the keys with a namespace among the entities inside a value of a pack's section written at `path`, and
+/// takes them out, as [`gather`] does with the section's own.
+fn nested(section: &str, value: &mut Value, path: &str, problem: &mut impl FnMut(String, String)) {
+    for (_, field) in NESTED.iter().filter(|(nesting, _)| *nesting == section) {
+        let Some(Value::Object(entities)) = value.get_mut(*field) else {
+            continue;
+        };
+        entities.retain(|key, _| match namespaced(key) {
+            Some(message) => {
+                problem(format!("{path}.{field}.{key}"), message);
+                false
+            }
+            None => true,
+        });
     }
 }
 

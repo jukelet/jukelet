@@ -333,10 +333,13 @@ fn the_keys_of_a_pack_are_written_without_a_namespace() {
         "schema": 1,
         "screens": { "other-pack/stories": { "name": "Not ours" }, "classic-tales/grimm": { "name": "Ours" } },
         "rule-templates": { "other-pack/after": {} },
+        "modes": { "night": { "name": "Night", "rules": { "other-pack/loud": { "scope": "household" } } } },
     })]);
     assert_eq!(
         refused(&pack),
         [
+            "0: modes.night.rules.other-pack/loud: a pack writes its keys without a namespace, as 'loud': the node puts \
+             them in the pack's own",
             "0: rule-templates.other-pack/after: a pack writes its keys without a namespace, as 'after': the node puts \
              them in the pack's own",
             "0: screens.classic-tales/grimm: a pack writes its keys without a namespace, as 'grimm': the node puts \
@@ -346,6 +349,8 @@ fn the_keys_of_a_pack_are_written_without_a_namespace() {
         ]
     );
     assert!(!pack.defines("screens", "stories"));
+    // What is refused is left out, so that the model is not also given it.
+    assert_eq!(pack.document["modes"]["night"]["rules"], json!({}));
 }
 
 #[test]
