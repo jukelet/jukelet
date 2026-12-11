@@ -200,8 +200,9 @@ impl Server {
     /// `media` too, an address on the local network: `GET /media/{name}` only. The node is then given that address
     /// for the files it hands over, so that a speaker on the network can fetch them. An address of every IPv4 interface
     /// (`0.0.0.0`) is named to outputs by the first private IPv4 address of an interface that is up and running, or by
-    /// the address on the route to the network if that is local; `[::]` is refused, as a listener of every IPv6
-    /// interface may not take IPv4.
+    /// the address on the route to the network if that is local, found each time a file is handed out: the server
+    /// starts on a machine whose network has not given it an address yet, and a file handed out after the address
+    /// changed carries the new one. `[::]` is refused, as a listener of every IPv6 interface may not take IPv4.
     pub fn start_with_media(
         address: SocketAddr,
         pages: Pages,
@@ -249,19 +250,9 @@ impl Server {
                 let bound = listener
                     .local_addr()
                     .map_err(|error| vec![error.to_string()])?;
-                let named = match bound.ip().is_unspecified() {
-                    false => bound,
-                    true => SocketAddr::new(
-                        address_on_the_network().ok_or_else(|| {
-                            vec![format!(
-                                "cannot listen for media on {wanted}: this machine has no route to a network to \
-                                 name it by; name an address of its own"
-                            )]
-                        })?,
-                        bound.port(),
-                    ),
-                };
-                Some((listener, named))
+                // A listener of every interface is named when the node hands a file out, by the address the machine
+                // has then: a node started before the network gave it one starts all the same.
+                Some((listener, bound))
             }
         };
         let hooks = match hooks {
@@ -275,13 +266,9 @@ impl Server {
                 let bound = listener
                     .local_addr()
                     .map_err(|error| vec![error.to_string()])?;
-                // Named as the media listener is, so that what the program says is an address a sender can call.
-                let named = match bound.ip().is_unspecified() {
-                    false => bound,
-                    true => address_on_the_network()
-                        .map_or(bound, |address| SocketAddr::new(address, bound.port())),
-                };
-                Some((listener, named))
+                // Named as the media listener is, when it is asked for, so that what the program says is an address
+                // a sender can call.
+                Some((listener, bound))
             }
         };
         let hooks_address = hooks.as_ref().map(|(_, named)| *named);
@@ -392,15 +379,17 @@ impl Server {
         self.address
     }
 
-    /// Where outputs on the local network fetch the files the node hands them, if the server listens there too.
+    /// Where outputs on the local network fetch the files the node hands them, if the server listens there too: the
+    /// address it listens at, or for an address of every interface this machine's address on its local network as it
+    /// is now, which the node finds again for each file it hands out; the unspecified address while there is none.
     pub fn media_address(&self) -> Option<SocketAddr> {
-        self.media
+        self.media.map(named_now)
     }
 
     /// Where the listener of incoming webhooks is called, if the server has one: the address it listens at, or for an
-    /// address of every interface this machine's address on its local network, as for media.
+    /// address of every interface this machine's address on its local network as it is now, as for media.
     pub fn hooks_address(&self) -> Option<SocketAddr> {
-        self.hooks
+        self.hooks.map(named_now)
     }
 
     /// Stops the server and the node and waits for both.
@@ -636,10 +625,21 @@ fn is_local(address: std::net::IpAddr) -> bool {
     }
 }
 
+/// A listener's address as a sender calls it: for an address of every interface, this machine's address on its local
+/// network as it is now, or the unspecified address while there is none.
+fn named_now(listening: SocketAddr) -> SocketAddr {
+    match listening.ip().is_unspecified() {
+        false => listening,
+        true => address_on_the_network().map_or(listening, |address| {
+            SocketAddr::new(address, listening.port())
+        }),
+    }
+}
+
 /// This machine's address on its local network: a private IPv4 address of an interface that is up, the first by the
 /// system's order; or else its address on its route to the network, if that is a local one. A route through a VPN
 /// gives an address the speakers cannot reach, which is why the interfaces are asked first. No packet is sent.
-fn address_on_the_network() -> Option<std::net::IpAddr> {
+pub(crate) fn address_on_the_network() -> Option<std::net::IpAddr> {
     #[cfg(unix)]
     {
         use nix::net::if_::InterfaceFlags;

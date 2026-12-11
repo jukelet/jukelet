@@ -1039,8 +1039,12 @@ pub struct Node {
     theme: Theme,
     /// What draws tiles: the renderer of ADR 0022. A test puts one that refuses in its place.
     renderer: Renderer,
-    /// Where the server serves local files, if the node has a server.
+    /// Where the server serves local files, if the node has a server. The host `0.0.0.0`, a server of every
+    /// interface, stands for this machine's address on its local network, found each time a file is handed out.
     media_base: Option<String>,
+    /// How this machine's address on its local network is found when a file is handed out. A test puts its own in
+    /// place.
+    find_address: Box<dyn Fn() -> Option<std::net::IpAddr>>,
     /// The secret of the names the node serves local files under.
     media_secret: [u8; 16],
     /// The local files and the HTTPS streams that were handed to an output as a plain HTTP stream, by the name they
@@ -1359,6 +1363,7 @@ impl Node {
             theme: Theme::default(),
             renderer: render,
             media_base: media.map(|base| base.trim_end_matches('/').to_owned()),
+            find_address: Box::new(this_machine_on_the_network),
             media_secret: api::media_secret(),
             media: HashMap::new(),
             rendered: HashMap::new(),
@@ -1916,6 +1921,13 @@ impl Node {
             Err(reason) => not_said(said, reason),
         };
         self.step(input);
+    }
+
+    /// Finds this machine's address on its local network with `find`, each time a file is handed out by a server of
+    /// every interface, in place of asking the machine. For tests only, with the feature `test-support`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn find_address_with(&mut self, find: impl Fn() -> Option<std::net::IpAddr> + 'static) {
+        self.find_address = Box::new(find);
     }
 
     /// Waits until the engines have made every sound asked for, at most `timeout`, and announces them. For tests only,
@@ -6307,10 +6319,17 @@ impl Node {
             let device = instance.devices.iter().find(|(_, key)| *key == output);
             device.map(|(device, _)| (device.clone(), &mut instance.plugin))
         });
+        // Where a transformer serves it, by this machine's address as it is now: a node that started before the
+        // network gave it one, or whose address changed since, still hands out one that a speaker reaches.
+        let base = match (plan.via, &self.media_base) {
+            (Some(_), Some(base)) => Some(named_now(base, &*self.find_address)),
+            _ => None,
+        };
         // What the output is handed: the form itself, or the address a transformer serves it at.
-        let form = match (plan.via, &plan.form, &self.media_base) {
+        let form = match (plan.via, &plan.form, base) {
             (None, form, _) => Ok(plugin_form(form)),
-            (Some(Transformer::FileServer), Form::LocalFile { path, encoding }, Some(base)) => {
+            (Some(_), _, Some(Err(reason))) => Err(reason),
+            (Some(Transformer::FileServer), Form::LocalFile { path, encoding }, Some(Ok(base))) => {
                 let name = api::media_name(&self.media_secret, path);
                 let url = format!("{base}/{name}");
                 self.media
@@ -6329,7 +6348,7 @@ impl Node {
                     live,
                     ..
                 },
-                Some(base),
+                Some(Ok(base)),
             ) => {
                 let name = api::stream_name(&self.media_secret, source);
                 let url = format!("{base}/{name}");
@@ -7388,6 +7407,36 @@ fn domain_encoding(encoding: &PluginEncoding) -> Result<Encoding, String> {
     Ok(Encoding {
         container: word(&encoding.container, "container")?,
         codec: word(&encoding.codec, "codec")?,
+    })
+}
+
+/// This machine's address on its local network, by which a speaker fetches the files of a server of every interface.
+fn this_machine_on_the_network() -> Option<std::net::IpAddr> {
+    #[cfg(feature = "native")]
+    let found = crate::server::address_on_the_network();
+    // Without the server there is no listener of every interface to name.
+    #[cfg(not(feature = "native"))]
+    let found = None;
+    found
+}
+
+/// Where a file is served: `base` as it is, or, where its host is `0.0.0.0`, a server of every interface, with this
+/// machine's address on its local network as `find` gives it now in that place.
+fn named_now(base: &str, find: &dyn Fn() -> Option<std::net::IpAddr>) -> Result<String, String> {
+    let Some(rest) = base.strip_prefix("http://0.0.0.0:") else {
+        return Ok(base.to_owned());
+    };
+    let (port, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let port: u16 = port
+        .parse()
+        .map_err(|_| format!("the address of the node's files, {base}, has no port"))?;
+    let address = find().ok_or_else(|| {
+        "this machine has no address on the local network now, by which a speaker could fetch the file".to_owned()
+    })?;
+    let at = std::net::SocketAddr::new(address, port);
+    Ok(match path {
+        "" => format!("http://{at}"),
+        path => format!("http://{at}/{path}"),
     })
 }
 
