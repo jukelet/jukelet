@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 /// The diagnostics as lines, and how many there are, in words.
-fn problems(diagnostics: &[Diagnostic], what: &str) -> String {
+pub(crate) fn problems(diagnostics: &[Diagnostic], what: &str) -> String {
     let mut text = String::new();
     for diagnostic in diagnostics {
         let _ = writeln!(text, "{diagnostic}");

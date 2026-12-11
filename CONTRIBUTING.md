@@ -148,8 +148,9 @@ output suite runs on a real speaker by hand, as `plugins/sonos/tests/speaker.rs`
 
 `cargo run -p jukelet -- config check <file or folder> [--managed <file>]` reads a configuration as a node would
 and says whether it is valid, with the file and line of every problem; `config show` prints what the layers merge
-to (`--origins` adds where each value is written), `config diff` lists what the managed file overrides, and
-`status` asks a running node what it has. `cargo run -p jukelet` alone prints the usage.
+to (`--origins` adds where each value is written), `config diff` lists what the managed file overrides, `pack check
+<folder>` reads a content pack and says whether it could be imported, and `status` asks a running node what it has.
+`cargo run -p jukelet` alone prints the usage.
 
 `cargo run -p jukelet-poc-migration -- <config.yaml> --out <folder> --sonos <device>` turns the configuration of
 the proof of concept, the program the reference household ran before Jukelet, into documents of the layer `files`

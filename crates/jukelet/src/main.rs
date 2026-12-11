@@ -6,12 +6,14 @@
 //! `jukelet matrix` which of the items it knows of its sources each of its outputs plays (F-OUT-5),
 //! `jukelet counters reset` sets a count of a limit to 0 there (D108), and `jukelet rules log` prints what its rules
 //! did (D104). `jukelet accounts` lists what the node has to say about the accounts of its sources, signs one in,
-//! and walks through the registration of a household's Spotify app (D87 of `plan-0.4.md`).
+//! and walks through the registration of a household's Spotify app (D87 of `plan-0.4.md`). `jukelet pack check` reads
+//! a content pack in a folder and says whether it may be imported (F-COL-2).
 
 mod accounts;
 mod config;
 mod counters;
 mod matrix;
+mod pack;
 mod rules;
 mod status;
 
@@ -23,6 +25,7 @@ const USAGE: &str = "\
 Usage: jukelet config check <configuration> [--managed <file>]
        jukelet config show [--effective] <configuration> [--managed <file>] [--origins]
        jukelet config diff <configuration> --managed <file>
+       jukelet pack check <folder>
        jukelet status [--node <host:port>]
        jukelet matrix [--node <host:port>]
        jukelet counters reset <counter> --profile <profile> [--node <host:port>]
@@ -38,6 +41,8 @@ Usage: jukelet config check <configuration> [--managed <file>]
   config show    Print the effective configuration: what the layers merge to. It is printed as JSON, which
                  is YAML too. With --origins, one line per value, with the document and line that says it.
   config diff    List what the managed file overrides in the configuration, value by value.
+  pack check     Read a content pack in a folder, its manifest pack.yaml and its documents, and say whether it
+                 may be imported, or what is wrong with it, with file and line. Nothing is imported.
   status         Ask a running node for its surfaces and outputs and what they do now.
   matrix         Ask a running node which of the items it knows of its sources each of its outputs
                  plays, and why not where it plays none or only some. The outputs are as their plugins
@@ -61,6 +66,7 @@ Usage: jukelet config check <configuration> [--managed <file>]
                  and check that the node runs the source (default key: spotify) with it.
 
   <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
+  <folder>          A pack's folder: pack.yaml at the top, and every other *.yaml and *.yml file in and below it.
   --managed <file>  The file with what was changed through the program; it need not exist.
   --node <host:port>
                     Where the node's API listens (default 127.0.0.1:7878).
@@ -81,6 +87,9 @@ enum Command {
     Diff {
         files: PathBuf,
         managed: PathBuf,
+    },
+    PackCheck {
+        folder: PathBuf,
     },
     Status {
         node: String,
@@ -272,6 +281,30 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 node,
             })
         }
+        Some("pack") => {
+            match arguments.next() {
+                Some("check") => {}
+                Some(other) => return Err(format!("there is no command 'pack {other}'")),
+                None => return Err("pack needs one of: check".into()),
+            }
+            let mut folder = None;
+            for argument in arguments {
+                match argument {
+                    option if option.starts_with('-') => {
+                        return Err(format!("pack check has no option '{option}'"));
+                    }
+                    path if folder.is_none() => folder = Some(PathBuf::from(path)),
+                    extra => {
+                        return Err(format!(
+                            "pack check takes one folder; '{extra}' is one more"
+                        ));
+                    }
+                }
+            }
+            Ok(Command::PackCheck {
+                folder: folder.ok_or("pack check needs a pack's folder")?,
+            })
+        }
         Some("config") => {
             let action = arguments
                 .next()
@@ -348,6 +381,7 @@ fn main() -> ExitCode {
             origins,
         }) => config::show(&files, managed.as_deref(), origins),
         Ok(Command::Diff { files, managed }) => config::diff(&files, &managed),
+        Ok(Command::PackCheck { folder }) => pack::check(&folder),
         Ok(Command::Status { node }) => status::status(&node),
         Ok(Command::Matrix { node }) => matrix::matrix(&node),
         Ok(Command::ResetCounter {
@@ -567,6 +601,29 @@ mod tests {
             command("rules log evening"),
             Err("rules log has no argument 'evening'".into())
         );
+        assert_eq!(
+            command("pack check classic-tales"),
+            Ok(Command::PackCheck {
+                folder: "classic-tales".into()
+            })
+        );
+        assert_eq!(
+            command("pack check"),
+            Err("pack check needs a pack's folder".into())
+        );
+        assert_eq!(
+            command("pack check a b"),
+            Err("pack check takes one folder; 'b' is one more".into())
+        );
+        assert_eq!(
+            command("pack check --managed m.yaml a"),
+            Err("pack check has no option '--managed'".into())
+        );
+        assert_eq!(
+            command("pack import a"),
+            Err("there is no command 'pack import'".into())
+        );
+        assert_eq!(command("pack"), Err("pack needs one of: check".into()));
         assert_eq!(command("serve"), Err("there is no command 'serve'".into()));
     }
 }

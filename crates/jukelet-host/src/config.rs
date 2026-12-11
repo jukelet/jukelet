@@ -6,6 +6,7 @@
 //! place and the reason (S-25), and nothing of it is applied.
 
 pub mod managed;
+pub mod pack;
 pub mod watch;
 
 pub use jukelet_core::config::Config;

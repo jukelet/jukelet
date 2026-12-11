@@ -529,6 +529,268 @@ fn a_folder_that_was_passed_over_is_named() {
     }
 }
 
+/// The manifest of a made-up pack.
+const PACK_MANIFEST: &str = "\
+schema: 1
+id: classic-tales
+name: { en: Classic fairy tales, pl: Klasyczne bajki }
+version: 1.2.0
+licence: CC0-1.0
+requires:
+  plugins:
+    - { id: podcasts, version: \">=0.4\" }
+provides:
+  screens: [stories]
+";
+
+/// A document of the made-up pack: screens that refer to each other, to a collection and a tree of the pack, and to
+/// items by their identifiers.
+const PACK_SCREENS: &str = "\
+schema: 1
+screens:
+  stories:
+    name: Stories
+    placements:
+      grimm: { order: 10, label: Grimm, screen: grimm }
+      tales: { order: 20, label: All tales, explore: tales }
+  grimm:
+    name: Grimm
+    placements:
+      wolf: { order: 10, label: The wolf, item: itm_0000000000000000000000000a }
+      ours: { order: 20, label: Ours, collection: ours }
+      back: { order: 30, action: nav.back }
+";
+
+const PACK_MORE: &str = "\
+schema: 1
+collections:
+  ours: { name: Ours, static: [itm_0000000000000000000000000a, itm_0000000000000000000000000b] }
+trees:
+  tales:
+    roots:
+      - { key: grimm, name: Grimm, items: [itm_0000000000000000000000000a] }
+speech:
+  recorded:
+    - { language: pl, text: Dobranoc, file: dobranoc.ogg }
+";
+
+/// A folder of a test with a pack in it, `classic-tales`, made of these files.
+fn pack(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("cli-packs")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    for (file, text) in files {
+        let path = folder.join("classic-tales").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    folder
+}
+
+#[test]
+fn pack_check_says_whether_a_pack_may_be_imported() {
+    let folder = pack(
+        "valid",
+        &[
+            ("pack.yaml", PACK_MANIFEST),
+            ("screens/stories.yaml", PACK_SCREENS),
+            ("more.yml", PACK_MORE),
+            // A name that starts with a dot is passed over, as in a household's configuration.
+            (".draft.yaml", "not: [a document"),
+        ],
+    );
+    assert_eq!(
+        jukelet(&folder, &["pack", "check", "classic-tales"]),
+        (
+            Some(0),
+            "The pack classic-tales 1.2.0 is valid: 2 screens, 1 collection, 1 tree, 1 recording.\n".into(),
+            String::new()
+        )
+    );
+}
+
+#[test]
+fn pack_check_refuses_what_a_pack_may_not_say() {
+    let check = |name: &str, extra: &[(&str, &str)]| {
+        let mut files = vec![
+            ("pack.yaml", PACK_MANIFEST),
+            ("screens/stories.yaml", PACK_SCREENS),
+            ("more.yml", PACK_MORE),
+        ];
+        files.extend_from_slice(extra);
+        let folder = pack(name, &files);
+        let (code, out, said) = jukelet(&folder, &["pack", "check", "classic-tales"]);
+        assert_eq!((code, out.as_str()), (Some(1), ""), "{said}");
+        said
+    };
+
+    // A kind of entity that a pack may not have: the household's own.
+    let kinds = "\
+schema: 1
+profiles:
+  kids: { name: Kids, home: stories }
+http-requests:
+  ping: { url: \"http://example.invalid/\" }
+";
+    assert_eq!(
+        check("kinds", &[("kinds.yaml", kinds)]),
+        "\
+classic-tales/kinds.yaml:4:1: http-requests: a pack cannot have 'http-requests': it sends nothing over the network
+classic-tales/kinds.yaml:2:1: profiles: a pack cannot have 'profiles': the household attaches what a pack provides to \
+its own profiles
+2 problems; the pack cannot be imported
+"
+    );
+
+    // An entity outside the pack's namespace.
+    let outside = "\
+schema: 1
+screens:
+  other-pack/music: { name: Music }
+";
+    assert_eq!(
+        check("outside", &[("outside.yaml", outside)]),
+        "\
+classic-tales/outside.yaml:3:3: screens.other-pack/music: a pack writes its keys without a namespace, as 'music': the \
+node puts them in the pack's own
+1 problem; the pack cannot be imported
+"
+    );
+
+    // A reference to an entity of the household's, and to a source of it.
+    let household = "\
+schema: 1
+screens:
+  extra:
+    name: Extra
+    placements:
+      home: { order: 10, screen: home }
+      radio: { order: 20, item: { source: radio, uri: \"radio:station/1\" } }
+";
+    assert_eq!(
+        check("household", &[("extra.yaml", household)]),
+        "\
+classic-tales/extra.yaml:6:34: screens.extra.placements.home.screen: there is no screen 'home'
+classic-tales/extra.yaml:7:43: screens.extra.placements.radio.item.source: there is no source 'radio'
+2 problems; the pack cannot be imported
+"
+    );
+
+    // A key that the schema does not know, in the manifest and in a document.
+    let folder = pack(
+        "unknown",
+        &[
+            (
+                "pack.yaml",
+                &format!("{PACK_MANIFEST}attach-suggestion: {{ profile-template: child }}\n"),
+            ),
+            (
+                "screens/stories.yaml",
+                &PACK_SCREENS.replace("label: Grimm,", "label: Grimm, colour: red,"),
+            ),
+            ("more.yml", PACK_MORE),
+        ],
+    );
+    let (code, out, said) = jukelet(&folder, &["pack", "check", "classic-tales"]);
+    assert_eq!((code, out.as_str()), (Some(1), ""), "{said}");
+    let said: Vec<&str> = said.lines().collect();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(
+        said[0].starts_with(
+            "classic-tales/pack.yaml:11:1: attach-suggestion: unknown field `attach-suggestion`, expected one of"
+        ),
+        "{said:?}"
+    );
+    assert!(
+        said[1].starts_with(
+            "classic-tales/screens/stories.yaml:6:41: screens.stories.placements.grimm.colour: unknown field `colour`"
+        ),
+        "{said:?}"
+    );
+    assert_eq!(said[2], "2 problems; the pack cannot be imported");
+
+    // What the manifest says the pack provides is in it.
+    let missing = PACK_MANIFEST.replace("screens: [stories]", "screens: [stories, music]");
+    let folder = pack(
+        "provides",
+        &[
+            ("pack.yaml", &missing),
+            ("screens/stories.yaml", PACK_SCREENS),
+            ("more.yml", PACK_MORE),
+        ],
+    );
+    assert_eq!(
+        jukelet(&folder, &["pack", "check", "classic-tales"]),
+        (
+            Some(1),
+            String::new(),
+            "\
+classic-tales/pack.yaml:10:22: provides.screens.1: the pack defines no screen 'music'
+1 problem; the pack cannot be imported
+"
+            .into()
+        )
+    );
+}
+
+#[test]
+fn pack_check_needs_a_folder_with_a_manifest() {
+    let folder = pack(
+        "no-manifest",
+        &[
+            ("screens/stories.yaml", PACK_SCREENS),
+            ("more.yml", PACK_MORE),
+        ],
+    );
+    assert_eq!(
+        jukelet(&folder, &["pack", "check", "classic-tales"]),
+        (
+            Some(1),
+            String::new(),
+            "\
+classic-tales: the pack has no manifest: pack.yaml at the top of its folder
+1 problem; the pack cannot be imported
+"
+            .into()
+        )
+    );
+    let folder = pack("only-a-manifest", &[("pack.yaml", PACK_MANIFEST)]);
+    let (code, _, said) = jukelet(&folder, &["pack", "check", "classic-tales"]);
+    assert_eq!(code, Some(1));
+    assert!(
+        said.starts_with(
+            "classic-tales: the pack has no configuration document (*.yaml, *.yml) besides its manifest, pack.yaml\n"
+        ),
+        "{said}"
+    );
+    // A document that is not YAML is said alone: what it defines would be missed by the rest.
+    let folder = pack(
+        "not-yaml",
+        &[
+            ("pack.yaml", PACK_MANIFEST),
+            ("screens/stories.yaml", PACK_SCREENS),
+            ("more.yml", "schema: 1\ncollections: [ours\n"),
+        ],
+    );
+    let (code, _, said) = jukelet(&folder, &["pack", "check", "classic-tales"]);
+    assert_eq!(code, Some(1));
+    assert!(said.starts_with("classic-tales/more.yml:"), "{said}");
+    assert!(
+        said.ends_with("\n1 problem; the pack cannot be imported\n"),
+        "{said}"
+    );
+    let (code, _, said) = jukelet(&folder, &["pack", "check", "classic-tales/pack.yaml"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        said,
+        "\
+classic-tales/pack.yaml: a pack is a folder with its manifest, pack.yaml, at the top
+1 problem; the pack cannot be imported
+"
+    );
+}
+
 #[test]
 fn counters_reset_asks_the_node_and_says_what_it_answered() {
     let node = answering(&[("/api/v1/commands/counters.reset", "200 OK", "null")]);
