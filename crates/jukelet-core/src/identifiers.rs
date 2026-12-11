@@ -14,7 +14,8 @@
 //! - Across a restart, also after a power cut: the store keeps a time up to which identifiers may have been made,
 //!   [`RESERVE_MS`] after the time of the first identifier beyond the time kept before. The write that keeps it goes
 //!   with the batch of the record that carries that identifier. On start, identifiers begin after the kept time, so
-//!   they may be up to [`RESERVE_MS`] ahead of the time service's time until it catches up.
+//!   they may be up to [`RESERVE_MS`] ahead of the time service's time until it catches up. When a batch is not kept,
+//!   the time it may have carried is not known to be kept, and the next identifier keeps a new one.
 //!
 //! Until the host tells the core the node's identifier, identifiers carry node 0.
 
@@ -50,8 +51,9 @@ pub(crate) struct Identifiers {
     /// The time and the counter of the last identifier, as one number with the counter in its lowest 16 bits; nothing
     /// before the first, unless a time was kept.
     last: Option<u64>,
-    /// The time up to which identifiers may have been made, as the store keeps it.
-    reserved_ms: u64,
+    /// The time up to which identifiers may have been made, as the store keeps it; nothing while no such time is
+    /// known to be kept, so that the next identifier keeps one.
+    reserved_ms: Option<u64>,
 }
 
 impl Identifiers {
@@ -75,7 +77,7 @@ impl Identifiers {
                 continue;
             };
             let until_ms = until_ms.min(RecordId::LAST_MS);
-            self.reserved_ms = self.reserved_ms.max(until_ms);
+            self.reserved_ms = Some(self.reserved_ms.map_or(until_ms, |kept| kept.max(until_ms)));
             // The next identifier is after every one that may have the kept time.
             let kept = until_ms << 16 | u64::from(u16::MAX);
             self.last = Some(self.last.map_or(kept, |last| last.max(kept)));
@@ -83,14 +85,20 @@ impl Identifiers {
         unread
     }
 
+    /// The batch that may have kept how far identifiers go was not kept: the next identifier keeps it again.
+    pub(crate) fn not_kept(&mut self) {
+        self.reserved_ms = None;
+    }
+
     /// A new identifier of `kind` at the time service's time `now_ms`, none before its first reading, and the write
-    /// that keeps how far identifiers may have gone, when this one goes beyond the time kept.
+    /// that keeps how far identifiers may have gone, when this one goes beyond the time known to be kept.
     pub(crate) fn make(
         &mut self,
         kind: RecordKind,
         now_ms: Option<u64>,
     ) -> (RecordId, Option<Write>) {
-        let at = now_ms.map_or(0, |now| now.min(RecordId::LAST_MS) << 16);
+        let now_ms = now_ms.map(|now| now.min(RecordId::LAST_MS));
+        let at = now_ms.map_or(0, |now| now << 16);
         let stamp = match self.last {
             // At the last time there is, the counter stays full.
             Some(last) => at.max(last.saturating_add(1)),
@@ -99,11 +107,10 @@ impl Identifiers {
         self.last = Some(stamp);
         let time_ms = stamp >> 16;
         let id = RecordId::new(kind, time_ms, stamp as u16, self.node);
-        let write = (time_ms > self.reserved_ms).then(|| {
-            self.reserved_ms = time_ms.saturating_add(RESERVE_MS);
-            let reserved = Reserved {
-                until_ms: self.reserved_ms,
-            };
+        let write = (self.reserved_ms.is_none_or(|kept| time_ms > kept)).then(|| {
+            let until_ms = time_ms.saturating_add(RESERVE_MS);
+            self.reserved_ms = Some(until_ms);
+            let reserved = Reserved { until_ms };
             Write::Put {
                 collection: COLLECTION.into(),
                 key: KEY.into(),
