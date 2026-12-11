@@ -1,4 +1,4 @@
-//! Series and listening progress (ADR 0012; F-PRG-2, F-PRG-5, F-PRG-7; D63, D65): what a series has and how far a
+//! Series and listening progress (ADR 0012; F-PRG-2, F-PRG-5, F-PRG-7): what a series has and how far a
 //! profile got in it, and the commands with which a user corrects that progress or has a series listed again.
 
 use crate::{Kind, Operation};
@@ -37,7 +37,7 @@ pub struct Series {
     /// When its source last listed it, in seconds since 1970 in UTC; nothing for a series never listed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refreshed: Option<i64>,
-    /// The names of its seasons, in their order (D64).
+    /// The names of its seasons, in their order.
     pub seasons: Vec<String>,
     pub entries: Vec<Entry>,
 }
@@ -85,8 +85,8 @@ impl Operation for Finish {
     type Output = ();
 }
 
-/// `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start
-/// (D65). "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry
+/// `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start.
+/// "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry
 /// was left part-way, which it resumes first. Nothing changes when the profile finished none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -103,7 +103,7 @@ impl Operation for StepBack {
     type Output = ();
 }
 
-/// `series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,
+/// `series.restart`: start a series again for a profile: every entry it began starts from its beginning,
 /// unfinished.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -120,7 +120,7 @@ impl Operation for Restart {
     type Output = ();
 }
 
-/// `series.refresh`: have a series listed from its source now (D63). It answers at once; what the source lists shows
+/// `series.refresh`: have a series listed from its source now. It answers at once; what the source lists shows
 /// in `series.entries` once it has answered.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

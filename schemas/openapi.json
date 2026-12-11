@@ -338,7 +338,7 @@
       },
       "Blocked": {
         "additionalProperties": false,
-        "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days\nand older ones only while it has no more than a thousand in all, and keeps them only with a state folder. `after`\ngives only those after a position an earlier answer gave; at most a hundred come in one answer.",
+        "description": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the\nlocks they set and the presses refused while switching was locked, oldest first, as the node journals them with\nthe time service's time and its confidence. A node keeps every one of the last 90 days\nand older ones only while it has no more than a thousand in all, and keeps them only with a state folder. `after`\ngives only those after a position an earlier answer gave; at most a hundred come in one answer.",
         "properties": {
           "after": {
             "format": "uint64",
@@ -589,7 +589,7 @@
             "type": "array"
           },
           "count": {
-            "description": "How many items the profile has played today that counted: each once it was heard for the rule's grace period;\nfor a counter of time, the whole minutes heard (D132).",
+            "description": "How many items the profile has played today that counted: each once it was heard for the rule's grace period;\nfor a counter of time, the whole minutes heard.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -599,7 +599,7 @@
           },
           "minutes": {
             "default": false,
-            "description": "Whether it counts minutes heard rather than items (D132).",
+            "description": "Whether it counts minutes heard rather than items.",
             "type": "boolean"
           },
           "rule": {
@@ -617,7 +617,7 @@
       },
       "CountersReset": {
         "additionalProperties": false,
-        "description": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108).\nRefused for a counter or a profile the household does not have.",
+        "description": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does.\nRefused for a counter or a profile the household does not have.",
         "properties": {
           "counter": {
             "type": "string"
@@ -684,7 +684,7 @@
           },
           "requests": {
             "default": [],
-            "description": "What each source of the configuration asked of its service, in the order of their names (D172 of the plan of\n0.4).",
+            "description": "What each source of the configuration asked of its service, in the order of their names.",
             "items": {
               "$ref": "#/components/schemas/SourceRequests"
             },
@@ -700,7 +700,7 @@
           },
           "station-details": {
             "default": [],
-            "description": "Each station of `stations`, in that order, with its output and its attached surfaces, so that a client shows a\nsurface and follows the output its presses play on (row A5 of the plan of 0.2).",
+            "description": "Each station of `stations`, in that order, with its output and its attached surfaces, so that a client shows a\nsurface and follows the output its presses play on.",
             "items": {
               "$ref": "#/components/schemas/StationDetails"
             },
@@ -1647,7 +1647,7 @@
       },
       "Mode": {
         "additionalProperties": false,
-        "description": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started\nthere (F-PRF-13, D157).",
+        "description": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started\nthere (F-PRF-13).",
         "properties": {
           "station": {
             "type": "string"
@@ -2224,7 +2224,7 @@
       },
       "Refresh": {
         "additionalProperties": false,
-        "description": "`series.refresh`: have a series listed from its source now (D63). It answers at once; what the source lists shows\nin `series.entries` once it has answered.",
+        "description": "`series.refresh`: have a series listed from its source now. It answers at once; what the source lists shows\nin `series.entries` once it has answered.",
         "properties": {
           "series": {
             "type": "string"
@@ -2374,7 +2374,7 @@
       },
       "Restart": {
         "additionalProperties": false,
-        "description": "`series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,\nunfinished.",
+        "description": "`series.restart`: start a series again for a profile: every entry it began starts from its beginning,\nunfinished.",
         "properties": {
           "profile": {
             "type": "string"
@@ -2536,7 +2536,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it. A\nscene the rule ran (`scene.run`) is one entry, with the scene and what became of each of its steps (D130).",
+            "description": "One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it. A\nscene the rule ran (`scene.run`) is one entry, with the scene and what became of each of its steps.",
             "properties": {
               "action": {
                 "type": "string"
@@ -2648,7 +2648,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "The overrun of the rule's `play: deny` on the station was over: what it denies that played there faded out and\nstopped (D132).",
+            "description": "The overrun of the rule's `play: deny` on the station was over: what it denies that played there faded out and\nstopped.",
             "properties": {
               "kind": {
                 "const": "overrun-over",
@@ -2813,7 +2813,7 @@
         "description": "What the rules say now.",
         "properties": {
           "counters": {
-            "description": "The household's counters, with what the profile has played today of each (D108): \"today 0 of 1\".",
+            "description": "The household's counters, with what the profile has played today of each: \"today 0 of 1\".",
             "items": {
               "$ref": "#/components/schemas/CounterCount"
             },
@@ -2876,7 +2876,7 @@
       },
       "RulesLog": {
         "additionalProperties": false,
-        "description": "`rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time\nservice's time and its confidence: the rules that fired, each action and what became of it, the schedules\nskipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every\nentry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with\na state folder. `after` gives only those after a position an earlier answer gave; `station` gives only\nthose of that station, one the configuration no longer has too; `rule` gives those of that rule, as the rule that\nacted or the one that held or refused an action. At most a hundred come in one answer, and one answer reads at most\na thousand entries of the journal, so that a rare rule's entries may take several answers.",
+        "description": "`rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time\nservice's time and its confidence: the rules that fired, each action and what became of it, the schedules\nskipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every\nentry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with\na state folder. `after` gives only those after a position an earlier answer gave; `station` gives only\nthose of that station, one the configuration no longer has too; `rule` gives those of that rule, as the rule that\nacted or the one that held or refused an action. At most a hundred come in one answer, and one answer reads at most\na thousand entries of the journal, so that a rare rule's entries may take several answers.",
         "properties": {
           "after": {
             "format": "uint64",
@@ -2903,7 +2903,7 @@
       },
       "SceneStep": {
         "additionalProperties": false,
-        "description": "A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).",
+        "description": "A step of a scene that a rule ran, by its name in the configuration, and what became of it.",
         "properties": {
           "action": {
             "type": "string"
@@ -3069,7 +3069,7 @@
             ]
           },
           "seasons": {
-            "description": "The names of its seasons, in their order (D64).",
+            "description": "The names of its seasons, in their order.",
             "items": {
               "type": "string"
             },
@@ -3089,7 +3089,7 @@
       },
       "SetFavourite": {
         "additionalProperties": false,
-        "description": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). The item is one the node\nknows or an entry of a series, as for `progress.finish`; marking another is refused with `unknown-item`. Taking a mark\naway is never refused, so that a favourite whose item is gone can be taken away. Asking for what is so already\nchanges nothing and succeeds.",
+        "description": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away. The item is one the node\nknows or an entry of a series, as for `progress.finish`; marking another is refused with `unknown-item`. Taking a mark\naway is never refused, so that a favourite whose item is gone can be taken away. Asking for what is so already\nchanges nothing and succeeds.",
         "properties": {
           "favourite": {
             "type": "boolean"
@@ -3216,7 +3216,7 @@
             "type": "integer"
           },
           "screen": {
-            "description": "The screen the surface shows: a library screen's configuration key, the identifier of the container whose\nentries it lists (`itm_…`), the switcher of the station's profiles (`@profiles`), the digits that ask for the\nPIN of a profile (`@pin/<profile>`), or a node of a source's tree (`@tree/<source>/<node key>`, or\n`@tree/<source>` for the tree's roots), the letters that search a node of a tree (`@letters/<keys\ntyped>[:<group>]/<node>`, the keys typed joined by `+`, `<node>` as after `@tree/`) or what the keys typed found\nthere (`@found/<keys typed>/<node>`), or the entries of a series (`@series/<key>`, row B6 of the plan of 0.3).\nOther screens that the node makes itself are added to this text with the rows that make them, in a form that can\nbe no configuration key.",
+            "description": "The screen the surface shows: a library screen's configuration key, the identifier of the container whose\nentries it lists (`itm_…`), the switcher of the station's profiles (`@profiles`), the digits that ask for the\nPIN of a profile (`@pin/<profile>`), or a node of a source's tree (`@tree/<source>/<node key>`, or\n`@tree/<source>` for the tree's roots), the letters that search a node of a tree (`@letters/<keys\ntyped>[:<group>]/<node>`, the keys typed joined by `+`, `<node>` as after `@tree/`) or what the keys typed found\nthere (`@found/<keys typed>/<node>`), or the entries of a series (`@series/<key>`).\nOther screens that the node makes itself are added to this text as they come, in a form that can\nbe no configuration key.",
             "type": "string"
           }
         },
@@ -3404,7 +3404,7 @@
       },
       "StartMode": {
         "additionalProperties": false,
-        "description": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's\n`mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as\n`2h`, or else only when it is stopped. Every surface of the station goes to the first page of the mode's first\nscreen, unless the mode was active already: then it only takes the new end. A mode the configuration does not have\nis refused with `no-such-mode`, `until` and `for` together with `malformed`, and a mode with an end before the node\nhas read a clock with `no-clock`.",
+        "description": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's\n`mode.start` does. It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as\n`2h`, or else only when it is stopped. Every surface of the station goes to the first page of the mode's first\nscreen, unless the mode was active already: then it only takes the new end. A mode the configuration does not have\nis refused with `no-such-mode`, `until` and `for` together with `malformed`, and a mode with an end before the node\nhas read a clock with `no-clock`.",
         "properties": {
           "for": {
             "type": [
@@ -3476,7 +3476,7 @@
       },
       "StepBack": {
         "additionalProperties": false,
-        "description": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start\n(D65). \"Continue series\" plays it next when the entries before it are finished and, in mode `resume`, no other entry\nwas left part-way, which it resumes first. Nothing changes when the profile finished none.",
+        "description": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start.\n\"Continue series\" plays it next when the entries before it are finished and, in mode `resume`, no other entry\nwas left part-way, which it resumes first. Nothing changes when the profile finished none.",
         "properties": {
           "profile": {
             "type": "string"
@@ -3506,7 +3506,7 @@
       },
       "StopMode": {
         "additionalProperties": false,
-        "description": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158). Every surface of the\nstation goes to the first page of the active profile's home screen. A station without an active mode changes\nnothing, and the command succeeds.",
+        "description": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does. Every surface of the\nstation goes to the first page of the active profile's home screen. A station without an active mode changes\nnothing, and the command succeeds.",
         "properties": {
           "station": {
             "type": "string"
@@ -3721,7 +3721,7 @@
       },
       "Users": {
         "additionalProperties": false,
-        "description": "`screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can\nbe chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every\none of the library. A change to the screen shows for all of them.",
+        "description": "`screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can\nbe chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every\none of the library. A change to the screen shows for all of them.",
         "properties": {
           "screen": {
             "type": "string"
@@ -3932,7 +3932,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108). Refused for a counter or a profile the household does not have"
+        "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have"
       }
     },
     "/api/v1/commands/favourite.set": {
@@ -3970,7 +3970,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68)"
+        "summary": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away"
       }
     },
     "/api/v1/commands/playback.stop": {
@@ -4084,7 +4084,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`series.refresh`: have a series listed from its source now (D63)"
+        "summary": "`series.refresh`: have a series listed from its source now"
       }
     },
     "/api/v1/commands/series.restart": {
@@ -4122,7 +4122,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning, unfinished"
+        "summary": "`series.restart`: start a series again for a profile: every entry it began starts from its beginning, unfinished"
       }
     },
     "/api/v1/commands/series.step-back": {
@@ -4160,7 +4160,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start (D65)"
+        "summary": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start. \"Continue series\" plays it next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it resumes first"
       }
     },
     "/api/v1/commands/setup.finish": {
@@ -4274,7 +4274,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does (D158)"
+        "summary": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does"
       }
     },
     "/api/v1/commands/station.stop-mode": {
@@ -4312,7 +4312,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158)"
+        "summary": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does"
       }
     },
     "/api/v1/commands/station.switch-profile": {
@@ -5017,7 +5017,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted"
+        "summary": "`rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted"
       }
     },
     "/api/v1/queries/screen.users": {
@@ -5055,7 +5055,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library"
+        "summary": "`screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library"
       }
     },
     "/api/v1/queries/series.entries": {
@@ -5294,7 +5294,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence (D104 of the plan of 0.3)"
+        "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence"
       }
     },
     "/api/v1/queries/station.mode": {
@@ -5332,7 +5332,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13, D157)"
+        "summary": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13)"
       }
     },
     "/api/v1/queries/station.profile": {

@@ -65,8 +65,8 @@ pub struct Shown {
     /// PIN of a profile (`@pin/<profile>`), or a node of a source's tree (`@tree/<source>/<node key>`, or
     /// `@tree/<source>` for the tree's roots), the letters that search a node of a tree (`@letters/<keys
     /// typed>[:<group>]/<node>`, the keys typed joined by `+`, `<node>` as after `@tree/`) or what the keys typed found
-    /// there (`@found/<keys typed>/<node>`), or the entries of a series (`@series/<key>`, row B6 of the plan of 0.3).
-    /// Other screens that the node makes itself are added to this text with the rows that make them, in a form that can
+    /// there (`@found/<keys typed>/<node>`), or the entries of a series (`@series/<key>`).
+    /// Other screens that the node makes itself are added to this text as they come, in a form that can
     /// be no configuration key.
     #[schemars(with = "String")]
     pub screen: ScreenId,

@@ -65,7 +65,7 @@ impl Operation for SwitchProfile {
 }
 
 /// `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started
-/// there (F-PRF-13, D157).
+/// there (F-PRF-13).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Mode {
@@ -105,7 +105,7 @@ pub struct ActiveMode {
 }
 
 /// `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's
-/// `mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as
+/// `mode.start` does. It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as
 /// `2h`, or else only when it is stopped. Every surface of the station goes to the first page of the mode's first
 /// screen, unless the mode was active already: then it only takes the new end. A mode the configuration does not have
 /// is refused with `no-such-mode`, `until` and `for` together with `malformed`, and a mode with an end before the node
@@ -129,7 +129,7 @@ impl Operation for StartMode {
     type Output = ();
 }
 
-/// `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158). Every surface of the
+/// `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does. Every surface of the
 /// station goes to the first page of the active profile's home screen. A station without an active mode changes
 /// nothing, and the command succeeds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -145,9 +145,9 @@ impl Operation for StopMode {
     type Output = ();
 }
 
-/// `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
+/// `station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the
 /// locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
-/// the time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days
+/// the time service's time and its confidence. A node keeps every one of the last 90 days
 /// and older ones only while it has no more than a thousand in all, and keeps them only with a state folder. `after`
 /// gives only those after a position an earlier answer gave; at most a hundred come in one answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

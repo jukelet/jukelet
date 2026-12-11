@@ -352,6 +352,43 @@ mod tests {
         }
     }
 
+    /// What an assistant is told of an operation names no decision or plan of the project, which the assistant
+    /// cannot read and which will not last; requirements, scenarios and ADRs may be named.
+    #[test]
+    fn no_tool_names_a_decision_or_a_plan() {
+        for tool in every_operation() {
+            for text in [tool.description.clone(), tool.input.to_string()] {
+                assert!(
+                    !text.contains("plan of")
+                        && !text.contains("plan-0")
+                        && !names_a_decision(&text),
+                    "{}: {text}",
+                    tool.operation
+                );
+            }
+        }
+        assert!(names_a_decision("take the mark away (D0)."));
+        assert!(!names_a_decision(
+            "ADR 0023, F-RULE-6, S-09, ID3, a D or 3D"
+        ));
+    }
+
+    /// Whether a text has a `D` and digits as a word of its own, as a decision is named.
+    fn names_a_decision(text: &str) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        (0..chars.len()).any(|at| {
+            let starts = chars[at] == 'D' && (at == 0 || !chars[at - 1].is_alphanumeric());
+            let digits = chars[at + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            let ends = chars
+                .get(at + 1 + digits)
+                .is_none_or(|c| !c.is_alphanumeric());
+            starts && digits > 0 && ends
+        })
+    }
+
     /// The operations ADR 0023 and F-MCP-7 name as privileged, or that change the configuration, are not offered,
     /// nor a switch of profile that skips the PIN a key asks for.
     #[test]

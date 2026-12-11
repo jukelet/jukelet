@@ -81,7 +81,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108). Refused for a counter or a profile the household does not have */
+        /** `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have */
         post: operations["counters.reset"];
         delete?: never;
         options?: never;
@@ -98,7 +98,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68) */
+        /** `favourite.set`: mark an item as a favourite of a profile, or take the mark away */
         post: operations["favourite.set"];
         delete?: never;
         options?: never;
@@ -149,7 +149,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `series.refresh`: have a series listed from its source now (D63) */
+        /** `series.refresh`: have a series listed from its source now */
         post: operations["series.refresh"];
         delete?: never;
         options?: never;
@@ -166,7 +166,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning, unfinished */
+        /** `series.restart`: start a series again for a profile: every entry it began starts from its beginning, unfinished */
         post: operations["series.restart"];
         delete?: never;
         options?: never;
@@ -183,7 +183,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start (D65) */
+        /** `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start. "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it resumes first */
         post: operations["series.step-back"];
         delete?: never;
         options?: never;
@@ -234,7 +234,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does (D158) */
+        /** `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does */
         post: operations["station.start-mode"];
         delete?: never;
         options?: never;
@@ -251,7 +251,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158) */
+        /** `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does */
         post: operations["station.stop-mode"];
         delete?: never;
         options?: never;
@@ -521,7 +521,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted */
+        /** `rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted */
         get: operations["rules.log"];
         put?: never;
         post?: never;
@@ -538,7 +538,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library */
+        /** `screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library */
         get: operations["screen.users"];
         put?: never;
         post?: never;
@@ -606,7 +606,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence (D104 of the plan of 0.3) */
+        /** `station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence */
         get: operations["station.blocked"];
         put?: never;
         post?: never;
@@ -623,7 +623,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13, D157) */
+        /** `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13) */
         get: operations["station.mode"];
         put?: never;
         post?: never;
@@ -822,9 +822,9 @@ export interface components {
             source: string;
         };
         /**
-         * @description `station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D31 of the plan of 0.2): wrong PINs, the
+         * @description `station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the
          *     locks they set and the presses refused while switching was locked, oldest first, as the node journals them with
-         *     the time service's time and its confidence (D104 of the plan of 0.3). A node keeps every one of the last 90 days
+         *     the time service's time and its confidence. A node keeps every one of the last 90 days
          *     and older ones only while it has no more than a thousand in all, and keeps them only with a state folder. `after`
          *     gives only those after a position an earlier answer gave; at most a hundred come in one answer.
          */
@@ -918,12 +918,12 @@ export interface components {
             /**
              * Format: uint32
              * @description How many items the profile has played today that counted: each once it was heard for the rule's grace period;
-             *     for a counter of time, the whole minutes heard (D132).
+             *     for a counter of time, the whole minutes heard.
              */
             count: number;
             counter: string;
             /**
-             * @description Whether it counts minutes heard rather than items (D132).
+             * @description Whether it counts minutes heard rather than items.
              * @default false
              */
             minutes: boolean;
@@ -931,7 +931,7 @@ export interface components {
             rule: string;
         };
         /**
-         * @description `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108).
+         * @description `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does.
          *     Refused for a counter or a profile the household does not have.
          */
         CountersReset: {
@@ -973,8 +973,7 @@ export interface components {
             /** @description The attached outputs, in the order of their names. */
             outputs: string[];
             /**
-             * @description What each source of the configuration asked of its service, in the order of their names (D172 of the plan of
-             *     0.4).
+             * @description What each source of the configuration asked of its service, in the order of their names.
              * @default []
              */
             requests: components["schemas"]["SourceRequests"][];
@@ -987,7 +986,7 @@ export interface components {
             sources: components["schemas"]["SourceDetails"][];
             /**
              * @description Each station of `stations`, in that order, with its output and its attached surfaces, so that a client shows a
-             *     surface and follows the output its presses play on (row A5 of the plan of 0.2).
+             *     surface and follows the output its presses play on.
              * @default []
              */
             "station-details": components["schemas"]["StationDetails"][];
@@ -1355,7 +1354,7 @@ export interface components {
         };
         /**
          * @description `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started
-         *     there (F-PRF-13, D157).
+         *     there (F-PRF-13).
          */
         Mode: {
             station: string;
@@ -1527,7 +1526,7 @@ export interface components {
             "position-ms": number;
         };
         /**
-         * @description `series.refresh`: have a series listed from its source now (D63). It answers at once; what the source lists shows
+         * @description `series.refresh`: have a series listed from its source now. It answers at once; what the source lists shows
          *     in `series.entries` once it has answered.
          */
         Refresh: {
@@ -1554,7 +1553,7 @@ export interface components {
             result: "failed";
         };
         /**
-         * @description `series.restart`: start a series again for a profile (D65): every entry it began starts from its beginning,
+         * @description `series.restart`: start a series again for a profile: every entry it began starts from its beginning,
          *     unfinished.
          */
         Restart: {
@@ -1671,7 +1670,7 @@ export interface components {
         };
         /** @description What the rules say now. */
         RulesExplained: {
-            /** @description The household's counters, with what the profile has played today of each (D108): "today 0 of 1". */
+            /** @description The household's counters, with what the profile has played today of each: "today 0 of 1". */
             counters: components["schemas"]["CounterCount"][];
             /** @description For the item asked about: whether a press on it would play, or be refused and by which rule. */
             item?: components["schemas"]["ItemVerdict"] | null;
@@ -1697,7 +1696,7 @@ export interface components {
             "volume-ceiling-rule"?: string | null;
         };
         /**
-         * @description `rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time
+         * @description `rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time
          *     service's time and its confidence: the rules that fired, each action and what became of it, the schedules
          *     skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every
          *     entry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with
@@ -1712,7 +1711,7 @@ export interface components {
             rule?: string | null;
             station?: string | null;
         };
-        /** @description A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130). */
+        /** @description A step of a scene that a rule ran, by its name in the configuration, and what became of it. */
         SceneStep: {
             action: string;
             outcome: components["schemas"]["Outcome"];
@@ -1789,12 +1788,12 @@ export interface components {
              * @description When its source last listed it, in seconds since 1970 in UTC; nothing for a series never listed.
              */
             refreshed?: number | null;
-            /** @description The names of its seasons, in their order (D64). */
+            /** @description The names of its seasons, in their order. */
             seasons: string[];
             series: string;
         };
         /**
-         * @description `favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). The item is one the node
+         * @description `favourite.set`: mark an item as a favourite of a profile, or take the mark away. The item is one the node
          *     knows or an entry of a series, as for `progress.finish`; marking another is refused with `unknown-item`. Taking a mark
          *     away is never refused, so that a favourite whose item is gone can be taken away. Asking for what is so already
          *     changes nothing and succeeds.
@@ -1866,8 +1865,8 @@ export interface components {
              *     PIN of a profile (`@pin/<profile>`), or a node of a source's tree (`@tree/<source>/<node key>`, or
              *     `@tree/<source>` for the tree's roots), the letters that search a node of a tree (`@letters/<keys
              *     typed>[:<group>]/<node>`, the keys typed joined by `+`, `<node>` as after `@tree/`) or what the keys typed found
-             *     there (`@found/<keys typed>/<node>`), or the entries of a series (`@series/<key>`, row B6 of the plan of 0.3).
-             *     Other screens that the node makes itself are added to this text with the rows that make them, in a form that can
+             *     there (`@found/<keys typed>/<node>`), or the entries of a series (`@series/<key>`).
+             *     Other screens that the node makes itself are added to this text as they come, in a form that can
              *     be no configuration key.
              */
             screen: string;
@@ -1965,7 +1964,7 @@ export interface components {
         };
         /**
          * @description `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's
-         *     `mode.start` does (D158). It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as
+         *     `mode.start` does. It ends `until` the household's time of day, as `HH:MM`, or after the time `for` gives, as
          *     `2h`, or else only when it is stopped. Every surface of the station goes to the first page of the mode's first
          *     screen, unless the mode was active already: then it only takes the new end. A mode the configuration does not have
          *     is refused with `no-such-mode`, `until` and `for` together with `malformed`, and a mode with an end before the node
@@ -1988,8 +1987,8 @@ export interface components {
             surfaces: string[];
         };
         /**
-         * @description `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start
-         *     (D65). "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry
+         * @description `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start.
+         *     "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry
          *     was left part-way, which it resumes first. Nothing changes when the profile finished none.
          */
         StepBack: {
@@ -2001,7 +2000,7 @@ export interface components {
             output: string;
         };
         /**
-         * @description `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does (D158). Every surface of the
+         * @description `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does. Every surface of the
          *     station goes to the first page of the active profile's home screen. A station without an active mode changes
          *     nothing, and the command succeeds.
          */
@@ -2073,7 +2072,7 @@ export interface components {
             users: components["schemas"]["User"][];
         };
         /**
-         * @description `screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can
+         * @description `screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can
          *     be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every
          *     one of the library. A change to the screen shows for all of them.
          */

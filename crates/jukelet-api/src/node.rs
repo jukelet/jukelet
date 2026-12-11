@@ -37,7 +37,7 @@ pub struct Described {
     #[schemars(with = "String")]
     pub default_output: ConfigKey,
     /// Each station of `stations`, in that order, with its output and its attached surfaces, so that a client shows a
-    /// surface and follows the output its presses play on (row A5 of the plan of 0.2).
+    /// surface and follows the output its presses play on.
     #[serde(default)]
     pub station_details: Vec<StationDetails>,
     /// Whether the node has a place to keep changes of its configuration (ADR 0005). Without one,
@@ -49,8 +49,7 @@ pub struct Described {
     /// for want of a sign-in without any, so that a client says which sign-in is missing.
     #[serde(default)]
     pub sources: Vec<SourceDetails>,
-    /// What each source of the configuration asked of its service, in the order of their names (D172 of the plan of
-    /// 0.4).
+    /// What each source of the configuration asked of its service, in the order of their names.
     #[serde(default)]
     pub requests: Vec<SourceRequests>,
     /// The plugin instances that failed and do not run now (F-PLG-4): those the node makes anew after a wait and
