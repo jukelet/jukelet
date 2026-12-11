@@ -414,6 +414,11 @@ fn binary(path: &Path) -> bool {
 /// The kinds of plugin, each with its contract suite in the SDK (`jukelet_sdk::<kind>::check`).
 pub const KINDS: &[&str] = &["source", "output", "surface"];
 
+/// The kinds a plugin may name whose suite the SDK does not have, and whose plugins therefore run none: an integration
+/// plugin (F-ACT-12), which watches the node and sends it commands, while the contract has no world for it. A kind
+/// moves to [`KINDS`] with its suite, and its plugins must then run it.
+pub const WITHOUT_SUITE: &[&str] = &["integration"];
+
 /// The kinds a first-party plugin says it is in the first words of its description (`Jukelet output plugin:`, or
 /// for a plugin of two kinds `Jukelet source and output plugin:`); the simulators are one of each. Empty for a crate
 /// that is no plugin, and for a plugin that names no kind, or a word that is no kind, which [`suites_run`] reports.
@@ -431,7 +436,11 @@ pub fn kinds(package: &Package) -> Vec<&'static str> {
         return Vec::new();
     };
     let named: Vec<Option<&'static str>> = (said.split(" and "))
-        .map(|word| KINDS.iter().copied().find(|kind| *kind == word))
+        .map(|word| {
+            (KINDS.iter().chain(WITHOUT_SUITE))
+                .copied()
+                .find(|kind| *kind == word)
+        })
         .collect();
     named
         .into_iter()
@@ -479,7 +488,8 @@ pub fn runs_suite(source: &str, kind: &str) -> bool {
 
 /// One message for every plugin that names no kind, for a plugin of more than one kind that is an output and names
 /// no output in its manifest, whose outputs core code could then name unseen, and for every kind of a plugin whose
-/// suite none of the plugin's tests runs. `tests` gives the text files of a crate's `tests` folder.
+/// suite none of the plugin's tests runs, of the kinds that have one. `tests` gives the text files of a crate's `tests`
+/// folder.
 pub fn suites_run(packages: &[Package], tests: impl Fn(&Package) -> Vec<String>) -> Vec<String> {
     let mut found = Vec::new();
     for package in packages {
@@ -490,7 +500,7 @@ pub fn suites_run(packages: &[Package], tests: impl Fn(&Package) -> Vec<String>)
         let kinds = kinds(package);
         if kinds.is_empty() {
             found.push(format!(
-                "`{}` names no kind: its description must begin `Jukelet <source|output|surface> plugin:`",
+                "`{}` names no kind: its description must begin `Jukelet <source|output|surface|integration> plugin:`",
                 package.name
             ));
             continue;
@@ -505,7 +515,10 @@ pub fn suites_run(packages: &[Package], tests: impl Fn(&Package) -> Vec<String>)
             ));
         }
         let files = tests(package);
-        for kind in kinds {
+        for kind in kinds
+            .into_iter()
+            .filter(|kind| !WITHOUT_SUITE.contains(kind))
+        {
             if !files.iter().any(|text| runs_suite(text, kind)) {
                 found.push(format!(
                     "`{}` must run `{kind}::check` in a test that runs on every change, and none of its tests does",
@@ -852,6 +865,11 @@ mod tests {
             "Jukelet source and output plugin: a service",
         );
         assert_eq!(kinds(&both), ["source", "output"]);
+        let broker = described(
+            "jukelet-plugin-broker",
+            "Jukelet integration plugin: a broker",
+        );
+        assert_eq!(kinds(&broker), ["integration"]);
         assert!(!is_output(&both));
         assert_eq!(output_names(&both), Vec::<String>::new());
         let named = Package {
@@ -933,6 +951,11 @@ mod tests {
                 "jukelet-plugin-service",
                 "Jukelet source and output plugin: a service",
             ),
+            // A kind without a suite: no test runs one.
+            described(
+                "jukelet-plugin-broker",
+                "Jukelet integration plugin: a broker",
+            ),
         ];
         let tests = |package: &Package| {
             match package.name.as_str() {
@@ -951,8 +974,8 @@ mod tests {
             [
                 "`jukelet-plugin-sonos` must run `output::check` in a test that runs on every change, and none \
                  of its tests does",
-                "`jukelet-plugin-new` names no kind: its description must begin `Jukelet <source|output|surface> \
-                 plugin:`",
+                "`jukelet-plugin-new` names no kind: its description must begin `Jukelet \
+                 <source|output|surface|integration> plugin:`",
                 "`jukelet-plugin-service` is an output among other kinds and names no output: its manifest must \
                  list them as `outputs = [\"…\"]` under `[package.metadata.jukelet]`",
             ]
