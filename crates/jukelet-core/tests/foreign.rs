@@ -65,13 +65,11 @@ fn leo() -> Profile {
 
 fn setup(selectable: Vec<Profile>) -> Setup {
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::new(selectable, &key("family")).unwrap(),
-            output: key("speaker"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::new(selectable, &key("family")).unwrap(),
+            key("speaker"),
+        )],
         screens: screens(),
         items: vec![Item {
             id: story(),
@@ -88,16 +86,7 @@ fn setup(selectable: Vec<Profile>) -> Setup {
             policy: Default::default(),
             ancestors: Vec::new(),
         }],
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

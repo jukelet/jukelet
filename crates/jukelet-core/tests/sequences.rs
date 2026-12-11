@@ -123,29 +123,22 @@ fn problems_of(gestures: Json) -> Vec<(String, String)> {
 
 fn setup(config: &Config) -> Setup {
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
-            output: config.stations[0].output.clone(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            config.stations[0].output.clone(),
+        )],
         screens: config.screens.clone(),
         items: vec![
             item(LULLABY, "Lullaby", Scheme::Http),
             item(PARTY, "Party", Scheme::Http),
             item(FAR, "Far away", Scheme::Https),
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

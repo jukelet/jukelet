@@ -90,25 +90,16 @@ fn setup(rule: FinishedRule) -> Setup {
     let family = Profile::new(key("family"), "Family", key("home"));
     let leo = Profile::new(key("leo"), "Leo", key("home"));
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::new(vec![family, leo], &key("family")).unwrap(),
-            output: key("speaker"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::new(vec![family, leo], &key("family")).unwrap(),
+            key("speaker"),
+        )],
         screens: BTreeMap::from([(key("home"), Screen::new(key("home"), "Home", home).unwrap())]),
         items: vec![item(STORY, "story", false), item(RADIO, "radio", true)],
-        transformers: Vec::new(),
         behaviours: resuming(),
-        household_slots: Vec::new(),
         finished_rule: rule,
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

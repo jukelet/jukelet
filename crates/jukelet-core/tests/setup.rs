@@ -60,32 +60,24 @@ fn setup(
         gestures: Default::default(),
     });
     Setup {
-        rules: Default::default(),
         stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new(
-                "family".parse().unwrap(),
-                "Family",
-                key("stories"),
-            )),
-            output: key(output),
             light,
+            ..StationSetup::new(
+                "home".parse().unwrap(),
+                Profiles::one(Profile::new(
+                    "family".parse().unwrap(),
+                    "Family",
+                    key("stories"),
+                )),
+                key(output),
+            )
         }],
         screens: BTreeMap::from([(
             key("stories"),
             Screen::new(key("stories"), "Stories", placements).unwrap(),
         )]),
         items: stories.iter().map(|&number| story(number)).collect(),
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

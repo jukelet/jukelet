@@ -21,32 +21,23 @@ fn core(light: Option<Light>) -> Core {
         gestures: Default::default(),
     });
     Core::new(Setup {
-        rules: Default::default(),
         stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new(
-                "family".parse().unwrap(),
-                "Family",
-                "stories".parse().unwrap(),
-            )),
-            output: "living-room".parse().unwrap(),
             light,
+            ..StationSetup::new(
+                "home".parse().unwrap(),
+                Profiles::one(Profile::new(
+                    "family".parse().unwrap(),
+                    "Family",
+                    "stories".parse().unwrap(),
+                )),
+                "living-room".parse().unwrap(),
+            )
         }],
         screens: BTreeMap::from([(
             "stories".parse().unwrap(),
             Screen::new("stories".parse().unwrap(), "Stories", placements).unwrap(),
         )]),
-        items: Vec::new(),
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     })
 }
 

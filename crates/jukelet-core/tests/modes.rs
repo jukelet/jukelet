@@ -139,29 +139,24 @@ fn problems(rules: Json, modes: Json) -> Vec<(String, String)> {
 
 fn setup(config: &Config) -> Setup {
     Setup {
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
-            output: output(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            output(),
+        )],
         screens: config.screens.clone(),
         items: vec![
             item(SONG, "Song", ItemType::Track),
             item(STORY, "Story", ItemType::Episode),
             item(LULLABY, "Lullaby", ItemType::Track),
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         rules: config.rules.clone(),
         modes: config.modes.clone(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

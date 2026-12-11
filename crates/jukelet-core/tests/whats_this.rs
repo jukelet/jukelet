@@ -115,13 +115,13 @@ fn config(document: Json) -> Config {
 
 fn start(config: &Config) -> Core {
     let mut core = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
-            output: output(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            output(),
+        )],
         screens: config.screens.clone(),
+
         // The song is a file, as the local files give every sound; the radio a live stream; the album a service's,
         // played as one request.
         items: vec![
@@ -129,17 +129,13 @@ fn start(config: &Config) -> Core {
             item(RADIO, "Radio Zet", true, ItemType::Track),
             item(ALBUM, "Kind of Blue", false, ItemType::Album),
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
         collections: config.collections.clone(),
-        trees: Vec::new(),
-        modes: Vec::new(),
         rules: config.rules.clone(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::OutputAttached {
         output: output(),

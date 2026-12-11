@@ -25,29 +25,17 @@ fn home(count: usize) -> Screen {
 
 fn core(stories: usize) -> Core {
     Core::new(Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new(
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::one(Profile::new(
                 "family".parse().unwrap(),
                 "Family",
                 "stories".parse().unwrap(),
             )),
-            output: "living-room".parse().unwrap(),
-            light: None,
-        }],
+            "living-room".parse().unwrap(),
+        )],
         screens: BTreeMap::from([("stories".parse().unwrap(), home(stories))]),
-        items: Vec::new(),
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     })
 }
 

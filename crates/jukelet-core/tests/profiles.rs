@@ -79,25 +79,13 @@ fn pass(millis: u32) -> Input {
 /// A station whose default is the family and on which these profiles can be chosen.
 fn setup(selectable: Vec<Profile>) -> Setup {
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::new(selectable, &key("family")).unwrap(),
-            output: key("living-room"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::new(selectable, &key("family")).unwrap(),
+            key("living-room"),
+        )],
         screens: screens(),
-        items: Vec::new(),
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

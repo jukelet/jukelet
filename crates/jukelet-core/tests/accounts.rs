@@ -120,29 +120,24 @@ fn output() -> ConfigKey {
 
 fn setup(config: &Config) -> Setup {
     Setup {
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
-            output: output(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            output(),
+        )],
         screens: config.screens.clone(),
         items: vec![
             track(LULLABY, "Lullaby", ItemType::Track),
             track(JAZZ, "Jazz", ItemType::Album),
             track(STORY, "Story", ItemType::File),
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         modes: config.modes.clone(),
         rules: config.rules.clone(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 
@@ -1152,12 +1147,7 @@ fn a_press_asks_for_the_account_of_the_station_it_is_made_at() {
     let config = config(document);
     // The configuration gives an output to one station; the core takes a setup with two all the same.
     let mut setup = setup(&config);
-    let den = StationSetup {
-        key: key("den"),
-        profiles: setup.stations[0].profiles.clone(),
-        output: output(),
-        light: None,
-    };
+    let den = StationSetup::new(key("den"), setup.stations[0].profiles.clone(), output());
     setup.stations.push(den);
     let (mut core, _) = start_on(setup, 1);
     core.step(Input::SurfaceAttached {

@@ -128,28 +128,22 @@ fn output() -> ConfigKey {
 /// The node at noon with a trusted time, the speaker at 45 and the deck attached.
 fn start(config: &Config) -> Core {
     let mut core = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
-            output: output(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            output(),
+        )],
         screens: config.screens.clone(),
         items: vec![
             item(SONG, "Song", ItemType::Track),
             item(EPISODE, "Episode", ItemType::Episode),
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         rules: config.rules.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::OutputAttached {
         output: output(),
@@ -496,25 +490,18 @@ fn a_press_that_starts_a_timer_waits_for_a_clock() {
     // A press with the clock read starts it.
     assert_eq!(done(&press(&mut core, NIGHT_KEY)), ["timer sleep"]);
     let mut unclocked = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: key("hall"),
-            profiles: config.stations[0].profiles.clone(),
-            output: output(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            key("hall"),
+            config.stations[0].profiles.clone(),
+            output(),
+        )],
         screens: config.screens.clone(),
-        items: Vec::new(),
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         rules: config.rules.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     unclocked.step(Input::SurfaceAttached {
         surface: DECK,

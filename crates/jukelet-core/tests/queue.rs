@@ -111,13 +111,11 @@ fn merge(into: &mut Json, from: Json) {
 
 fn setup(config: &Config) -> Setup {
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: config.stations[0].profiles.clone(),
-            output: config.stations[0].output.clone(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            config.stations[0].profiles.clone(),
+            config.stations[0].output.clone(),
+        )],
         screens: config.screens.clone(),
         items: vec![
             item(ALBUM, "Album", Some(ItemType::Album), true, stream("album")),
@@ -130,16 +128,10 @@ fn setup(config: &Config) -> Setup {
                 stream("track"),
             ),
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

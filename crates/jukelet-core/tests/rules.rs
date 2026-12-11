@@ -134,13 +134,12 @@ fn problems(rules: Json) -> Vec<(String, String)> {
 
 fn setup(config: &Config) -> Setup {
     Setup {
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
             // As the host names it: the output instance and its device (`speaker/one`), which a rule's scope writes.
-            output: output(),
-            light: None,
-        }],
+            output(),
+        )],
         screens: config.screens.clone(),
         items: vec![
             item(STORIES, "Stories", ItemType::Folder, true),
@@ -148,17 +147,12 @@ fn setup(config: &Config) -> Setup {
             item(EPISODE, "Episode", ItemType::Episode, false),
             item(INNER, "Inner", ItemType::Folder, true),
         ],
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
         rules: config.rules.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 

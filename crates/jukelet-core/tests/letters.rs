@@ -93,25 +93,17 @@ fn merge(into: &mut Json, from: Json) {
 /// A core of `config` with a deck of `columns` by `rows` keys attached.
 fn start(config: &Config, columns: u8, rows: u8) -> Core {
     let mut core = Core::new(Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: config.stations[0].profiles.clone(),
-            output: config.stations[0].output.clone(),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            config.stations[0].profiles.clone(),
+            config.stations[0].output.clone(),
+        )],
         screens: config.screens.clone(),
-        items: Vec::new(),
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
         trees: config.trees.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

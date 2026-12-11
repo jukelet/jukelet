@@ -134,25 +134,19 @@ fn start(config: &Config) -> Core {
 /// As [`start`], with what attaching the deck showed.
 fn start_shown(config: &Config) -> (Core, Vec<Output>) {
     let mut core = Core::new(Setup {
-        stations: vec![StationSetup {
-            key: config.stations[0].key.clone(),
-            profiles: config.stations[0].profiles.clone(),
-            output: key("speaker/one"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            config.stations[0].key.clone(),
+            config.stations[0].profiles.clone(),
+            key("speaker/one"),
+        )],
         screens: config.screens.clone(),
-        items: Vec::new(),
-        transformers: Vec::new(),
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
         gestures: config.gestures,
-        series: Vec::new(),
-        collections: Vec::new(),
         trees: config.trees.clone(),
         rules: config.rules.clone(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     clock(&mut core, NOON);
     core.step(Input::OutputAttached {

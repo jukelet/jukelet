@@ -73,25 +73,14 @@ fn start() -> Core {
     let mia = Profile::new(key("mia"), "Mia", key("home"));
     let leo = Profile::new(key("leo"), "Leo", key("home"));
     let mut core = Core::new(Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: key("room"),
-            profiles: Profiles::new(vec![mia, leo], &key("mia")).unwrap(),
-            output: key("speaker"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            key("room"),
+            Profiles::new(vec![mia, leo], &key("mia")).unwrap(),
+            key("speaker"),
+        )],
         screens: BTreeMap::from([(key("home"), Screen::new(key("home"), "Home", home).unwrap())]),
         items: vec![item(STORY, "story", false), item(RADIO, "radio", true)],
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,

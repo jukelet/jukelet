@@ -77,25 +77,13 @@ fn library() -> BTreeMap<ConfigKey, Screen> {
 
 fn setup(screens: BTreeMap<ConfigKey, Screen>, home: &str) -> Setup {
     Setup {
-        rules: Default::default(),
-        stations: vec![StationSetup {
-            key: "home".parse().unwrap(),
-            profiles: Profiles::one(Profile::new("family".parse().unwrap(), "Family", key(home))),
-            output: key("living-room"),
-            light: None,
-        }],
+        stations: vec![StationSetup::new(
+            "home".parse().unwrap(),
+            Profiles::one(Profile::new("family".parse().unwrap(), "Family", key(home))),
+            key("living-room"),
+        )],
         screens,
-        items: Vec::new(),
-        transformers: Vec::new(),
-        behaviours: Default::default(),
-        household_slots: Vec::new(),
-        finished_rule: Default::default(),
-        gestures: Default::default(),
-        series: Vec::new(),
-        collections: Vec::new(),
-        trees: Vec::new(),
-        modes: Vec::new(),
-        output_accounts: Default::default(),
+        ..Default::default()
     }
 }
 
