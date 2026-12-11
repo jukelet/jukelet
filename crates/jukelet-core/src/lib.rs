@@ -7971,10 +7971,16 @@ impl Core {
             }
         }
         // The session notes the account it streams with, as its request was made (F-OUT-6).
+        // Of two plays on one output in a step, only the one its session asked for is noted.
         for effect in &effects {
             if let Output::Effect(Effect::Play {
-                output, item, plan, ..
+                output,
+                play,
+                item,
+                plan,
+                ..
             }) = effect
+                && self.playback.current_play(output) == Some(*play)
             {
                 let held = match (&plan.form, self.playback.session(output)) {
                     (Form::ServiceUri { service, .. }, Some(session)) => {
