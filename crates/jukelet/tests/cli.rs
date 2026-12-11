@@ -1001,6 +1001,26 @@ fn audit_log_prints_the_trail_page_by_page_and_says_a_refusal() {
          2  2026-12-11T19:05:00Z  the user mum: signed in the account family of the source spotify\n"
     );
 
+    // A node whose answer does not read on is not asked the same for ever.
+    let stuck = answering(&[
+        (
+            "/api/v1/queries/audit.log",
+            "200 OK",
+            r#"{"entries":[],"more-after":1}"#,
+        ),
+        (
+            "/api/v1/queries/audit.log?after=1",
+            "200 OK",
+            r#"{"entries":[],"more-after":1}"#,
+        ),
+    ]);
+    let (code, _, problems) = jukelet(here, &["audit", "log", "--node", &stuck]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the node answered audit.log after 1 with more after 1, which does not read on\n"
+    );
+
     let empty = answering(&[("/api/v1/queries/audit.log", "200 OK", r#"{"entries":[]}"#)]);
     let (code, out, _) = jukelet(here, &["audit", "log", "--node", &empty]);
     assert_eq!(
