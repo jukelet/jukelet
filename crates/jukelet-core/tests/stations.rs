@@ -358,6 +358,25 @@ fn a_station_the_setup_does_not_have_is_refused() {
     );
 }
 
+/// The default setup is a household with nothing set up: a core starts with it, refuses every surface, as it has no
+/// station, and plays nothing.
+#[test]
+fn a_household_with_nothing_set_up_refuses_every_surface() {
+    let mut core = Core::new(Setup::default());
+    core.step(Input::TimePassed { millis: 1_000 });
+
+    let outputs = core.step(attach(KITCHEN_DECK, "kitchen"));
+    assert_eq!(
+        events(&outputs),
+        [&Event::SurfaceRefused {
+            surface: KITCHEN_DECK,
+            station: key("kitchen"),
+        }]
+    );
+    assert!(core.step(press(KITCHEN_DECK, 0)).is_empty());
+    assert_eq!(core.session(&key("kitchen-speaker")), None);
+}
+
 #[test]
 fn a_station_that_leaves_the_setup_takes_its_surfaces_along_and_one_that_comes_starts_at_home() {
     let mut core = start();
