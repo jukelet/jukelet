@@ -1,4 +1,4 @@
-//! Rules (ADR 0009): which restrictions hold now, why a command is refused (D96), and the counters of limits (D108).
+//! Rules (ADR 0009): which restrictions hold now, why a command is refused, and the counters of limits.
 
 use crate::{Kind, Operation};
 use alloc::string::String;
@@ -61,7 +61,7 @@ pub struct Explained {
     /// For the item asked about: whether a press on it would play, or be refused and by which rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<ItemVerdict>,
-    /// The household's counters, with what the profile has played today of each (D108): "today 0 of 1".
+    /// The household's counters, with what the profile has played today of each: "today 0 of 1".
     pub counters: Vec<CounterCount>,
 }
 
@@ -74,17 +74,17 @@ pub struct CounterCount {
     #[schemars(with = "String")]
     pub rule: ConfigKey,
     /// How many items the profile has played today that counted: each once it was heard for the rule's grace period;
-    /// for a counter of time, the whole minutes heard (D132).
+    /// for a counter of time, the whole minutes heard.
     pub count: u32,
     /// The counts the rules' conditions compare it with (`at-least`, or `at-least-minutes` for a counter of time),
     /// lowest first: the first is a limit, when a rule denies at it.
     pub at_least: Vec<u32>,
-    /// Whether it counts minutes heard rather than items (D132).
+    /// Whether it counts minutes heard rather than items.
     #[serde(default)]
     pub minutes: bool,
 }
 
-/// `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does (D108).
+/// `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does.
 /// Refused for a counter or a profile the household does not have.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -134,7 +134,7 @@ pub struct ItemVerdict {
     pub badge: Option<String>,
 }
 
-/// `rules.log`: what the household's rules did (F-RULE-6, D104), oldest first, as the node journals it with the time
+/// `rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time
 /// service's time and its confidence: the rules that fired, each action and what became of it, the schedules
 /// skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. A node keeps every
 /// entry of the last 90 days and older ones only while it has no more than a thousand in all, and keeps them only with
@@ -197,7 +197,7 @@ pub enum Confidence {
     Uncertain,
 }
 
-/// A step of a scene that a rule ran, by its name in the configuration, and what became of it (D130).
+/// A step of a scene that a rule ran, by its name in the configuration, and what became of it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SceneStep {
@@ -217,7 +217,7 @@ pub enum RuleDid {
         station: ConfigKey,
     },
     /// One action of a rule that fired, by its name in the configuration (`volume.set`), and what became of it. A
-    /// scene the rule ran (`scene.run`) is one entry, with the scene and what became of each of its steps (D130).
+    /// scene the rule ran (`scene.run`) is one entry, with the scene and what became of each of its steps.
     Acted {
         #[schemars(with = "String")]
         rule: ConfigKey,
@@ -253,7 +253,7 @@ pub enum RuleDid {
         timer: String,
     },
     /// The overrun of the rule's `play: deny` on the station was over: what it denies that played there faded out and
-    /// stopped (D132).
+    /// stopped.
     OverrunOver {
         #[schemars(with = "String")]
         rule: ConfigKey,

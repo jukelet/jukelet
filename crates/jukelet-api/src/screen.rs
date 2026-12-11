@@ -7,7 +7,7 @@ use jukelet_domain::id::ConfigKey;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can
+/// `screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can
 /// be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every
 /// one of the library. A change to the screen shows for all of them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

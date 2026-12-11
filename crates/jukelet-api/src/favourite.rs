@@ -1,4 +1,4 @@
-//! Favourites (F-ACT-14; D66, D68): the items a profile marked as its own, kept on the node, and the command with which
+//! Favourites (F-ACT-14): the items a profile marked as its own, kept on the node, and the command with which
 //! a user marks one or takes the mark away without a device.
 
 use crate::{Kind, Operation};
@@ -44,7 +44,7 @@ pub struct Favourite {
     pub title: Option<String>,
 }
 
-/// `favourite.set`: mark an item as a favourite of a profile, or take the mark away (D68). The item is one the node
+/// `favourite.set`: mark an item as a favourite of a profile, or take the mark away. The item is one the node
 /// knows or an entry of a series, as for `progress.finish`; marking another is refused with `unknown-item`. Taking a mark
 /// away is never refused, so that a favourite whose item is gone can be taken away. Asking for what is so already
 /// changes nothing and succeeds.

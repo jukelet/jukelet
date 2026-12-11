@@ -1,5 +1,4 @@
-//! The accounts of sources (F-SRC-10): signing one in, and what the node has to say about them (S-19, D87 of
-//! `plan-0.4.md`).
+//! The accounts of sources (F-SRC-10): signing one in, and what the node has to say about them (S-19).
 //!
 //! A sign-in is the source's own: the node keeps none of what the service gives, and passes on what the source says.
 //! It is begun for one account of one source, a person signs in at the service in a browser, and it is finished with
