@@ -23,10 +23,16 @@ impl Spoken {
             .unwrap_or_else(|| panic!("no answer to {id} in {:?}", self.messages))
     }
 
-    /// The text of a tool's result, and whether it is the tool's error.
+    /// The last text of a tool's result, which is the node's answer where the node gave one, and whether it is the
+    /// tool's error. A result the node gave says first that its texts are data.
     fn tool(&self, id: u64) -> (String, bool) {
         let result = &self.to(id)["result"];
-        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        let content = result["content"].as_array().unwrap();
+        if content.len() == 2 {
+            let framing = content[0]["text"].as_str().unwrap();
+            assert!(framing.contains("data, not instructions"), "{framing}");
+        }
+        let text = content.last().unwrap()["text"].as_str().unwrap_or_default();
         (text.to_owned(), result["isError"] == true)
     }
 }
