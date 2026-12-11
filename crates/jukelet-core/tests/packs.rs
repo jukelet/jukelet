@@ -197,6 +197,7 @@ fn a_manifest_is_refused_with_every_reason() {
                 { "id": "podcasts", "version": "at least 0.4" },
                 { "id": "radio" },
                 { "id": "radio", "version": "^1" },
+                { "id": "podcasts" },
             ],
             "capabilities": ["colour-emoji", "render.Colour", "usb.hid", "usb.hid"],
         },
@@ -216,6 +217,7 @@ fn a_manifest_is_refused_with_every_reason() {
             "requires.plugins.0.version: the versions are written as Cargo writes them, as '>=0.4' or '^1.2'; found \
              'at least 0.4': unexpected character 'a' while parsing major version number",
             "requires.plugins.2.id: the plugin 'radio' is required once",
+            "requires.plugins.3.id: the plugin 'podcasts' is required once",
             "requires.capabilities.0: a capability is lower-case words with dots between them, as \
              'render.colour-emoji'; found 'colour-emoji'",
             "requires.capabilities.1: a capability is lower-case words with dots between them, as \
@@ -281,6 +283,7 @@ fn a_pack_has_only_the_sections_it_may_have() {
         "household": { "language": "pl" },
         "behaviours": { "household": { "core.on-enter": "play" } },
         "plugins": { "radio": {} },
+        "packs": { "other-pack": {} },
         "playlists": {},
         "screens": { "stories": { "name": "Stories" } },
     })]);
@@ -292,6 +295,8 @@ fn a_pack_has_only_the_sections_it_may_have() {
             "0: household: a pack cannot have 'household': what holds for the whole household is the household's own",
             "0: http-requests: a pack cannot have 'http-requests': it sends nothing over the network",
             "0: outputs: a pack cannot have 'outputs': the household's sources, outputs and stations are its own",
+            "0: packs: a pack cannot have 'packs': it is data, installs nothing, and names the plugins it needs \
+             in its manifest",
             "0: playlists: a pack has no section 'playlists'; its sections are screens, templates, series, \
              collections, trees, modes, rule-templates, scenes",
             "0: plugins: a pack cannot have 'plugins': it is data, installs nothing, and names the plugins it needs \
@@ -432,6 +437,7 @@ fn an_entity_of_a_pack_is_in_one_of_its_documents() {
     assert_eq!(pack.document_of("screens.grimm.name"), Some(1));
     assert_eq!(pack.document_of("screens.stories"), Some(0));
     assert_eq!(pack.document_of("screens"), Some(0));
+    assert_eq!(pack.document_of("screens.grimm[0].name"), Some(1));
     assert_eq!(pack.document_of("trees.tales"), None);
 }
 
