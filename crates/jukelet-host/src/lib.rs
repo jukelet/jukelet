@@ -34,3 +34,4 @@ pub mod speech;
 #[cfg(feature = "native")]
 pub mod storage;
 pub mod users;
+pub mod watch;

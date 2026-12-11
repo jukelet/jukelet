@@ -146,6 +146,8 @@ pub fn start(
     let users = state.map_or_else(Users::in_memory, Users::in_folder);
     let console = Arc::new(Mutex::new(Vec::new()));
     let told = console.clone();
+    // A plugin call that holds the node is said in the program's log, as the node's own lines are.
+    jukelet_host::watch::say_with(crate::say);
     let server = Server::start_listening(address, pages(), media, hooks, move |media| {
         let plugins =
             Rc::new(Linked::keeping(sign_ins.as_deref()).with_untrusted_clock(untrusted_clock));

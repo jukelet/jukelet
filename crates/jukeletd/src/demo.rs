@@ -171,6 +171,7 @@ pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<(Server, Vec<Stri
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let console = Arc::new(Mutex::new(Vec::new()));
     let told = console.clone();
+    jukelet_host::watch::say_with(crate::say);
     let server = Server::start_with_pages(address, pages, move |media| {
         let plugins = Linked::default();
         let mut node = Node::start(&config, &plugins, Some(media))?;
