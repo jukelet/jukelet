@@ -81,7 +81,9 @@ To be merged into the next revision of `requirements.md`.
    - the API listens on the node's own machine only until sign-in exists (ADR 0023), which is narrower than
      NF-SEC-8; since milestone 0.1 a network speaker fetches local files from a second listener,
      `jukeletd run --media`, which serves those files and nothing else;
-   - a plugin that hangs or panics is not contained (F-PLG-4): the server survives it, the node does not;
+   - a plugin that hangs is not contained (F-PLG-4): the server survives it, the node does not. One that panics
+     is, in the native programs: it is dropped and made anew only when the node starts again or the configuration
+     changes it; the node in a web browser aborts on a panic;
    - `requirements.md` has not been revised to 1.0 with the decisions and identifiers of this set (M-1).
 5. Milestones 0.1 and 0.2: every row of [`plan-0.1.md`](plan-0.1.md) and [`plan-0.2.md`](plan-0.2.md) is merged.
    Their exit criteria were shown: 0.1's by hand on the project's devices on 2026-12-03 (row F1); 0.2's scenarios
