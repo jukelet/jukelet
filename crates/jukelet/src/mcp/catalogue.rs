@@ -1,19 +1,60 @@
 //! What an assistant is offered: a tool for each operation of the API it may call, and each query once more as a
 //! resource. Both are made from the API's own list of operations ([`jukelet_api::document::operations`]) and their
-//! schemas, so that a query added to the API is offered without a change here, and a command is offered or refused
-//! by one line in [`OFFERED_COMMANDS`] or [`REFUSED`] (F-MCP-1, ADR 0007).
+//! schemas. An operation is offered only when it is named in [`OFFERED_QUERIES`] or [`OFFERED_COMMANDS`], and one
+//! named in neither nor in [`REFUSED`] makes a test fail, so that an operation added to the API reaches no assistant
+//! before someone decides whether it may (F-MCP-1, ADR 0007).
 //!
 //! Until tokens with scopes and a confirmation outside the conversation exist (ADR 0023, F-MCP-7), the program that
 //! asks the node is the machine's local caller, which may do everything. So this module, not the node, decides what
-//! an assistant may ask: every query, and of the commands those that do what a key on the device does and can be
-//! undone, a press going through every check a key goes through.
+//! an assistant may ask: what the household's state says, and of the commands those that do what a key on the
+//! device does and can be undone. These lists guide an assistant that keeps to the protocol; they stop nothing that
+//! can itself reach the node from this machine.
 
 use jukelet_api::Kind;
 use schemars::generate::SchemaSettings;
 use serde_json::{Map, Value, json};
 
-/// The commands an assistant may call, each with why it may. A command that is neither here nor in [`REFUSED`] is
-/// not offered, and a test fails until it is put in one of the two.
+/// The queries an assistant may call, each with why it may.
+pub const OFFERED_QUERIES: &[(&str, &str)] = &[
+    (
+        "account.notices",
+        "which accounts of sources need a person, without anything kept of their sign-ins",
+    ),
+    (
+        "behaviour.explain",
+        "the value of a behaviour and where it comes from",
+    ),
+    ("node.compatibility", "which outputs play which items"),
+    (
+        "node.overview",
+        "the surfaces, outputs and stations, by their names",
+    ),
+    ("playback.now-playing", "what an output plays"),
+    (
+        "profile.favourites",
+        "a profile's favourites, which its heart key marks",
+    ),
+    ("rules.explain", "what the household's rules allow now"),
+    ("rules.log", "what the household's rules did"),
+    ("screen.users", "which profiles use a screen"),
+    (
+        "series.entries",
+        "a series' list and how far a profile got in it",
+    ),
+    (
+        "source.search",
+        "a search of a source, as a person can make one on the device",
+    ),
+    (
+        "station.blocked",
+        "the presses a station refused and the locks set, without any PIN",
+    ),
+    ("station.mode", "which mode is active on a station"),
+    ("station.profile", "which profile is active on a station"),
+    ("surface.screen", "what a surface shows"),
+];
+
+/// The commands an assistant may call, each with why it may.
 pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
     (
         "surface.press",
@@ -47,6 +88,11 @@ pub const REFUSED: &[(&str, &str)] = &[
     (
         "audit.log",
         "the audit trail says who changed what on the node, for an administrator to read",
+    ),
+    (
+        "config.overrides",
+        "its answer holds values of the configuration as they are written, which can hold an address with a \
+         password",
     ),
     (
         "config.change",
@@ -164,10 +210,10 @@ pub fn tool_name(operation: &str) -> String {
     operation.replace('.', "_")
 }
 
-/// Whether an assistant is offered an operation: a query unless it is refused, a command only when it is offered.
+/// Whether an assistant is offered an operation: only one that its list names.
 pub fn offered(operation: &str, kind: Kind) -> bool {
     match kind {
-        Kind::Query => !REFUSED.iter().any(|(name, _)| *name == operation),
+        Kind::Query => OFFERED_QUERIES.iter().any(|(name, _)| *name == operation),
         Kind::Command => OFFERED_COMMANDS.iter().any(|(name, _)| *name == operation),
     }
 }
@@ -298,40 +344,41 @@ pub fn query_string(arguments: &Map<String, Value>) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    /// F-MCP-1, ADR 0007: an operation of the API is a tool, or there is a stated reason why it is not. A command
-    /// added to the API is offered to no assistant until someone decides whether it may be.
+    /// F-MCP-1, ADR 0007: an operation of the API is offered to an assistant, or there is a stated reason why it is
+    /// not. An operation added to the API is offered to no assistant until someone decides whether it may be.
     #[test]
-    fn every_operation_is_a_tool_or_refused_for_a_reason() {
+    fn every_operation_is_offered_or_refused_for_a_reason() {
         let every = every_operation();
+        let listed = |list: &[(&str, &str)], operation: &str| {
+            list.iter().any(|(name, _)| *name == operation)
+        };
         for tool in &every {
-            let offered_command = OFFERED_COMMANDS
-                .iter()
-                .any(|(name, _)| *name == tool.operation);
-            let refused = refusal(tool.operation).is_some();
-            assert!(
-                !(offered_command && refused),
-                "{} is both offered and refused",
+            let lists = [
+                listed(OFFERED_QUERIES, tool.operation),
+                listed(OFFERED_COMMANDS, tool.operation),
+                listed(REFUSED, tool.operation),
+            ];
+            assert_eq!(
+                lists.iter().filter(|on| **on).count(),
+                1,
+                "{} is to be on exactly one of OFFERED_QUERIES, OFFERED_COMMANDS and REFUSED, with a reason",
                 tool.operation
             );
-            if tool.kind == Kind::Command {
-                assert!(
-                    offered_command || refused,
-                    "the command {} is neither offered to an assistant nor refused with a reason: add it to \
-                     OFFERED_COMMANDS or to REFUSED",
-                    tool.operation
-                );
-            }
             assert_eq!(
                 offered(tool.operation, tool.kind),
-                !refused,
-                "{}",
-                tool.operation
+                !lists[2],
+                "{} is offered as a {:?}",
+                tool.operation,
+                tool.kind
             );
         }
-        // Every operation the lists name is one of the API's, and each is named once.
-        let named: Vec<&str> = (OFFERED_COMMANDS.iter().chain(REFUSED))
-            .map(|(name, _)| *name)
-            .collect();
+        // Every operation the lists name is one of the API's, of the kind its list says, and each is named once.
+        let named: Vec<&str> = (OFFERED_QUERIES
+            .iter()
+            .chain(OFFERED_COMMANDS)
+            .chain(REFUSED))
+        .map(|(name, _)| *name)
+        .collect();
         for name in &named {
             assert!(
                 every.iter().any(|tool| tool.operation == *name),
@@ -343,11 +390,20 @@ mod tests {
                 "{name}"
             );
         }
-        for (name, _) in OFFERED_COMMANDS {
-            let tool = every.iter().find(|tool| tool.operation == *name).unwrap();
-            assert_eq!(tool.kind, Kind::Command, "{name} is not a command");
+        for (list, kind) in [
+            (OFFERED_QUERIES, Kind::Query),
+            (OFFERED_COMMANDS, Kind::Command),
+        ] {
+            for (name, _) in list {
+                let tool = every.iter().find(|tool| tool.operation == *name).unwrap();
+                assert_eq!(tool.kind, kind, "{name}");
+            }
         }
-        for (name, reason) in OFFERED_COMMANDS.iter().chain(REFUSED) {
+        for (name, reason) in OFFERED_QUERIES
+            .iter()
+            .chain(OFFERED_COMMANDS)
+            .chain(REFUSED)
+        {
             assert!(!reason.is_empty(), "{name} has no reason");
         }
     }
@@ -423,7 +479,8 @@ mod tests {
             commands,
             ["favourite.set", "playback.stop", "surface.press"]
         );
-        assert!(tools.iter().filter(|tool| tool.kind == Kind::Query).count() >= 16);
+        let queries = tools.iter().filter(|tool| tool.kind == Kind::Query).count();
+        assert_eq!(queries, OFFERED_QUERIES.len());
     }
 
     /// A tool's name is one a language model takes, and leads back to one operation.

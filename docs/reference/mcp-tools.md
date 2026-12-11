@@ -12,7 +12,6 @@ fields. A tool that reads asks a query of the node; one that changes something s
 |---|---|---|---|
 | `account_notices` | reads | What the node has to say about the accounts of its sources, for a person to act on. | – |
 | `behaviour_explain` | reads | The value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one. | `behaviour`; optional: `item`, `item-type`, `placement`, `profile`, `screen`, `station` |
-| `config_overrides` | reads | What the managed layer overrides in the layers below it, value by value. | – |
 | `favourite_set` | changes | Mark an item as a favourite of a profile, or take the mark away. | `favourite`, `item`, `profile` |
 | `node_compatibility` | reads | Which of the items the node knows of its sources each attached output plays. | – |
 | `node_overview` | reads | The surfaces and outputs of the node, for a client that does not know their names yet. | – |
@@ -35,7 +34,6 @@ fields. A tool that reads asks a query of the node; one that changes something s
 A query that needs no field is also a resource:
 
 - `jukelet://queries/account.notices`
-- `jukelet://queries/config.overrides`
 - `jukelet://queries/node.compatibility`
 - `jukelet://queries/node.overview`
 - `jukelet://queries/rules.explain`
@@ -67,6 +65,7 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `account_sign-out` | A person signs an account out, with `jukelet accounts sign-out`. |
 | `audit_log` | The audit trail says who changed what on the node, for an administrator to read. |
 | `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
+| `config_overrides` | Its answer holds values of the configuration as they are written, which can hold an address with a password. |
 | `counters_reset` | Resetting a count lifts a limit, which waits for a confirmation outside the conversation. |
 | `progress_finish` | A profile's progress is edited by a person; no key on the device does it. |
 | `series_refresh` | No key on the device does it; a series is listed again every hour. |
