@@ -2,6 +2,7 @@
 //! client of the API makes one active, a device switches away from one only if it allows it, and a station always goes
 //! back from one to its default, while what it plays stays its own.
 
+use jukelet_core::config::{Config, validate};
 use jukelet_core::profile::{PRIVATE_RETURN_AFTER, Profile, Profiles};
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Switch,
@@ -13,6 +14,7 @@ use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Target};
 use jukelet_domain::tile::{BadgeKind, Live, Tile};
+use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
@@ -357,4 +359,156 @@ fn a_change_keeps_a_private_profile_active_while_the_household_has_it() {
     core.step(switch("dad"));
     changed(&mut core, None);
     assert_eq!(active(&core), key("family"));
+}
+
+/// A household with the family and Mia on its station, and Dad as `dad` writes him.
+fn household(dad: Json) -> Json {
+    json!({
+        "schema": 1,
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": {
+            "output": "speaker/one",
+            "default-profile": "family",
+            "selectable-profiles": ["family", "mia"]
+        } },
+        "profiles": {
+            "family": { "name": "Family", "home": "home" },
+            "mia": { "name": "Mia", "home": "home" },
+            "dad": dad
+        },
+        "screens": { "home": { "name": "Home", "placements": {
+            "who": { "order": 1, "widget": "active-profile" }
+        } } }
+    })
+}
+
+fn validated(document: Json) -> Config {
+    validate(&serde_json::from_value(document).unwrap()).expect("the document is valid")
+}
+
+fn problems(document: Json) -> Vec<(String, String)> {
+    validate(&serde_json::from_value(document).unwrap())
+        .expect_err("the document is not valid")
+        .into_iter()
+        .map(|problem| (problem.path, problem.message))
+        .collect()
+}
+
+/// `visibility: private` makes a profile private, which returns after half an hour unless it says another time, and
+/// `allow-switch-back-on-device` lets the devices switch away from it.
+#[test]
+fn a_private_profile_is_read_with_its_return_and_its_switch_back() {
+    let config = validated(household(json!({
+        "name": "Dad", "home": "home", "visibility": "private"
+    })));
+    let dad = &config.profiles[&key("dad")];
+    assert!(dad.private && !dad.switch_back);
+    assert_eq!(dad.returns_after(), Some(PRIVATE_RETURN_AFTER));
+    assert!(!config.profiles[&key("mia")].private);
+
+    let config = validated(household(json!({
+        "name": "Dad", "home": "home", "visibility": "private",
+        "return": { "after-inactivity": "10m" },
+        "allow-switch-back-on-device": true
+    })));
+    let dad = &config.profiles[&key("dad")];
+    assert!(dad.switch_back);
+    assert_eq!(dad.returns_after(), Some(600));
+}
+
+/// A private profile always returns, and only a private profile keeps the devices from switching away from it.
+#[test]
+fn a_private_profile_cannot_stay_and_a_public_one_takes_no_switch_back() {
+    assert_eq!(
+        problems(household(json!({
+            "name": "Dad", "home": "home", "visibility": "private",
+            "return": { "after-inactivity": "1h", "stay-while-own-session-plays": true }
+        }))),
+        [(
+            "profiles.dad.return.stay-while-own-session-plays".to_owned(),
+            "a private profile always goes back to the station's default, also while its own session plays"
+                .to_owned()
+        )]
+    );
+    let problems = problems(household(json!({
+        "name": "Dad", "home": "home", "allow-switch-back-on-device": true
+    })));
+    assert_eq!(
+        (problems.iter().map(|(at, _)| at.as_str())).collect::<Vec<_>>(),
+        ["profiles.dad.allow-switch-back-on-device"]
+    );
+}
+
+/// A private profile is refused where it would be offered on a station or made active by a device, a scene or a rule
+/// (F-PRF-3).
+#[test]
+fn a_private_profile_is_refused_where_a_station_a_device_or_a_rule_would_make_it_active() {
+    let private = json!({ "name": "Dad", "home": "home", "visibility": "private" });
+    let only_api =
+        "the profile 'dad' is private: only a client of the API with the grant makes it active";
+    let at = |document: Json, expected: &[(&str, &str)]| {
+        let found = problems(document);
+        let expected: Vec<(String, String)> = (expected.iter())
+            .map(|(at, message)| ((*at).to_owned(), (*message).to_owned()))
+            .collect();
+        assert_eq!(found, expected);
+    };
+
+    let mut offered = household(private.clone());
+    offered["stations"]["hall"]["selectable-profiles"] = json!(["family", "dad"]);
+    at(
+        offered,
+        &[(
+            "stations.hall.selectable-profiles.1",
+            "the profile 'dad' is private, and no station offers it",
+        )],
+    );
+
+    // A private default is said once, where the default is written.
+    let mut default = household(private.clone());
+    default["stations"]["hall"] = json!({ "output": "speaker/one", "default-profile": "dad" });
+    at(
+        default,
+        &[(
+            "stations.hall.default-profile",
+            "the profile 'dad' is private, and no station offers it",
+        )],
+    );
+
+    let mut keyed = household(private.clone());
+    keyed["screens"]["home"]["placements"]["to-dad"] =
+        json!({ "order": 2, "action": "profile.switch", "with": { "profile": "dad" } });
+    at(
+        keyed,
+        &[("screens.home.placements.to-dad.with.profile", only_api)],
+    );
+
+    let mut gesture = household(private.clone());
+    gesture["screens"]["home"]["placements"]["who"]["gestures"] = json!({
+        "double-press": { "action": "profile.switch", "with": { "profile": "dad" } }
+    });
+    let found = problems(gesture);
+    assert!(
+        (found.iter()).any(|(at, message)| at.ends_with("with.profile") && message == only_api),
+        "{found:?}"
+    );
+
+    let mut scene = household(private.clone());
+    scene["scenes"] = json!({ "evening": { "steps": [
+        { "do": "profile.switch", "with": { "profile": "dad" } }
+    ] } });
+    let found = problems(scene);
+    assert!(
+        (found.iter())
+            .any(|(at, message)| at.starts_with("scenes.evening.") && message == only_api),
+        "{found:?}"
+    );
+
+    let mut rule = household(private);
+    rule["rules"] = json!({ "evening": {
+        "scope": "household",
+        "when": { "time": "20:00" },
+        "then": [ { "do": "profile.switch", "with": { "profile": "dad" } } ]
+    } });
+    at(rule, &[("rules.evening.then.0.with.profile", only_api)]);
 }

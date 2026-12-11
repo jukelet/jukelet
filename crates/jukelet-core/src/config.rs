@@ -1043,6 +1043,14 @@ fn volume_step(
     }
 }
 
+/// Why a `profile.switch` to the private profile `profile` is refused, wherever it is written: a key, a scene or a
+/// rule.
+fn private_switch(profile: &ConfigKey) -> String {
+    format!(
+        "the profile '{profile}' is private: only a client of the API with the grant makes it active"
+    )
+}
+
 /// The profile of a `profile.switch`, from its `with`, which names one and nothing else. `at` is where the action is
 /// written. Whether the profile is there and can be chosen on the station is checked with the station.
 fn profile_switch(
@@ -1351,8 +1359,15 @@ pub struct ProfileDocument {
     /// Behaviour values for this profile, and by item type for it (ADR 0010, rungs 4 and 5).
     #[serde(default)]
     pub behaviours: BehavioursDocument,
-    /// When a station goes back from this profile to its default (F-PRF-8). Without it, the profile stays until
-    /// someone switches.
+    /// Whether the profile is offered on stations or private (F-PRF-3). Without it, public.
+    #[serde(default)]
+    pub visibility: Visibility,
+    /// Whether a device may switch a station away from this private profile while it is active there (F-PRF-3).
+    /// Without it, it may not. Only a private profile takes it: a device always may from a public one.
+    #[serde(default)]
+    pub allow_switch_back_on_device: Option<bool>,
+    /// When a station goes back from this profile to its default (F-PRF-8). Without it, a public profile stays until
+    /// someone switches, and a private one goes back after 30 minutes.
     #[serde(default, rename = "return")]
     pub return_to_default: Option<ReturnDocument>,
     /// How the profile is switched to on a device (F-PRF-4).
@@ -1437,6 +1452,17 @@ pub struct OverriddenScreenDocument {
     pub screen: ConfigKey,
     #[serde(default)]
     pub hidden_placements: Vec<Slug>,
+}
+
+/// Whether a profile is offered on stations, as written (F-PRF-3, ADR 0013).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Visibility {
+    /// Offered on the stations that list it.
+    #[default]
+    Public,
+    /// Offered on no station, made active only through the API, and named on no device.
+    Private,
 }
 
 /// How a profile is switched to on a device, as written.
@@ -3785,8 +3811,27 @@ pub fn validate_with(
         {
             known = known.pinning_items();
         }
+        let private = profile.visibility == Visibility::Private;
+        if private {
+            known = known.kept_private();
+        }
+        match profile.allow_switch_back_on_device {
+            Some(true) if private => known = known.switching_back(),
+            Some(_) if !private => problem(
+                format!("profiles.{key}.allow-switch-back-on-device"),
+                "only a private profile keeps a device from switching away from it; a device always may from a public one"
+                    .into(),
+            ),
+            _ => {}
+        }
         if let Some(written) = &profile.return_to_default {
-            if written.stay_while_own_session_plays {
+            if written.stay_while_own_session_plays && private {
+                problem(
+                    format!("profiles.{key}.return.stay-while-own-session-plays"),
+                    "a private profile always goes back to the station's default, also while its own session plays"
+                        .into(),
+                );
+            } else if written.stay_while_own_session_plays {
                 known = known.staying_while_playing();
             }
             match seconds(&written.after_inactivity).filter(|after| *after > 0) {
@@ -3939,11 +3984,16 @@ pub fn validate_with(
                 }
             });
             let default = &station.default_profile;
-            if !profiles.contains_key(default) {
-                problem(
+            match profiles.get(default) {
+                None => problem(
                     format!("{at}.default-profile"),
                     format!("there is no profile '{default}'"),
-                );
+                ),
+                Some(profile) if profile.private => problem(
+                    format!("{at}.default-profile"),
+                    format!("the profile '{default}' is private, and no station offers it"),
+                ),
+                Some(_) => {}
             }
             // The profiles that can be chosen on the station: each one there is, once, and the default among them.
             let written =
@@ -3953,8 +4003,18 @@ pub fn validate_with(
                 let at = format!("{at}.selectable-profiles.{index}");
                 if written[..index].contains(chosen) {
                     problem(at, format!("the profile '{chosen}' is listed twice"));
-                } else if let Some(profile) = profiles.get(chosen) {
+                } else if let Some(profile) =
+                    profiles.get(chosen).filter(|profile| !profile.private)
+                {
                     selectable.push(profile.clone());
+                } else if profiles.contains_key(chosen) {
+                    // A private default is said once, at `default-profile`.
+                    if station.selectable_profiles.is_some() {
+                        problem(
+                            at,
+                            format!("the profile '{chosen}' is private, and no station offers it"),
+                        );
+                    }
                 } else if station.selectable_profiles.is_some() {
                     // A default profile that is not there is said once, at `default-profile`.
                     problem(at, format!("there is no profile '{chosen}'"));
@@ -4038,10 +4098,15 @@ pub fn validate_with(
     }
 
     // A key may switch to a profile that a station does not offer, as a screen shared by several stations will: it is
-    // marked unavailable there. A profile that is not there at all is a mistake.
+    // marked unavailable there. A profile that is not there at all is a mistake, and so is a private one, which only
+    // the API makes active (F-PRF-3).
     for (at, profile) in switches {
-        if !document.profiles.contains_key(&profile) {
-            problem(at, format!("there is no profile '{profile}'"));
+        match document.profiles.get(&profile) {
+            None => problem(at, format!("there is no profile '{profile}'")),
+            Some(written) if written.visibility == Visibility::Private => {
+                problem(at, private_switch(&profile))
+            }
+            Some(_) => {}
         }
     }
 
@@ -5327,11 +5392,15 @@ fn rule_action(
         }
         "profile.switch" => {
             let profile = with.profile.clone()?;
-            if !document.profiles.contains_key(&profile) {
-                problem(
-                    format!("{at}.with.profile"),
-                    format!("there is no profile '{profile}'"),
-                );
+            let refused = match document.profiles.get(&profile) {
+                None => Some(format!("there is no profile '{profile}'")),
+                Some(written) if written.visibility == Visibility::Private => {
+                    Some(private_switch(&profile))
+                }
+                Some(_) => None,
+            };
+            if let Some(refused) = refused {
+                problem(format!("{at}.with.profile"), refused);
                 return None;
             }
             Some(RuleAction::SwitchProfile(profile))
