@@ -365,9 +365,9 @@ B3 to B6, D5, F4, G2, G3.
   address.
 - **F2**: the household's habits were read from its configuration, not asked of it; "done" was not tried against it.
 - **F3** also lists the decks on Linux from `/sys/class/hidraw` rather than through hidapi, whose listing alone took
-  eight times the budget of a node at rest (section 4). Left: the PoC stopped and its autostart off (D250), which
-  waits for the owner; the way back tried once; a power cut while a story plays (NF-REL-2), by the owner's hand. Not
-  verified: the build on an ARM machine, the page on another machine than the household's, a Raspberry Pi 5.
+  eight times the budget of a node at rest (section 4). The PoC was stopped and its autostart turned off on
+  2026-12-11 (D250). Left, by the owner's hand: the way back tried once; a power cut while a story plays (NF-REL-2).
+  Not verified: the build on an ARM machine, the page on another machine than the household's, a Raspberry Pi 5.
 - **F5**: a key of a PIN's screen is named by its surface only (`Core::keeps_secret`), and every address passes
   through `log::text`. Limits: a token the address rule does not recognise, or a secret written as plain text outside
   an address, stays in its line; commands run by hand write to the terminal without a time; the detailed level writes
@@ -660,7 +660,9 @@ The way back to the PoC (D250), for the owner:
    (`scripts/deploy.sh --restart-only` in its repository) or by restarting that machine.
 
 Forward again: the PoC stopped and its autostart entry `Hidden=true`, the cable to the Pi, `sudo systemctl enable
---now jukelet`. On 2026-12-11 the PoC still runs on its machine, without the deck, its autostart on.
+--now jukelet`. The PoC was stopped and its autostart entry set `Hidden=true` on 2026-12-11 at 15:17. A `pkill -f`
+run through `ssh` with the pattern in its command line also kills that command's own shell: `[p]ython streambox.py`
+does not match itself.
 
 ## 5. What the PoC does and Jukelet does not
 
