@@ -2,7 +2,15 @@
 //! dropping it is caught there, and an instance that panicked in a call is dropped and asked nothing more. Its call is
 //! answered as one that failed, and so is every later call, without the plugin. At the next [`Node::pump`] the node
 //! says so in its log, once, with the call and what the panic said, and takes what the instance had for gone: the
-//! devices of an output or a surface detach, and the items of a source are unavailable.
+//! devices of an output or a surface detach, and the items of a source are unavailable. An instance that panics while
+//! it is made fails the same way, and the node runs without it.
+//!
+//! The node makes an instance that failed anew after a wait ([`Node::make_anew`]): a second at first, twice as long
+//! after each failure that follows within ten minutes, up to five minutes. One that failed five times within ten
+//! minutes is not made anew until the node starts again or the configuration changes it, as it would only fail again;
+//! [`Node::overview`] names it, as it names one that waits. The devices of an output that were left playing what
+//! Jukelet played when it failed are stopped by the instance made anew as soon as it finds them: nothing else stops a
+//! stream that goes on while the node takes the speaker for silent.
 //!
 //! Why nothing more: a panic stops a call wherever it is, and what the instance holds may be half changed, as a queue
 //! of requests with one taken and its answer not yet kept. Called again, the instance would work on that, and could
@@ -24,7 +32,8 @@
 //! WebAssembly in a browser (`wasm32-unknown-unknown`) does, whose Rust aborts on every panic. A plugin call that
 //! hangs is not contained here: it holds the node's thread until it returns.
 
-use super::Node;
+use super::{Node, Plugins, SourceInstance, new_output, new_surface};
+use jukelet_api::node::{FailedInstance, InstanceKind};
 use jukelet_core::Input;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_plugin_api::output::{Clip, Device as OutputDevice, Output, Overlay, PlayRequest};
@@ -37,8 +46,10 @@ use jukelet_plugin_api::types::{
 };
 use std::any::Any;
 use std::cell::RefCell;
+use std::collections::{BTreeSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+use std::time::Duration;
 
 /// What a call of an instance that failed is answered, now and later, without the plugin.
 pub(super) const FAILED: &str = "the plugin failed and is asked nothing until it is made anew";
@@ -54,6 +65,11 @@ pub(super) fn repeats_a_failure(line: &str) -> bool {
     line.contains(FAILED)
 }
 
+/// The call of a failure of an instance that panicked while it was made.
+const MAKING: &str = "making";
+/// The call of a failure of an instance that the program could not make anew, for a reason it gave.
+const REMAKING: &str = "remaking";
+
 /// Why an instance failed: the call it panicked in, by its name in the contract or as the program names its own, and
 /// what the panic said.
 pub(super) struct Failure {
@@ -62,11 +78,21 @@ pub(super) struct Failure {
 }
 
 impl Failure {
+    /// What happened to the instance, for the log: where it panicked and what the panic said, or why the program
+    /// could not make it anew.
+    pub(super) fn happened(&self) -> String {
+        let said = &self.said;
+        match self.call {
+            MAKING => format!("panicked while it was made: {said}"),
+            REMAKING => format!("could not be made anew: {said}"),
+            call => format!("panicked in {call}: {said}"),
+        }
+    }
+
     /// What the log says of `what`, an instance that the configuration let go and that failed before, or in a call
     /// that let it go, as stopping what its devices played.
     pub(super) fn let_go(self, what: &str) -> String {
-        let Self { call, said } = self;
-        format!("{what} panicked in {call}: {said}; the configuration let it go")
+        format!("{what} {}; the configuration let it go", self.happened())
     }
 }
 
@@ -158,6 +184,20 @@ impl<P: ?Sized> Contained<P> {
         quietly(move || drop(plugin));
     }
 
+    /// Drops the instance as the configuration lets it go, and says what a panic in its drop said, if it panicked,
+    /// for the log: the instance is gone either way, but one that panics there may panic elsewhere too.
+    pub(super) fn release(&mut self) -> Option<String> {
+        let plugin = self.plugin.take()?;
+        match catch_unwind(AssertUnwindSafe(move || drop(plugin))) {
+            Ok(()) => None,
+            Err(payload) => {
+                let said = said(&*payload);
+                quietly(move || drop(payload));
+                Some(said)
+            }
+        }
+    }
+
     /// Makes the call `call`, by its name in the contract, of the instance. None if the instance failed before, or
     /// panics in this call: it is then dropped, and the failure kept for the node.
     fn call<R>(&mut self, call: &'static str, make: impl FnOnce(&mut P) -> R) -> Option<R> {
@@ -197,7 +237,10 @@ impl<P: ?Sized> Drop for Contained<P> {
 }
 
 /// Makes an instance with `make`, which asks the program's plugins for it and hands the program `fuse` if it calls
-/// the instance itself: a panic in it is the reason why there is none, as any other the program gives.
+/// the instance itself. A reason the program gives why there is none, as a plugin it does not have or settings the
+/// plugin refuses, is a mistake of the configuration and is answered. A panic is the plugin's fault, which the
+/// household cannot mend in its configuration: the instance is made as one that failed, which the node says at its
+/// next step and makes anew after a wait, and the node runs without it meanwhile.
 pub(super) fn made<P: ?Sized>(
     fuse: Fuse,
     make: impl FnOnce(&Fuse) -> Result<Box<P>, String>,
@@ -207,7 +250,34 @@ pub(super) fn made<P: ?Sized>(
         Err(payload) => {
             let said = said(&*payload);
             quietly(move || drop(payload));
-            Err(format!("it panicked while it was made: {said}"))
+            *fuse.0.borrow_mut() = Blown::Yes(Some(Failure { call: MAKING, said }));
+            Ok(Contained { plugin: None, fuse })
+        }
+    }
+}
+
+/// What the program keeps of sign-ins, behind the boundary: it may call plugins to say whose tokens they are, and a
+/// panic there is answered as a reason why it cannot be read or changed now, as any other.
+pub(super) struct Guarded(pub(super) Box<dyn super::KeptSignIns>);
+
+impl super::KeptSignIns for Guarded {
+    fn kept(&self) -> Result<Vec<super::KeptSignIn>, String> {
+        guarded(|| self.0.kept())
+    }
+
+    fn forget(&self, source: &str, account: &str) -> Result<bool, String> {
+        guarded(|| self.0.forget(source, account))
+    }
+}
+
+/// Runs `run`, and answers a panic in it as an error that says what the panic said.
+fn guarded<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match catch_unwind(AssertUnwindSafe(run)) {
+        Ok(answer) => answer,
+        Err(payload) => {
+            let said = said(&*payload);
+            quietly(move || drop(payload));
+            Err(format!("it panicked: {said}"))
         }
     }
 }
@@ -451,13 +521,102 @@ impl TreeProvider for Contained<dyn Source> {
     }
 }
 
-/// What follows a failure, until the node makes the instance anew: it starts again, or a change of the configuration
-/// changes the instance.
-const UNTIL: &str =
-    "It is asked nothing more until the node starts again or the configuration changes it";
+/// How long the node waits to make anew an instance that did not fail within [`WINDOW`] before.
+const FIRST_WAIT: Duration = Duration::from_secs(1);
+/// The longest it waits: each failure within [`WINDOW`] of the one before doubles the wait, up to this.
+const LONGEST_WAIT: Duration = Duration::from_secs(5 * 60);
+/// How many failures within [`WINDOW`] make the node give an instance up until the configuration changes it or the
+/// node starts again.
+const TIMES: usize = 5;
+/// The time within which the failures of an instance count together.
+const WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// An instance of the configuration that failed: a source by its key, an output or a surface by the number of the
+/// instance the node made last, which a change of the configuration that keeps the instance keeps too.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Named {
+    Source(ConfigKey),
+    Output(usize),
+    Surface(usize),
+}
+
+/// The failures of an instance and when it is made anew. It is kept until the instance has run for [`WINDOW`] without
+/// failing, the configuration changes it or the node starts again; so is what the devices of a failed output were left
+/// playing.
+#[derive(Debug, Default)]
+pub(super) struct Restarts {
+    /// When it failed within [`WINDOW`] of its last failure, in the node's time, the earliest first.
+    failed_at: VecDeque<Duration>,
+    /// How long it waited after its last failure.
+    wait: Duration,
+    /// When it is made anew, while it waits for that.
+    pub(super) due: Option<Duration>,
+    /// Whether it failed [`TIMES`] times within [`WINDOW`] and is not made anew.
+    pub(super) disabled: bool,
+    /// What happened to it last.
+    pub(super) last: String,
+}
+
+impl Restarts {
+    /// Notes a failure at `now`, in the node's time, and says how long until the instance is made anew: none if it
+    /// failed too often.
+    fn failed(&mut self, now: Duration, happened: String) -> Option<Duration> {
+        while (self.failed_at.front()).is_some_and(|at| now.saturating_sub(*at) >= WINDOW) {
+            self.failed_at.pop_front();
+        }
+        self.wait = match self.failed_at.is_empty() {
+            true => FIRST_WAIT,
+            false => (self.wait * 2).min(LONGEST_WAIT),
+        };
+        self.failed_at.push_back(now);
+        self.last = happened;
+        self.disabled = self.failed_at.len() >= TIMES;
+        self.due = (!self.disabled).then_some(now + self.wait);
+        self.due.map(|_| self.wait)
+    }
+
+    /// How many times the instance failed within [`WINDOW`] of its last failure.
+    pub(super) fn failures(&self) -> usize {
+        self.failed_at.len()
+    }
+
+    /// Whether the instance waits to be made anew or was given up.
+    pub(super) fn failed_now(&self) -> bool {
+        self.due.is_some() || self.disabled
+    }
+
+    /// Whether there is nothing left to keep: the instance runs and did not fail within [`WINDOW`] before `now`.
+    fn spent(&self, now: Duration) -> bool {
+        !self.failed_now()
+            && (self.failed_at.back()).is_none_or(|at| now.saturating_sub(*at) >= WINDOW)
+    }
+}
+
+/// What follows a failure, for the log: when the instance is made anew, or that it is not.
+fn what_follows(next: Option<Duration>) -> String {
+    match next {
+        Some(wait) => format!("It is made anew in {}", span(wait)),
+        None => format!(
+            "It failed {TIMES} times within {} minutes and is not made anew until the node starts again or the \
+             configuration changes it",
+            WINDOW.as_secs() / 60
+        ),
+    }
+}
+
+/// A wait in words, to the second.
+fn span(wait: Duration) -> String {
+    let seconds = wait.as_secs();
+    match (seconds / 60, seconds % 60) {
+        (0, seconds) => format!("{seconds} s"),
+        (minutes, 0) => format!("{minutes} min"),
+        (minutes, seconds) => format!("{minutes} min {seconds} s"),
+    }
+}
 
 impl Node {
-    /// Says each instance that failed since this was last done, and takes what it had for gone.
+    /// Says each instance that failed since this was last done, takes what it had for gone, and notes when it is
+    /// made anew.
     pub(super) fn contain(&mut self) {
         let sources: Vec<(ConfigKey, Failure)> = (self.sources.iter_mut())
             .filter_map(|(key, source)| Some((key.clone(), source.plugin.inner.take_failure()?)))
@@ -469,14 +628,24 @@ impl Node {
             .filter_map(|(number, surface)| Some((*number, surface.plugin.take_failure()?)))
             .collect();
         for (key, failure) in sources {
-            self.source_failed(key, failure);
+            let next = self.note_failure(Named::Source(key.clone()), &failure);
+            self.source_failed(key, &failure, next);
         }
         for (number, failure) in outputs {
-            self.output_failed(number, failure);
+            let next = self.note_failure(Named::Output(number), &failure);
+            self.output_failed(number, &failure, next);
         }
         for (number, failure) in surfaces {
-            self.surface_failed(number, failure);
+            let next = self.note_failure(Named::Surface(number), &failure);
+            self.surface_failed(number, &failure, next);
         }
+    }
+
+    /// Notes a failure of `named`, and says how long until it is made anew: none if it failed too often.
+    fn note_failure(&mut self, named: Named, failure: &Failure) -> Option<Duration> {
+        let now = self.running;
+        let restarts = self.restarts.entry(named).or_default();
+        restarts.failed(now, failure.happened())
     }
 
     /// The items the configuration places of a source that failed are unavailable, as items it does not have, and are
@@ -484,42 +653,103 @@ impl Node {
     ///
     /// The entries of its lists that the node shows keep their tiles: they play from the forms their list gave, as
     /// they do while their source is out of reach, and one that needs its source to play is refused when pressed.
-    fn source_failed(&mut self, key: ConfigKey, Failure { call, said }: Failure) {
+    fn source_failed(&mut self, key: ConfigKey, failure: &Failure, next: Option<Duration>) {
         let Some(source) = self.sources.get(&key) else {
             return;
         };
         self.log.push(format!(
-            "source '{key}' (plugin '{}') panicked in {call}: {said}. {UNTIL}, and its items are unavailable \
-             meanwhile",
-            source.instance.plugin
+            "source '{key}' (plugin '{}') {}. {}, and its items are unavailable meanwhile",
+            source.instance.plugin,
+            failure.happened(),
+            what_follows(next)
         ));
-        let config = &self.config;
-        let items: Vec<ItemId> = (self.placed.iter())
-            .filter(|(_, at)| {
-                config
-                    .items
-                    .get(**at)
-                    .is_some_and(|item| item.source == key)
-            })
-            .map(|(id, _)| *id)
-            .collect();
+        let items = self.placed_of(&key);
         self.describe_some(&items);
     }
 
+    /// The items the configuration places of the source `key`.
+    fn placed_of(&self, key: &ConfigKey) -> Vec<ItemId> {
+        let config = &self.config;
+        (self.placed.iter())
+            .filter(|(_, at)| (config.items.get(**at)).is_some_and(|item| item.source == *key))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    /// Notes, as a call of the output that plays on the device `device` answers, what the devices of its instance may
+    /// play of Jukelet's if the instance failed in it, or before: the node handles the answer as a request that ended,
+    /// or a stop that was not done, while the device plays on. `handed` says that the call handed the device a request,
+    /// which it may have taken before the instance failed.
+    pub(super) fn note_left_playing(&mut self, device: &ConfigKey, handed: bool) {
+        let Some(output) =
+            (self.outputs.values()).find(|output| output.devices.values().any(|key| key == device))
+        else {
+            return;
+        };
+        if !output.plugin.failed() {
+            return;
+        }
+        let playing = &self.playing;
+        let left: BTreeSet<String> = (output.devices.iter())
+            .filter(|(_, key)| {
+                (handed && *key == device) || matches!(playing.get(*key), Some(Some(_)))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !left.is_empty() {
+            (self.left_playing.entry(output.key.clone()))
+                .or_default()
+                .extend(left);
+        }
+    }
+
     /// The devices of an output that failed detach: a press that would play on them is refused, as on a device that
-    /// is gone, and the core ends what played there. What a device was playing is not stopped, as nothing is left to
-    /// stop it: a stream may go on until the output is made anew, which the log says.
-    fn output_failed(&mut self, number: usize, Failure { call, said }: Failure) {
+    /// is gone, and the core ends what played there. What a device was playing of Jukelet's is noted: nothing is left
+    /// to stop it now, and a stream goes on while the node takes the speaker for silent, so the instance made anew
+    /// stops it as soon as it finds the device again.
+    fn output_failed(&mut self, number: usize, failure: &Failure, next: Option<Duration>) {
         let Some(output) = self.outputs.get_mut(&number) else {
             return;
         };
         let devices = std::mem::take(&mut output.devices);
         output.declared.clear();
+        let playing = &self.playing;
+        let mut left: BTreeSet<String> = (devices.iter())
+            .filter(|(_, key)| matches!(playing.get(*key), Some(Some(_))))
+            .map(|(device, _)| device.clone())
+            .collect();
+        // Those noted as the call that failed answered, before the node took their requests for ended.
+        if let Some(noted) = self.left_playing.get(&output.key) {
+            left.extend(
+                (noted.iter())
+                    .filter(|id| devices.contains_key(*id))
+                    .cloned(),
+            );
+        }
+        let devices_now = match (next.is_some(), left.is_empty()) {
+            (true, true) => "; until then its devices count as gone",
+            (true, false) => {
+                "; until then its devices count as gone, and what Jukelet played on them, which may play on, is \
+                 stopped when the output made anew finds them"
+            }
+            (false, true) => ": its devices count as gone",
+            (false, false) => {
+                ": its devices count as gone, and what Jukelet played on them may play on, as nothing is left to \
+                 stop it"
+            }
+        };
         self.log.push(format!(
-            "output '{}' (plugin '{}') panicked in {call}: {said}. {UNTIL}: its devices count as gone, and what they \
-             were playing may go on, as nothing stops it until the output is made anew",
-            output.key, output.instance.plugin
+            "output '{}' (plugin '{}') {}. {}{devices_now}",
+            output.key,
+            output.instance.plugin,
+            failure.happened(),
+            what_follows(next)
         ));
+        if !left.is_empty() {
+            (self.left_playing.entry(output.key.clone()))
+                .or_default()
+                .extend(left);
+        }
         for (_, device) in devices {
             self.step(Input::OutputDetached { output: device });
         }
@@ -527,15 +757,22 @@ impl Node {
 
     /// The devices of a surface that failed detach, as devices that are unplugged; they may keep showing what they
     /// were sent last, as nothing is left to clear them.
-    fn surface_failed(&mut self, number: usize, Failure { call, said }: Failure) {
+    fn surface_failed(&mut self, number: usize, failure: &Failure, next: Option<Duration>) {
         let Some(surface) = self.surfaces.get_mut(&number) else {
             return;
         };
         let devices = std::mem::take(&mut surface.devices);
+        let devices_now = match next {
+            Some(_) => "; until then its devices count as gone",
+            None => ": its devices count as gone",
+        };
         self.log.push(format!(
-            "surface '{}' of station '{}' (plugin '{}') panicked in {call}: {said}. {UNTIL}: its devices count as \
-             gone",
-            surface.place, surface.station, surface.instance.plugin
+            "surface '{}' of station '{}' (plugin '{}') {}. {}{devices_now}",
+            surface.place,
+            surface.station,
+            surface.instance.plugin,
+            failure.happened(),
+            what_follows(next)
         ));
         for (_, (id, _)) in devices {
             self.forget(id);
@@ -550,6 +787,256 @@ impl Node {
             .and_then(|at| self.config.items.get(*at))
             .and_then(|item| self.sources.get(&item.source))
             .is_some_and(|source| source.plugin.inner.failed())
+    }
+
+    /// Makes anew, with `plugins`, each plugin instance that failed and whose wait is over (F-PLG-4). The program that
+    /// runs the node calls this as it lets time pass ([`Node::advance`]), with the plugins it made the node with: one
+    /// that does not runs without an instance that failed until the node starts again or the configuration changes
+    /// it.
+    pub fn make_anew(&mut self, plugins: &dyn Plugins) {
+        let now = self.running;
+        self.restarts.retain(|_, restarts| !restarts.spent(now));
+        // What a device was left playing is stopped only while the failures of its output are kept: a device that
+        // the output made anew finds later may play what someone else started by then, which is not Jukelet's to stop.
+        let (outputs, restarts) = (&self.outputs, &self.restarts);
+        self.left_playing.retain(|key, _| {
+            (outputs.iter()).any(|(number, output)| {
+                output.key == *key
+                    && (output.plugin.failed() || restarts.contains_key(&Named::Output(*number)))
+            })
+        });
+        let due: Vec<Named> = (self.restarts.iter())
+            .filter(|(_, restarts)| restarts.due.is_some_and(|due| due <= now))
+            .map(|(named, _)| named.clone())
+            .collect();
+        for named in due {
+            if let Some(restarts) = self.restarts.get_mut(&named) {
+                restarts.due = None;
+            }
+            match named {
+                Named::Source(key) => self.make_source_anew(key, plugins),
+                Named::Output(number) => self.make_output_anew(number, plugins),
+                Named::Surface(number) => self.make_surface_anew(number, plugins),
+            }
+        }
+    }
+
+    /// Makes a source anew in place of one that failed, and asks it for its items again, which were unavailable.
+    fn make_source_anew(&mut self, key: ConfigKey, plugins: &dyn Plugins) {
+        let Some(before) = (self.sources.get(&key)).filter(|source| source.plugin.inner.failed())
+        else {
+            return;
+        };
+        let instance = before.instance.clone();
+        let what = format!("source '{key}' (plugin '{}')", instance.plugin);
+        let requests = crate::http::Requests::default();
+        match made(Fuse::default(), |_| {
+            plugins.source_of(&key, &instance, &requests)
+        }) {
+            Ok(plugin) => {
+                let failed = plugin.failed();
+                let mut source =
+                    SourceInstance::new(instance, plugin, requests, self.cache.clone());
+                // The service's wait is of the service, which the plugin's failure does not change.
+                source.plugin.wait = before.plugin.wait;
+                self.sources.insert(key.clone(), source);
+                if failed {
+                    return;
+                }
+                self.log.push(format!("{what} was made anew"));
+                self.forget_lists_of(&BTreeSet::from([key.clone()]));
+                self.accounts.remove(&key);
+                let items = self.placed_of(&key);
+                self.describe_some(&items);
+                self.read_accounts();
+            }
+            Err(reason) => self.not_made_anew(Named::Source(key), &what, reason),
+        }
+    }
+
+    /// Makes an output anew in place of one that failed. Its devices attach as it finds them, and what they were left
+    /// playing is stopped then ([`Node::refresh_output`]).
+    fn make_output_anew(&mut self, number: usize, plugins: &dyn Plugins) {
+        let Some(before) = (self.outputs.get(&number)).filter(|output| output.plugin.failed())
+        else {
+            return;
+        };
+        let (key, instance) = (before.key.clone(), before.instance.clone());
+        let what = format!("output '{key}' (plugin '{}')", instance.plugin);
+        let next = &mut self.next_instance;
+        match new_output(plugins, &self.queue, next, &key, &instance) {
+            Ok((made, output)) => {
+                let failed = output.plugin.failed();
+                self.outputs.remove(&number);
+                self.outputs.insert(made, output);
+                self.renumber(Named::Output(number), Named::Output(made));
+                if !failed {
+                    self.log.push(format!("{what} was made anew"));
+                    self.refresh_output(made);
+                }
+            }
+            Err(reason) => self.not_made_anew(Named::Output(number), &what, reason),
+        }
+    }
+
+    /// Makes a surface anew in place of one that failed, in the same place; its devices attach as it finds them.
+    fn make_surface_anew(&mut self, number: usize, plugins: &dyn Plugins) {
+        let Some(before) = (self.surfaces.get(&number)).filter(|surface| surface.plugin.failed())
+        else {
+            return;
+        };
+        let (station, place) = (before.station.clone(), before.place.clone());
+        let instance = before.instance.clone();
+        let what = format!(
+            "surface '{place}' of station '{station}' (plugin '{}')",
+            instance.plugin
+        );
+        let next = &mut self.next_instance;
+        match new_surface(plugins, &self.queue, next, &station, &instance, place) {
+            Ok((made, surface)) => {
+                let failed = surface.plugin.failed();
+                self.surfaces.remove(&number);
+                self.surfaces.insert(made, surface);
+                self.renumber(Named::Surface(number), Named::Surface(made));
+                if !failed {
+                    self.log.push(format!("{what} was made anew"));
+                    self.refresh_surface(made);
+                }
+            }
+            Err(reason) => self.not_made_anew(Named::Surface(number), &what, reason),
+        }
+    }
+
+    /// Says in the log, as the configuration lets an instance go, a failure of it that was not said yet and a panic
+    /// as it is dropped.
+    pub(super) fn let_go_of<P: ?Sized>(&mut self, what: &str, plugin: &mut Contained<P>) {
+        if let Some(failure) = plugin.take_failure() {
+            self.log.push(failure.let_go(what));
+        }
+        if let Some(said) = plugin.release() {
+            (self.log).push(format!(
+                "{what} panicked as the configuration let it go: {said}"
+            ));
+        }
+    }
+
+    /// The instances that failed and do not run now, as `node.overview` describes them.
+    pub(super) fn failed_instances(&self) -> Vec<FailedInstance> {
+        let now = self.running;
+        let mut failed: Vec<FailedInstance> = Vec::new();
+        for (named, restarts) in &self.restarts {
+            if !restarts.failed_now() {
+                continue;
+            }
+            let (kind, name, station, plugin) = match named {
+                Named::Source(key) => {
+                    let Some(source) = self.sources.get(key) else {
+                        continue;
+                    };
+                    (
+                        InstanceKind::Source,
+                        key.to_string(),
+                        None,
+                        &source.instance.plugin,
+                    )
+                }
+                Named::Output(number) => {
+                    let Some(output) = self.outputs.get(number) else {
+                        continue;
+                    };
+                    (
+                        InstanceKind::Output,
+                        output.key.to_string(),
+                        None,
+                        &output.instance.plugin,
+                    )
+                }
+                Named::Surface(number) => {
+                    let Some(surface) = self.surfaces.get(number) else {
+                        continue;
+                    };
+                    let station = Some(surface.station.clone());
+                    (
+                        InstanceKind::Surface,
+                        surface.place.clone(),
+                        station,
+                        &surface.instance.plugin,
+                    )
+                }
+            };
+            // A wait that is over and not acted on yet is said as none left, not as a wait that went negative.
+            let again_in_s = (restarts.due)
+                .map(|due| u32::try_from(due.saturating_sub(now).as_secs()).unwrap_or(u32::MAX));
+            failed.push(FailedInstance {
+                kind,
+                name,
+                station,
+                plugin: plugin.to_string(),
+                failure: restarts.last.clone(),
+                failures: u32::try_from(restarts.failures()).unwrap_or(u32::MAX),
+                again_in_s,
+            });
+        }
+        // Sources first, then outputs and surfaces, each in the order of its name: numbers say nothing to a client.
+        failed.sort_by(|one, other| {
+            (one.kind as u8, &one.station, &one.name).cmp(&(
+                other.kind as u8,
+                &other.station,
+                &other.name,
+            ))
+        });
+        failed
+    }
+
+    /// Keeps the failures of an instance under the number of the instance made in its place.
+    fn renumber(&mut self, before: Named, now: Named) {
+        if let Some(restarts) = self.restarts.remove(&before) {
+            self.restarts.insert(now, restarts);
+        }
+    }
+
+    /// Notes that the program could not make `named` anew, for `reason`, as a failure of it.
+    fn not_made_anew(&mut self, named: Named, what: &str, reason: String) {
+        let failure = Failure {
+            call: REMAKING,
+            said: reason,
+        };
+        let next = self.note_failure(named, &failure);
+        (self.log).push(format!(
+            "{what} {}. {}",
+            failure.happened(),
+            what_follows(next)
+        ));
+    }
+
+    /// Stops, with the output `index` made anew, what the devices it lists now were left playing when an instance of
+    /// it failed: Jukelet started it, and the core took it for ended.
+    pub(super) fn stop_what_was_left_playing(&mut self, index: usize, listed: &[String]) {
+        let Some(output) = self.outputs.get_mut(&index) else {
+            return;
+        };
+        let Some(left) = self.left_playing.get_mut(&output.key) else {
+            return;
+        };
+        for device in listed {
+            if !left.remove(device) {
+                continue;
+            }
+            match output.plugin.stop(device.clone()) {
+                Ok(()) => self.log.push(format!(
+                    "output '{}': stopped what the device '{device}' was left playing when the output failed",
+                    output.key
+                )),
+                Err(error) => self.log.push(format!(
+                    "output '{}': what the device '{device}' was left playing when the output failed could not be \
+                     stopped: {error:?}",
+                    output.key
+                )),
+            }
+        }
+        if left.is_empty() {
+            self.left_playing.remove(&output.key);
+        }
     }
 }
 
@@ -714,13 +1201,87 @@ mod tests {
     }
 
     #[test]
-    fn a_panic_while_an_instance_is_made_is_why_there_is_none() {
-        let panicked = made::<dyn Surface>(Fuse::default(), |_| panic!("no such deck"));
+    fn a_panic_while_an_instance_is_made_makes_one_that_failed() {
+        let fuse = Fuse::default();
+        let panicked = made::<dyn Surface>(fuse.clone(), |_| panic!("no such deck"));
+        let Ok(mut surface) = panicked else {
+            panic!("an instance that failed is made");
+        };
+        assert!(surface.failed() && fuse.blown());
+        assert_eq!(surface.clear("deck".into()), Err(failed()));
+        let failure = surface.take_failure().expect("the failure is kept");
         assert_eq!(
-            panicked.err().as_deref(),
-            Some("it panicked while it was made: no such deck")
+            failure.happened(),
+            "panicked while it was made: no such deck"
         );
+        // A reason that the program gives why there is none is answered.
         let refused = made::<dyn Surface>(Fuse::default(), |_| Err("not here".into()));
         assert_eq!(refused.err().as_deref(), Some("not here"));
+    }
+
+    #[test]
+    fn a_panic_as_an_instance_is_let_go_is_said() {
+        let mut fragile = contained(Fragile);
+        assert_eq!(fragile.release().as_deref(), Some("broken while dropped"));
+        assert_eq!(fragile.release(), None, "it is let go once");
+        let dropped = Rc::new(RefCell::new(false));
+        let mut watched = contained(Watched(dropped.clone()));
+        assert_eq!(watched.release(), None);
+        assert!(*dropped.borrow());
+    }
+
+    #[test]
+    fn a_panic_in_what_the_program_keeps_of_sign_ins_is_an_error() {
+        assert_eq!(guarded(|| Ok::<_, String>(3)), Ok(3));
+        assert_eq!(
+            guarded(|| -> Result<u8, String> { panic!("no {}", "store") }),
+            Err("it panicked: no store".into())
+        );
+    }
+
+    fn seconds(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    /// The waits of an instance that fails at each of `at`, in seconds of the node's time: none once it is given up.
+    fn waits(at: &[u64]) -> Vec<Option<u64>> {
+        let mut restarts = Restarts::default();
+        (at.iter())
+            .map(|at| {
+                restarts
+                    .failed(seconds(*at), String::new())
+                    .map(|wait| wait.as_secs())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_wait_doubles_with_each_failure_within_ten_minutes_and_five_give_it_up() {
+        assert_eq!(
+            waits(&[0, 1, 3, 7, 15]),
+            [Some(1), Some(2), Some(4), Some(8), None]
+        );
+        // Ten minutes after its last failure, it starts from a second again.
+        assert_eq!(
+            waits(&[0, 1, 3, 603, 604]),
+            [Some(1), Some(2), Some(4), Some(1), Some(2)]
+        );
+    }
+
+    #[test]
+    fn the_wait_grows_to_five_minutes_while_failures_are_too_far_apart_to_give_it_up() {
+        // A failure every three minutes: four of them within ten minutes, never five.
+        let at: Vec<u64> = (0..12).map(|n| n * 180).collect();
+        assert_eq!(
+            waits(&at),
+            [1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300, 300].map(Some)
+        );
+    }
+
+    #[test]
+    fn a_wait_is_said_to_the_second() {
+        assert_eq!(span(seconds(1)), "1 s");
+        assert_eq!(span(seconds(64)), "1 min 4 s");
+        assert_eq!(span(seconds(300)), "5 min");
     }
 }

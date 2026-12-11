@@ -662,6 +662,14 @@
             "description": "The output that presses on the surfaces of the node's first station play on, as `station-details` names each\nstation's. It is named also while it is not attached.",
             "type": "string"
           },
+          "failed": {
+            "default": [],
+            "description": "The plugin instances that failed and do not run now (F-PLG-4): those the node makes anew after a wait and\nthose it gave up on, sources first, then outputs, then surfaces, each in the order of its name. While an\ninstance is here, the items of a source are unavailable and the devices of an output or a surface count as gone.",
+            "items": {
+              "$ref": "#/components/schemas/FailedInstance"
+            },
+            "type": "array"
+          },
           "keeps-changes": {
             "default": false,
             "description": "Whether the node has a place to keep changes of its configuration (ADR 0005). Without one,\n`config.change` and `config.overrides` are refused, and a client need not offer or ask them.",
@@ -1081,6 +1089,57 @@
         ],
         "type": "object"
       },
+      "FailedInstance": {
+        "additionalProperties": false,
+        "description": "A plugin instance that failed, as `node.overview` describes it.",
+        "properties": {
+          "again-in-s": {
+            "description": "The seconds until the node makes it anew. None once it failed five times within ten minutes: the node then\nmakes it anew only when it starts again or the configuration changes the instance.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "failure": {
+            "description": "What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew.",
+            "type": "string"
+          },
+          "failures": {
+            "description": "How many times it failed within ten minutes of its last failure.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InstanceKind"
+          },
+          "name": {
+            "description": "How the configuration names it: a source or an output by its key, a surface by its place among its station's\nsurfaces, as `virtual-surface/1`.",
+            "type": "string"
+          },
+          "plugin": {
+            "description": "Its plugin, as the configuration names it.",
+            "type": "string"
+          },
+          "station": {
+            "description": "The station whose surface it is; none for a source or an output.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "plugin",
+          "failure",
+          "failures"
+        ],
+        "type": "object"
+      },
       "Favourite": {
         "additionalProperties": false,
         "description": "A favourite of a profile.",
@@ -1299,6 +1358,15 @@
           "press",
           "long-press",
           "double-press"
+        ],
+        "type": "string"
+      },
+      "InstanceKind": {
+        "description": "What a plugin instance is to the node.",
+        "enum": [
+          "source",
+          "output",
+          "surface"
         ],
         "type": "string"
       },

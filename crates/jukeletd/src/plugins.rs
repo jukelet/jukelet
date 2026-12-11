@@ -488,6 +488,8 @@ impl Linked {
                 }
             }
             self.forget_accounts_but_of(node.config().sources.iter());
+            // An instance that failed is made anew once its wait is over, by the plugins that made it.
+            node.make_anew(&*self);
         })
     }
 }
@@ -1268,7 +1270,8 @@ screens:
 "#;
 
     /// What the program does with an instance at each step goes through the fuse the node made it with (F-PLG-4): a
-    /// panic there fails the instance in the node, which lets it go, and the program calls it no more.
+    /// panic there fails the instance in the node, which lets it go, and the program calls it no more. Its step makes
+    /// the instance anew once the node's wait is over.
     #[test]
     fn a_panic_in_a_step_of_the_program_fails_the_instance_in_the_node() {
         let config = jukelet_host::config::parse(TICKED, "home.yaml").expect("a valid document");
@@ -1276,6 +1279,9 @@ screens:
         let mut node = Node::start(&config, &*plugins, None).expect("the node starts");
         let mut tick = Rc::clone(&plugins).ticker(None);
         tick(&mut node);
+        let caller = jukelet_host::caller::Caller::local();
+        let outputs = node.overview(&caller).outputs;
+        assert_eq!(outputs.len(), 1);
         let fuse = (plugins.simulated.borrow().first())
             .map(|(_, _, fuse)| fuse.clone())
             .expect("the program ticks the output");
@@ -1286,19 +1292,25 @@ screens:
         );
         node.pump();
         let line = "output 'browser' (plugin 'simulated-output') panicked in tick: made to panic in tick. It is \
-                    asked nothing more until the node starts again or the configuration changes it: its devices \
-                    count as gone, and what they were playing may go on, as nothing stops it until the output is \
-                    made anew";
+                    made anew in 1 s; until then its devices count as gone";
         assert_eq!(node.take_log(), [line]);
-        assert!(
-            node.overview(&jukelet_host::caller::Caller::local())
-                .outputs
-                .is_empty()
-        );
+        assert!(node.overview(&caller).outputs.is_empty());
         tick(&mut node);
         assert!(
             plugins.simulated.borrow().is_empty(),
             "the node let the instance go, and the program forgot it"
+        );
+
+        node.advance(Duration::from_secs(1));
+        tick(&mut node);
+        node.pump();
+        let made = "output 'browser' (plugin 'simulated-output') was made anew";
+        assert_eq!(node.take_log(), [made]);
+        assert_eq!(node.overview(&caller).outputs, outputs);
+        assert_eq!(
+            plugins.simulated.borrow().len(),
+            1,
+            "the program ticks the instance made anew"
         );
     }
 

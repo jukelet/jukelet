@@ -966,6 +966,7 @@ impl Node {
                 .expect("the node runs only a configuration whose outputs are named"),
             station_details,
             keeps_changes: self.configuration.is_some(),
+            failed: self.failed_instances(),
             requests: (self.sources.iter())
                 .map(|(key, source)| SourceRequests {
                     source: key.clone(),
