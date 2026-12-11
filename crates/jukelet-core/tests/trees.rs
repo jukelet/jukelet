@@ -127,6 +127,7 @@ fn setup_of(config: &Config, items: Vec<Item>) -> Setup {
         collections: Vec::new(),
         trees: config.trees.clone(),
         modes: config.modes.clone(),
+        output_accounts: Default::default(),
     }
 }
 

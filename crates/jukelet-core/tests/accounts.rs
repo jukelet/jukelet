@@ -142,6 +142,7 @@ fn setup(config: &Config) -> Setup {
         trees: Vec::new(),
         modes: config.modes.clone(),
         rules: config.rules.clone(),
+        output_accounts: Default::default(),
     }
 }
 
@@ -377,6 +378,51 @@ fn accounts_that_are_written_wrongly_are_refused_with_the_place() {
              and items"
                 .to_owned()
         )]
+    );
+}
+
+/// An output names the account its devices play a source's service with where they hold one of their own (F-OUT-6): one
+/// of the source's accounts, by the output; an output that names none is not listed.
+#[test]
+fn an_output_names_one_of_a_source_s_accounts() {
+    let mut written = document();
+    written["outputs"]["room"] = json!({
+        "plugin": "simulated-output",
+        "accounts": { "service": "kids" }
+    });
+    let config = config(written);
+    assert_eq!(
+        config.output_accounts,
+        [(key("room"), [(key("service"), slug("kids"))].into())].into()
+    );
+    assert_eq!(
+        config.outputs[&key("room")].plugin,
+        slug("simulated-output"),
+        "the plugin and its settings are as before"
+    );
+
+    let mut written = document();
+    written["outputs"]["speaker"]["accounts"] = json!({
+        "service": "guests",
+        "files": "kids",
+        "radio": "family"
+    });
+    assert_eq!(
+        problems(written),
+        [
+            (
+                "outputs.speaker.accounts.files".to_owned(),
+                "the source 'files' has no accounts; 'kids' is none of them".to_owned()
+            ),
+            (
+                "outputs.speaker.accounts.radio".to_owned(),
+                "there is no source 'radio'".to_owned()
+            ),
+            (
+                "outputs.speaker.accounts.service".to_owned(),
+                "the source 'service' has no account 'guests'; it has family and kids".to_owned()
+            ),
+        ]
     );
 }
 

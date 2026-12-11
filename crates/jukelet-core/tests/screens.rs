@@ -95,6 +95,7 @@ fn setup(screens: BTreeMap<ConfigKey, Screen>, home: &str) -> Setup {
         collections: Vec::new(),
         trees: Vec::new(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     }
 }
 

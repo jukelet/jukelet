@@ -108,6 +108,10 @@ pub struct Setup {
     pub trees: Vec<tree::TreeSetup>,
     /// The modes (F-PRF-13, D157), which rules and the API start on a station.
     pub modes: Vec<mode::Mode>,
+    /// For each output instance that names any, the account at a source's service that its devices play the source's
+    /// items with where they play the service with an account of their own (F-OUT-6, contract 0.15): by the instance,
+    /// then by the source. Without one, the account the configuration gives the source for nobody in particular.
+    pub output_accounts: BTreeMap<ConfigKey, BTreeMap<ConfigKey, Slug>>,
 }
 
 /// What a station is set up with: a place in the home with its surfaces, its output and the profiles that listen there
@@ -1412,6 +1416,9 @@ pub struct Core {
     asked: BTreeMap<ConfigKey, u8>,
     /// What the rules did in the step, for the rule log (D104), stamped and kept at the step's end.
     logged: Vec<rule_log::What>,
+    /// The accounts the output instances play sources' items with where their devices play a service with an account
+    /// of their own (F-OUT-6), as the setup names them.
+    output_accounts: BTreeMap<ConfigKey, BTreeMap<ConfigKey, Slug>>,
 }
 
 /// A station as the core runs it: what is the station's own rather than the household's (ADR 0013).
@@ -1807,6 +1814,7 @@ impl Core {
             requested: BTreeSet::new(),
             asked: BTreeMap::new(),
             logged: Vec::new(),
+            output_accounts: setup.output_accounts,
         };
         core.settle_ceilings();
         core
@@ -7571,7 +7579,9 @@ impl Core {
                     rules,
                     trees,
                     modes,
+                    output_accounts,
                 } = *setup;
+                self.output_accounts = output_accounts;
                 self.counters.set(counters_of(&rules));
                 self.rules = rules;
                 self.mode_setups = by_mode(modes);
@@ -8864,6 +8874,7 @@ mod tests {
             collections: Vec::new(),
             trees: Vec::new(),
             modes: Vec::new(),
+            output_accounts: Default::default(),
         })
     }
 

@@ -149,6 +149,7 @@ fn start(config: &Config) -> Core {
         trees: Vec::new(),
         rules: config.rules.clone(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     });
     core.step(Input::OutputAttached {
         output: output(),
@@ -513,6 +514,7 @@ fn a_press_that_starts_a_timer_waits_for_a_clock() {
         trees: Vec::new(),
         rules: config.rules.clone(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     });
     unclocked.step(Input::SurfaceAttached {
         surface: DECK,

@@ -162,6 +162,7 @@ fn setup(config: &Config) -> Setup {
         trees: Vec::new(),
         rules: config.rules.clone(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     }
 }
 

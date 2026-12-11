@@ -67,7 +67,7 @@ pub struct Document {
     #[serde(default)]
     pub sources: BTreeMap<ConfigKey, SourceInstance>,
     #[serde(default)]
-    pub outputs: BTreeMap<ConfigKey, PluginInstance>,
+    pub outputs: BTreeMap<ConfigKey, OutputDocument>,
     #[serde(default)]
     pub stations: BTreeMap<ConfigKey, StationDocument>,
     #[serde(default)]
@@ -1205,6 +1205,23 @@ fn requests_per_second() -> NonZeroU16 {
     REQUESTS_PER_SECOND
 }
 
+/// An instance of an output plugin, as written: the plugin and its settings, and the accounts its devices play
+/// sources' items with where they play a service with an account of their own.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct OutputDocument {
+    pub plugin: Slug,
+    /// Settings that only the plugin understands.
+    #[serde(default)]
+    pub settings: serde_json::Map<String, serde_json::Value>,
+    /// For a source with accounts, the account the output's devices play its items with where they play its service
+    /// with an account of their own, as a network speaker plays with the account its household added to it (F-OUT-6,
+    /// contract 0.15). Without it, the account the configuration gives the source for nobody in particular. A device
+    /// that plays the service with the account of whoever listens is not concerned.
+    #[serde(default)]
+    pub accounts: BTreeMap<ConfigKey, Slug>,
+}
+
 /// An instance of an output plugin.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -1646,6 +1663,9 @@ pub struct IconDocument {
 pub struct Config {
     pub sources: BTreeMap<ConfigKey, SourceInstance>,
     pub outputs: BTreeMap<ConfigKey, PluginInstance>,
+    /// For each output that names any, the account its devices play a source's items with where they play the
+    /// source's service with an account of their own (F-OUT-6): by the output, then by the source.
+    pub output_accounts: BTreeMap<ConfigKey, BTreeMap<ConfigKey, Slug>>,
     /// The stations, in the order of their keys; there is at least one (ADR 0013).
     pub stations: Vec<Station>,
     /// The screens, with every item reference resolved to an identifier.
@@ -3021,6 +3041,46 @@ fn account_definitions(
     definitions
 }
 
+/// The accounts the outputs play sources' items with where their devices play a service with an account of their own
+/// (F-OUT-6), each a source's account: by the output, then by the source; outputs that name none are left out.
+fn output_accounts(
+    document: &Document,
+    problem: &mut impl FnMut(String, String),
+) -> BTreeMap<ConfigKey, BTreeMap<ConfigKey, Slug>> {
+    let mut named = BTreeMap::new();
+    for (output, instance) in &document.outputs {
+        let mut accounts = BTreeMap::new();
+        for (source, account) in &instance.accounts {
+            let at = format!("outputs.{output}.accounts.{source}");
+            let Some(written) = document.sources.get(source) else {
+                problem(at, format!("there is no source '{source}'"));
+                continue;
+            };
+            let known: Vec<Slug> = written.accounts.keys().cloned().collect();
+            if !known.contains(account) {
+                problem(
+                    at,
+                    match known.is_empty() {
+                        true => format!(
+                            "the source '{source}' has no accounts; '{account}' is none of them"
+                        ),
+                        false => format!(
+                            "the source '{source}' has no account '{account}'; it has {}",
+                            listed_slugs(&known)
+                        ),
+                    },
+                );
+                continue;
+            }
+            accounts.insert(source.clone(), account.clone());
+        }
+        if !accounts.is_empty() {
+            named.insert(output.clone(), accounts);
+        }
+    }
+    named
+}
+
 /// "a", "a and b", "a, b and c".
 fn listed_slugs(names: &[Slug]) -> String {
     let names: Vec<&str> = names.iter().map(Slug::as_str).collect();
@@ -3802,11 +3862,21 @@ pub fn validate_with(
     check_left(document, &rules, &mut problem);
     let trees = tree_setups(document, &mut items, &mut problem);
     let modes = mode_setups(document, &mut problem);
+    let output_accounts = output_accounts(document, &mut problem);
 
     match problems.is_empty() {
         true => Ok(Config {
             sources: document.sources.clone(),
-            outputs: document.outputs.clone(),
+            outputs: (document.outputs.iter())
+                .map(|(key, output)| {
+                    let instance = PluginInstance {
+                        plugin: output.plugin.clone(),
+                        settings: output.settings.clone(),
+                    };
+                    (key.clone(), instance)
+                })
+                .collect(),
+            output_accounts,
             stations,
             screens,
             items: items.into_values().collect(),

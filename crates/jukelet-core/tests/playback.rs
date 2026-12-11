@@ -118,6 +118,7 @@ fn node_of(items: Vec<Item>) -> Core {
         collections: Vec::new(),
         trees: Vec::new(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     })
 }
 
@@ -957,6 +958,7 @@ fn a_form_that_needs_what_is_away_is_passed_over_and_a_transformer_needs_the_net
         collections: Vec::new(),
         trees: Vec::new(),
         modes: Vec::new(),
+        output_accounts: Default::default(),
     });
     core.step(Input::SurfaceAttached {
         surface: DECK,
