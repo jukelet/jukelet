@@ -442,7 +442,8 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                         let mut value = value.clone();
                         markers(&mut value, &at, &mut problem);
                         nested(section, &mut value, &at, &mut problem);
-                        actions(&value, &at, section == TEMPLATES, &mut problem);
+                        let templated = (section == TEMPLATES).then(|| defaulted(&value));
+                        actions(&value, &at, templated.as_deref(), &mut problem);
                         let section = (document.entry(section.clone()))
                             .or_insert_with(|| Value::Object(Map::new()));
                         if let Value::Object(section) = section {
@@ -523,10 +524,37 @@ const REFUSED_IN_TEMPLATES: [(&str, &str); 2] = [
     ),
 ];
 
-/// Refuses the actions a pack may not do in a value written at `path`: in a template's rule (`templated`), those of
-/// [`REFUSED_IN_TEMPLATES`]; anywhere, a `mode.stop` without its mode, which stops whatever mode is on, the
-/// household's too. An action is a map that names it in `do`, as a step does, or in `action`.
-fn actions(value: &Value, path: &str, templated: bool, problem: &mut impl FnMut(String, String)) {
+/// Why a pack names no timer: a timer is named by one word, the same for the household and every pack.
+const TIMERS: &str = "a timer is named by one word, the same for the household and every pack, so a pack's timer \
+                      would be the household's, which the household's rules start, cancel and listen to; a pack names \
+                      none until its timers can be kept in its namespace";
+
+/// The parameters of a template written as `template` that have a default, which the template gives itself.
+fn defaulted(template: &Value) -> Vec<String> {
+    let parameters = template.get("parameters").and_then(Value::as_object);
+    (parameters.into_iter().flatten())
+        .filter(|(_, parameter)| parameter.get("default").is_some())
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// Refuses the actions a pack may not do in a value written at `path`: in a template's rule (`templated`, with the
+/// parameters that have a default), those of [`REFUSED_IN_TEMPLATES`]; anywhere, a `mode.stop` without its mode, which
+/// stops whatever mode is on, the household's too, and every timer the pack would name ([`TIMERS`]): what starts or
+/// cancels one, `playback.stop` with `after`, which starts one, `sleep` unless it names another, and a rule that
+/// listens to one. A timer is the household's in a template's rule where a hole without a default names it: the
+/// household gives the name in the rule it makes. An action is a map that names it in `do`, as a step does, or in
+/// `action`.
+fn actions(
+    value: &Value,
+    path: &str,
+    templated: Option<&[String]>,
+    problem: &mut impl FnMut(String, String),
+) {
+    let household_s = |timer: Option<&Value>| {
+        let hole = timer.and_then(Value::as_str).and_then(templates::hole);
+        matches!((templated, hole), (Some(defaulted), Some(hole)) if !defaulted.iter().any(|name| name == hole))
+    };
     match value {
         Value::Object(map) => {
             for field in ["do", "action"] {
@@ -534,18 +562,35 @@ fn actions(value: &Value, path: &str, templated: bool, problem: &mut impl FnMut(
                     continue;
                 };
                 let at = format!("{path}.{field}");
+                let with = |field: &str| map.get("with").and_then(|with| with.get(field));
                 let refused = REFUSED_IN_TEMPLATES
                     .iter()
                     .find(|(refused, _)| *refused == name);
-                if let (true, Some((_, why))) = (templated, refused) {
+                if let (Some(_), Some((_, why))) = (templated, refused) {
                     problem(at, String::from(*why));
-                } else if name == "mode.stop"
-                    && map.get("with").and_then(|with| with.get("mode")).is_none()
-                {
+                } else if name == "mode.stop" && with("mode").is_none() {
                     let message = "a pack stops a mode of its own, named in `mode`: without it, `mode.stop` stops \
                                    whatever mode is on, the household's too";
                     problem(at, message.into());
+                } else if matches!(name, "timer.start" | "timer.cancel")
+                    && !household_s(with("timer"))
+                {
+                    problem(at, format!("a pack starts and cancels no timer: {TIMERS}"));
+                } else if name == "playback.stop"
+                    && (with("after").is_some() || with("timer").is_some())
+                    && !household_s(with("timer"))
+                {
+                    let message = format!(
+                        "a pack stops nothing `after` a time: that runs a timer, `sleep` unless it names another; \
+                         {TIMERS}"
+                    );
+                    problem(at, message);
                 }
+            }
+            let listens = map.get("when").and_then(|when| when.get("timer"));
+            if listens.is_some() && !household_s(listens) {
+                let at = format!("{path}.when.timer");
+                problem(at, format!("a pack's rule listens to no timer: {TIMERS}"));
             }
             for (key, inner) in map {
                 actions(inner, &format!("{path}.{key}"), templated, problem);

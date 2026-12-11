@@ -656,6 +656,75 @@ fn a_default_of_a_template_of_a_pack_is_the_pack_s() {
 }
 
 #[test]
+fn a_pack_names_no_timer() {
+    // A timer is named by one word for the household and every pack alike: a pack's `sleep` is the household's.
+    let pack = gathered(&[json!({
+        "schema": 1,
+        "scenes": {
+            "night": {
+                "steps": [
+                    { "do": "timer.cancel", "with": { "timer": "sleep" } },
+                    { "do": "timer.start", "with": { "timer": "bedtime", "after": "20m" } },
+                    { "do": "playback.stop", "with": { "after": "20m" } },
+                    { "do": "playback.stop" },
+                ],
+            },
+        },
+        "modes": {
+            "quiet": {
+                "name": "Quiet",
+                "rules": { "woken": { "when": { "timer": "sleep" }, "then": [{ "do": "playback.stop" }] } },
+            },
+        },
+        "rule-templates": {
+            // Where the household names the timer, in the rule it makes, the timer is the household's.
+            "later": {
+                "parameters": { "t": { "type": "key" }, "at": { "type": "time" } },
+                "rule": {
+                    "when": { "time": "$at" },
+                    "then": [
+                        { "do": "timer.start", "with": { "timer": "$t", "after": "1m" } },
+                        { "do": "playback.stop", "with": { "after": "5m", "timer": "$t" } },
+                    ],
+                },
+            },
+            // A default is the pack's own name.
+            "after": {
+                "parameters": { "t": { "type": "key", "default": "sleep" }, "for": { "type": "duration" } },
+                "rule": {
+                    "when": { "timer": "$t" },
+                    "then": [{ "do": "playback.stop", "with": { "after": "$for" } }],
+                },
+            },
+        },
+    })]);
+    let timers = "a timer is named by one word, the same for the household and every pack, so a pack's timer would \
+                  be the household's, which the household's rules start, cancel and listen to; a pack names none until \
+                  its timers can be kept in its namespace";
+    assert_eq!(
+        refused(&pack),
+        [
+            format!(
+                "0: modes.quiet.rules.woken.when.timer: a pack's rule listens to no timer: {timers}"
+            ),
+            format!(
+                "0: rule-templates.after.rule.when.timer: a pack's rule listens to no timer: {timers}"
+            ),
+            format!(
+                "0: rule-templates.after.rule.then.0.do: a pack stops nothing `after` a time: that runs a timer, \
+                     `sleep` unless it names another; {timers}"
+            ),
+            format!("0: scenes.night.steps.0.do: a pack starts and cancels no timer: {timers}"),
+            format!("0: scenes.night.steps.1.do: a pack starts and cancels no timer: {timers}"),
+            format!(
+                "0: scenes.night.steps.2.do: a pack stops nothing `after` a time: that runs a timer, `sleep` \
+                     unless it names another; {timers}"
+            ),
+        ]
+    );
+}
+
+#[test]
 fn what_a_pack_provides_is_in_it() {
     let pack = gathered(&the_pack());
     let mut written = the_manifest();

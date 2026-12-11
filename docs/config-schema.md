@@ -2436,6 +2436,12 @@ read: a pack is a folder.
   switch the profile (`profile.switch`), as the profiles are the household's, whatever values are given. Anywhere in a
   pack, `mode.stop` names the mode it stops, one of the pack's: without it, it stops whatever mode is on. Changes of the
   volume and rules with times are allowed; the import lists them for review (threat model 4.6, row B4).
+- A pack names no timer: no `timer.start` or `timer.cancel`, no `playback.stop` with `after`, which starts the timer
+  `sleep` unless it names another, and no rule that listens to a timer (`when: { timer }`). A timer is named by one
+  lower-case word, the same for the household and every pack, so a pack's `sleep` would be the household's, which the
+  household's rules start, cancel and listen to. A pack's timers are to be its own, in its namespace as its keys are,
+  once the pack layer puts them there (row B2), for which a timer's name has to take a namespace. Where a hole without a
+  default names the timer in a template's rule, the household names it in the rule it makes, and that is allowed.
 - The pictures and recordings that a pack's documents name are not looked for in its folder.
 
 Where the draft of section 7 met the code:
