@@ -355,6 +355,9 @@ pub struct Node {
     pub children: Vec<Node>,
     /// The picture the source hands over as the item's artwork, if it has one.
     pub picture: Option<Picture>,
+    /// The address of the item's artwork, which a host fetches itself, in place of a picture handed over
+    /// ([`Node::with_picture_at`]).
+    pub picture_at: Option<String>,
     /// What kind of item it is: a folder for [`Node::folder`] and a track for [`Node::track`] unless changed.
     pub kind: Option<ItemKind>,
     /// What the source asks of how it is played: nothing unless changed.
@@ -377,6 +380,7 @@ impl Node {
             forms: Vec::new(),
             children,
             picture: None,
+            picture_at: None,
             kind: Some(ItemKind::Folder),
             policy: ContentPolicy::default(),
             cache_for: None,
@@ -393,6 +397,7 @@ impl Node {
             forms: vec![form],
             children: Vec::new(),
             picture: None,
+            picture_at: None,
             kind: Some(ItemKind::Track),
             policy: ContentPolicy::default(),
             cache_for: None,
@@ -470,6 +475,14 @@ impl Node {
         }
     }
 
+    /// The same entry, with its artwork at `address`, which a host fetches itself, as a service's cover is.
+    pub fn with_picture_at(self, address: &str) -> Self {
+        Self {
+            picture_at: Some(address.into()),
+            ..self
+        }
+    }
+
     /// The entry as an item, inside the entries `ancestors` names, the nearest first.
     fn item(&self, ancestors: Vec<ExternalId>) -> Item {
         Item {
@@ -477,7 +490,8 @@ impl Node {
             title: self.title.clone(),
             subtitle: None,
             duration_ms: None,
-            artwork: self.picture.as_ref().map(|_| Artwork::FromSource),
+            artwork: (self.picture_at.clone().map(Artwork::Url))
+                .or_else(|| self.picture.as_ref().map(|_| Artwork::FromSource)),
             playable: !self.forms.is_empty(),
             has_children: !self.children.is_empty(),
             kind: self.kind,

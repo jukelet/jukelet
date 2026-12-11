@@ -101,6 +101,7 @@ fn catalogue() -> Vec<Node> {
             ],
             children: vec![Node::track("album/1", "So What", track("spotify"))],
             picture: None,
+            picture_at: None,
             kind: Some(ItemKind::Album),
             policy: Default::default(),
             only: None,
