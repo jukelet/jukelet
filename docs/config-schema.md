@@ -42,6 +42,7 @@ schema: 1
 | `sources` | Source plugin instances and their accounts | 0015 |
 | `outputs` | Output plugin instances, per-device settings, groups | 0014 |
 | `stations` | Stations and their surfaces | 0011, 0013 |
+| `integrations` | Integration plugin instances, as MQTT, which follow the node and ask it to act | 0007 |
 | `profiles` | Listener profiles | 0013 |
 | `modes` | Modes | 0013 |
 | `screens` | Library screens | 0011 |
@@ -572,6 +573,7 @@ and folders are its items (open point 6) |
 | `items` | Behaviour values for single items, by their identifier, wherever they appear (ADR 0010, rungs 8 and 9; milestone 0.2, row C1): so far the overrides `core.label`, `core.icon` and `core.hidden` (F-SRC-6; row C2), as "Behaviours as built" says |
 | `rules` | Standing restrictions (milestone 0.3, row B1; ADR 0009): `scope`, `if` and `then` with `restrict` and `feedback` (`play`, `volume.max`, since row E5 `explore`, and since row B6 `unlock`), since row B3 `counter` and `grace`, and since row B2 triggers and actions: `when`, `then` with `do` and `with`, `when-uncertain` and `catch-up`, as "Rules as built" says. Not read: `template` and `say` |
 | `modes` | Overlays on a station (milestone 0.3, row B5; ADR 0013): `name`, and the optional `screens`, `behaviours` (rung 10) and `rules`, started by a rule's `mode.start` or the API, as "Modes as built" says |
+| `integrations` | `plugin` and free-form `settings` per instance (milestone 0.6, row A1), as "Integrations as built" says |
 
 Everything else in this document, and every unknown key, is refused with an error. A document never means less
 than it says: one that sets a limit must not load without the limit.
@@ -2452,6 +2454,30 @@ rules:
 - Steps do not wait for the answer of an HTTP request, and one that fails stops nothing (ADR 0035); `on-error` is
   refused. A request of a press is sent with no rule, said in the node's log as "of a press", and not in the rule log.
 - The API's command to run a scene waits for MCP (row G of 0.3).
+
+### Integrations as built
+
+Since row A1 of milestone 0.6 (F-ACT-12, D299), `integrations` holds instances of integration plugins, each with
+its `plugin` and its `settings`, as `outputs` does. A household may have two of one plugin, as two brokers:
+
+```yaml
+integrations:
+  home-assistant:
+    plugin: mqtt
+    settings:
+      broker: mqtt://broker.example
+      user: jukelet
+      password: { secret: mqtt-password }
+```
+
+- The settings are the plugin's. A value `{ secret: <name> }` at any depth is the secret of that name from the
+  node's state folder, set with `jukeletd secret <name> --state <folder>`; the plugin gets the secret, never the
+  name.
+- An integration that cannot be made does not stop the node: a plugin the program does not have, settings the
+  plugin refuses, or a secret that is not set or cannot be read without a state folder. The log says why, and the
+  node tries again when the configuration changes. A secret set later is read when the node starts again.
+- A change of an instance's `plugin` or `settings` makes it again; an unchanged instance is kept.
+- What an integration may ask of the node is in `plugin-api.md`, section 14, "Integrations".
 
 ### Layers as built
 
