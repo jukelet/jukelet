@@ -15,6 +15,11 @@
 //! does; and reports of a call the instance did not finish, which it may have put in the node's queue. The node drops
 //! the reports, as it drops those of an instance that is gone; what others see of shared state is theirs to check.
 //!
+//! A program that calls an instance itself, outside the node, as one that polls the devices of its plugins, makes
+//! those calls through the instance's [`Fuse`], which the node hands it with the instance
+//! ([`Plugins::fused_output`](super::Plugins::fused_output)): a panic there is caught, and the instance fails as if it
+//! had panicked in a call of the node.
+//!
 //! This holds only where a panic unwinds. A build with `panic = "abort"` ends the program at a plugin's panic, as
 //! WebAssembly in a browser (`wasm32-unknown-unknown`) does, whose Rust aborts on every panic. A plugin call that
 //! hangs is not contained here: it holds the node's thread until it returns.
@@ -31,7 +36,9 @@ use jukelet_plugin_api::types::{
     Picture, PlayableForm,
 };
 use std::any::Any;
+use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
 
 /// What a call of an instance that failed is answered, now and later, without the plugin.
 pub(super) const FAILED: &str = "the plugin failed and is asked nothing until it is made anew";
@@ -40,53 +47,116 @@ fn failed() -> PluginError {
     PluginError::Other(FAILED.into())
 }
 
-/// Why an instance failed: the call it panicked in, by its name in the contract, and what the panic said.
-struct Failure {
+/// Why an instance failed: the call it panicked in, by its name in the contract or as the program names its own, and
+/// what the panic said.
+pub(super) struct Failure {
     call: &'static str,
     said: String,
 }
 
-/// A plugin instance behind the boundary.
-pub(super) struct Contained<P: ?Sized> {
-    /// The instance; none once it panicked in a call.
-    plugin: Option<Box<P>>,
-    /// Why it failed, until the node takes it to say it ([`Contained::take_failure`]).
-    failure: Option<Failure>,
+/// Whether an instance failed, which the node and the program that made it share: a panic in a call of either blows
+/// it, and the instance is asked nothing more by either.
+#[derive(Clone, Default)]
+pub struct Fuse(Rc<RefCell<Blown>>);
+
+#[derive(Default)]
+enum Blown {
+    #[default]
+    No,
+    /// Why, until the node takes it to say it.
+    Yes(Option<Failure>),
 }
 
-impl<P: ?Sized> Contained<P> {
-    fn new(plugin: Box<P>) -> Self {
-        Self {
-            plugin: Some(plugin),
-            failure: None,
+impl Fuse {
+    /// Makes `call`, a call of the program's own on the instance, as one that polls its devices (`call` names it in
+    /// the log), as the node makes its calls: none if the instance failed, here or in the node, or panics in this
+    /// call. The node drops the instance at its next step, says why and takes what it had for gone, as for a panic
+    /// in a call of its own; the program's own hand on the instance is let go with it.
+    pub fn call<R>(&self, call: &'static str, make: impl FnOnce() -> R) -> Option<R> {
+        if self.blown() {
+            return None;
+        }
+        // Not called again after a panic, here or by the node (see the module).
+        match catch_unwind(AssertUnwindSafe(make)) {
+            Ok(answer) => Some(answer),
+            Err(payload) => {
+                self.blow(call, &*payload);
+                quietly(move || drop(payload));
+                None
+            }
         }
     }
 
-    /// Whether the instance panicked in a call: it is asked nothing until the node makes it anew.
-    pub(super) fn failed(&self) -> bool {
-        self.plugin.is_none()
+    /// Whether the instance failed: it is asked nothing until the node makes it anew, with a new fuse.
+    pub fn blown(&self) -> bool {
+        matches!(*self.0.borrow(), Blown::Yes(_))
+    }
+
+    fn blow(&self, call: &'static str, payload: &(dyn Any + Send)) {
+        let said = said(payload);
+        *self.0.borrow_mut() = Blown::Yes(Some(Failure { call, said }));
     }
 
     /// Why the instance failed, once, so that the node says it once.
-    fn take_failure(&mut self) -> Option<Failure> {
-        self.failure.take()
+    fn take(&self) -> Option<Failure> {
+        match &mut *self.0.borrow_mut() {
+            Blown::Yes(failure) => failure.take(),
+            Blown::No => None,
+        }
+    }
+}
+
+/// A plugin instance behind the boundary.
+pub(super) struct Contained<P: ?Sized> {
+    /// The instance; none once it failed and the node let it go.
+    plugin: Option<Box<P>>,
+    fuse: Fuse,
+}
+
+impl<P: ?Sized> Contained<P> {
+    fn new(plugin: Box<P>, fuse: Fuse) -> Self {
+        Self {
+            plugin: Some(plugin),
+            fuse,
+        }
+    }
+
+    /// Whether the instance panicked in a call, of the node or of the program: it is asked nothing until the node
+    /// makes it anew.
+    pub(super) fn failed(&self) -> bool {
+        self.plugin.is_none() || self.fuse.blown()
+    }
+
+    /// Why the instance failed, once, so that the node says it once. The instance is let go, if it was not yet: one
+    /// that panicked in a call of the program is still here until then.
+    pub(super) fn take_failure(&mut self) -> Option<Failure> {
+        let failure = self.fuse.take()?;
+        self.let_go();
+        Some(failure)
+    }
+
+    /// Drops the instance now, so that what it holds, as a device that only one instance can open, is let go; a
+    /// panic in its drop is let go as well, as nothing of the node depends on it.
+    fn let_go(&mut self) {
+        let plugin = self.plugin.take();
+        quietly(move || drop(plugin));
     }
 
     /// Makes the call `call`, by its name in the contract, of the instance. None if the instance failed before, or
     /// panics in this call: it is then dropped, and the failure kept for the node.
     fn call<R>(&mut self, call: &'static str, make: impl FnOnce(&mut P) -> R) -> Option<R> {
+        if self.fuse.blown() {
+            self.let_go();
+            return None;
+        }
         let plugin = self.plugin.as_deref_mut()?;
         // The instance is never called again after a panic, so nothing of it is seen half changed (see the module).
         match catch_unwind(AssertUnwindSafe(|| make(plugin))) {
             Ok(answer) => Some(answer),
             Err(payload) => {
-                let said = said(&*payload);
+                self.fuse.blow(call, &*payload);
                 quietly(move || drop(payload));
-                // Dropped now, so that what it holds, as a device that only one instance can open, is let go; a panic
-                // in its drop is let go as well, as nothing of the node depends on it.
-                let plugin = self.plugin.take();
-                quietly(move || drop(plugin));
-                self.failure = Some(Failure { call, said });
+                self.let_go();
                 None
             }
         }
@@ -106,18 +176,18 @@ impl<P: ?Sized> Contained<P> {
 /// as the instance is gone either way. The program's panic hook still prints it.
 impl<P: ?Sized> Drop for Contained<P> {
     fn drop(&mut self) {
-        let plugin = self.plugin.take();
-        quietly(move || drop(plugin));
+        self.let_go();
     }
 }
 
-/// Makes an instance with `make`, which asks the program's plugins for it: a panic in it is the reason why there is
-/// none, as any other the program gives.
+/// Makes an instance with `make`, which asks the program's plugins for it and hands the program `fuse` if it calls
+/// the instance itself: a panic in it is the reason why there is none, as any other the program gives.
 pub(super) fn made<P: ?Sized>(
-    make: impl FnOnce() -> Result<Box<P>, String>,
+    fuse: Fuse,
+    make: impl FnOnce(&Fuse) -> Result<Box<P>, String>,
 ) -> Result<Contained<P>, String> {
-    match catch_unwind(AssertUnwindSafe(make)) {
-        Ok(made) => made.map(Contained::new),
+    match catch_unwind(AssertUnwindSafe(|| make(&fuse))) {
+        Ok(made) => made.map(|plugin| Contained::new(plugin, fuse)),
         Err(payload) => {
             let said = said(&*payload);
             quietly(move || drop(payload));
@@ -508,9 +578,13 @@ mod tests {
         }
     }
 
+    fn contained(surface: impl Surface + 'static) -> Contained<dyn Surface> {
+        Contained::new(Box::new(surface), Fuse::default())
+    }
+
     #[test]
     fn a_panic_is_answered_as_a_failure_and_the_instance_is_asked_nothing_more() {
-        let mut surface = Contained::new(Box::new(Panicking) as Box<dyn Surface>);
+        let mut surface = contained(Panicking);
         assert_eq!(surface.set_brightness("deck".into(), 50), Ok(()));
         assert_eq!(surface.clear("deck".into()), Err(failed()));
         assert!(surface.failed());
@@ -527,11 +601,11 @@ mod tests {
 
     #[test]
     fn what_a_panic_said_is_its_message_if_it_has_one() {
-        let mut formatted = Contained::new(Box::new(Panicking) as Box<dyn Surface>);
+        let mut formatted = contained(Panicking);
         assert_eq!(formatted.devices(), Err(failed()));
         let failure = formatted.take_failure().expect("the failure is kept");
         assert_eq!(failure.said, "no devices for you");
-        let mut other = Contained::new(Box::new(Panicking) as Box<dyn Surface>);
+        let mut other = contained(Panicking);
         assert_eq!(
             other.set_key_image("deck".into(), 0, 0, image()),
             Err(failed())
@@ -542,23 +616,83 @@ mod tests {
 
     #[test]
     fn a_panic_in_dropping_an_instance_is_let_go() {
-        let mut surface = Contained::new(Box::new(Fragile) as Box<dyn Surface>);
+        let mut surface = contained(Fragile);
         assert_eq!(
             surface.set_key_image("deck".into(), 0, 0, image()),
             Err(failed())
         );
         assert!(surface.failed());
-        drop(Contained::new(Box::new(Fragile) as Box<dyn Surface>));
+        drop(contained(Fragile));
+    }
+
+    /// Says whether it is dropped.
+    struct Watched(Rc<RefCell<bool>>);
+
+    impl Drop for Watched {
+        fn drop(&mut self) {
+            *self.0.borrow_mut() = true;
+        }
+    }
+
+    impl Surface for Watched {
+        fn devices(&mut self) -> Result<Vec<SurfaceDevice>, PluginError> {
+            Ok(Vec::new())
+        }
+        fn set_key_image(&mut self, _: String, _: u8, _: u8, _: Image) -> Result<(), PluginError> {
+            Ok(())
+        }
+        fn clear(&mut self, _: String) -> Result<(), PluginError> {
+            Ok(())
+        }
+        fn set_brightness(&mut self, _: String, _: u8) -> Result<(), PluginError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_panic_in_a_call_of_the_program_fails_the_instance_for_the_node_too() {
+        let dropped = Rc::new(RefCell::new(false));
+        let fuse = Fuse::default();
+        let mut surface = Contained::new(
+            Box::new(Watched(dropped.clone())) as Box<dyn Surface>,
+            fuse.clone(),
+        );
+        assert_eq!(fuse.call("poll", || 3), Some(3));
+        assert_eq!(fuse.call("poll", || -> u8 { panic!("unreadable") }), None);
+        assert!(fuse.blown() && surface.failed());
+        assert_eq!(
+            fuse.call("poll", || 3),
+            None,
+            "the program does not call it again"
+        );
+        // The node does not either: it would answer `Ok` if it were asked.
+        assert_eq!(surface.clear("deck".into()), Err(failed()));
+        assert!(*dropped.borrow(), "the node lets it go");
+        let failure = surface.take_failure().expect("the failure is kept");
+        assert_eq!(
+            (failure.call, failure.said.as_str()),
+            ("poll", "unreadable")
+        );
+        assert!(surface.take_failure().is_none(), "it is taken once");
+    }
+
+    #[test]
+    fn a_panic_in_a_call_of_the_node_fails_the_instance_for_the_program_too() {
+        let fuse = Fuse::default();
+        let mut surface = Contained::new(Box::new(Panicking) as Box<dyn Surface>, fuse.clone());
+        assert_eq!(surface.clear("deck".into()), Err(failed()));
+        assert!(fuse.blown());
+        assert_eq!(fuse.call("poll", || 3), None);
     }
 
     #[test]
     fn a_panic_while_an_instance_is_made_is_why_there_is_none() {
-        let panicked = made::<dyn Surface>(|| panic!("no such deck"));
+        let panicked = made::<dyn Surface>(Fuse::default(), |_| panic!("no such deck"));
         assert_eq!(
             panicked.err().as_deref(),
             Some("it panicked while it was made: no such deck")
         );
-        let refused = made::<dyn Surface>(|| Err("not here".into()));
+        let refused = made::<dyn Surface>(Fuse::default(), |_| Err("not here".into()));
         assert_eq!(refused.err().as_deref(), Some("not here"));
     }
 }

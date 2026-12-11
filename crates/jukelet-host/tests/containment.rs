@@ -9,7 +9,7 @@ use jukelet_core::{Event, Refusal};
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
-use jukelet_host::node::{Node, Plugins, Settings};
+use jukelet_host::node::{Fuse, Node, Plugins, Settings};
 use jukelet_host::server::{Server, Tick};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::Output;
@@ -74,6 +74,9 @@ struct Faulted {
     faults: RefCell<BTreeMap<String, Faults>>,
     /// The instances that panic as they are made, by the same names.
     breaking: RefCell<BTreeSet<String>>,
+    /// The fuses the node made the outputs and the surfaces with, by the same names, for the calls a program makes
+    /// of them itself.
+    fuses: RefCell<BTreeMap<String, Fuse>>,
 }
 
 impl Faulted {
@@ -89,6 +92,14 @@ impl Faulted {
             panic!("{name} made to panic while it is made");
         }
         self.faults(name)
+    }
+
+    /// A call that a program makes itself of the instance of this name, outside the node, as one that polls its
+    /// devices: through the fuse the node made the instance with, failing as the test armed it.
+    fn poll(&self, name: &str) -> Option<()> {
+        let fuse = self.fuses.borrow()[name].clone();
+        let faults = self.faults(name);
+        fuse.call("poll", || faults.strike("poll"))
     }
 }
 
@@ -131,6 +142,30 @@ impl Plugins for Faulted {
         let faults = self.made(named(settings, "id", "deck"));
         let surface = self.plugins.surface(plugin, settings, host)?;
         Ok(Box::new(Faulty::new(surface, faults)))
+    }
+
+    fn fused_output(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Output>, String> {
+        let name = named(settings, "name", "output").to_owned();
+        self.fuses.borrow_mut().insert(name, fuse.clone());
+        self.output(plugin, settings, host)
+    }
+
+    fn fused_surface(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Surface>, String> {
+        let name = named(settings, "id", "deck").to_owned();
+        self.fuses.borrow_mut().insert(name, fuse.clone());
+        self.surface(plugin, settings, host)
     }
 }
 
@@ -308,6 +343,36 @@ fn an_output_that_panics_detaches_and_presses_on_it_are_refused() {
         "{events:?}"
     );
     assert_eq!(text(&node, "hall", 1), "Radio");
+}
+
+/// A call that a program makes of an instance itself, outside the node, as it polls the devices of its plugins, is
+/// contained as the node's calls are: the instance is dropped at the node's next step, and the other surface answers.
+#[test]
+fn a_panic_in_a_call_of_the_program_is_contained_as_one_of_the_node() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    node.take_log();
+    let hall = plugins.faults("hall");
+    hall.arm("poll", Fault::Panic);
+
+    assert_eq!(plugins.poll("deck"), Some(()));
+    assert_eq!(plugins.poll("hall"), None);
+    node.pump();
+    let line = "surface 'virtual-surface/1' of station 'demo' (plugin 'virtual-surface') panicked in poll: made to \
+                panic in poll. It is asked nothing more until the node starts again or the configuration changes \
+                it: its devices count as gone";
+    assert_eq!(node.take_log(), [line]);
+    assert!(hall.dropped(), "the instance that panicked is dropped");
+    assert_eq!(node.overview(&Caller::local()).surfaces, [key("deck")]);
+    let events = press(&mut node, "deck", 1);
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
+    // Neither the program nor the node calls it again.
+    let calls = hall.calls().len();
+    assert_eq!(plugins.poll("hall"), None);
+    assert_eq!(hall.calls().len(), calls);
 }
 
 const SOURCE_FAILED: &str = "source 'catalogue' (plugin 'simulated-source') panicked in source.get: made to panic \
