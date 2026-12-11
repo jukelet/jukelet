@@ -1644,6 +1644,12 @@ rules:
     as through a branch of `except`; a surface that leaves and comes back keeps its way.
   - `explore` keeps nothing from playing; that is `play: deny`. A profile's `exploration` of section 5 is not read: the
     rules govern exploration instead (D123). Exploration behind the PIN and a filter of explicit entries are not built.
+  - The API's query `source.search` (milestone 0.4, row E3, D235 to D239) searches a source's catalogue for a profile
+    as it acts on a station, with the account `core.account.<source>` names for it under the station's mode. It is
+    refused when an `explore: deny` that binds the profile there selects any node of the source's own tree, one
+    branch included, since a search finds what every branch holds; a tree of the configuration over the source's
+    nodes is another tree and does not refuse it. What it finds that `play: deny` or `unlock` keeps from the profile is
+    found with the rule and its badge, as its key would show it.
 - Series in order (F-PRG-3, C-07, D155, D156). Mia hears "Fireman Sam" episode by episode:
 
   ```yaml
