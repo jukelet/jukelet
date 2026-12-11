@@ -113,6 +113,24 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  handed and what it said after.
 ";
 
+/// What a node has to say on the console, as the setup code of a node without users, as it is printed to standard
+/// output, where whoever started the program reads it: each line apart from what came before.
+pub(crate) fn console_text(lines: Vec<String>) -> String {
+    lines
+        .into_iter()
+        .map(|line| format!("\n{line}\n"))
+        .collect()
+}
+
+/// Prints what a node has to say on the console. Whoever started the program may have stopped reading; the node is
+/// what matters.
+pub(crate) fn print_console(lines: Vec<String>) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(console_text(lines).as_bytes());
+    let _ = out.flush();
+}
+
 /// A problem of a command that is run by hand, as the terminal is told it: at once and without a time, outside the
 /// node's log, but with each address in it shown without its secrets, as the log shows it (NF-OBS-2).
 fn shown(problem: &dyn std::fmt::Display) -> String {

@@ -874,6 +874,126 @@ fn the_server_serves_the_sign_in_of_an_account_and_the_notices() {
 }
 
 #[test]
+fn the_first_administrator_is_set_up_and_users_are_managed_over_http() {
+    // A node without users says its setup code on its console, which a program prints for whoever started it.
+    let (said, console) = std::sync::mpsc::channel();
+    let server = Server::start("127.0.0.1:0".parse().unwrap(), move |_media| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let mut node = Node::start(&config, &Simulators::default(), None)?;
+        node.use_users(jukelet_host::users::Users::in_memory());
+        Ok((
+            node,
+            Box::new(move |node: &mut Node| {
+                for line in node.take_console() {
+                    let _ = said.send(line);
+                }
+            }) as Tick,
+        ))
+    })
+    .expect("the server starts");
+    let at = server.address();
+    let line = console.recv_timeout(Duration::from_secs(5)).unwrap();
+    let code = line
+        .rsplit(' ')
+        .next()
+        .and_then(|code| code.strip_suffix('.'))
+        .unwrap()
+        .to_owned();
+
+    let status = get(at, "/api/v1/queries/setup.status");
+    assert_eq!(
+        (status.status, status.json()),
+        (200, json!({ "needed": true }))
+    );
+    let shown = post(at, "/api/v1/commands/setup.show-code", json!({}));
+    assert_eq!((shown.status, shown.json()), (200, Value::Null));
+    let screen = get(at, "/api/v1/queries/surface.screen?surface=deck").json();
+    assert_eq!(screen["keys"][1]["text"], code[..4]);
+
+    // A body that cannot be read is refused without what it holds; a wrong code is refused as one.
+    let malformed = post(
+        at,
+        "/api/v1/commands/setup.finish",
+        json!({ "code": code, "name": "ada", "password": "made-up password", "more": 1 }),
+    );
+    assert_eq!(malformed.status, 400);
+    let body = String::from_utf8_lossy(&malformed.body);
+    assert!(!body.contains("made-up") && !body.contains(&code), "{body}");
+    let wrong = post(
+        at,
+        "/api/v1/commands/setup.finish",
+        json!({ "code": "0000-0000", "name": "ada", "password": "made-up password" }),
+    );
+    assert_eq!(
+        (wrong.status, wrong.json()["reason"].clone()),
+        (403, json!("setup-code-wrong"))
+    );
+
+    let finished = post(
+        at,
+        "/api/v1/commands/setup.finish",
+        json!({ "code": code, "name": "ada", "password": "made-up password" }),
+    );
+    assert_eq!(
+        (finished.status, finished.json()),
+        (
+            200,
+            json!({ "name": "ada", "role": "administrator", "own-profiles": [], "permitted-profiles": [] })
+        )
+    );
+    let again = post(at, "/api/v1/commands/setup.show-code", json!({}));
+    assert_eq!(
+        (again.status, again.json()["reason"].clone()),
+        (409, json!("setup-done"))
+    );
+
+    let made = post(
+        at,
+        "/api/v1/commands/user.create",
+        json!({ "name": "bob", "role": "member", "password": "another made-up one" }),
+    );
+    assert_eq!(
+        (made.status, made.json()["role"].clone()),
+        (200, json!("member"))
+    );
+    let refused = post(
+        at,
+        "/api/v1/commands/user.create",
+        json!({ "name": "carol", "role": "king", "password": "made-up password" }),
+    );
+    assert_eq!(refused.status, 400);
+    assert!(!String::from_utf8_lossy(&refused.body).contains("made-up"));
+    for (command, body) in [
+        (
+            "user.set-role",
+            json!({ "name": "bob", "role": "administrator" }),
+        ),
+        (
+            "user.set-password",
+            json!({ "name": "bob", "password": "a new made-up one" }),
+        ),
+        ("user.remove", json!({ "name": "ada" })),
+    ] {
+        let done = post(at, &format!("/api/v1/commands/{command}"), body);
+        assert_eq!((done.status, done.json()), (200, Value::Null), "{command}");
+    }
+    let last = post(at, "/api/v1/commands/user.remove", json!({ "name": "bob" }));
+    assert_eq!(
+        (last.status, last.json()["reason"].clone()),
+        (409, json!("last-administrator"))
+    );
+    let users = get(at, "/api/v1/queries/user.list");
+    assert_eq!(
+        (users.status, users.json()),
+        (
+            200,
+            json!({ "users": [{ "name": "bob", "role": "administrator", "own-profiles": [], "permitted-profiles": [] }] })
+        )
+    );
+}
+
+#[test]
 fn the_server_serves_every_operation_of_the_api() {
     // The list in `jukelet-api` is what the published documents are generated from. An operation that is in the
     // list and not served, or served under the other method, would make the documents promise what the node

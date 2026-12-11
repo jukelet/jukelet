@@ -71,6 +71,9 @@ fn every_operation_has_its_path_and_its_method() {
             "series.refresh",
             "series.restart",
             "series.step-back",
+            "setup.finish",
+            "setup.show-code",
+            "setup.status",
             "source.search",
             "station.blocked",
             "station.mode",
@@ -79,7 +82,12 @@ fn every_operation_has_its_path_and_its_method() {
             "station.stop-mode",
             "station.switch-profile",
             "surface.press",
-            "surface.screen"
+            "surface.screen",
+            "user.create",
+            "user.list",
+            "user.remove",
+            "user.set-password",
+            "user.set-role"
         ]
     );
     for (name, kind) in operations {

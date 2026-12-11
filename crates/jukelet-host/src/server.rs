@@ -54,9 +54,11 @@ use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
+use jukelet_api::setup::{FinishSetup, SetupStatus, ShowSetupCode};
 use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
+use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
 use jukelet_api::{Operation, VERSION};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -161,11 +163,28 @@ enum Call {
         NowPlaying,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
+    /// An operation of the setup or of the users.
+    User(UserCall),
     /// The image of a tile, by its hash.
     Tile(String, oneshot::Sender<Option<Vec<u8>>>),
     /// The current state of topics, and the position it is the state at.
     Snapshot(Vec<Topic>, oneshot::Sender<(u64, Vec<Event>)>),
 }
+
+/// An operation of the setup of a node without users or of its users, with the place for its answer.
+enum UserCall {
+    SetupStatus(Reply),
+    ShowSetupCode(Reply),
+    FinishSetup(FinishSetup, Reply),
+    List(Reply),
+    Create(CreateUser, Reply),
+    Remove(RemoveUser, Reply),
+    SetRole(SetRole, Reply),
+    SetPassword(SetPassword, Reply),
+}
+
+/// The place for an answer in the API's JSON.
+type Reply = oneshot::Sender<Result<serde_json::Value, Error>>;
 
 #[derive(Clone)]
 struct Api {
@@ -529,6 +548,7 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::NowPlaying(query, answer) => {
             drop(answer.send(node.now_playing(caller, &query).map(json)))
         }
+        Call::User(call) => perform_user(node, caller, call),
         Call::Tile(hash, answer) => drop(answer.send(node.tile(caller, &hash))),
         Call::Snapshot(topics, answer) => {
             let state = topics.iter().filter_map(|topic| match topic {
@@ -572,6 +592,25 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
             drop(answer.send((position, state.collect())));
         }
     }
+}
+
+/// Answers an operation of the setup or of the users as `caller` asked for it.
+fn perform_user(node: &mut Node, caller: &Caller, call: UserCall) {
+    let (answer, answered) = match call {
+        UserCall::SetupStatus(answer) => (answer, node.setup_status(caller).map(json)),
+        UserCall::ShowSetupCode(answer) => (answer, node.show_setup_code(caller).map(json)),
+        UserCall::FinishSetup(finish, answer) => {
+            (answer, node.finish_setup(caller, &finish).map(json))
+        }
+        UserCall::List(answer) => (answer, node.list_users(caller).map(json)),
+        UserCall::Create(create, answer) => (answer, node.create_user(caller, &create).map(json)),
+        UserCall::Remove(remove, answer) => (answer, node.remove_user(caller, &remove).map(json)),
+        UserCall::SetRole(set, answer) => (answer, node.set_user_role(caller, &set).map(json)),
+        UserCall::SetPassword(set, answer) => {
+            (answer, node.set_user_password(caller, &set).map(json))
+        }
+    };
+    drop(answer.send(answered));
 }
 
 fn json(value: impl Serialize) -> serde_json::Value {
@@ -880,6 +919,62 @@ async fn command(
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        ShowSetupCode::NAME => match serde_json::from_slice::<ShowSetupCode>(&body) {
+            Ok(ShowSetupCode {}) => {
+                let call = |reply| Call::User(UserCall::ShowSetupCode(reply));
+                answer(&api, caller, call).await.into_response_or_error()
+            }
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        RemoveUser::NAME => match serde_json::from_slice::<RemoveUser>(&body) {
+            Ok(remove) => {
+                let call = |reply| Call::User(UserCall::Remove(remove, reply));
+                answer(&api, caller, call).await.into_response_or_error()
+            }
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        SetRole::NAME => match serde_json::from_slice::<SetRole>(&body) {
+            Ok(set) => {
+                let call = |reply| Call::User(UserCall::SetRole(set, reply));
+                answer(&api, caller, call).await.into_response_or_error()
+            }
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        // What a body with a password or a code that cannot be read says is not passed on: it may hold them.
+        FinishSetup::NAME => match serde_json::from_slice::<FinishSetup>(&body) {
+            Ok(finish) => {
+                let call = |reply| Call::User(UserCall::FinishSetup(finish, reply));
+                answer(&api, caller, call).await.into_response_or_error()
+            }
+            Err(_) => failure(
+                ErrorKind::Validation,
+                "malformed",
+                "the command takes `code`, `name` and `password`, each a text",
+            ),
+        },
+        CreateUser::NAME => match serde_json::from_slice::<CreateUser>(&body) {
+            Ok(create) => {
+                let call = |reply| Call::User(UserCall::Create(create, reply));
+                answer(&api, caller, call).await.into_response_or_error()
+            }
+            Err(_) => failure(
+                ErrorKind::Validation,
+                "malformed",
+                "the command takes `name` and `password`, each a text, and `role`: `administrator`, `member` or \
+                 `guest`",
+            ),
+        },
+        SetPassword::NAME => match serde_json::from_slice::<SetPassword>(&body) {
+            Ok(set) => {
+                let call = |reply| Call::User(UserCall::SetPassword(set, reply));
+                answer(&api, caller, call).await.into_response_or_error()
+            }
+            Err(_) => failure(
+                ErrorKind::Validation,
+                "malformed",
+                "the command takes `name` and `password`, each a text",
+            ),
+        },
         // What a body that cannot be read says is not passed on: it may hold what a person brought back.
         FinishSignIn::NAME => match serde_json::from_slice::<FinishSignIn>(&body) {
             Ok(finish) => answer(&api, caller, |reply| Call::FinishSignIn(finish, reply))
@@ -977,6 +1072,19 @@ async fn query(
         },
         Notices::NAME => match read::<Notices>(&uri) {
             Ok(Notices {}) => answer(&api, caller, Call::AccountNotices).await,
+            Err(error) => Err(error),
+        },
+        SetupStatus::NAME => match read::<SetupStatus>(&uri) {
+            Ok(SetupStatus {}) => {
+                let call = |reply| Call::User(UserCall::SetupStatus(reply));
+                answer(&api, caller, call).await
+            }
+            Err(error) => Err(error),
+        },
+        ListUsers::NAME => match read::<ListUsers>(&uri) {
+            Ok(ListUsers {}) => {
+                answer(&api, caller, |reply| Call::User(UserCall::List(reply))).await
+            }
             Err(error) => Err(error),
         },
         _ => Err(Error {

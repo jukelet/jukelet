@@ -1,0 +1,294 @@
+//! The setup of a node without users and the operations on its users (ADR 0023), as the API asks for them.
+//!
+//! A node that has no user waits for its first administrator: it makes a setup code ([`SetupCode`]), says it in its
+//! log and on its console, and shows it on its control surfaces when the page of the setup asks for it. Whoever enters
+//! the code with a name and a password makes the first administrator, and from then on the node makes no code until
+//! it starts again without a user. After [`WRONG_ENTRIES`] wrong codes it makes a new one and says it again.
+//!
+//! Who may do what with users is not decided here yet: every caller may do everything, as with every operation so far.
+
+use super::Node;
+use crate::caller::Caller;
+use crate::setup::{SetupCode, WRONG_ENTRIES};
+use crate::users::{Refused, User, Users};
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::setup::{FinishSetup, SetupNeeded};
+use jukelet_api::user::{CreateUser, RemoveUser, SetPassword, SetRole, UserList};
+use jukelet_core::{Input, Notice};
+
+/// How long the control surfaces show the setup code when the page of the setup asks.
+pub const SHOWN_FOR_MILLIS: u64 = 120_000;
+
+/// Where the setup of a node stands.
+#[derive(Debug, Default)]
+pub(super) struct Setup {
+    /// The code that makes the first administrator, while the node waits for one and has made it.
+    code: Option<SetupCode>,
+    /// How many wrong codes were entered since the code was made.
+    wrong: u32,
+    /// Whether the node has had a user since it started: it then makes no code until it starts again.
+    done: bool,
+}
+
+impl Node {
+    /// Gives the node the place where its users are kept, in place of its memory, where a node keeps them without
+    /// being given one. A node that has no user there makes its setup code and says it, in its log and on its console
+    /// ([`take_console`](Self::take_console)).
+    pub fn use_users(&mut self, users: Users) {
+        self.users = users;
+        self.setup = Setup::default();
+        match self.users.any() {
+            Ok(true) => self.setup.done = true,
+            Ok(false) => {
+                if let Err(error) = self.setup_code() {
+                    self.log.push(error.message);
+                }
+            }
+            Err(refused) => self.log.push(format!(
+                "the users of the node cannot be read: {refused}; until they can, no one can be set up or sign in"
+            )),
+        }
+    }
+
+    /// The lines for the console of the program that runs the node since the last call: the setup code, each time
+    /// one is made. A program prints them where whoever started it reads, as on standard output.
+    pub fn take_console(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.console)
+    }
+
+    /// Whether the node has a user: it has had one since it started, or has one now.
+    fn set_up(&mut self) -> Result<bool, Error> {
+        if !self.setup.done && self.users.any().map_err(not_kept)? {
+            self.setup.done = true;
+            self.setup.code = None;
+        }
+        Ok(self.setup.done)
+    }
+
+    /// The setup code, made and said if there is none yet.
+    fn setup_code(&mut self) -> Result<SetupCode, Error> {
+        if let Some(code) = &self.setup.code {
+            return Ok(code.clone());
+        }
+        let code = SetupCode::new().map_err(|reason| Error {
+            kind: ErrorKind::Unavailable,
+            message: format!("no setup code can be made: {reason}"),
+            reason: Some("no-randomness".into()),
+        })?;
+        // The one place the code is said in words, where only someone at the device reads it.
+        let said = format!(
+            "No one is set up yet. Open Jukelet's web page and enter the setup code {}.",
+            code.shown()
+        );
+        self.log.push(said.clone());
+        self.console.push(said);
+        self.setup.code = Some(code.clone());
+        self.setup.wrong = 0;
+        Ok(code)
+    }
+
+    /// `setup.status`: whether the node waits for its first administrator.
+    pub fn setup_status(&mut self, _caller: &Caller) -> Result<SetupNeeded, Error> {
+        Ok(SetupNeeded {
+            needed: !self.set_up()?,
+        })
+    }
+
+    /// `setup.show-code`: shows the setup code on every control surface attached now, for two minutes or until a key of
+    /// it is pressed.
+    pub fn show_setup_code(&mut self, _caller: &Caller) -> Result<(), Error> {
+        if self.set_up()? {
+            return Err(setup_done());
+        }
+        let code = self.setup_code()?;
+        self.step(Input::ShowNotice {
+            notice: notice(&code),
+            millis: SHOWN_FOR_MILLIS,
+        });
+        self.pump();
+        Ok(())
+    }
+
+    /// `setup.finish`: makes the first administrator with the setup code.
+    pub fn finish_setup(
+        &mut self,
+        _caller: &Caller,
+        finish: &FinishSetup,
+    ) -> Result<jukelet_api::user::User, Error> {
+        if self.set_up()? {
+            return Err(setup_done());
+        }
+        crate::users::valid_name(&finish.name).map_err(|why| refused(Refused::Name(why)))?;
+        crate::users::valid_password(&finish.password)
+            .map_err(|why| refused(Refused::Password(why)))?;
+        let code = self.setup_code()?;
+        if !code.is(&finish.code) {
+            self.setup.wrong += 1;
+            let left = WRONG_ENTRIES - self.setup.wrong;
+            if left == 0 {
+                self.log.push(format!(
+                    "the setup code was entered wrong {WRONG_ENTRIES} times: a new one is made in its place"
+                ));
+                self.setup.code = None;
+                let code = self.setup_code()?;
+                self.step(Input::ChangeNotice {
+                    notice: notice(&code),
+                });
+                self.pump();
+            }
+            return Err(Error {
+                kind: ErrorKind::Permission,
+                message: match left {
+                    0 => format!(
+                        "this is not the setup code; after {WRONG_ENTRIES} wrong ones the node made a new one, which \
+                         it shows where it showed the last"
+                    ),
+                    left => format!(
+                        "this is not the setup code; after {left} more wrong ones the node makes a new one"
+                    ),
+                },
+                reason: Some("setup-code-wrong".into()),
+            });
+        }
+        let user = (self.users.create_first(&finish.name, &finish.password)).map_err(refused)?;
+        self.setup = Setup {
+            code: None,
+            wrong: 0,
+            done: true,
+        };
+        self.step(Input::EndNotice);
+        self.pump();
+        self.log.push(format!(
+            "'{}' is the node's first administrator; the setup code is no longer valid",
+            user.name
+        ));
+        Ok(api_user(user))
+    }
+
+    /// `user.list`: every user, without a password.
+    pub fn list_users(&mut self, _caller: &Caller) -> Result<UserList, Error> {
+        let users = self.users.list().map_err(refused)?;
+        Ok(UserList {
+            users: users.into_iter().map(api_user).collect(),
+        })
+    }
+
+    /// `user.create`: makes a user, once the node has its first administrator.
+    pub fn create_user(
+        &mut self,
+        _caller: &Caller,
+        create: &CreateUser,
+    ) -> Result<jukelet_api::user::User, Error> {
+        if !self.set_up()? {
+            return Err(Error {
+                kind: ErrorKind::Conflict,
+                message: "the node has no user yet: its first, an administrator, is made with the setup code"
+                    .into(),
+                reason: Some("setup-needed".into()),
+            });
+        }
+        let user = (self
+            .users
+            .create(&create.name, create.role.into(), &create.password))
+        .map_err(refused)?;
+        self.log.push(format!(
+            "the user '{}' is made, {}",
+            user.name,
+            role_name(user.role)
+        ));
+        Ok(api_user(user))
+    }
+
+    /// `user.remove`: takes a user away, unless it is the last administrator.
+    pub fn remove_user(&mut self, _caller: &Caller, remove: &RemoveUser) -> Result<(), Error> {
+        self.users.remove(&remove.name).map_err(refused)?;
+        self.log
+            .push(format!("the user '{}' is taken away", remove.name));
+        Ok(())
+    }
+
+    /// `user.set-role`: gives a user another role, unless it is the last administrator.
+    pub fn set_user_role(&mut self, _caller: &Caller, set: &SetRole) -> Result<(), Error> {
+        let role = set.role.into();
+        self.users.set_role(&set.name, role).map_err(refused)?;
+        self.log.push(format!(
+            "the user '{}' is {} now",
+            set.name,
+            role_name(role)
+        ));
+        Ok(())
+    }
+
+    /// `user.set-password`: gives a user a new password. The password is not said in the log.
+    pub fn set_user_password(&mut self, _caller: &Caller, set: &SetPassword) -> Result<(), Error> {
+        (self.users)
+            .set_password(&set.name, &set.password)
+            .map_err(refused)?;
+        self.log
+            .push(format!("the user '{}' has a new password", set.name));
+        Ok(())
+    }
+}
+
+/// The notice that shows a setup code on the control surfaces: each group of the code on a row.
+fn notice(code: &SetupCode) -> Notice {
+    Notice {
+        name: "Setup".into(),
+        words: "Setup code".into(),
+        groups: code.groups(),
+    }
+}
+
+fn setup_done() -> Error {
+    Error {
+        kind: ErrorKind::Conflict,
+        message: "the node has a user already: its setup is done".into(),
+        reason: Some("setup-done".into()),
+    }
+}
+
+/// The error of the API for what the users refused.
+fn refused(refused: Refused) -> Error {
+    let (kind, reason) = match &refused {
+        Refused::Name(_) => (ErrorKind::Validation, "invalid-name"),
+        Refused::Password(_) => (ErrorKind::Validation, "invalid-password"),
+        Refused::NoSuchUser => (ErrorKind::Validation, "no-such-user"),
+        Refused::Exists => (ErrorKind::Conflict, "user-exists"),
+        Refused::LastAdministrator => (ErrorKind::Conflict, "last-administrator"),
+        Refused::NotFirst => (ErrorKind::Conflict, "setup-done"),
+        Refused::NotKept(_) => return not_kept(refused),
+    };
+    Error {
+        kind,
+        message: refused.to_string(),
+        reason: Some(reason.into()),
+    }
+}
+
+/// The users cannot be read or written where they are kept.
+fn not_kept(refused: Refused) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: format!("the users cannot be read or kept: {refused}"),
+        reason: Some("users-not-kept".into()),
+    }
+}
+
+fn api_user(user: User) -> jukelet_api::user::User {
+    jukelet_api::user::User {
+        name: user.name,
+        role: user.role.into(),
+        acting_profile: user.acting_profile,
+        own_profiles: user.own_profiles.into_iter().collect(),
+        permitted_profiles: user.permitted_profiles.into_iter().collect(),
+    }
+}
+
+/// A role in words, with its article.
+fn role_name(role: crate::users::Role) -> &'static str {
+    match role {
+        crate::users::Role::Administrator => "an administrator",
+        crate::users::Role::Member => "a member",
+        crate::users::Role::Guest => "a guest",
+    }
+}

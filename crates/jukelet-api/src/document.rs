@@ -19,9 +19,11 @@ use crate::rules;
 use crate::screen::Users;
 use crate::search::Search;
 use crate::series::{Entries, Finish, Refresh, Restart, StepBack};
+use crate::setup::{FinishSetup, SetupStatus, ShowSetupCode};
 use crate::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use crate::stream::{Message, Subscribe};
 use crate::surface::{Press, Screen};
+use crate::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
 use crate::{Kind, Operation, VERSION};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -85,6 +87,14 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Refresh>(schemas),
         describe::<Restart>(schemas),
         describe::<StepBack>(schemas),
+        describe::<SetupStatus>(schemas),
+        describe::<ShowSetupCode>(schemas),
+        describe::<FinishSetup>(schemas),
+        describe::<ListUsers>(schemas),
+        describe::<CreateUser>(schemas),
+        describe::<RemoveUser>(schemas),
+        describe::<SetRole>(schemas),
+        describe::<SetPassword>(schemas),
     ];
     operations.sort_by_key(|operation| operation.name);
     operations

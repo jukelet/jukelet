@@ -365,6 +365,63 @@ fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
     );
 }
 
+/// A node without users says its setup code where whoever started it reads: on standard output, after what the
+/// program says when it runs, and in its log on standard error. A node with a user says none.
+#[test]
+fn a_node_without_users_says_its_setup_code() {
+    let (folder, file) = folder("run-setup", CONFIGURATION);
+    let state = folder.join(".state/node");
+    let run = || {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
+            .args(["run", "--port", "0"])
+            .arg(&file)
+            .arg("--state")
+            .arg(&state)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the program starts");
+        let mut stdout = BufReader::new(program.stdout.take().unwrap());
+        // What the program says when it runs is written at once, ending with how to stop it, and the code with it.
+        let mut said = String::new();
+        while !said.contains("Stop it with Ctrl-C.") {
+            assert_ne!(stdout.read_line(&mut said).unwrap(), 0, "{said}");
+        }
+        let _ = program.kill();
+        let _ = program.wait();
+        stdout.read_to_string(&mut said).unwrap();
+        let mut log = String::new();
+        program
+            .stderr
+            .take()
+            .unwrap()
+            .read_to_string(&mut log)
+            .unwrap();
+        (said, log)
+    };
+
+    let (said, log) = run();
+    let line = (said.lines())
+        .find(|line| line.starts_with("No one is set up yet."))
+        .unwrap_or_else(|| panic!("{said}"));
+    let code = line
+        .strip_prefix("No one is set up yet. Open Jukelet's web page and enter the setup code ")
+        .and_then(|code| code.strip_suffix('.'))
+        .unwrap_or_else(|| panic!("{line}"));
+    assert_eq!((code.len(), &code[4..5]), (9, "-"), "{code}");
+    assert!(log.contains(line), "{log}");
+
+    // Each start without a user makes a new code; one with a user makes none.
+    let (again, _) = run();
+    assert!(!again.contains(code), "{again}");
+    jukelet_host::users::Users::in_folder(&state)
+        .create_first("ada", "made-up password")
+        .unwrap();
+    let (set_up, log) = run();
+    assert!(!set_up.contains("No one is set up yet"), "{set_up}");
+    assert!(!log.contains("No one is set up yet"), "{log}");
+}
+
 /// `jukeletd query` asks a running node's API a query and prints its answer as JSON; a query the node refuses, or a
 /// node that is not there, ends the program with the reason (D82 of the plan of 0.2).
 #[test]

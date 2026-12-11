@@ -191,6 +191,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/setup.finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `setup.finish`: makes the node's first user, an administrator, with the setup code the device shows */
+        post: operations["setup.finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/setup.show-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a key of it is pressed, in place of what each shows; then each shows what it showed before */
+        post: operations["setup.show-code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/station.start-mode": {
         parameters: {
             query?: never;
@@ -253,6 +287,74 @@ export interface paths {
         put?: never;
         /** `surface.press`: a key of a surface was pressed */
         post: operations["surface.press"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/user.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `user.create`: makes a user, with no acting profile and no profiles of its own or permitted */
+        post: operations["user.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/user.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `user.remove`: takes a user away */
+        post: operations["user.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/user.set-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `user.set-password`: gives a user a new password in place of the one it had */
+        post: operations["user.set-password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/user.set-role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** `user.set-role`: gives a user another role */
+        post: operations["user.set-role"];
         delete?: never;
         options?: never;
         head?: never;
@@ -446,6 +548,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/setup.status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `setup.status`: whether the node waits for its first administrator */
+        get: operations["setup.status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/source.search": {
         parameters: {
             query?: never;
@@ -523,6 +642,23 @@ export interface paths {
         };
         /** `surface.screen`: what a surface shows now */
         get: operations["surface.screen"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/user.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `user.list`: every user of the node, in the order of their names */
+        get: operations["user.list"];
         put?: never;
         post?: never;
         delete?: never;
@@ -709,6 +845,18 @@ export interface components {
             counter: string;
             profile: string;
         };
+        /**
+         * @description `user.create`: makes a user, with no acting profile and no profiles of its own or permitted. Refused with
+         *     `validation` for a name or a password that breaks the rules (`invalid-name`, `invalid-password`), and with
+         *     `conflict` for a name a user has (`user-exists`) and before the first administrator is set up (`setup-needed`),
+         *     which `setup.finish` makes.
+         */
+        CreateUser: {
+            name: string;
+            /** @description 8 to 128 characters, any characters. The node keeps a hash of it and never gives it back. */
+            password: string;
+            role: components["schemas"]["Role"];
+        };
         /** @description What a node has. */
         Described: {
             /**
@@ -884,6 +1032,19 @@ export interface components {
             profile: string;
         };
         /**
+         * @description `setup.finish`: makes the node's first user, an administrator, with the setup code the device shows. The code is
+         *     read without regard to case, spaces or the hyphen, with `I` and `L` as `1` and `O` as `0`. Refused with
+         *     `validation` for a name or a password that breaks the rules of `user.create` (`invalid-name`, `invalid-password`),
+         *     with `permission` for a wrong code (`setup-code-wrong`; after five the node makes a new code and shows it where it
+         *     showed the last), and with `conflict` once the node has a user (`setup-done`).
+         */
+        FinishSetup: {
+            /** @description The setup code, as `7KQM-2XRB`. */
+            code: string;
+            name: string;
+            password: string;
+        };
+        /**
          * @description `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.
          *
          *     A source that asks its service answers `pending` first: the same command is sent again, a moment later, until
@@ -1021,6 +1182,8 @@ export interface components {
             /** @description The source whose account it needs (`authorisation-needed`) or that streams elsewhere (`account-busy`). */
             source?: string | null;
         };
+        /** @description `user.list`: every user of the node, in the order of their names. */
+        ListUsers: Record<string, never>;
         /**
          * @description The live state of a tile: `starting` while what a press asked for is not there yet, an item that is not audible
          *     yet or a list that has not opened yet (ADR 0038); `refused` when a press on it was refused because the item cannot
@@ -1241,6 +1404,13 @@ export interface components {
         };
         /** @description Why an action was not done. */
         RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked" | "no-alarm" | "account-busy";
+        /**
+         * @description `user.remove`: takes a user away. Refused with `validation` for a name that is no user's (`no-such-user`), and
+         *     with `conflict` for the node's last administrator (`last-administrator`).
+         */
+        RemoveUser: {
+            name: string;
+        };
         /** @description What came of an HTTP request a rule sent. */
         RequestOutcome: {
             /** @constant */
@@ -1283,6 +1453,8 @@ export interface components {
             command: "resume";
             output: string;
         };
+        /** @description What a user may do (ADR 0013, ADR 0036). The node checks it on each operation. */
+        Role: "administrator" | "member" | "guest";
         /** @description What a rule did, or what was done to it. */
         RuleDid: {
             /** @constant */
@@ -1501,6 +1673,37 @@ export interface components {
             item: string;
             profile: string;
         };
+        /**
+         * @description `user.set-password`: gives a user a new password in place of the one it had. Refused with `validation` for a name
+         *     that is no user's (`no-such-user`) or a password that breaks the rules (`invalid-password`). A password that is
+         *     lost is not replaced this way, but on the device (`jukeletd user password`).
+         */
+        SetPassword: {
+            name: string;
+            /** @description 8 to 128 characters, any characters. */
+            password: string;
+        };
+        /**
+         * @description `user.set-role`: gives a user another role. Refused with `validation` for a name that is no user's
+         *     (`no-such-user`), and with `conflict` when the user is the node's last administrator and the role another
+         *     (`last-administrator`).
+         */
+        SetRole: {
+            name: string;
+            role: components["schemas"]["Role"];
+        };
+        SetupNeeded: {
+            /** @description Whether the node has no user yet: `setup.finish` makes the first, an administrator. */
+            needed: boolean;
+        };
+        /** @description `setup.status`: whether the node waits for its first administrator. */
+        SetupStatus: Record<string, never>;
+        /**
+         * @description `setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a
+         *     key of it is pressed, in place of what each shows; then each shows what it showed before. Refused with `conflict`
+         *     once the node has a user (`setup-done`).
+         */
+        ShowSetupCode: Record<string, never>;
         /** @description The resolved screen of a surface. */
         Shown: {
             /** Format: uint8 */
@@ -1718,6 +1921,25 @@ export interface components {
         Used: {
             profiles: string[];
             screen: string;
+        };
+        /** @description A user as the API tells it: everything but the password, which the node never gives. */
+        User: {
+            /** @description The profile that owns what the user plays from the remote; none for the household's profile. */
+            "acting-profile"?: string | null;
+            /**
+             * @description The name the user signs in with, which never changes: 1 to 32 lower-case letters, digits and hyphens, starting
+             *     with a letter.
+             */
+            name: string;
+            /** @description The user's own private profiles. */
+            "own-profiles": string[];
+            /** @description The profiles the user is permitted besides its own, whose history it may view. */
+            "permitted-profiles": string[];
+            role: components["schemas"]["Role"];
+        };
+        /** @description The users of a node. */
+        UserList: {
+            users: components["schemas"]["User"][];
         };
         /**
          * @description `screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can
@@ -2099,6 +2321,72 @@ export interface operations {
             };
         };
     };
+    "setup.finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishSetup"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "setup.show-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShowSetupCode"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "station.start-mode": {
         parameters: {
             query?: never;
@@ -2208,6 +2496,138 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Press"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "user.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateUser"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "user.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveUser"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "user.set-password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPassword"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "user.set-role": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetRole"];
             };
         };
         responses: {
@@ -2575,6 +2995,35 @@ export interface operations {
             };
         };
     };
+    "setup.status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupNeeded"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "source.search": {
         parameters: {
             query: {
@@ -2724,6 +3173,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Shown"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "user.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserList"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

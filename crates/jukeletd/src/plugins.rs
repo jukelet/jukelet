@@ -423,7 +423,7 @@ impl Linked {
     /// What the program does each time the node wakes up: every simulated output takes one step of its
     /// transport, the keys of every Stream Deck are read, what Sonos speakers and Spotify Connect devices did is
     /// handed over, a configuration that changed on disk is applied, and what the node and then the plugins logged is
-    /// printed.
+    /// printed, with what the node has to say on the console.
     ///
     /// The plugins go with it: a changed configuration may need new instances of them, and they are created
     /// on the node's thread, where this runs.
@@ -433,6 +433,11 @@ impl Linked {
             // round is followed by what an output did with it, and what an output reported is handled after this.
             for line in node.take_lines() {
                 crate::say(&line);
+            }
+            // A setup code made anew is said where the first was, on the console too.
+            let console = node.take_console();
+            if !console.is_empty() {
+                crate::print_console(console);
             }
             let mut simulated = self.simulated.borrow_mut();
             simulated.retain(|(output, _, _)| output.strong_count() > 0);

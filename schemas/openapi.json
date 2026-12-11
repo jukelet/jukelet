@@ -373,6 +373,28 @@
         ],
         "type": "object"
       },
+      "CreateUser": {
+        "additionalProperties": false,
+        "description": "`user.create`: makes a user, with no acting profile and no profiles of its own or permitted. Refused with\n`validation` for a name or a password that breaks the rules (`invalid-name`, `invalid-password`), and with\n`conflict` for a name a user has (`user-exists`) and before the first administrator is set up (`setup-needed`),\nwhich `setup.finish` makes.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "description": "8 to 128 characters, any characters. The node keeps a hash of it and never gives it back.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "name",
+          "role",
+          "password"
+        ],
+        "type": "object"
+      },
       "Described": {
         "additionalProperties": false,
         "description": "What a node has.",
@@ -871,6 +893,28 @@
         ],
         "type": "object"
       },
+      "FinishSetup": {
+        "additionalProperties": false,
+        "description": "`setup.finish`: makes the node's first user, an administrator, with the setup code the device shows. The code is\nread without regard to case, spaces or the hyphen, with `I` and `L` as `1` and `O` as `0`. Refused with\n`validation` for a name or a password that breaks the rules of `user.create` (`invalid-name`, `invalid-password`),\nwith `permission` for a wrong code (`setup-code-wrong`; after five the node makes a new code and shows it where it\nshowed the last), and with `conflict` once the node has a user (`setup-done`).",
+        "properties": {
+          "code": {
+            "description": "The setup code, as `7KQM-2XRB`.",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "password"
+        ],
+        "type": "object"
+      },
       "FinishSignIn": {
         "additionalProperties": false,
         "description": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.\n\nA source that asks its service answers `pending` first: the same command is sent again, a moment later, until\nthe answer is another. Refused with `validation` when what was brought back is not what the sign-in waits for\n(`not-the-answer`; the sign-in still waits) or the source or the account is not there; with `conflict` when no\nsign-in was begun or the one begun is over (`not-begun`); with `permission` when the service refuses the sign-in\nor the account (`refused-by-service`; it is begun again); and with `unavailable` when the service cannot be asked\nnow (`unreachable`, `rate-limited`; the same answer is sent again later).",
@@ -1166,6 +1210,11 @@
         "required": [
           "because"
         ],
+        "type": "object"
+      },
+      "ListUsers": {
+        "additionalProperties": false,
+        "description": "`user.list`: every user of the node, in the order of their names.",
         "type": "object"
       },
       "Live": {
@@ -1939,6 +1988,19 @@
           }
         ]
       },
+      "RemoveUser": {
+        "additionalProperties": false,
+        "description": "`user.remove`: takes a user away. Refused with `validation` for a name that is no user's (`no-such-user`), and\nwith `conflict` for the node's last administrator (`last-administrator`).",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "RequestOutcome": {
         "description": "What came of an HTTP request a rule sent.",
         "oneOf": [
@@ -2097,6 +2159,26 @@
               "output"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "Role": {
+        "description": "What a user may do (ADR 0013, ADR 0036). The node checks it on each operation.",
+        "oneOf": [
+          {
+            "const": "administrator",
+            "description": "Everything: also users, tokens, plugins, sources, secrets and updates. A node always has one at least, once\nit is set up.",
+            "type": "string"
+          },
+          {
+            "const": "member",
+            "description": "Plays from the remote, edits screens, series, cards, rules and limits, corrects progress and counters, views\nthe history of the profiles it is permitted, activates its own private profile, overrides standing\nrestrictions and manages public profiles. It does not manage users, tokens, plugins, sources, secrets or\nupdates.",
+            "type": "string"
+          },
+          {
+            "const": "guest",
+            "description": "Plays within the limits of a party, which are not built yet; nothing else.",
+            "type": "string"
           }
         ]
       },
@@ -2699,6 +2781,64 @@
         ],
         "type": "object"
       },
+      "SetPassword": {
+        "additionalProperties": false,
+        "description": "`user.set-password`: gives a user a new password in place of the one it had. Refused with `validation` for a name\nthat is no user's (`no-such-user`) or a password that breaks the rules (`invalid-password`). A password that is\nlost is not replaced this way, but on the device (`jukeletd user password`).",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "description": "8 to 128 characters, any characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "password"
+        ],
+        "type": "object"
+      },
+      "SetRole": {
+        "additionalProperties": false,
+        "description": "`user.set-role`: gives a user another role. Refused with `validation` for a name that is no user's\n(`no-such-user`), and with `conflict` when the user is the node's last administrator and the role another\n(`last-administrator`).",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "name",
+          "role"
+        ],
+        "type": "object"
+      },
+      "SetupNeeded": {
+        "additionalProperties": false,
+        "properties": {
+          "needed": {
+            "description": "Whether the node has no user yet: `setup.finish` makes the first, an administrator.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "needed"
+        ],
+        "type": "object"
+      },
+      "SetupStatus": {
+        "additionalProperties": false,
+        "description": "`setup.status`: whether the node waits for its first administrator.",
+        "type": "object"
+      },
+      "ShowSetupCode": {
+        "additionalProperties": false,
+        "description": "`setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a\nkey of it is pressed, in place of what each shows; then each shows what it showed before. Refused with `conflict`\nonce the node has a user (`setup-done`).",
+        "type": "object"
+      },
       "Shown": {
         "additionalProperties": false,
         "description": "The resolved screen of a surface.",
@@ -3195,6 +3335,63 @@
         ],
         "type": "object"
       },
+      "User": {
+        "additionalProperties": false,
+        "description": "A user as the API tells it: everything but the password, which the node never gives.",
+        "properties": {
+          "acting-profile": {
+            "description": "The profile that owns what the user plays from the remote; none for the household's profile.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name the user signs in with, which never changes: 1 to 32 lower-case letters, digits and hyphens, starting\nwith a letter.",
+            "type": "string"
+          },
+          "own-profiles": {
+            "description": "The user's own private profiles.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "permitted-profiles": {
+            "description": "The profiles the user is permitted besides its own, whose history it may view.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "name",
+          "role",
+          "own-profiles",
+          "permitted-profiles"
+        ],
+        "type": "object"
+      },
+      "UserList": {
+        "additionalProperties": false,
+        "description": "The users of a node.",
+        "properties": {
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/User"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "users"
+        ],
+        "type": "object"
+      },
       "Users": {
         "additionalProperties": false,
         "description": "`screen.users`: the profiles that use a screen of the library (F-SCR-1, D31 of the plan of 0.2): those that can\nbe chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every\none of the library. A change to the screen shows for all of them.",
@@ -3639,6 +3836,82 @@
         "summary": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start (D65)"
       }
     },
+    "/api/v1/commands/setup.finish": {
+      "post": {
+        "operationId": "setup.finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`setup.finish`: makes the node's first user, an administrator, with the setup code the device shows"
+      }
+    },
+    "/api/v1/commands/setup.show-code": {
+      "post": {
+        "operationId": "setup.show-code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShowSetupCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a key of it is pressed, in place of what each shows; then each shows what it showed before"
+      }
+    },
     "/api/v1/commands/station.start-mode": {
       "post": {
         "operationId": "station.start-mode",
@@ -3789,6 +4062,158 @@
           }
         },
         "summary": "`surface.press`: a key of a surface was pressed"
+      }
+    },
+    "/api/v1/commands/user.create": {
+      "post": {
+        "operationId": "user.create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`user.create`: makes a user, with no acting profile and no profiles of its own or permitted"
+      }
+    },
+    "/api/v1/commands/user.remove": {
+      "post": {
+        "operationId": "user.remove",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`user.remove`: takes a user away"
+      }
+    },
+    "/api/v1/commands/user.set-password": {
+      "post": {
+        "operationId": "user.set-password",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPassword"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`user.set-password`: gives a user a new password in place of the one it had"
+      }
+    },
+    "/api/v1/commands/user.set-role": {
+      "post": {
+        "operationId": "user.set-role",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetRole"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`user.set-role`: gives a user another role"
       }
     },
     "/api/v1/queries/account.notices": {
@@ -4313,6 +4738,35 @@
         "summary": "`series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry"
       }
     },
+    "/api/v1/queries/setup.status": {
+      "get": {
+        "operationId": "setup.status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupNeeded"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`setup.status`: whether the node waits for its first administrator"
+      }
+    },
     "/api/v1/queries/source.search": {
       "get": {
         "operationId": "source.search",
@@ -4585,6 +5039,35 @@
           }
         },
         "summary": "`surface.screen`: what a surface shows now"
+      }
+    },
+    "/api/v1/queries/user.list": {
+      "get": {
+        "operationId": "user.list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserList"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`user.list`: every user of the node, in the order of their names"
       }
     },
     "/api/v1/tiles/{hash}": {

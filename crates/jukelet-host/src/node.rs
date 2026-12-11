@@ -13,6 +13,7 @@ mod api;
 mod contain;
 mod marks;
 mod trace;
+mod users;
 pub use api::Media;
 use contain::Contained;
 pub use contain::Fuse;
@@ -1158,6 +1159,12 @@ pub struct Node {
     /// What each output last said of how far its request played, for the log: the request, the position, and the
     /// node's running time then.
     heard: BTreeMap<ConfigKey, (PlayId, u64, Duration)>,
+    /// Where the users are kept (ADR 0023): the identity data of the state folder, or the node's memory.
+    users: crate::users::Users,
+    /// Where the setup of a node without users stands.
+    setup: users::Setup,
+    /// Lines for the console of the program that runs the node, as the setup code.
+    console: Vec<String>,
 }
 
 impl Node {
@@ -1445,6 +1452,9 @@ impl Node {
             detailed: false,
             heard: BTreeMap::new(),
             replaced_rules: Default::default(),
+            users: crate::users::Users::in_memory(),
+            setup: users::Setup::default(),
+            console: Vec::new(),
         };
         node.pictures.use_only(named::in_config(config));
         if let Some(cache) = node.cache.clone() {
