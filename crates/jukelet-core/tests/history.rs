@@ -1,0 +1,458 @@
+//! The recorder of history (ADR 0017, F-STAT-1, F-STAT-2, F-STAT-6): an entry in the owner's journal when an item
+//! first becomes audible and one when its session ends or the node shuts down, each naming the session; nothing for a
+//! profile without history, for an announcement or for what someone else plays.
+
+use jukelet_core::announce::{Clip, Request, Strategies};
+use jukelet_core::history::{self, Entry, Origin, What};
+use jukelet_core::profile::{Profile, Profiles};
+use jukelet_core::storage::Write;
+use jukelet_core::time::{Confidence, Reading};
+use jukelet_core::{
+    Core, Effect, Foreign, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
+};
+use jukelet_domain::id::{ConfigKey, ItemId, RecordKind};
+use jukelet_domain::item::{Item, Policy};
+use jukelet_domain::layout::Grid;
+use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
+use jukelet_domain::screen::{Placement, Screen, Target};
+use std::collections::BTreeMap;
+
+const DECK: SurfaceId = SurfaceId(1);
+const STORY: usize = 0;
+const RADIO: usize = 1;
+/// 2026-12-03 12:00 UTC.
+const NOON: u64 = 1_796_299_200_000;
+
+fn key(text: &str) -> ConfigKey {
+    text.parse().unwrap()
+}
+
+fn item(id: &str, title: &str, live: bool) -> Item {
+    Item {
+        id: ItemId::derive(&"files".parse().unwrap(), id),
+        title: title.into(),
+        forms: vec![Form::HttpStream {
+            scheme: Scheme::Http,
+            url: format!("//media.example/{id}.mp3"),
+            encoding: Encoding::default(),
+            live,
+        }],
+        item_type: None,
+        has_children: false,
+        artwork: false,
+        policy: Policy::default(),
+        ancestors: Vec::new(),
+    }
+}
+
+fn story() -> Item {
+    item("story", "The Story", false)
+}
+
+fn radio() -> Item {
+    item("radio", "The Radio", true)
+}
+
+/// The setup of a node whose station plays for Mia, whose history is kept where `history` says so.
+fn setup(history: bool) -> Setup {
+    let mut mia = Profile::new(key("mia"), "Mia", key("home"));
+    if history {
+        mia = mia.keeping_history(false);
+    }
+    let placements = [Target::Item(story().id), Target::Item(radio().id)]
+        .into_iter()
+        .enumerate()
+        .map(|(index, target)| Placement {
+            key: format!("key-{index}").parse().unwrap(),
+            order: index as i32,
+            label: String::new(),
+            icon: None,
+            target: Some(target),
+            gestures: Default::default(),
+        });
+    Setup {
+        stations: vec![StationSetup::new(
+            key("hall"),
+            Profiles::one(mia),
+            key("speaker"),
+        )],
+        screens: BTreeMap::from([(
+            key("home"),
+            Screen::new(key("home"), "Home", placements).unwrap(),
+        )]),
+        items: vec![story(), radio()],
+        ..Default::default()
+    }
+}
+
+/// A node of [`setup`], whose clock is read and whose deck and speaker are attached.
+fn node(history: bool) -> Core {
+    let mut core = Core::new(setup(history));
+    core.step(Input::ClockRead {
+        reading: Reading {
+            running_ms: 0,
+            unix_ms: NOON,
+            synchronised: true,
+            offset_s: 3600,
+        },
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 2).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::OutputAnnounces {
+        output: key("speaker"),
+        strategies: Strategies {
+            pause_resume: true,
+            ..Strategies::default()
+        },
+    });
+    core
+}
+
+/// The entries the outputs add to history, by journal.
+fn recorded(outputs: &[Output]) -> Vec<(String, Entry)> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|write| match write {
+            Write::Append { journal, entry } if journal.starts_with("history/") => Some((
+                journal.clone(),
+                serde_json::from_slice(entry).expect("an entry of history is JSON"),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Steps `core` through `inputs`, and the entries they add to history.
+fn record(core: &mut Core, inputs: impl IntoIterator<Item = Input>) -> Vec<(String, Entry)> {
+    let mut entries = Vec::new();
+    for input in inputs {
+        entries.extend(recorded(&core.step(input)));
+    }
+    entries
+}
+
+fn played(outputs: &[Output]) -> Option<PlayId> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { play, .. }) => Some(*play),
+        _ => None,
+    })
+}
+
+fn clip(outputs: &[Output]) -> Option<PlayId> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::PlayClip { play, .. }) => Some(*play),
+        _ => None,
+    })
+}
+
+fn reported(play: PlayId, state: Transport) -> Input {
+    Input::TransportChanged {
+        output: key("speaker"),
+        play,
+        state,
+    }
+}
+
+fn pass(millis: u32) -> Input {
+    Input::TimePassed { millis }
+}
+
+/// Presses `key` and starts its request, without a report of the output yet.
+fn press(core: &mut Core, key: usize) -> PlayId {
+    played(&core.step(Input::KeyPressed { surface: DECK, key })).expect("the item is played")
+}
+
+fn announcement() -> Input {
+    Input::Announce {
+        request: Request {
+            output: key("speaker"),
+            clip: Clip {
+                forms: vec![Form::HttpStream {
+                    scheme: Scheme::Http,
+                    url: "//node.example/time.wav".into(),
+                    encoding: Encoding::default(),
+                    live: false,
+                }],
+                title: "time".into(),
+            },
+            kind: "time".into(),
+            priority: 1,
+            within_ms: 10_000,
+            surface: Some(DECK),
+        },
+    }
+}
+
+/// The radio is heard for a minute, an announcement plays over it, the radio is heard for another half minute, and
+/// someone else's playlist takes the speaker over: Mia's history has the radio's start and its end with the time it
+/// was heard, and nothing of the announcement or the playlist.
+#[test]
+fn a_radio_with_an_announcement_and_a_foreign_playlist() {
+    let mut core = node(true);
+    let radio_play = press(&mut core, RADIO);
+    let mut entries = record(
+        &mut core,
+        [reported(radio_play, Transport::Playing), pass(60_000)],
+    );
+    let started = entries.clone();
+    assert_eq!(started.len(), 1, "{started:?}");
+    let (journal, start) = &started[0];
+    assert_eq!(journal, "history/mia");
+    assert_eq!(journal, &history::journal(&key("mia")));
+    assert_eq!(start.version, history::VERSION);
+    assert_eq!(start.session.kind(), RecordKind::Session);
+    assert_eq!(
+        (start.at, start.confidence),
+        (Some(NOON), Some(Confidence::Trusted))
+    );
+    assert_eq!(
+        start.what,
+        What::Started {
+            item: radio().id,
+            title: "The Radio".into(),
+            owner: key("mia"),
+            output: key("speaker"),
+            station: Some(key("hall")),
+            origin: Origin::Device,
+            date: Some("2026-12-03".into()),
+        }
+    );
+
+    // The announcement stops the radio, plays its clip, and plays the radio again: one session.
+    let outputs = core.step(announcement());
+    entries.extend(recorded(&outputs));
+    let clip_play = clip(&outputs).expect("the clip plays");
+    entries.extend(record(
+        &mut core,
+        [reported(radio_play, Transport::Stopped)],
+    ));
+    entries.extend(record(
+        &mut core,
+        [reported(clip_play, Transport::Playing), pass(5_000)],
+    ));
+    let outputs = core.step(reported(clip_play, Transport::Stopped));
+    entries.extend(recorded(&outputs));
+    let again = played(&outputs).expect("the radio plays again");
+    entries.extend(record(
+        &mut core,
+        [reported(again, Transport::Playing), pass(30_000)],
+    ));
+    assert_eq!(
+        entries.len(),
+        1,
+        "nothing more while the radio plays: {entries:?}"
+    );
+
+    // Someone else's playlist takes the speaker over.
+    let foreign = Input::ForeignChanged {
+        output: key("speaker"),
+        playing: Some(Foreign {
+            state: Transport::Playing,
+            title: Some("A Song".into()),
+            artist: None,
+        }),
+    };
+    entries.extend(record(
+        &mut core,
+        [reported(again, Transport::Stopped), foreign, pass(60_000)],
+    ));
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    let (journal, end) = &entries[1];
+    assert_eq!(journal, "history/mia");
+    assert_eq!(end.session, start.session);
+    assert_eq!(
+        end.what,
+        What::Ended {
+            heard_ms: 90_000,
+            finished: false,
+        }
+    );
+}
+
+/// A story that the output plays to its end is finished in the history (F-PRG-4); the next press is another session.
+#[test]
+fn a_story_played_to_its_end_is_finished() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let mut entries = record(
+        &mut core,
+        [
+            reported(play, Transport::Playing),
+            pass(10_000),
+            Input::PositionChanged {
+                output: key("speaker"),
+                play,
+                elapsed_ms: 599_000,
+                duration_ms: Some(600_000),
+            },
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(
+        entries[1].1.what,
+        What::Ended {
+            heard_ms: 10_000,
+            finished: true,
+        }
+    );
+    let first = entries[0].1.session;
+
+    let play = press(&mut core, STORY);
+    entries = record(&mut core, [reported(play, Transport::Playing)]);
+    assert_eq!(entries.len(), 1);
+    assert!(
+        entries[0].1.session > first,
+        "another session, after the first"
+    );
+}
+
+/// What a press replaces ends in the history, unfinished, and what replaces it starts.
+#[test]
+fn a_session_that_another_replaces_ends() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let mut entries = record(&mut core, [reported(play, Transport::Playing), pass(1_000)]);
+    // The press replaces the story at once, and its end is in the step of the press.
+    let outputs = core.step(Input::KeyPressed {
+        surface: DECK,
+        key: RADIO,
+    });
+    entries.extend(recorded(&outputs));
+    let radio_play = played(&outputs).expect("the radio is played");
+    entries.extend(record(
+        &mut core,
+        [
+            reported(play, Transport::Stopped),
+            reported(radio_play, Transport::Playing),
+        ],
+    ));
+    let whats: Vec<&What> = entries.iter().map(|(_, entry)| &entry.what).collect();
+    assert!(
+        matches!(
+            whats[..],
+            [
+                What::Started { .. },
+                What::Ended { .. },
+                What::Started { .. }
+            ]
+        ),
+        "{whats:?}"
+    );
+    assert_eq!(
+        whats[1],
+        &What::Ended {
+            heard_ms: 1_000,
+            finished: false
+        }
+    );
+    assert_ne!(entries[0].1.session, entries[2].1.session);
+}
+
+/// Shutting down ends what plays in the history, and nothing is recorded after it.
+#[test]
+fn shutting_down_ends_what_plays() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let mut entries = record(&mut core, [reported(play, Transport::Playing), pass(2_000)]);
+    entries.extend(record(&mut core, [Input::ShuttingDown]));
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(
+        entries[1].1.what,
+        What::Ended {
+            heard_ms: 2_000,
+            finished: false
+        }
+    );
+    assert_eq!(record(&mut core, [pass(1_000), Input::ShuttingDown]), []);
+}
+
+/// Nothing is recorded for a profile without history (F-STAT-6), nor for a start that never became audible.
+#[test]
+fn nothing_is_recorded_without_history_or_without_sound() {
+    let mut core = node(false);
+    let play = press(&mut core, STORY);
+    let entries = record(
+        &mut core,
+        [
+            reported(play, Transport::Playing),
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert_eq!(entries, []);
+
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let entries = record(
+        &mut core,
+        [
+            reported(play, Transport::Transitioning),
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert_eq!(entries, []);
+}
+
+/// Switching Mia's history off while her story plays ends the story in her history at once, with the time heard until
+/// then, and records nothing after it; switched on again, the next story is recorded.
+#[test]
+fn switching_history_off_ends_what_plays_and_records_nothing_more() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let mut entries = record(&mut core, [reported(play, Transport::Playing), pass(3_000)]);
+    entries.extend(record(
+        &mut core,
+        [Input::SetupChanged {
+            setup: Box::new(setup(false)),
+        }],
+    ));
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(
+        entries[1].1.what,
+        What::Ended {
+            heard_ms: 3_000,
+            finished: false
+        }
+    );
+    assert_eq!(entries[1].1.session, entries[0].1.session);
+    let after = record(&mut core, [pass(5_000), reported(play, Transport::Stopped)]);
+    assert_eq!(after, []);
+    let play = press(&mut core, STORY);
+    assert_eq!(record(&mut core, [reported(play, Transport::Playing)]), []);
+
+    core.step(Input::SetupChanged {
+        setup: Box::new(setup(true)),
+    });
+    let play = press(&mut core, RADIO);
+    let entries = record(&mut core, [reported(play, Transport::Playing)]);
+    assert!(
+        matches!(
+            &entries[..],
+            [(
+                _,
+                Entry {
+                    what: What::Started { .. },
+                    ..
+                }
+            )]
+        ),
+        "{entries:?}"
+    );
+}
