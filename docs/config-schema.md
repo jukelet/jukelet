@@ -2457,7 +2457,13 @@ Where the draft of section 7 met the code:
   on it holds wherever it is shown. `core.hidden` would hide the household's own, `core.favourite.to-account` and
   `core.account.<source>` would reach a service account, and even a label would rename the household's tile. A pack
   sets what it needs on its own screens and placements, where a placement has a label and an icon of its own. Decision
-  D314 of `plan-0.6.md`, put to the owner: refused until values can hold for the pack's own placements only.
+  D314 of `plan-0.6.md`, put to the owner: refused until values can hold for the pack's own placements only. Wherever
+  a pack sets behaviours, it sets only `core.on-enter`, `core.sort`, `core.next`, `core.resume`, `core.series.mode`,
+  `core.gesture.long-press`, `core.letters.groups`, `core.label`, `core.icon` and `core.hidden`, which spend and
+  publish nothing of the household's: a mode's values are the whole household's while it is on, so a mode of a pack
+  with `core.favourite.to-account` or `core.account.<source>` would reach the household's accounts, and a plugin's
+  behaviour may do anything its plugin does. The core's own rules say where each is taken: a label, an icon and
+  `core.hidden` on items only, so in a pack on its own collections. Decision D317, put to the owner.
 - "Speech recordings": refused for now, with `speech` as a whole. A recording is said in the place of its text, as the
   node would say it (`speech.recorded`, "Speech as built"), whoever says the text, so a pack's recording of the text of
   a PIN prompt would be said in its place; a pack's own messages cannot be told apart from the node's and the

@@ -20,6 +20,7 @@
 use super::layers::REMOVE;
 use super::templates::{self, SECTION as TEMPLATES};
 use super::{Document, Problem, SCHEMA};
+use crate::behaviour;
 use alloc::collections::BTreeMap;
 use alloc::collections::btree_map::Entry;
 use alloc::format;
@@ -442,6 +443,7 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                         let mut value = value.clone();
                         markers(&mut value, &at, &mut problem);
                         nested(section, &mut value, &at, &mut problem);
+                        behaviours(&value, &at, &mut problem);
                         let templated = (section == TEMPLATES).then(|| defaulted(&value));
                         actions(&value, &at, templated.as_deref(), &mut problem);
                         let section = (document.entry(section.clone()))
@@ -523,6 +525,62 @@ const REFUSED_IN_TEMPLATES: [(&str, &str); 2] = [
         "a pack's template cannot switch the profile: the profiles are the household's",
     ),
 ];
+
+/// The behaviours a pack sets, wherever it sets them (ADR 0010): they change how the station plays and shows what it
+/// has, and spend or publish nothing of the household's, as an account's favourites or the account an item is heard
+/// with would. Where the core takes each of them is its own rule: a mode's values are those of the whole household
+/// while it is on, and a label, an icon and `core.hidden` are set on items only, so in a pack on its own collections.
+const BEHAVIOURS: [&str; 10] = [
+    behaviour::ON_ENTER,
+    behaviour::SORT,
+    behaviour::NEXT,
+    behaviour::RESUMES,
+    behaviour::SERIES_MODE,
+    behaviour::LONG_PRESS,
+    behaviour::LETTER_GROUPS,
+    behaviour::LABEL,
+    behaviour::ICON,
+    behaviour::HIDDEN,
+];
+
+/// Refuses every behaviour not of [`BEHAVIOURS`] in the `behaviours` of a value written at `path`, at any depth: by
+/// its name, which has a dot, among maps by item type or by profile, which have none.
+fn behaviours(value: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
+    fn set(values: &Map<String, Value>, path: &str, problem: &mut impl FnMut(String, String)) {
+        for (name, value) in values {
+            let at = format!("{path}.{name}");
+            match (name.contains('.'), value) {
+                (true, _) if BEHAVIOURS.contains(&name.as_str()) => {}
+                (true, _) => problem(
+                    at,
+                    format!(
+                        "a pack sets only the behaviours {}, which spend and publish nothing of the household's",
+                        BEHAVIOURS.join(", ")
+                    ),
+                ),
+                (false, Value::Object(inner)) => set(inner, &at, problem),
+                (false, _) => {}
+            }
+        }
+    }
+    match value {
+        Value::Object(map) => {
+            for (key, inner) in map {
+                let at = format!("{path}.{key}");
+                match (key.as_str(), inner) {
+                    ("behaviours", Value::Object(values)) => set(values, &at, problem),
+                    _ => behaviours(inner, &at, problem),
+                }
+            }
+        }
+        Value::Array(elements) => {
+            for (number, inner) in elements.iter().enumerate() {
+                behaviours(inner, &format!("{path}.{number}"), problem);
+            }
+        }
+        _ => {}
+    }
+}
 
 /// Why a pack names no timer: a timer is named by one word, the same for the household and every pack.
 const TIMERS: &str = "a timer is named by one word, the same for the household and every pack, so a pack's timer \
