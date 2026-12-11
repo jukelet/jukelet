@@ -230,7 +230,9 @@ pub fn restore(
 
     let mut said = Vec::new();
     if let Some(from) = from {
-        put_back_database(state, from)?;
+        put_back_database(state, from, |copy, database| {
+            std::fs::rename(copy, database)
+        })?;
         said.push(format!(
             "The state database of '{}' is now that of '{}'.",
             state.display(),
@@ -254,13 +256,20 @@ pub fn restore(
     Ok(said)
 }
 
-/// Replaces the state database of the folder `state` with a copy of the database `from`, while no node runs on it.
+/// Replaces the state database of the folder `state` with a copy of the database `from`, while no node runs on it;
+/// `rename` puts the copy in place, as the system renames files.
 ///
-/// The copy is written beside the database and made durable first. Then the write-ahead log and the other files SQLite
-/// keeps beside the database are taken away, since SQLite would play a log left there into the copy, which is
-/// another database, and then the copy is renamed into place. A power cut leaves the old database or the copy, the old
-/// one maybe without what its log still held, which the restore was to replace anyway.
-fn put_back_database(state: &Path, from: &Path) -> Result<(), String> {
+/// The copy is written beside the database and made durable first. Then every commit of the old database's log is
+/// moved into its file, so that the file alone is the old database. Then the log and the other files SQLite keeps
+/// beside the database are taken away, since SQLite would play a log left there into the copy, which is another
+/// database, and then the copy is renamed into place. A failure or a power cut at any step leaves the old database
+/// whole or the copy in its place. An old database that cannot be read, so that its log cannot be moved into it, is
+/// left as it is: what its log holds is not thrown away without being asked.
+fn put_back_database(
+    state: &Path,
+    from: &Path,
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> Result<(), String> {
     let database = state.join(STATE_DATABASE);
     let cannot = |reason: String| {
         format!(
@@ -272,10 +281,18 @@ fn put_back_database(state: &Path, from: &Path) -> Result<(), String> {
     remove(&copy).map_err(|error| cannot(error.to_string()))?;
     let replaced = (|| {
         storage::copy(from, &copy).map_err(|error| error.to_string())?;
+        if database.exists() {
+            storage::checkpoint(&database).map_err(|error| {
+                format!(
+                    "the database there cannot be made whole in its file first ({error}); nothing was changed. If \
+                     it is damaged, move it and the files beside it named as it is away, and restore again"
+                )
+            })?;
+        }
         for kept_beside in ["-wal", "-shm", "-journal"] {
             remove(&beside(&database, kept_beside)).map_err(|error| error.to_string())?;
         }
-        std::fs::rename(&copy, &database).map_err(|error| error.to_string())?;
+        rename(&copy, &database).map_err(|error| error.to_string())?;
         sync_folder(&database).map_err(|error| error.to_string())
     })();
     if replaced.is_err() {
@@ -369,6 +386,82 @@ fn sync_folder(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jukelet_host::storage::SqliteStore;
+
+    /// A folder of one test, made empty.
+    fn folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir()
+            .join(format!("jukeletd-backup-{}", std::process::id()))
+            .join(name);
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// A state database at `path` whose marker says `value`.
+    fn database(path: &Path, value: &str) {
+        drop(SqliteStore::open(path).unwrap());
+        let connection = rusqlite::Connection::open(path).unwrap();
+        connection
+            .execute(
+                "INSERT INTO records (collection, key, value) VALUES ('test', 'marker', ?1)",
+                [value.as_bytes()],
+            )
+            .unwrap();
+    }
+
+    fn marker(path: &Path) -> String {
+        let connection = rusqlite::Connection::open(path).unwrap();
+        let value: Vec<u8> = connection
+            .query_row(
+                "SELECT value FROM records WHERE collection = 'test'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        String::from_utf8(value).unwrap()
+    }
+
+    /// When the copy cannot be put in place, the old database is whole, with what its log held, which the restore
+    /// takes away from beside it.
+    #[test]
+    fn a_restore_that_fails_leaves_the_old_database_whole() {
+        let folder = folder("fails");
+        let state = folder.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let old = state.join(STATE_DATABASE);
+        database(&old, "old");
+        // A commit that is only in the log, as a node killed before its log was moved into the file leaves it.
+        {
+            let connection = rusqlite::Connection::open(&old).unwrap();
+            connection
+                .set_db_config(
+                    rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                    true,
+                )
+                .unwrap();
+            connection
+                .execute("UPDATE records SET value = CAST('in-the-log' AS BLOB)", [])
+                .unwrap();
+        }
+        assert!(std::fs::metadata(beside(&old, "-wal")).unwrap().len() > 0);
+        let copy = folder.join("copy.db");
+        database(&copy, "copy");
+
+        let failed = put_back_database(&state, &copy, |_, _| {
+            Err(std::io::Error::other("refused by the test"))
+        });
+        assert!(failed.unwrap_err().contains("refused by the test"));
+        assert!(!beside(&old, ".restored").exists());
+        assert_eq!(marker(&old), "in-the-log");
+
+        put_back_database(&state, &copy, |copy, database| {
+            std::fs::rename(copy, database)
+        })
+        .unwrap();
+        assert_eq!(marker(&old), "copy");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     /// A file system that refuses locks, as NFS without its lock manager does, does not keep a node from running where
     /// it ran before there was a lock; it is said.
