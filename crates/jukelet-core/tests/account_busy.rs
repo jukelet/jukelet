@@ -358,6 +358,20 @@ fn a_start_on_an_account_that_streams_elsewhere_is_refused_and_that_stream_goes_
     assert_eq!(home.core.refusal(LIVING), None);
 }
 
+/// An item that is offline says so, and not that its account streams elsewhere: it would not play anyway.
+#[test]
+fn an_item_that_is_offline_says_that_rather_than_that_its_account_is_busy() {
+    let mut home = start(shared(document("connect", "connect")));
+    home.plays(KIDS, SONG_KEY);
+    home.core.step(Input::Connectivity {
+        network: true,
+        internet: true,
+        unreached: vec![id(ALBUM)],
+    });
+    let pressed = home.press(LIVING, ALBUM_KEY);
+    assert_eq!(refused(&pressed), Some(&Refusal::Offline), "{pressed:?}");
+}
+
 /// A paused session holds no account: another room plays with it, and going on with the paused one is then a start
 /// like any other, which is refused while the other streams.
 #[test]

@@ -2821,7 +2821,7 @@ impl Core {
     }
 
     /// [`Core::unauthorised`], then [`Core::busy`]: the refusal of a play for an account that is not signed in, or
-    /// that streams elsewhere.
+    /// that streams elsewhere. An item that is offline is neither: the play refuses it for that.
     fn not_now(
         &self,
         output: &ConfigKey,
@@ -2829,6 +2829,9 @@ impl Core {
         item: ItemId,
         owner: &ConfigKey,
     ) -> Option<Vec<Output>> {
+        if self.playback.offline(output, item) {
+            return None;
+        }
         (self.unauthorised(output, surface, item, owner))
             .or_else(|| self.busy(output, surface, item, owner))
     }
