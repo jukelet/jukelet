@@ -2339,3 +2339,48 @@ fn s_21_two_rooms_two_accounts() {
     assert!(played(&press_in(&mut node, &plugins, "kids", ROOM_SONG)));
     assert!(played(&press_in(&mut node, &plugins, "living", ROOM_TUNE)));
 }
+
+/// A key refused again says the reason of its last refusal, also when its tile does not change: the living room's
+/// press is refused while the account streams in Mia's room, and again once it streams in the bedroom instead.
+#[test]
+fn a_key_refused_again_says_why_this_time() {
+    use jukelet_api::playback::Stop;
+    let config = two_rooms(
+        "",
+        &format!("{CONNECT}\n  bedroom: {{ plugin: simulated-output, settings: {{ services: [spotify] }} }}"),
+    )
+    .replace(
+        "stations:\n",
+        "stations:\n  bedroom:\n    surfaces:\n      - { plugin: virtual-surface, settings: { id: bed, rows: 1, \
+         columns: 3, size: 72 } }\n    output: bedroom/tab\n    default-profile: family\n",
+    );
+    let (mut node, plugins) = rooms(&config);
+    // The stations, and so their decks, come in the order of their keys: the bedroom, Mia's room, the living room.
+    let press = |node: &mut Node, deck: usize, name: &str, column: u8| {
+        let surface = plugins.surfaces.borrow()[deck].clone();
+        surface.borrow_mut().press(name, 0, column).unwrap();
+        node.pump();
+        for output in plugins.outputs.borrow().iter() {
+            output.borrow_mut().tick();
+        }
+        node.pump();
+        node.take_events()
+    };
+    let busy_on = |node: &Node| {
+        let key = room_key(node, "living", usize::from(ROOM_TUNE));
+        key.refused
+            .and_then(|refused| refused.output)
+            .map(|output| output.to_string())
+    };
+    assert!(played(&press(&mut node, 1, "kids", ROOM_SONG)));
+    assert!(!played(&press(&mut node, 2, "living", ROOM_TUNE)));
+    assert_eq!(busy_on(&node).as_deref(), Some("upstairs/tab"));
+
+    node.stop(&Stop {
+        output: "upstairs/tab".parse().unwrap(),
+    })
+    .unwrap();
+    assert!(played(&press(&mut node, 0, "bed", ROOM_SONG)));
+    assert!(!played(&press(&mut node, 2, "living", ROOM_TUNE)));
+    assert_eq!(busy_on(&node).as_deref(), Some("bedroom/tab"));
+}
