@@ -45,7 +45,8 @@ section 4. No test in CI reaches Spotify; CI runs the scenarios against the simu
 
 Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names
 one decision in the whole project: a new one takes the number after the highest in all of `docs/plan-*.md` (the
-highest is D246; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
+highest is D310, in `plan-0.6.md`; D247 to D252 are kept for row F3, D253 to D310 are those of
+`plan-0.5.md` and `plan-0.6.md`; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
 
 Every decision below was taken as recommended unless its State says otherwise, so the Decision column gives what
 holds. "Built first" means it was built before the owner decided and confirmed as built.
@@ -72,7 +73,6 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 - **E1**: what a press on an artist does; `core.on-enter`, `core.sort` and `core.next` do not apply to the type
   `artist`, and the PoC's artist settings wait for it (P7, P18).
 - **ADR 0038** (D224) is proposed, for the owner to accept.
-- **ADR 0023** is proposed; B4 and B5 build it, so they start when the owner accepts it or says what changes.
 - **ADR 0039** (D241) is proposed, for the owner to accept.
 - **D246**: which part of ADR 0023 comes in 0.4 (the recommendation is in the row).
 - **D242**: the hosts the relay page returns a browser to: an IP address of a loopback, private or link-local range,
