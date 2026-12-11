@@ -85,17 +85,18 @@ impl Link for Device {
 
 /// The HID devices of a Linux machine, read from the kernel's class folder `/sys/class/hidraw`.
 ///
-/// hidapi lists them by walking the whole device tree under `/sys/devices` at every call, and the plugin lists once
-/// in [`LOOK`](crate::LOOK): on a small machine that alone is several times the processor time a node may take while
-/// nothing happens. The class folder has an entry for each HID device, which says its
-/// device file, and through the HID device it belongs to its vendor and product, the files hidapi reads them from.
+/// hidapi lists them by walking every device under `/sys/devices` at each call, a cost that grows with all the
+/// devices of the machine and that the plugin would pay once in [`LOOK`](crate::LOOK). The class folder has an entry
+/// for each HID device only, which says its device file, and through the HID device it belongs to its vendor and
+/// product, the files hidapi reads them from.
 #[cfg(any(target_os = "linux", test))]
 mod hidraw {
     use crate::Found;
     use std::io::ErrorKind;
     use std::path::Path;
 
-    /// The devices of `vendor` in the class folder `class`, in the order of their device files.
+    /// The devices of `vendor` in the class folder `class`, sorted by the names of their device files, so that a
+    /// list does not change while the devices do not.
     ///
     /// A folder that is not there is a machine with no HID device yet, so an empty list; a folder that cannot be
     /// read is no list. A device that goes away while it is read, or whose entry does not say what it is, is left
