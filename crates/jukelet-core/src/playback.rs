@@ -362,6 +362,17 @@ pub(crate) struct Session {
     pub(crate) by_itself: bool,
     /// What the output last said it plays within the request, as the song a radio station names (F-ACT-8).
     pub(crate) told: Told,
+    /// The account of a source's service that it streams with, if it plays an item of a source with accounts by
+    /// the service: what its request was made with, set at the end of the step that made it.
+    pub(crate) held: Option<Held>,
+}
+
+/// An account of a source that a session streams with from the source's service. One account of a service streams
+/// in one place at a time (F-OUT-6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub(crate) source: ConfigKey,
+    pub(crate) account: Slug,
 }
 
 /// What an output says it plays within a request: a title and an artist, each if it says one.
@@ -944,6 +955,7 @@ impl Playback {
             detached: false,
             cause: self.cause,
             told: Told::default(),
+            held: None,
         });
         let mut outputs: Vec<Output> = clip.into_iter().collect();
         outputs.extend([
@@ -1456,6 +1468,13 @@ impl Playback {
             .map(|last| last.item)
     }
 
+    /// The owner of `item` on `output` if the output let go of it while it held it paused, so that it goes on for
+    /// them (F-PRG-10).
+    pub(crate) fn left_owner(&self, output: &ConfigKey, item: ItemId) -> Option<&ConfigKey> {
+        let last = self.last.get(output).filter(|last| last.item == item)?;
+        last.left.as_ref().map(|left| &left.owner)
+    }
+
     /// Forgets the entries that sources listed except those `kept` and those an output plays, did not play or was
     /// last asked for, so that what the station shows and plays again stays known while lists come and go.
     pub(crate) fn forget_listed(&mut self, kept: impl Fn(ItemId) -> bool) {
@@ -1533,6 +1552,44 @@ impl Playback {
     /// The session of an output, if it has one.
     pub(crate) fn session(&self, output: &ConfigKey) -> Option<&Session> {
         self.outputs.get(output)?.playing.as_ref()
+    }
+
+    /// Notes the account the session of `output` streams with, as its request was made.
+    pub(crate) fn hold(&mut self, output: &ConfigKey, held: Option<Held>) {
+        if let Some(session) =
+            (self.outputs.get_mut(output)).and_then(|attached| attached.playing.as_mut())
+        {
+            session.held = held;
+        }
+    }
+
+    /// The sessions of the outputs other than `except` that hold the account they stream with: those that are
+    /// starting, play, or wait for an announcement to end (ADR 0021), and that Jukelet did not ask to stop. A paused
+    /// session does not hold it: the service lets another stream take the account from a paused one, and going on with
+    /// it is a start like any other.
+    pub(crate) fn holding<'a>(
+        &'a self,
+        except: &'a ConfigKey,
+    ) -> impl Iterator<Item = (&'a ConfigKey, &'a Session)> + 'a {
+        (self.outputs.iter())
+            .filter(move |(output, _)| *output != except)
+            .filter_map(|(output, attached)| Some((output, attached.playing.as_ref()?)))
+            .filter(|(_, session)| !session.stopping && session.state() != SessionState::Paused)
+    }
+
+    /// The service whose client `output` would play `item` with, as [`Playback::play`] resolves its plan: none when
+    /// the output would fetch a stream or read a file, when it cannot play the item, and when either is not known.
+    pub(crate) fn service_of(&self, output: &ConfigKey, item: ItemId) -> Option<Slug> {
+        let known = self.items.get(&item).or_else(|| self.listed.get(&item))?;
+        let accepts = &self.outputs.get(output)?.accepts;
+        let near = self.near(&known.forms);
+        let plan = (resolve(&near, accepts, &self.transformers))
+            .or_else(|_| resolve(&known.forms, accepts, &self.transformers))
+            .ok()?;
+        match plan.form {
+            Form::ServiceUri { service, .. } => Some(service),
+            _ => None,
+        }
     }
 
     /// The request of Jukelet's `output` plays or has paused, if any.

@@ -3902,6 +3902,45 @@ impl Node {
                                 ),
                             })
                         }
+                        // A queue that ended because its next entry would stream with an account that streams on
+                        // another output says which (F-OUT-6), as does a start that was refused for it: the
+                        // key says only that it was refused.
+                        Event::QueueEnded {
+                            output: on,
+                            item,
+                            reason:
+                                jukelet_core::Refusal::AccountBusy {
+                                    source,
+                                    account,
+                                    output,
+                                },
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            self.log.push(format!(
+                                "the queue on '{on}' ended before '{title}': the account '{account}' of the source \
+                                 '{source}' streams on '{output}'"
+                            ))
+                        }
+                        Event::PlayRefused {
+                            surface,
+                            item,
+                            reason:
+                                jukelet_core::Refusal::AccountBusy {
+                                    source,
+                                    account,
+                                    output,
+                                },
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            let who = match surface {
+                                Some(_) => "the key was refused",
+                                None => "a rule's action did not play it",
+                            };
+                            self.log.push(format!(
+                                "'{title}' would stream with the account '{account}' of the source '{source}', \
+                                 which streams on '{output}'; {who}"
+                            ))
+                        }
                         // A rule of the clock that would play an item which may not play by itself at a set time names
                         // the rule and the item (ADR 0015).
                         Event::PlayRefused {

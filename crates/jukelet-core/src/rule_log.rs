@@ -146,6 +146,8 @@ pub enum Reason {
     Locked,
     /// The rule is set off by the clock, and the item's source does not let it play by itself at a set time.
     NoAlarm,
+    /// The account the item would stream with streams on another output (F-OUT-6).
+    AccountBusy,
 }
 
 /// What a press asked for that a rule restricted.
