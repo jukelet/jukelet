@@ -8,6 +8,7 @@
 use crate::caller::Caller;
 use jukelet_api::audit::{Audited, Edited, Who};
 use jukelet_api::config::{Change, Edit};
+use jukelet_api::error::{Error, ErrorKind};
 
 /// The journal of the audit trail, each entry a [`Journaled`] written as JSON.
 pub(crate) const JOURNAL: &str = "audit";
@@ -41,6 +42,19 @@ pub(crate) fn who(caller: &Caller) -> Who {
     match caller.user_name() {
         Some(name) => Who::User { name: name.into() },
         None => Who::Local,
+    }
+}
+
+/// The answer to a change that was `made` and that the audit trail could not record: the change stands, and whoever
+/// asked learns that the trail lacks it. Why is the node's log's: the store's words may name where on the node it
+/// keeps things, and the answer is shown to whoever asked.
+pub(crate) fn not_audited(made: String) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: format!(
+            "{made}, and the audit trail could not record it; the node's log says why"
+        ),
+        reason: Some("not-audited".into()),
     }
 }
 

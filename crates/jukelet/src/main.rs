@@ -57,8 +57,9 @@ Usage: jukelet config check <configuration> [--managed <file>]
                  allows one more story.
   rules log      Print what the rules of a running node did, oldest first: what fired, what each action came
                  to, the schedules skipped and the presses a rule restricted, of one station or rule if asked.
-  audit log      Print the audit trail of a running node, oldest first: who changed its configuration and who
-                 signed accounts of its sources in and out, with what they changed but not the values.
+  audit log      Print the audit trail of a running node, oldest first: who changed its configuration, who
+                 signed accounts of its sources in and out, and who set it up and made, changed and took away
+                 its users; with what they changed but not the values, the passwords or the setup code.
   accounts notices
                  List what a running node has to say about the accounts of its sources: which are not signed
                  in, which sign-ins run out soon, which are not kept.

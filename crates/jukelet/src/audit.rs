@@ -5,6 +5,7 @@ use crate::Said;
 use crate::status::read;
 use jukelet_api::audit::{Audited, Edited, Entry, Trail, Who};
 use jukelet_api::rules::Confidence;
+use jukelet_api::user::Role;
 use std::fmt::Write;
 
 pub fn log(node: &str) -> Said {
@@ -86,6 +87,26 @@ fn what(what: &Audited) -> String {
         Audited::SignedOut { source, account } => {
             format!("signed out the account {account} of the source {source}")
         }
+        Audited::SetupFinished { user } => {
+            format!("set the node up with the setup code: {user} is its first administrator")
+        }
+        Audited::UserCreated { user, role } => {
+            format!("made the user {user}, {}", role_name(*role))
+        }
+        Audited::UserRemoved { user } => format!("took the user {user} away"),
+        Audited::UserRoleSet { user, role } => {
+            format!("made the user {user} {}", role_name(*role))
+        }
+        Audited::UserPasswordSet { user } => format!("gave the user {user} a new password"),
+    }
+}
+
+/// A role in words, with its article.
+fn role_name(role: Role) -> &'static str {
+    match role {
+        Role::Administrator => "an administrator",
+        Role::Member => "a member",
+        Role::Guest => "a guest",
     }
 }
 
@@ -141,6 +162,36 @@ mod tests {
         assert_eq!(
             line(&entry),
             "5  2026-12-11T19:00:02Z  this machine: the change of the configuration of entry 3 was not made after all"
+        );
+    }
+
+    #[test]
+    fn the_entries_of_users_say_the_user_and_the_role_alone() {
+        let lines: Vec<String> = [
+            Audited::SetupFinished { user: "ada".into() },
+            Audited::UserCreated {
+                user: "bob".into(),
+                role: Role::Member,
+            },
+            Audited::UserRoleSet {
+                user: "bob".into(),
+                role: Role::Guest,
+            },
+            Audited::UserPasswordSet { user: "bob".into() },
+            Audited::UserRemoved { user: "bob".into() },
+        ]
+        .iter()
+        .map(what)
+        .collect();
+        assert_eq!(
+            lines,
+            [
+                "set the node up with the setup code: ada is its first administrator",
+                "made the user bob, a member",
+                "made the user bob a guest",
+                "gave the user bob a new password",
+                "took the user bob away",
+            ]
         );
     }
 }

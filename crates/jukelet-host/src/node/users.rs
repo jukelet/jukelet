@@ -10,11 +10,18 @@
 //! asks makes a new code and says it, and until the node has a user, only the setup code makes one.
 //!
 //! Who may do what with users is not decided here yet: every caller may do everything, as with every operation so far.
+//!
+//! What changes the users is written to the audit trail with who asked: the user's name, and its role where it got one,
+//! never a password or the setup code. The users are kept with the identity data, outside the state database that
+//! holds the trail, and checked and written in one step; so an entry follows the change it says, as a sign-in's does,
+//! and a change the trail cannot record stands and is answered as such.
 
 use super::Node;
+use crate::audit;
 use crate::caller::Caller;
 use crate::setup::{SetupCode, WRONG_ENTRIES};
 use crate::users::{Refused, User, Users};
+use jukelet_api::audit::Audited;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::setup::{FinishSetup, SetupNeeded};
 use jukelet_api::user::{CreateUser, RemoveUser, SetPassword, SetRole, UserList};
@@ -115,10 +122,11 @@ impl Node {
         Ok(())
     }
 
-    /// `setup.finish`: makes the first administrator with the setup code.
+    /// `setup.finish`: makes the first administrator with the setup code, and writes it to the audit trail. A wrong
+    /// code changes no user and is not written.
     pub fn finish_setup(
         &mut self,
-        _caller: &Caller,
+        caller: &Caller,
         finish: &FinishSetup,
     ) -> Result<jukelet_api::user::User, Error> {
         if !self.needs_setup()? {
@@ -164,6 +172,14 @@ impl Node {
             "'{}' is the node's first administrator; the setup code is no longer valid",
             user.name
         ));
+        let made = format!("'{}' is the node's first administrator", user.name);
+        self.audited(
+            caller,
+            Audited::SetupFinished {
+                user: user.name.clone(),
+            },
+            made,
+        )?;
         Ok(api_user(user))
     }
 
@@ -179,7 +195,7 @@ impl Node {
     /// refused, also when its users were taken away while it runs: its first is made with the setup code.
     pub fn create_user(
         &mut self,
-        _caller: &Caller,
+        caller: &Caller,
         create: &CreateUser,
     ) -> Result<jukelet_api::user::User, Error> {
         if self.needs_setup()? {
@@ -194,19 +210,35 @@ impl Node {
             user.name,
             role_name(user.role)
         ));
+        let created = Audited::UserCreated {
+            user: user.name.clone(),
+            role: user.role.into(),
+        };
+        self.audited(
+            caller,
+            created,
+            format!("the user '{}' was made", user.name),
+        )?;
         Ok(api_user(user))
     }
 
     /// `user.remove`: takes a user away, unless it is the last administrator.
-    pub fn remove_user(&mut self, _caller: &Caller, remove: &RemoveUser) -> Result<(), Error> {
+    pub fn remove_user(&mut self, caller: &Caller, remove: &RemoveUser) -> Result<(), Error> {
         self.users.remove(&remove.name).map_err(refused)?;
         self.log
             .push(format!("the user '{}' is taken away", remove.name));
-        Ok(())
+        let removed = Audited::UserRemoved {
+            user: remove.name.clone(),
+        };
+        self.audited(
+            caller,
+            removed,
+            format!("the user '{}' was taken away", remove.name),
+        )
     }
 
     /// `user.set-role`: gives a user another role, unless it is the last administrator.
-    pub fn set_user_role(&mut self, _caller: &Caller, set: &SetRole) -> Result<(), Error> {
+    pub fn set_user_role(&mut self, caller: &Caller, set: &SetRole) -> Result<(), Error> {
         let role = set.role.into();
         self.users.set_role(&set.name, role).map_err(refused)?;
         self.log.push(format!(
@@ -214,17 +246,35 @@ impl Node {
             set.name,
             role_name(role)
         ));
-        Ok(())
+        let given = Audited::UserRoleSet {
+            user: set.name.clone(),
+            role: set.role,
+        };
+        let made = format!("the user '{}' is {} now", set.name, role_name(role));
+        self.audited(caller, given, made)
     }
 
-    /// `user.set-password`: gives a user a new password. The password is not said in the log.
-    pub fn set_user_password(&mut self, _caller: &Caller, set: &SetPassword) -> Result<(), Error> {
+    /// `user.set-password`: gives a user a new password. The password is not said in the log, nor in the audit trail.
+    pub fn set_user_password(&mut self, caller: &Caller, set: &SetPassword) -> Result<(), Error> {
         (self.users)
             .set_password(&set.name, &set.password)
             .map_err(refused)?;
         self.log
             .push(format!("the user '{}' has a new password", set.name));
-        Ok(())
+        let given = Audited::UserPasswordSet {
+            user: set.name.clone(),
+        };
+        let made = format!("the user '{}' has a new password", set.name);
+        self.audited(caller, given, made)
+    }
+
+    /// Writes to the audit trail a change of the users that was `made`; one the trail cannot record stands, and the
+    /// answer says that the trail lacks it.
+    fn audited(&mut self, caller: &Caller, what: Audited, made: String) -> Result<(), Error> {
+        match self.audit(caller, what) {
+            Some(_) => Ok(()),
+            None => Err(audit::not_audited(made)),
+        }
     }
 }
 

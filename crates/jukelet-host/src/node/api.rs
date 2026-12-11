@@ -482,7 +482,7 @@ impl Node {
             // What changes the managed layer made the change without asking the node to run it: written now.
             (Ok(()), None | Some(None)) => match self.audit(caller, audit::changed(change)) {
                 Some(_) => Ok(()),
-                None => Err(not_audited("the change was made".into())),
+                None => Err(audit::not_audited("the change was made".into())),
             },
         }
     }
@@ -1321,7 +1321,7 @@ impl Node {
                     account: account.clone(),
                 };
                 if self.audit(caller, signed).is_none() {
-                    return Err(not_audited(format!(
+                    return Err(audit::not_audited(format!(
                         "the account '{account}' of the source '{source}' was signed in"
                     )));
                 }
@@ -1383,7 +1383,7 @@ impl Node {
                     ));
                     return match self.audit(caller, signed_out(source, account)) {
                         Some(_) => Ok(()),
-                        None => Err(not_audited(format!(
+                        None => Err(audit::not_audited(format!(
                             "what was kept of the sign-in of the account '{account}' of the source '{source}' \
                              was removed"
                         ))),
@@ -1422,7 +1422,7 @@ impl Node {
         let out = format!("the account '{account}' of the source '{source}' is signed out");
         match (ended, written) {
             (Ok(()), Some(_)) => Ok(()),
-            (Ok(()), None) => Err(not_audited(out)),
+            (Ok(()), None) => Err(audit::not_audited(out)),
             (Err(error), written) => Err(Error {
                 kind: ErrorKind::Unavailable,
                 message: format!(
@@ -1745,19 +1745,6 @@ impl Node {
         if let Some(Some(now)) = self.playing.get_mut(output) {
             now.stream = Some(stream);
         }
-    }
-}
-
-/// The answer to a change that was `made` and that the audit trail could not record: the change stands, and whoever
-/// asked learns that the trail lacks it. Why is the node's log's: the store's words may name where on the node it
-/// keeps things, and the answer is shown to whoever asked.
-fn not_audited(made: String) -> Error {
-    Error {
-        kind: ErrorKind::Unavailable,
-        message: format!(
-            "{made}, and the audit trail could not record it; the node's log says why"
-        ),
-        reason: Some("not-audited".into()),
     }
 }
 

@@ -8,6 +8,8 @@ use jukelet_api::account::{BeginSignIn, FinishSignIn, SignOut};
 use jukelet_api::audit::{Audited, Edited, Log, Trail, Who};
 use jukelet_api::config::{Change, Edit};
 use jukelet_api::error::ErrorKind;
+use jukelet_api::setup::FinishSetup;
+use jukelet_api::user::{CreateUser, RemoveUser, Role as UserRole, SetPassword, SetRole};
 use jukelet_core::storage::{Entry, MemoryStore, Purge, Record, Store, StoreError, Write};
 use jukelet_domain::id::ConfigKey;
 use jukelet_host::caller::{Caller, Grants, Role};
@@ -16,6 +18,7 @@ use jukelet_host::config::managed::Managed;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_host::server::{Server, Tick};
+use jukelet_host::users::Users;
 use jukelet_plugin_simulators::Accounts;
 use serde_json::json;
 use std::cell::Cell;
@@ -451,6 +454,196 @@ fn a_sign_in_or_out_the_trail_cannot_record_is_answered_so() {
              it; the node's log says why"
         )
     );
+    assert!(said(&mut node).is_empty());
+}
+
+/// The setup code a node without users said on its console, which a person at the device reads.
+fn setup_code(node: &mut Node) -> String {
+    let console = node.take_console();
+    let said = "No one is set up yet. Open Jukelet's web page and enter the setup code ";
+    (console.iter())
+        .find_map(|line| line.strip_prefix(said)?.strip_suffix('.'))
+        .unwrap_or_else(|| panic!("{console:?}"))
+        .to_owned()
+}
+
+/// Passwords a test gives, none of which may come into the trail.
+const PASSWORDS: [&str; 3] = [
+    "made-up password",
+    "another made-up one",
+    "a third made-up one",
+];
+
+/// The setup and each change of the users are written with who asked, the user and its role, and never a password or
+/// the setup code; what is refused, as a wrong code or taking the last administrator away, is not written.
+#[test]
+fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code() {
+    let mut home = household(HOUSEHOLD);
+    let node = &mut home.node;
+    let local = Caller::local();
+    node.use_users(Users::in_memory());
+    let code = setup_code(node);
+    let wrong = FinishSetup {
+        code: "0000-0000".into(),
+        name: "ada".into(),
+        password: PASSWORDS[0].into(),
+    };
+    assert_eq!(
+        node.finish_setup(&local, &wrong).unwrap_err().kind,
+        ErrorKind::Permission
+    );
+    assert!(said(node).is_empty());
+
+    let setup = FinishSetup {
+        code: code.clone(),
+        ..wrong
+    };
+    node.finish_setup(&local, &setup).unwrap();
+    let ada = user("ada", Role::Administrator);
+    let bob = |role| CreateUser {
+        name: "bob".into(),
+        role,
+        password: PASSWORDS[1].into(),
+    };
+    node.create_user(&ada, &bob(UserRole::Member)).unwrap();
+    assert_eq!(
+        node.create_user(&ada, &bob(UserRole::Guest))
+            .unwrap_err()
+            .reason
+            .as_deref(),
+        Some("user-exists")
+    );
+    let named = |name: &str| name.to_owned();
+    node.set_user_role(
+        &ada,
+        &SetRole {
+            name: named("bob"),
+            role: UserRole::Guest,
+        },
+    )
+    .unwrap();
+    node.set_user_password(
+        &local,
+        &SetPassword {
+            name: named("bob"),
+            password: PASSWORDS[2].into(),
+        },
+    )
+    .unwrap();
+    node.remove_user(&ada, &RemoveUser { name: named("bob") })
+        .unwrap();
+    let last = node.remove_user(&ada, &RemoveUser { name: named("ada") });
+    assert_eq!(
+        last.unwrap_err().reason.as_deref(),
+        Some("last-administrator")
+    );
+
+    let by_ada = Who::User { name: named("ada") };
+    let bob = named("bob");
+    assert_eq!(
+        said(node),
+        [
+            (Who::Local, Audited::SetupFinished { user: named("ada") }),
+            (
+                by_ada.clone(),
+                Audited::UserCreated {
+                    user: bob.clone(),
+                    role: UserRole::Member,
+                },
+            ),
+            (
+                by_ada.clone(),
+                Audited::UserRoleSet {
+                    user: bob.clone(),
+                    role: UserRole::Guest,
+                },
+            ),
+            (Who::Local, Audited::UserPasswordSet { user: bob.clone() }),
+            (by_ada, Audited::UserRemoved { user: bob }),
+        ]
+    );
+    let json = serde_json::to_string(&trail(node)).unwrap();
+    for secret in PASSWORDS.iter().chain([&code.as_str()]) {
+        assert!(!json.contains(*secret), "{secret} in {json}");
+    }
+    assert!(!json.contains(&code.replace('-', "")), "{json}");
+}
+
+/// The users are kept apart from the trail and changed before it is written: a change of them the trail cannot record
+/// stands, and is answered as such.
+#[test]
+fn a_change_of_users_the_trail_cannot_record_is_answered_so() {
+    let store = Refusing::default();
+    let refusing = store.refusing.clone();
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("audit/untraced-users");
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
+        .expect("the node starts");
+    let local = Caller::local();
+    node.use_users(Users::in_memory());
+    let code = setup_code(&mut node);
+    refusing.set(true);
+    let answered = |answer: Result<(), jukelet_api::error::Error>| {
+        let error = answer.unwrap_err();
+        (error.kind, error.reason.unwrap_or_default(), error.message)
+    };
+    let not_audited = |made: &str| {
+        (
+            ErrorKind::Unavailable,
+            "not-audited".to_owned(),
+            format!("{made}, and the audit trail could not record it; the node's log says why"),
+        )
+    };
+
+    let setup = FinishSetup {
+        code,
+        name: "ada".into(),
+        password: PASSWORDS[0].into(),
+    };
+    assert_eq!(
+        answered(node.finish_setup(&local, &setup).map(drop)),
+        not_audited("'ada' is the node's first administrator")
+    );
+    assert!(!node.setup_status(&local).unwrap().needed);
+    let create = CreateUser {
+        name: "bob".into(),
+        role: UserRole::Member,
+        password: PASSWORDS[1].into(),
+    };
+    assert_eq!(
+        answered(node.create_user(&local, &create).map(drop)),
+        not_audited("the user 'bob' was made")
+    );
+    let set = SetRole {
+        name: "bob".into(),
+        role: UserRole::Guest,
+    };
+    assert_eq!(
+        answered(node.set_user_role(&local, &set)),
+        not_audited("the user 'bob' is a guest now")
+    );
+    let set = SetPassword {
+        name: "bob".into(),
+        password: PASSWORDS[2].into(),
+    };
+    assert_eq!(
+        answered(node.set_user_password(&local, &set)),
+        not_audited("the user 'bob' has a new password")
+    );
+    let users = node.list_users(&local).unwrap().users;
+    assert_eq!(
+        (users.iter())
+            .map(|user| (user.name.as_str(), user.role))
+            .collect::<Vec<_>>(),
+        [("ada", UserRole::Administrator), ("bob", UserRole::Guest)]
+    );
+    assert_eq!(
+        answered(node.remove_user(&local, &RemoveUser { name: "bob".into() })),
+        not_audited("the user 'bob' was taken away")
+    );
+    assert_eq!(node.list_users(&local).unwrap().users.len(), 1);
     assert!(said(&mut node).is_empty());
 }
 
