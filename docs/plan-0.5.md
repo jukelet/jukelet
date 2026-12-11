@@ -138,6 +138,8 @@ A decision number names one decision in the whole project. D235 to D252 belong t
 | D271 | D84 (no two stations on one output) | Keep it | Groups and the remote cover the shared speaker |
 | D272 | F-OUT-6, default output | Only a profile's `default-output`, preselected by the remote | No scenario of 0.5 needs more |
 | D273 | S-14's card | Read it with a profile key in place of the card | Card readers are postponed |
+| D311 | What a guest may do before parties exist | Nothing: the role grants none of the four | ADR 0013 lets a guest play "within party limits", and parties (F-ACT-13) are [arch]; put to the owner, built as recommended in P2 |
+| D312 | Which profiles a member sees | Its own private profiles and those permitted to it | ADR 0013 says "permitted profiles", and a member activates its own private profile, so it must see that one too; put to the owner, built as recommended in P2 |
 
 ### Stages H and J
 
@@ -163,9 +165,11 @@ A decision number names one decision in the whole project. D235 to D252 belong t
 | D291 | CSV | Made by clients from JSON pages | Every operation returns JSON |
 | D292 | Dashboard budget | The owner sets one, for example 200 ms for a week of four profiles on a Zero 2 W | `performance-budgets.md` has none |
 
-**How the per-profile permission is built before users exist.** H5 adds a host value `Access`, either every profile or a
-given set. Every history function takes it.
-- Today the API listens on loopback only (`jukelet-host/src/server.rs:224-226`), so it passes every profile.
+**How the per-profile permission is built before users exist.** P2 built the host value `Access`
+(`jukelet_host::caller`), either every profile or a given set; the profiles a caller may see are one,
+`caller.grants().see_profiles`, and every history function takes it.
+- Today the API listens on loopback only (`jukelet-host/src/server.rs:224-226`), and `Caller::local()` sees every
+  profile.
 - Tests pass Mia and Leo and expect `permission` (`jukelet-api/src/error.rs`) for Dad. That covers S-10's third
   criterion without users.
 
@@ -209,7 +213,7 @@ S-17, S-21)
 | id | what is built | needs hardware | state |
 |---|---|---|---|
 | P1 | `Setup` gets `Default` and `StationSetup` a constructor, `StationSetup::new(key, profiles, output)`, and the core's tests build them with `..Default::default()` and the constructor. A new field then no longer touches about 45 test files. This helps every lane of 0.5 | no | yes (2026-12-11). `Setup` derives `Default`: a household with nothing set up, from which a core starts and refuses every surface (a new test). `StationSetup` has no `Default`, as no key, profile or output stands for none; a station with a light sets it by a struct update. The core's tests and its bench name only what differs from the default; no test changed what it asserts. The host's tests build no `Setup`, and the host still names every field. Left as they are: the domain's `Item` and `Placement`, built in full in 41 and 21 test files, which have no default either |
-| P2 | The caller seam of the host's API: `Caller { user, acting profile, grants }`. The grants are: control playback; activate private profiles (which ones); override standing restrictions; see profiles (which ones). Every API method of the node takes a caller. `Caller::local()` (the household profile, every grant) serves the loopback API until sign-in exists | no | |
+| P2 | The caller seam of the host's API: `Caller { user, acting profile, grants }`. The grants are: control playback; activate private profiles (which ones); override standing restrictions; see profiles (which ones). Every API method of the node takes a caller. `Caller::local()` (the household profile, every grant) serves the loopback API until sign-in exists | no | yes (2026-12-11): `jukelet_host::caller` with `Caller` (user, role of ADR 0036, acting profile, grants), `Grants::of`, the four grants of ADR 0013's table from the role in one function (D311, D312), `Access` (every profile or a set) and `Caller::within`, which only narrows, for a token's scopes. Every operation of `node/api.rs`, the tile and the stream's snapshot included, takes a caller; none checks it yet. The server's guard and the browser's node pass `Caller::local()`, the administrator's role without a user, permitted every profile. Not built: the other rows of ADR 0013 as grants, a token's "confirmation pending", the stream's events per caller (P6) |
 | P3 | All the household's profiles in the core, and a fuller session record (F-SES-1, F-SES-9). `Setup.profiles` holds every profile, offered on a station or not. The household profile is the owner when nobody is named. A session records its origin (station and surface, user, or rule) and the account it streams with at its start; D244's check and the request read that record | no | |
 | P4 | Private profiles (F-PRF-3, F-PRF-8, F-PRF-12; S-08 bullets 1, 2 and 4; S-17). New keys `visibility: private` and `allow-switch-back-on-device`. A private profile is refused in `selectable-profiles`, as a default profile, in `profile.switch` and in rules. Only `station.switch-profile` with the grant activates one (`not-permitted` otherwise). The return to the default profile is on by default after 30 minutes and only its delay can change; `stay-while-own-session-plays` is refused for a private profile. The device's profile switcher works while a private profile is active only if that profile allows it | no | |
 | P5 | No trace of a private profile on devices (F-SES-6, C-04, NF-PRIV-1; S-08, S-14 bullet 5). The active-profile widget says "private" with a neutral mark. The owner badge shows "another profile" for a private owner. A public owner the station does not offer gets its own badge. `say.profile` speaks no name | no | |
