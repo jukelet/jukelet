@@ -33,6 +33,7 @@ impl Operation for Log {
 /// Entries of the audit trail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "AuditTrail")]
 pub struct Trail {
     pub entries: Vec<Entry>,
     /// The position to ask `after` to read on from, when the trail may have more than this answer gave. A further
@@ -46,6 +47,7 @@ pub struct Trail {
 /// clock; who; and what, to what.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "AuditEntry")]
 pub struct Entry {
     pub position: u64,
     pub at: String,
@@ -58,6 +60,7 @@ pub struct Entry {
 /// Who did what an entry says.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "AuditWho")]
 pub enum Who {
     /// Whoever used the API on the node's own machine, without a user.
     Local,
@@ -68,6 +71,7 @@ pub enum Who {
 /// What was done, and to what.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "AuditWhat")]
 pub enum Audited {
     /// The managed layer of the configuration was changed (`config.change`): its edits, in their order, by the path
     /// each set or dropped, without the values set.
@@ -89,6 +93,7 @@ pub enum Audited {
 /// One edit of a change of the managed layer, by its path alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "AuditEdit")]
 pub enum Edited {
     /// A value was put at the path.
     Set { path: Vec<String> },

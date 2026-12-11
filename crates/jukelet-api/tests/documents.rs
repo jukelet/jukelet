@@ -41,6 +41,24 @@ fn the_published_documents_are_up_to_date() {
     check("asyncapi.json", &asyncapi());
 }
 
+/// Two types of one name are both described, and the generator numbers the second (`Entry`, `Entry2`): a client
+/// that uses the first name may then get the other type after a change that added it, and the numbered name says
+/// nothing. A schema whose name ends in digits after the name of another schema is such a duplicate.
+#[test]
+fn no_schema_is_a_numbered_duplicate_of_another() {
+    for (document, described) in [("openapi.json", openapi()), ("asyncapi.json", asyncapi())] {
+        let schemas = described["components"]["schemas"].as_object().unwrap();
+        for name in schemas.keys() {
+            let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+            assert!(
+                stem == name || !schemas.contains_key(stem),
+                "{document} describes two types named {stem}, the second as {name}: give one of them a name \
+                 of its own with #[schemars(rename = \"…\")]"
+            );
+        }
+    }
+}
+
 #[test]
 fn every_operation_has_its_path_and_its_method() {
     let document = openapi();
