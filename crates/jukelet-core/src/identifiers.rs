@@ -1,0 +1,115 @@
+//! The record identifiers this node makes (ADR 0020, F-NODE-3): a hybrid logical clock over the time service's time.
+//!
+//! Each identifier holds a time in milliseconds, a counter and the node ([`RecordId`]). The node makes each one after
+//! the one it made before:
+//!
+//! - It takes the time service's time, with the counter at 0, when that is after the last identifier; otherwise the
+//!   last identifier's time with the counter one more, which carries into the next millisecond when it is full.
+//! - The time service's time is uncertain or trusted (ADR 0018); identifiers take it either way, as it never goes back.
+//!   It goes back once when a trusted time replaces an uncertain one that was ahead of it (ADR 0033): identifiers then
+//!   keep the time they had and count on, until the time service's time is after them again. An identifier's time is
+//!   therefore never behind the time service's, but it may be ahead of it; it is not the record's time, which a record
+//!   keeps beside it with its confidence.
+//! - Before the time service's first reading, identifiers count on from the last one.
+//! - Across a restart, also after a power cut: the store keeps a time up to which identifiers may have been made,
+//!   [`RESERVE_MS`] after the time of the first identifier beyond the time kept before. The write that keeps it goes
+//!   with the batch of the record that carries that identifier. On start, identifiers begin after the kept time, so
+//!   they may be up to [`RESERVE_MS`] ahead of the time service's time until it catches up.
+//!
+//! Until the host tells the core the node's identifier, identifiers carry node 0.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use jukelet_domain::id::{NodeId, RecordId, RecordKind};
+use serde::{Deserialize, Serialize};
+
+use crate::storage::{Record, Write};
+
+/// The collection that keeps how far identifiers may have gone, in the one record [`KEY`].
+pub const COLLECTION: &str = "identifiers";
+
+/// The key of the record of how far identifiers may have gone.
+pub const KEY: &str = "reserved";
+
+/// How far ahead of an identifier's time the store keeps the time up to which identifiers may have been made: at most
+/// one write in this much of the identifiers' time.
+pub const RESERVE_MS: u64 = 60_000;
+
+/// The record of how far identifiers may have gone, as the store keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Reserved {
+    /// No identifier of this node has a later time, in milliseconds since 1970.
+    until_ms: u64,
+}
+
+/// The identifiers' clock.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Identifiers {
+    node: NodeId,
+    /// The time and the counter of the last identifier, as one number with the counter in its lowest 16 bits; nothing
+    /// before the first, unless a time was kept.
+    last: Option<u64>,
+    /// The time up to which identifiers may have been made, as the store keeps it.
+    reserved_ms: u64,
+}
+
+impl Identifiers {
+    pub(crate) fn node(&self) -> NodeId {
+        self.node
+    }
+
+    pub(crate) fn identify(&mut self, node: NodeId) {
+        self.node = node;
+    }
+
+    /// Takes the record the store kept. A record that cannot be read is passed over and named in the result.
+    pub(crate) fn restore(&mut self, records: Vec<Record>) -> Vec<String> {
+        let mut unread = Vec::new();
+        for record in records {
+            let reserved = (record.key == KEY)
+                .then(|| serde_json::from_slice::<Reserved>(&record.value).ok())
+                .flatten();
+            let Some(Reserved { until_ms }) = reserved else {
+                unread.push(record.key);
+                continue;
+            };
+            let until_ms = until_ms.min(RecordId::LAST_MS);
+            self.reserved_ms = self.reserved_ms.max(until_ms);
+            // The next identifier is after every one that may have the kept time.
+            let kept = until_ms << 16 | u64::from(u16::MAX);
+            self.last = Some(self.last.map_or(kept, |last| last.max(kept)));
+        }
+        unread
+    }
+
+    /// A new identifier of `kind` at the time service's time `now_ms`, none before its first reading, and the write
+    /// that keeps how far identifiers may have gone, when this one goes beyond the time kept.
+    pub(crate) fn make(
+        &mut self,
+        kind: RecordKind,
+        now_ms: Option<u64>,
+    ) -> (RecordId, Option<Write>) {
+        let at = now_ms.map_or(0, |now| now.min(RecordId::LAST_MS) << 16);
+        let stamp = match self.last {
+            // At the last time there is, the counter stays full.
+            Some(last) => at.max(last.saturating_add(1)),
+            None => at,
+        };
+        self.last = Some(stamp);
+        let time_ms = stamp >> 16;
+        let id = RecordId::new(kind, time_ms, stamp as u16, self.node);
+        let write = (time_ms > self.reserved_ms).then(|| {
+            self.reserved_ms = time_ms.saturating_add(RESERVE_MS);
+            let reserved = Reserved {
+                until_ms: self.reserved_ms,
+            };
+            Write::Put {
+                collection: COLLECTION.into(),
+                key: KEY.into(),
+                value: serde_json::to_vec(&reserved).expect("a reservation is written as JSON"),
+            }
+        });
+        (id, write)
+    }
+}

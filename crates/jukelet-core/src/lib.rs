@@ -21,6 +21,7 @@ pub mod config;
 pub mod counter;
 pub mod favourite;
 pub mod gesture;
+pub mod identifiers;
 pub mod letters;
 pub mod light;
 pub mod message;
@@ -60,7 +61,7 @@ use behaviour::{
     RESUMES, SERIES, SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME, Value,
 };
 use gesture::{Formed, Keys};
-use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::id::{ConfigKey, ItemId, NodeId, RecordId, RecordKind, Slug};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::{Cell, Grid};
 use jukelet_domain::playback::{Accepts, Form, NotPlayable, Plan, Transformer};
@@ -561,6 +562,9 @@ pub enum Input {
     /// the core's collections are restored, and again every few seconds while it runs; the time service of
     /// [`time`] makes of it the time it reports, with its confidence, and the household date.
     ClockRead { reading: time::Reading },
+    /// The node's identifier (F-NODE-3), which the host keeps with the node's state. The host gives it when the core is
+    /// created, before anything asks for a record identifier ([`Core::record_id`]); until then those carry node 0.
+    NodeIdentified { node: NodeId },
     /// What the host knows of its connections now (ADR 0018), in place of what it said before: whether the node has a
     /// network, whether the internet can be reached, and the items whose sources could not be reached when they were
     /// last asked for. A tile of an item that needs what is away shows the offline badge, and a press on it is refused
@@ -1465,6 +1469,8 @@ pub struct Core {
     checks: u32,
     /// The time service (ADR 0018).
     clock: time::Clock,
+    /// The clock of the record identifiers this node makes (ADR 0020).
+    identifiers: identifiers::Identifiers,
     /// The state of the generator that draws the order of a shuffled queue. The core has no clock and no source of
     /// chance: the order differs from one press to the next, not from one start of the node to the next.
     draws: u64,
@@ -1891,6 +1897,7 @@ impl Core {
             timings: setup.gestures,
             checks: 0,
             clock: time::Clock::default(),
+            identifiers: identifiers::Identifiers::default(),
             draws: 0x9E37_79B9_7F4A_7C15,
             presses: 0,
             acts: Vec::new(),
@@ -3393,6 +3400,19 @@ impl Core {
     /// household date; nothing before the first reading.
     pub fn now(&self) -> Option<time::Now> {
         self.clock.now()
+    }
+
+    /// The node's identifier, as [`Input::NodeIdentified`] gave it; node 0 before.
+    pub fn node(&self) -> NodeId {
+        self.identifiers.node()
+    }
+
+    /// A new identifier of a record of `kind` (ADR 0020), after every one this node made before, also before a restart
+    /// ([`identifiers`]). The write, when there is one, keeps how far identifiers may have gone: it goes into the batch
+    /// that keeps the record, or one before it, or after a restart the node may make the same identifier again.
+    pub fn record_id(&mut self, kind: RecordKind) -> (RecordId, Option<storage::Write>) {
+        let now = self.clock.now().map(|now| now.unix_ms);
+        self.identifiers.make(kind, now)
     }
 
     /// The time the time service would report for this reading of the host's clock, whatever its offset: the host gives
@@ -7434,6 +7454,14 @@ impl Core {
                 records,
             } => match collection.as_str() {
                 PIN => self.restore_lockouts(&records),
+                identifiers::COLLECTION => (self.identifiers.restore(records).into_iter())
+                    .map(|key| {
+                        Output::Event(Event::StateNotRead {
+                            collection: collection.clone(),
+                            key,
+                        })
+                    })
+                    .collect(),
                 mode::COLLECTION => self.restore_modes(records),
                 counter::COLLECTION => (self.counters.restore(records).into_iter())
                     .map(|key| {
@@ -7595,6 +7623,10 @@ impl Core {
             Input::ShuttingDown => {
                 self.playback.shut_down();
                 self.pending.extend(self.clock.keep());
+                Vec::new()
+            }
+            Input::NodeIdentified { node } => {
+                self.identifiers.identify(node);
                 Vec::new()
             }
             Input::ClockRead { reading } => {
@@ -9168,6 +9200,7 @@ pub const RESTORED: &[&str] = &[
     series::COLLECTION,
     time::COLLECTION,
     counter::COLLECTION,
+    identifiers::COLLECTION,
 ];
 
 /// The collection of what wrong PINs did: a record `lockout/<station>` for each station, the count of wrong PINs in a
