@@ -393,6 +393,9 @@ Rules for packs:
   effective configuration is shown first, including overrides that no longer match.
 - Sharing by URL is a download of the archive with a checksum; the community catalogue is [arch].
 
+As built, a pack is read and checked as "Packs as built" in section 10 says, which corrects this draft where it met the
+code.
+
 ## 8. JSON Schema excerpt
 
 ```json
@@ -2368,6 +2371,77 @@ Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults
   already had through `axum`. Such a mistake is still reported one at a time and hides the contradictions; mistakes of
   single documents (schema, a marker, an entity twice) are reported together with the contradictions. A marker refused
   inside a list is taken out of the list, so that it is not reported a second time as an unknown key.
+
+### Packs as built
+
+Since milestone 0.6 (row B1 of `plan-0.6.md`, 2026-12-11) a content pack in a folder is read and checked, and `jukelet
+pack check <folder>` says whether it could be imported, or what is wrong with it with the file and the line, as `jukelet
+config check` does for a household's configuration. Nothing imports a pack yet, and the archive of section 7 is not
+read: a pack is a folder.
+
+- The folder has the manifest, `pack.yaml`, at the top, and the pack's documents in and below it: every other file
+  whose name ends in `.yaml` or `.yml`, found as the layer `files` finds its documents, with names that start with a dot
+  passed over. Unlike in `files`, a folder of the pack that cannot be read is an error, since all of a pack is its
+  author's. A pack without a document besides its manifest is refused.
+- The manifest:
+
+  ```yaml
+  schema: 1
+  id: classic-tales                  # the namespace of the pack: one lower-case word
+  name: { en: "Classic fairy tales", pl: "Klasyczne bajki" }
+  version: 1.2.0                     # three numbers, as semantic versioning writes them
+  licence: CC0-1.0                   # what may be done with the pack, as an SPDX expression
+  authors: ["…"]
+  requires:
+    plugins:
+      - { id: podcasts, version: ">=0.4" }   # the versions as Cargo writes them; without them, any
+    capabilities: [render.colour-emoji]      # host capabilities (ADR 0008)
+  provides:                          # entities the household is meant to use
+    screens: [stories]
+    trees: [tales]
+  ```
+
+  `schema`, `id`, `name` in at least one language (by language tag, as in `pl` or `en-GB`) and `version` are needed;
+  the rest may be left out. Each entity that `provides` names is one the pack defines, of a section whose entities have
+  keys. A key the manifest does not know is refused. The plugins and the capabilities are read and not yet compared with
+  what a node has, which is the import's.
+- A document of a pack is written as a household's is, and has only the sections `screens`, `templates`, `series`,
+  `collections`, `trees`, `modes`, `rule-templates`, `scenes`, `items` and `speech`. Every other section is refused,
+  with the reason: the household's `sources`, `outputs`, `stations`, `profiles`, `rules`, `http-requests`, `household`
+  and `behaviours`, and `plugins` and `packs`. Of `speech` a pack has `recorded` only.
+- The keys of a pack's entities are written without a namespace (`stories`, not `classic-tales/stories`); a key with
+  one is refused. The node is to put them in the pack's namespace when it reads the pack as a layer (D305), which is not
+  built yet. Within a pack, as within a household's layer, an entity is in one document, and every document says
+  `schema: 1`.
+- A pack removes nothing: `$remove` is refused wherever it is written in a pack, since the layers below a pack's are not
+  its own.
+- What a pack defines is read into the model and validated as a household's configuration is, on its own. A reference
+  is therefore to what the pack itself defines, or to an item by its identifier; one to what a household defines (a
+  screen, a template, a profile, a source) is refused as one to something that is not there (D305, threat model 4.6). A
+  station, which every node needs, is not looked for. An item written by where its source has it (`{ source: radio,
+  uri: … }`), a series made from a source's container and a placement that explores a source's tree all name a source of
+  the household's, and are refused until a pack can name the plugin instead and the import binds it to one of the
+  household's sources (row B3, D304).
+- A rule template of a pack is checked as a template, whether it is used or not; what the rule it makes refers to is
+  checked in the rule that a household makes from it.
+- The pictures and recordings that a pack's documents name are not looked for in its folder.
+
+Where the draft of section 7 met the code:
+
+- Section 7 listed modes, item overrides and rule templates among what a pack may have and left out profiles, scenes and
+  HTTP requests, while section 3 says what a profile in a pack may contain. Decision D306, put to the owner and built as
+  recommended: profiles and `http-requests` are refused, and scenes are allowed; that an import lists them for review
+  (threat model 4.6) comes with the import.
+- "Behaviours for its own entities": the values on the pack's screens, placements and collections, of its modes, and of
+  single items (`items`) are allowed; the section `behaviours`, the values for the whole household and for item types,
+  is refused.
+- "Speech recordings": `speech.recorded` only. A voice (`speech.voices`) runs a program, and a pack is data.
+- `requires.schema` is not read: the manifest's `schema` and every document's say it already.
+- `attach-suggestion` is not read: the profile template that it names is nowhere in the schema. Which profiles a pack is
+  attached to is the import's to say (row B4).
+- `content-check` is not read: an import checks the availability of every item (F-COL-3), whatever a pack says.
+- The draft did not say that a pack removes nothing, that its keys are written without the namespace, which fields of
+  the manifest are needed, or how a version is written; they are as above.
 
 ## 11. Open points
 
