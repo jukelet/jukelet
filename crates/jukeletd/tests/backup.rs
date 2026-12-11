@@ -620,4 +620,31 @@ fn a_restore_refuses_a_copy_it_cannot_take_and_changes_nothing() {
         );
         assert!(!state.join("identity.json").exists());
     }
+
+    // When the identity data cannot be put back after the database was, the answer says that the database was.
+    std::fs::create_dir(state.join("identity.json.lock")).unwrap();
+    let whole = folder.join("whole.json");
+    std::fs::write(&whole, r#"{ "schema": 1 }"#).unwrap();
+    let half = jukeletd(
+        &[
+            "restore".as_ref(),
+            "--state".as_ref(),
+            state.as_os_str(),
+            "--from".as_ref(),
+            good.as_os_str(),
+            "--identity".as_ref(),
+            whole.as_os_str(),
+        ],
+        "",
+    );
+    assert_eq!(half.status.code(), Some(1), "{}", said(&half));
+    let told = said(&half);
+    assert!(
+        told.contains("is now that of") && told.contains("the identity data cannot be put back"),
+        "{told}"
+    );
+    assert_eq!(
+        marker(&state.join("state.db")).as_deref(),
+        Some(&b"good"[..])
+    );
 }

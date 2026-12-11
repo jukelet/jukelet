@@ -228,8 +228,13 @@ pub fn restore(
         ));
     }
     if let (Some(identity), Some(copy)) = (identity, copy) {
-        Identity::put_back(state, copy)
-            .map_err(|reason| format!("the identity data cannot be put back: {reason}"))?;
+        Identity::put_back(state, copy).map_err(|reason| {
+            // What was put back before is said too: the folder is not as it was.
+            let done = said.first().map_or(String::new(), |done| {
+                format!("{}, but ", done.trim_end_matches('.'))
+            });
+            format!("{done}the identity data cannot be put back: {reason}")
+        })?;
         said.push(format!(
             "The identity data of '{}' are now those of '{}'.",
             state.display(),
