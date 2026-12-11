@@ -9,7 +9,7 @@ use jukelet_core::{Event, Refusal};
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
-use jukelet_host::node::{Fuse, Node, Plugins, Settings};
+use jukelet_host::node::{ACCOUNTS_EVERY, Fuse, Node, Plugins, Settings};
 use jukelet_host::server::{Server, Tick};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::Output;
@@ -67,7 +67,7 @@ fn catalogue() -> SimulatedSource {
 
 /// The plugins of the household, each instance wrapped so that the test makes its calls fail: the instance of a
 /// source by its key, of an output by its setting `name`, and of a surface by the identifier of its device. The
-/// outputs and the surfaces are those of the other tests.
+/// outputs and the surfaces are those of the other tests, and so is a source with `settings: { service: true }`.
 #[derive(Default)]
 struct Faulted {
     plugins: Simulators,
@@ -115,11 +115,15 @@ impl Plugins for Faulted {
     fn source_of(
         &self,
         key: &ConfigKey,
-        _: &jukelet_host::config::SourceInstance,
-        _: &jukelet_host::http::Requests,
+        instance: &jukelet_host::config::SourceInstance,
+        requests: &jukelet_host::http::Requests,
     ) -> Result<Box<dyn Source>, String> {
         let faults = self.made(&key.to_string());
-        Ok(Box::new(Faulty::new(Box::new(catalogue()), faults)))
+        let source = match instance.settings.get("service") {
+            Some(_) => self.plugins.source_of(key, instance, requests)?,
+            None => Box::new(catalogue()),
+        };
+        Ok(Box::new(Faulty::new(source, faults)))
     }
 
     fn output(
@@ -228,6 +232,18 @@ fn said(log: &[String], line: &str) -> usize {
     log.iter().filter(|said| said.as_str() == line).count()
 }
 
+/// What a call of an instance that failed is answered, which no line of the log repeats.
+const FAILED: &str = "the plugin failed and is asked nothing until it is made anew";
+
+/// The lines of the log that repeat that an instance failed, after the line that said it.
+fn repeated(log: &[String]) -> Vec<&String> {
+    log.iter().filter(|line| line.contains(FAILED)).collect()
+}
+
+const OUTPUT_FAILED: &str = "output 'browser' (plugin 'simulated-output') panicked in output.play: made to panic in \
+                             output.play. It is asked nothing more until the node starts again or the configuration \
+                             changes it: its devices count as gone, and what they play goes on until it ends";
+
 #[test]
 fn a_surface_that_panics_is_let_go_and_the_other_surface_still_answers() {
     let plugins = Faulted::default();
@@ -321,11 +337,8 @@ fn an_output_that_panics_detaches_and_presses_on_it_are_refused() {
         }),
         "{events:?}"
     );
-    let log = node.take_log();
-    let line = "output 'browser' (plugin 'simulated-output') panicked in output.play: made to panic in \
-                output.play. It is asked nothing more until the node starts again or the configuration changes \
-                it: its devices count as gone, and what they play goes on until it ends";
-    assert_eq!(said(&log, line), 1, "{log:#?}");
+    // Said once: the play it refused is not said again as a refusal.
+    assert_eq!(node.take_log(), [OUTPUT_FAILED]);
     assert!(browser.dropped(), "the instance that panicked is dropped");
     assert!(node.overview(&Caller::local()).outputs.is_empty());
 
@@ -343,6 +356,7 @@ fn an_output_that_panics_detaches_and_presses_on_it_are_refused() {
         "{events:?}"
     );
     assert_eq!(text(&node, "hall", 1), "Radio");
+    assert_eq!(node.take_log(), Vec::<String>::new());
 }
 
 /// A call that a program makes of an instance itself, outside the node, as it polls the devices of its plugins, is
@@ -394,6 +408,7 @@ fn a_source_that_panics_leaves_its_items_unavailable_and_the_other_source_answer
     node.pump();
     let log = node.take_log();
     assert_eq!(said(&log, SOURCE_FAILED), 1, "{log:#?}");
+    assert_eq!(repeated(&log), Vec::<&String>::new());
     assert!(catalogue.dropped(), "the instance that panicked is dropped");
     // Its items are unavailable, on every surface, also the one it was asked for as it panicked; the other source's
     // are as they were.
@@ -426,7 +441,9 @@ fn a_source_that_panics_leaves_its_items_unavailable_and_the_other_source_answer
         node.pump();
     }
     assert_eq!(catalogue.calls().len(), calls);
-    assert_eq!(said(&node.take_log(), SOURCE_FAILED), 0);
+    let log = node.take_log();
+    assert_eq!(said(&log, SOURCE_FAILED), 0);
+    assert_eq!(repeated(&log), Vec::<&String>::new());
     assert_eq!(text(&node, "deck", 0), "Sam, unavailable");
 
     // A change of the configuration that leaves the source as it was leaves its items unavailable: what the cache
@@ -448,6 +465,40 @@ fn a_source_that_panics_as_the_node_starts_is_said_and_the_node_runs() {
     assert_eq!(said(&log, SOURCE_FAILED), 1, "{log:#?}");
     assert_eq!(text(&node, "deck", 0), "Sam, unavailable");
     assert_eq!(text(&node, "deck", 1), "Radio");
+}
+
+fn start_with(document: &str, plugins: &Faulted) -> Node {
+    let config = parse(document, "home.yaml").expect("the document is valid");
+    let mut node = Node::start(&config, plugins, None).expect("the node starts");
+    node.take_events();
+    node
+}
+
+/// A source with accounts that failed is not said again as one that did not say which of them are signed in, as
+/// the node asks it each time.
+#[test]
+fn a_source_with_accounts_that_failed_is_said_once() {
+    let document = HOUSE.replacen(
+        "  shelf: { plugin: simulated-source }",
+        "  shelf: { plugin: simulated-source }\n  streaming:\n    plugin: simulated-source\n    \
+         settings: { service: true }\n    accounts: { home: {} }",
+        1,
+    );
+    let plugins = Faulted::default();
+    let streaming = plugins.faults("streaming");
+    let mut node = start_with(&document, &plugins);
+    node.take_log();
+    streaming.arm("source.accounts", Fault::Panic);
+
+    for _ in 0..4 {
+        node.advance(ACCOUNTS_EVERY);
+        node.pump();
+    }
+    let line = "source 'streaming' (plugin 'simulated-source') panicked in source.accounts: made to panic in \
+                source.accounts. It is asked nothing more until the node starts again or the configuration \
+                changes it, and its items are unavailable meanwhile";
+    assert_eq!(node.take_log(), [line]);
+    assert!(streaming.dropped());
 }
 
 #[test]

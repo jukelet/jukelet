@@ -47,6 +47,13 @@ fn failed() -> PluginError {
     PluginError::Other(FAILED.into())
 }
 
+/// Whether a line of the log only says that a call met an instance that failed, as one that a call of the node logs
+/// with the error it was answered: the failure is said once, when the node contains it, and not again by every call
+/// that met it.
+pub(super) fn repeats_a_failure(line: &str) -> bool {
+    line.contains(FAILED)
+}
+
 /// Why an instance failed: the call it panicked in, by its name in the contract or as the program names its own, and
 /// what the panic said.
 pub(super) struct Failure {

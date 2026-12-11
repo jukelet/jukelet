@@ -857,6 +857,9 @@ impl Log {
     }
 
     fn push(&mut self, line: String) {
+        if contain::repeats_a_failure(&line) {
+            return;
+        }
         self.lines
             .push((false, jukelet_plugin_api::log::text(&line)));
     }
@@ -866,6 +869,9 @@ impl Log {
 
     /// A line that follows a press.
     fn trace(&mut self, line: String) {
+        if contain::repeats_a_failure(&line) {
+            return;
+        }
         if self.traced >= Self::TRACED
             && let Some(first) = self.lines.iter().position(|(traced, _)| *traced)
         {
@@ -898,11 +904,9 @@ impl Log {
 
 impl Extend<String> for Log {
     fn extend<T: IntoIterator<Item = String>>(&mut self, lines: T) {
-        (self.lines).extend(
-            lines
-                .into_iter()
-                .map(|line| (false, jukelet_plugin_api::log::text(&line))),
-        );
+        for line in lines {
+            self.push(line);
+        }
     }
 }
 
