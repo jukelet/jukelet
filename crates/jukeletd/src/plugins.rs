@@ -733,6 +733,9 @@ impl Plugins for Linked {
                         when_silent: true,
                         ..AnnounceStrategies::default()
                     },
+                    // The browser is the only device, with nothing to group with.
+                    grouping: false,
+                    coordinator: None,
                 };
                 let clock = match settings.get("speed") {
                     None => None,
@@ -867,6 +870,14 @@ impl Output for Shared {
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.0.borrow_mut().set_volume(device, percent)
     }
+
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
+        self.0.borrow_mut().join(device, coordinator)
+    }
+
+    fn leave(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().leave(device)
+    }
 }
 
 /// The Sonos speakers, which the node plays on and the program polls.
@@ -903,6 +914,14 @@ impl Output for Speakers {
 
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.0.borrow_mut().set_volume(device, percent)
+    }
+
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
+        self.0.borrow_mut().join(device, coordinator)
+    }
+
+    fn leave(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().leave(device)
     }
 }
 
@@ -1203,6 +1222,8 @@ mod tests {
             },
             volume: false,
             announce: Default::default(),
+            grouping: false,
+            coordinator: None,
         };
         let host = Recorder::new();
         (

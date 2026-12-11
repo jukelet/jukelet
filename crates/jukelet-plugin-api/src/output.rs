@@ -3,6 +3,19 @@
 //! A device the output does not have is answered with [`Error::DeviceGone`], a form the device does not accept
 //! with [`Error::NotSupported`], and so is a volume asked of a device that has none. The output suite of
 //! `jukelet-sdk` checks these rules.
+//!
+//! Devices of one output may play together as a group (contract 0.16, F-SES-7). One of them, the coordinator, plays;
+//! the others, its members, sound with it. To the host a group is one device, its coordinator (ADR 0014):
+//! [`play`](Output::play), [`stop`](Output::stop), [`pause`](Output::pause), [`resume`](Output::resume) and
+//! [`announce`](Output::announce) made for any device of a group act on the whole group as if they were made for the
+//! coordinator, and only the coordinator reports the transport, the position and the metadata of a request, also of
+//! one made for a member, and what someone else plays on the group. A member reports none of these. A volume stays
+//! each device's own: [`volume`](Output::volume), [`set_volume`](Output::set_volume) and
+//! [`volume_changed`](crate::host_events::HostEvents::volume_changed) are of the device they name, a member too.
+//! Whenever the groups change, through [`join`](Output::join) and [`leave`](Output::leave) or outside the host, as in
+//! a speaker's own app, the output reports [`devices_changed`](crate::host_events::HostEvents::devices_changed)
+//! before anything that follows from the change. An output that does not report groups names no coordinator, and each
+//! of its devices is to the host a device of its own.
 
 use crate::types::{Error, PlayableForm};
 use alloc::string::String;
@@ -36,6 +49,13 @@ pub struct Device {
     pub volume: bool,
     /// How the device can make an announcement heard (contract 0.7).
     pub announce: AnnounceStrategies,
+    /// Whether the device can join a group of this output's devices and leave it, with [`join`](Output::join) and
+    /// [`leave`](Output::leave) (contract 0.16).
+    pub grouping: bool,
+    /// The coordinator of the group the device is a member of, by its identifier (contract 0.16): another device of
+    /// this output, which names none itself. None for a device in no group and for the coordinator of one. A device
+    /// may be in a group that was made outside the host also when it cannot join and leave one itself.
+    pub coordinator: Option<String>,
 }
 
 /// The ways a device can make an announcement heard over what it plays (ADR 0021). The core tries them in this order
@@ -169,4 +189,29 @@ pub trait Output {
     /// the volume it took with [`volume_changed`](crate::host_events::HostEvents::volume_changed), also when that
     /// is the volume it had.
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error>;
+    /// Makes `device` a member of the group of `coordinator` (contract 0.16, F-SES-7): of the group it coordinates, of
+    /// the group it is a member of, or of a new group that it coordinates when it is in none. A device that coordinates
+    /// a group brings its members along, as a group is one device to the host. A member of another group leaves that
+    /// group. What the device played is over: the output reports
+    /// [`devices_changed`](crate::host_events::HostEvents::devices_changed), then the device's request and the clip
+    /// over it `stopped` and what someone else played on it as none, and from then on the device sounds with the
+    /// group. A device asked to join itself or the group it is in stays as it is, and the call succeeds. Either device
+    /// is answered [`Error::DeviceGone`] when the output does not have it, and [`Error::NotSupported`] when it does not
+    /// declare `grouping`; an output none of whose devices groups answers [`Error::NotSupported`] to every call, as
+    /// this default does.
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
+        let _ = (device, coordinator);
+        Err(Error::NotSupported)
+    }
+    /// Takes `device` out of its group (contract 0.16, F-SES-7). A member leaves alone: it plays nothing then, and the
+    /// group plays on without it. A coordinator splits its group up: every member leaves, and the coordinator plays on
+    /// alone, so that what the group played stays with the coordinator (ADR 0014). A device in no group stays as it
+    /// is, and the call succeeds. The output reports
+    /// [`devices_changed`](crate::host_events::HostEvents::devices_changed) when a group changed. A device is answered
+    /// [`Error::DeviceGone`] when the output does not have it, and [`Error::NotSupported`] when it does not declare
+    /// `grouping`, as [`join`](Self::join) is, and as this default does.
+    fn leave(&mut self, device: String) -> Result<(), Error> {
+        let _ = device;
+        Err(Error::NotSupported)
+    }
 }

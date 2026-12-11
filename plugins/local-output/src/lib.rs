@@ -534,6 +534,10 @@ impl Output for LocalOutput {
                 pause_resume: true,
                 when_silent: true,
             },
+            // The node's sound card is the output's one device, so it has nothing to group with: `join` and `leave`
+            // answer `not-supported`, as the contract's trait does by default (contract 0.16).
+            grouping: false,
+            coordinator: None,
         };
         Ok(if self.ready { vec![device] } else { vec![] })
     }

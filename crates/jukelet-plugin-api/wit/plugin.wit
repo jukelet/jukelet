@@ -4,16 +4,16 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.15 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
+/// Version 0.16 holds what milestones 0.3 to 0.5 use so far: a source that lists and offers items with their type,
 /// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
 /// which of its accounts are signed in (F-SRC-9), signs one in, and is asked for the account of whoever listens or
 /// looks (F-SRC-10), searches its catalogue and marks a favourite at an account (F-SRC-1); an output that plays one
 /// item, with the account of whoever listens where it plays with an account of its own, says which services it plays
 /// with an account it holds itself, pauses and goes on, reports its position, what it plays and its volume, declares
-/// how it makes an announcement heard (ADR 0021), and reports what someone else plays on it (F-SES-8); a control
-/// surface with a key grid; and the events a plugin reports to the host. It is a subset of the draft in
-/// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.15.0;
+/// how it makes an announcement heard (ADR 0021), reports what someone else plays on it (F-SES-8), and groups its
+/// devices (F-SES-7); a control surface with a key grid; and the events a plugin reports to the host. It is a subset
+/// of the draft in `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
+package jukelet:plugin@0.16.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -361,6 +361,17 @@ interface tree-provider {
 ///
 /// A device the output does not have is answered with `device-gone`, a form the device does not accept with
 /// `not-supported`, and so is a volume asked of a device that has none.
+/// An output: devices that play sound.
+///
+/// Devices of one output may play together as a group (0.16, F-SES-7). One of them, the coordinator, plays; the others,
+/// its members, sound with it. To the host a group is one device, its coordinator (ADR 0014): `play`, `stop`, `pause`,
+/// `resume` and `announce` made for any device of a group act on the whole group as if they were made for the
+/// coordinator, and only the coordinator reports the transport, the position and the metadata of a request, also of
+/// one made for a member, and what someone else plays on the group. A member reports none of these. A volume stays
+/// each device's own: `volume`, `set-volume` and `volume-changed` are of the device they name, a member too. Whenever
+/// the groups change, through `join` and `leave` or outside the host, as in a speaker's own app, the output reports
+/// `devices-changed` before anything that follows from the change. An output that does not report groups names no
+/// coordinator, and each of its devices is to the host a device of its own.
 interface output {
     use types.{playable-form, error, account-id};
 
@@ -392,6 +403,12 @@ interface output {
         volume: bool,
         /// How the device can make an announcement heard (0.7).
         announce: announce-strategies,
+        /// Whether the device can join a group of this output's devices and leave it, with `join` and `leave` (0.16).
+        grouping: bool,
+        /// The coordinator of the group the device is a member of, by its identifier (0.16): another device of this
+        /// output, which names none itself. None for a device in no group and for the coordinator of one. A device
+        /// may be in a group that was made outside the host also when it cannot join and leave one itself.
+        coordinator: option<string>,
     }
 
     /// The ways a device can make an announcement heard over what it plays (ADR 0021). The core tries them in this
@@ -497,6 +514,23 @@ interface output {
     /// someone else started; the host sends no more than 100. The device reports
     /// the volume it took with `volume-changed`, also when that is the volume it had.
     set-volume: func(device: string, percent: u8) -> result<_, error>;
+    /// Makes `device` a member of the group of `coordinator` (0.16, F-SES-7): of the group it coordinates, of the
+    /// group it is a member of, or of a new group that it coordinates when it is in none. A device that coordinates a
+    /// group brings its members along, as a group is one device to the host. A member of another group leaves that
+    /// group. What the device played is over: the output reports `devices-changed`, then the device's request and the
+    /// clip over it `stopped` and what someone else played on it as none, and from then on the device sounds with the
+    /// group. A device asked to join itself or the group it is in stays as it is, and the call succeeds. Either device
+    /// is answered `device-gone` when the output does not have it, and `not-supported` when it does not declare
+    /// `grouping`; an output none of whose devices groups answers `not-supported` to every call, as the Rust trait does
+    /// by default.
+    join: func(device: string, coordinator: string) -> result<_, error>;
+    /// Takes `device` out of its group (0.16, F-SES-7). A member leaves alone: it plays nothing then, and the group
+    /// plays on without it. A coordinator splits its group up: every member leaves, and the coordinator plays on
+    /// alone, so that what the group played stays with the coordinator (ADR 0014). A device in no group stays as it is,
+    /// and the call succeeds. The output reports `devices-changed` when a group changed. A device is answered
+    /// `device-gone` when the output does not have it, and `not-supported` when it does not declare `grouping`, as
+    /// `join` is.
+    leave: func(device: string) -> result<_, error>;
 }
 
 /// A control surface: keys with displays.
@@ -542,7 +576,8 @@ interface surface {
 interface host-events {
     use output.{transport, position, now-playing, foreign};
 
-    /// The answer of `devices` has changed: a device arrived, left or changed what it declares.
+    /// The answer of `devices` has changed: a device arrived, left, changed what it declares, or joined or left a group
+    /// (0.16).
     devices-changed: func();
     key-down: func(device: string, row: u8, column: u8);
     key-up: func(device: string, row: u8, column: u8);

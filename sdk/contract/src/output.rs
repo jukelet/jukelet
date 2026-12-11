@@ -61,6 +61,10 @@ pub trait Harness {
 /// - Answer `not-supported` to an announcement in a way the device does not declare, changing nothing (contract 0.7).
 /// - Answer `device-gone` for a device it does not have.
 /// - List among the services it plays with an account of its own only services it plays (contract 0.15).
+/// - Name as a device's coordinator only another of its devices, which names none itself; answer `not-supported` to
+///   `join` and `leave` for a device that does not declare `grouping`; and, where a device declares it, answer
+///   `device-gone` to them for a device it does not have (contract 0.16). The suite does not group devices, and plays
+///   on a member of a group only through its coordinator; [`check_grouping`] takes the groups through the contract.
 pub fn check(harness: &mut dyn Harness) {
     let devices = harness.output().devices().expect("devices succeeds");
     assert_eq!(
@@ -91,11 +95,14 @@ pub fn check(harness: &mut dyn Harness) {
                 device.id
             );
         }
+        check_coordinator(&devices, device);
     }
+    check_without_grouping(harness, &devices);
     harness.settle();
     harness.reported();
 
-    for device in &devices {
+    // A member of a group plays only as a part of it, through its coordinator, which the suite plays on.
+    for device in devices.iter().filter(|device| device.coordinator.is_none()) {
         let id = &device.id;
         let account = harness.account(device);
         let request = |play, form| PlayRequest {
@@ -220,6 +227,460 @@ pub fn check(harness: &mut dyn Harness) {
         harness.output().set_volume(gone, 10),
         Err(Error::DeviceGone)
     );
+}
+
+/// The coordinator a device names is another device of the output, which names none (contract 0.16).
+fn check_coordinator(devices: &[Device], device: &Device) {
+    let id = &device.id;
+    let Some(coordinator) = &device.coordinator else {
+        return;
+    };
+    assert!(
+        coordinator != id,
+        "'{id}' names itself as its coordinator, where a coordinator names none"
+    );
+    let named = (devices.iter()).find(|other| other.id == *coordinator);
+    let named = named.unwrap_or_else(|| {
+        panic!(
+            "'{id}' names '{coordinator}' as its coordinator, which is not a device of the output"
+        )
+    });
+    assert_eq!(
+        named.coordinator, None,
+        "'{id}' names '{coordinator}' as its coordinator, which is itself a member of a group"
+    );
+}
+
+/// `join` and `leave` for a device that does not declare `grouping` are refused, and change nothing; where a device
+/// declares it, they are refused for a device the output does not have (contract 0.16).
+fn check_without_grouping(harness: &mut dyn Harness, devices: &[Device]) {
+    for device in devices.iter().filter(|device| !device.grouping) {
+        let id = &device.id;
+        assert_eq!(
+            harness.output().join(id.clone(), id.clone()),
+            Err(Error::NotSupported),
+            "'{id}' declares no grouping, and joins no group"
+        );
+        assert_eq!(
+            harness.output().leave(id.clone()),
+            Err(Error::NotSupported),
+            "'{id}' declares no grouping, and leaves no group"
+        );
+    }
+    let gone = String::from(NO_SUCH_DEVICE);
+    if let Some(device) = devices.iter().find(|device| device.grouping) {
+        let id = &device.id;
+        assert_eq!(
+            harness.output().join(gone.clone(), id.clone()),
+            Err(Error::DeviceGone),
+            "a device the output does not have joins no group"
+        );
+        assert_eq!(
+            harness.output().join(id.clone(), gone.clone()),
+            Err(Error::DeviceGone),
+            "'{id}' joins no device the output does not have"
+        );
+        assert_eq!(
+            harness.output().leave(gone),
+            Err(Error::DeviceGone),
+            "a device the output does not have leaves no group"
+        );
+    }
+    assert_eq!(
+        harness.output().devices().as_ref(),
+        Ok(&devices.to_vec()),
+        "a refused join or leave changes no group"
+    );
+}
+
+/// Takes an output's groups through the contract (contract 0.16, F-SES-7), for the tests of an output whose devices
+/// group. It needs two devices that declare `grouping` and are in no group, and uses a third when there is one. It
+/// plays on them and changes their groups, and leaves them in no group and stopped. On real hardware it makes sound and
+/// regroups speakers, so it is for made-up devices, or for real ones whose household agreed.
+///
+/// What an output whose devices group must do:
+///
+/// - Make a device a member of the group of another with `join`: report `devices-changed`, and after it the request
+///   of the device that joined `stopped`, name the coordinator in `devices` from then on, and play on on the
+///   coordinator.
+/// - Take a pause, going on and a play made for a member for the group's: report them for the coordinator only, under
+///   the request's number, and nothing of what the group plays for the member.
+/// - Keep a member's volume its own.
+/// - Take a join to the group a device is in, or to itself, as nothing to change.
+/// - Take a member out of its group with `leave`: the coordinator plays on, and the member plays nothing.
+/// - Split a group up when its coordinator leaves it: the coordinator plays on, alone.
+/// - With a third device: take a member for its group, and bring a coordinator's members along when it joins another
+///   group.
+/// - Answer `not-supported` to a join to a device that does not declare `grouping`.
+pub fn check_grouping(harness: &mut dyn Harness) {
+    let devices = harness.output().devices().expect("devices succeeds");
+    let alone: Vec<&Device> = (devices.iter())
+        .filter(|device| {
+            device.grouping
+                && device.coordinator.is_none()
+                && !(devices.iter()).any(|other| other.coordinator.as_ref() == Some(&device.id))
+        })
+        .collect();
+    let [a, b, rest @ ..] = &alone[..] else {
+        panic!(
+            "the grouping suite needs two devices that declare grouping and are in no group, and has {}",
+            alone.len()
+        );
+    };
+    let (a, b, c) = (*a, *b, rest.first().copied());
+    let (one, two) = (&a.id, &b.id);
+    harness.settle();
+    harness.reported();
+
+    // Each plays a request of its own.
+    play_and_hear(harness, a, 10, &[]);
+    play_and_hear(harness, b, 11, &[]);
+
+    // The second joins the first: its request is over, and the first plays on.
+    assert_eq!(
+        harness.output().join(two.clone(), one.clone()),
+        Ok(()),
+        "'{two}' joins '{one}'"
+    );
+    harness.settle();
+    let reported = harness.reported();
+    let changed = (reported.iter())
+        .position(|report| *report == Reported::DevicesChanged)
+        .unwrap_or_else(|| panic!("'{two}' reports devices-changed when it joins '{one}'"));
+    let stopped = (reported.iter())
+        .position(|report| {
+            matches!(
+                report,
+                Reported::TransportChanged { device, play: 11, state: Transport::Stopped } if device == two
+            )
+        })
+        .unwrap_or_else(|| panic!("'{two}' reports its request stopped when it joins '{one}'"));
+    assert!(
+        changed < stopped,
+        "'{two}' reports devices-changed before its request stopped when it joins '{one}': {reported:?}"
+    );
+    let states = transport_of(&of_device(&reported, two), two, 11, &[]);
+    assert_eq!(
+        states,
+        [Transport::Stopped],
+        "'{two}' reports its request stopped once when it joins '{one}', and nothing else of it"
+    );
+    let states = transport_of(&of_device(&reported, one), one, 10, &[]);
+    assert!(
+        !states.contains(&Transport::Stopped),
+        "'{one}' plays on when '{two}' joins it: {states:?}"
+    );
+    assert_eq!(
+        coordinators(harness, &[one, two]),
+        [None, Some(one.clone())],
+        "'{two}' names '{one}' as its coordinator after joining it, and '{one}' names none"
+    );
+
+    // What is made for the member is made for the group, and the coordinator alone reports it.
+    assert_eq!(
+        harness.output().pause(two.clone()),
+        Ok(()),
+        "'{two}' pauses its group"
+    );
+    harness.settle();
+    let reported = harness.reported();
+    member_silent(&reported, two);
+    let states = settled(transport_of(&reported, one, 10, &[]));
+    assert_eq!(
+        states,
+        [Transport::Paused],
+        "'{one}' reports that its group paused when '{two}' was paused"
+    );
+    assert_eq!(
+        harness.output().resume(two.clone()),
+        Ok(()),
+        "'{two}' goes on with its group"
+    );
+    harness.settle();
+    let reported = harness.reported();
+    member_silent(&reported, two);
+    let states = settled(transport_of(&reported, one, 10, &[]));
+    assert_eq!(
+        states,
+        [Transport::Playing],
+        "'{one}' reports that its group plays again when '{two}' went on"
+    );
+    let request = PlayRequest {
+        play: 12,
+        form: harness.playable(a),
+        title: "Jukelet's contract suite".into(),
+        start_ms: 0,
+        account: harness.account(a),
+    };
+    assert_eq!(
+        harness.output().play(two.clone(), request),
+        Ok(()),
+        "'{two}' takes a request for its group"
+    );
+    harness.settle();
+    let reported = harness.reported();
+    member_silent(&reported, two);
+    let states = transport_of(&reported, one, 12, &[10]);
+    assert_eq!(
+        states.last(),
+        Some(&Transport::Playing),
+        "'{one}' plays the request made for its member '{two}': {states:?}"
+    );
+
+    // A member's volume is its own.
+    if a.volume && b.volume {
+        check_member_volume(harness, one, two);
+    }
+
+    // A join to the group a device is in, or to itself, changes nothing.
+    let before = harness.output().devices();
+    for (device, to) in [(two, one), (one, one), (two, two), (one, two)] {
+        assert_eq!(
+            harness.output().join(device.clone(), to.clone()),
+            Ok(()),
+            "'{device}' joins '{to}', in whose group it is"
+        );
+    }
+    harness.settle();
+    let reported = harness.reported();
+    member_silent(&reported, two);
+    let states = transport_of(&reported, one, 12, &[]);
+    assert!(
+        !states.contains(&Transport::Stopped),
+        "'{one}' plays on when its group is joined again: {states:?}"
+    );
+    assert_eq!(
+        harness.output().devices(),
+        before,
+        "a join to the group a device is in changes nothing"
+    );
+
+    // The member leaves: the coordinator plays on, and the member plays nothing.
+    assert_eq!(
+        harness.output().leave(two.clone()),
+        Ok(()),
+        "'{two}' leaves its group"
+    );
+    harness.settle();
+    let reported = harness.reported();
+    assert!(
+        reported.contains(&Reported::DevicesChanged),
+        "'{two}' reports devices-changed when it leaves its group"
+    );
+    member_silent(&reported, two);
+    let states = transport_of(&reported, one, 12, &[]);
+    assert!(
+        !states.contains(&Transport::Stopped),
+        "'{one}' plays on when '{two}' leaves its group: {states:?}"
+    );
+    assert_eq!(
+        coordinators(harness, &[one, two]),
+        [None, None],
+        "'{two}' names no coordinator after it left its group"
+    );
+    assert!(
+        matches!(
+            harness.output().pause(two.clone()),
+            Err(Error::NotPlayable(_))
+        ),
+        "'{two}' plays nothing after it left its group"
+    );
+    assert_eq!(
+        harness.output().leave(two.clone()),
+        Ok(()),
+        "'{two}', in no group, leaves none"
+    );
+
+    // The coordinator leaves: its group splits up, and it plays on alone.
+    assert_eq!(harness.output().join(two.clone(), one.clone()), Ok(()));
+    assert_eq!(
+        harness.output().leave(one.clone()),
+        Ok(()),
+        "'{one}' leaves the group it coordinates"
+    );
+    harness.settle();
+    let reported = harness.reported();
+    assert!(
+        reported.contains(&Reported::DevicesChanged),
+        "'{one}' reports devices-changed when its group splits up"
+    );
+    member_silent(&reported, two);
+    let states = transport_of(&reported, one, 12, &[]);
+    assert!(
+        !states.contains(&Transport::Stopped),
+        "'{one}' plays on alone when it leaves the group it coordinates: {states:?}"
+    );
+    assert_eq!(
+        coordinators(harness, &[one, two]),
+        [None, None],
+        "'{one}' splits its group up when it leaves it"
+    );
+
+    if let Some(c) = c {
+        check_third(harness, one, two, &c.id);
+    }
+
+    // A device that does not group is joined by none.
+    if let Some(other) = devices.iter().find(|device| !device.grouping) {
+        let id = &other.id;
+        assert_eq!(
+            harness.output().join(two.clone(), id.clone()),
+            Err(Error::NotSupported),
+            "'{two}' joins no group of '{id}', which declares no grouping"
+        );
+    }
+
+    assert_eq!(harness.output().stop(one.clone()), Ok(()));
+    harness.settle();
+    let states = transport_of(&harness.reported(), one, 12, &[]);
+    assert_eq!(states, [Transport::Stopped], "'{one}' stops request 12");
+}
+
+/// With a third device, while the first plays request 12 alone: a device that joins a member joins its group, and a
+/// coordinator brings its members along when it joins another group. Every device is in no group at the end.
+fn check_third(harness: &mut dyn Harness, one: &str, two: &str, three: &str) {
+    assert_eq!(harness.output().join(two.into(), one.into()), Ok(()));
+    assert_eq!(
+        harness.output().join(three.into(), two.into()),
+        Ok(()),
+        "'{three}' joins '{two}'"
+    );
+    harness.settle();
+    member_silent(&harness.reported(), three);
+    let one_coordinates = Some(String::from(one));
+    assert_eq!(
+        coordinators(harness, &[one, two, three]),
+        [None, one_coordinates.clone(), one_coordinates.clone()],
+        "'{three}' joins the group of '{two}', which '{one}' coordinates"
+    );
+    assert_eq!(harness.output().leave(one.into()), Ok(()));
+    assert_eq!(harness.output().join(three.into(), two.into()), Ok(()));
+    assert_eq!(
+        harness.output().join(two.into(), one.into()),
+        Ok(()),
+        "'{two}' joins '{one}' with its member '{three}'"
+    );
+    harness.settle();
+    let reported = harness.reported();
+    member_silent(&reported, two);
+    member_silent(&reported, three);
+    assert_eq!(
+        coordinators(harness, &[one, two, three]),
+        [None, one_coordinates.clone(), one_coordinates],
+        "'{two}' brings its member '{three}' along when it joins '{one}'"
+    );
+    assert_eq!(harness.output().leave(one.into()), Ok(()));
+    harness.settle();
+    let states = transport_of(&harness.reported(), one, 12, &[]);
+    assert!(
+        !states.contains(&Transport::Stopped),
+        "'{one}' plays on while its group changes: {states:?}"
+    );
+    assert_eq!(
+        coordinators(harness, &[one, two, three]),
+        [None, None, None],
+        "'{one}' splits up its group of three when it leaves it"
+    );
+}
+
+/// The member's volume, set and put back, is its own: the coordinator's stays as it was.
+fn check_member_volume(harness: &mut dyn Harness, coordinator: &str, member: &str) {
+    let volume = |harness: &mut dyn Harness, id: &str| {
+        (harness.output().volume(id.into()))
+            .unwrap_or_else(|error| panic!("'{id}' tells its volume: {error:?}"))
+    };
+    let (theirs, before) = (volume(harness, coordinator), volume(harness, member));
+    let other = if before >= 5 { before - 5 } else { before + 5 };
+    for target in [other, before] {
+        assert_eq!(
+            harness.output().set_volume(member.into(), target),
+            Ok(()),
+            "'{member}' takes a volume of {target} in a group"
+        );
+        harness.settle();
+        let reported = harness.reported();
+        member_silent(&reported, member);
+        assert!(
+            (reported.iter()).any(|report| matches!(
+                report,
+                Reported::VolumeChanged { device, .. } if device == member
+            )),
+            "'{member}' reports the volume it took in a group"
+        );
+        assert_eq!(
+            volume(harness, coordinator),
+            theirs,
+            "'{coordinator}' keeps its volume when its member '{member}' is set to {target}"
+        );
+    }
+}
+
+/// Plays request `play` on the device and expects it to play.
+fn play_and_hear(harness: &mut dyn Harness, device: &Device, play: u64, replaced: &[u64]) {
+    let id = &device.id;
+    let request = PlayRequest {
+        play,
+        form: harness.playable(device),
+        title: "Jukelet's contract suite".into(),
+        start_ms: 0,
+        account: harness.account(device),
+    };
+    assert_eq!(
+        harness.output().play(id.clone(), request),
+        Ok(()),
+        "'{id}' takes request {play}"
+    );
+    harness.settle();
+    let states = transport_of(&of_device(&harness.reported(), id), id, play, replaced);
+    assert_eq!(
+        states.last(),
+        Some(&Transport::Playing),
+        "'{id}' plays request {play}: {states:?}"
+    );
+}
+
+/// The coordinators that these devices name, in their order.
+fn coordinators(harness: &mut dyn Harness, ids: &[&str]) -> Vec<Option<String>> {
+    let devices = harness.output().devices().expect("devices succeeds");
+    (ids.iter())
+        .map(|id| {
+            let device = (devices.iter()).find(|device| device.id == *id);
+            let device = device.unwrap_or_else(|| panic!("'{id}' is still a device of the output"));
+            device.coordinator.clone()
+        })
+        .collect()
+}
+
+/// What was reported of the device: of its requests, of what someone else plays on it, and of its volume.
+fn of_device(reported: &[Reported], id: &str) -> Vec<Reported> {
+    (reported.iter())
+        .filter(|report| match report {
+            Reported::TransportChanged { device, .. }
+            | Reported::PositionChanged { device, .. }
+            | Reported::MetadataChanged { device, .. }
+            | Reported::VolumeChanged { device, .. }
+            | Reported::ForeignChanged { device, .. } => device == id,
+            _ => false,
+        })
+        .cloned()
+        .collect()
+}
+
+/// Fails if a member of a group reported anything of what the group plays, which the coordinator alone reports.
+fn member_silent(reported: &[Reported], member: &str) {
+    for report in reported {
+        let (Reported::TransportChanged { device, .. }
+        | Reported::PositionChanged { device, .. }
+        | Reported::MetadataChanged { device, .. }
+        | Reported::ForeignChanged { device, .. }) = report
+        else {
+            continue;
+        };
+        assert!(
+            device != member,
+            "'{member}' is a member of a group and reported {report:?}, which only its coordinator reports"
+        );
+    }
 }
 
 /// Someone else plays on the device while request 4 plays. A report names a request's number only for the request

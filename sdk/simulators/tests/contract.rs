@@ -1,7 +1,8 @@
 //! The simulators pass the contract suites of their kinds, as every plugin must (NF-TEST-1).
 
 use jukelet_plugin_api::output::{
-    AcceptedForms, Device as OutputDevice, Output, PlayRequest, Position, Transport,
+    AcceptedForms, Device as OutputDevice, Foreign, NowPlaying, Output, PlayRequest, Position,
+    Transport,
 };
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
 use jukelet_plugin_api::types::{
@@ -399,6 +400,9 @@ struct Speakers {
     host: Recorder,
 }
 
+/// The network speakers, which join and leave groups.
+const ROOMS: [&str; 3] = ["living-room", "kitchen", "bedroom"];
+
 fn speakers() -> Speakers {
     let device = |id: &str, accepts| OutputDevice {
         id: id.into(),
@@ -406,22 +410,22 @@ fn speakers() -> Speakers {
         accepts,
         volume: id != "browser",
         announce: Default::default(),
+        grouping: ROOMS.contains(&id),
+        coordinator: None,
     };
     let host = Recorder::new();
+    // A network speaker: plain HTTP and its own client for one service, which plays with the account the speaker
+    // holds.
+    let room = || AcceptedForms {
+        services: vec!["spotify".into()],
+        http_schemes: vec!["http".into()],
+        local_files: false,
+        containers: vec!["mp3".into(), "mp4".into()],
+        codecs: vec!["aac".into(), "mp3".into()],
+        own_accounts: vec!["spotify".into()],
+    };
     let devices = vec![
-        // A network speaker: plain HTTP and its own client for one service, which plays with the account the speaker
-        // holds.
-        device(
-            "living-room",
-            AcceptedForms {
-                services: vec!["spotify".into()],
-                http_schemes: vec!["http".into()],
-                local_files: false,
-                containers: vec!["mp3".into(), "mp4".into()],
-                codecs: vec!["aac".into(), "mp3".into()],
-                own_accounts: vec!["spotify".into()],
-            },
-        ),
+        device("living-room", room()),
         // The node's own audio output.
         device(
             "jack",
@@ -447,6 +451,8 @@ fn speakers() -> Speakers {
                 own_accounts: vec![],
             },
         ),
+        device("kitchen", room()),
+        device("bedroom", room()),
     ];
     Speakers {
         output: SimulatedOutput::new(devices, Box::new(host.clone())),
@@ -506,6 +512,154 @@ fn the_simulated_output_passes_the_output_suite() {
     output::check(&mut speakers());
 }
 
+#[test]
+fn the_simulated_output_passes_the_grouping_suite() {
+    output::check_grouping(&mut speakers());
+}
+
+/// A request for a simulated output, with this number, of a stream the network speakers play.
+fn radio(play: u64) -> PlayRequest {
+    PlayRequest {
+        play,
+        form: stream("http://stream.example/radio.mp3"),
+        title: "Radio".into(),
+        start_ms: 0,
+        account: None,
+    }
+}
+
+/// A member of a group stands for its group in what a test does on a simulated output, as in what the host does
+/// (contract 0.16): someone else who plays on it plays on the group, and what it says it plays is said by the
+/// coordinator. Its volume is its own.
+#[test]
+fn a_member_of_a_simulated_group_stands_for_its_group() {
+    let Speakers { mut output, host } = speakers();
+    output.play("living-room".into(), radio(1)).unwrap();
+    while output.tick() {}
+    output.join("kitchen".into(), "living-room".into()).unwrap();
+    host.take();
+    output.report_position("kitchen", 4000, None);
+    output.take_over("kitchen").unwrap();
+    output.set_volume("kitchen".into(), 40).unwrap();
+    let foreign = Foreign {
+        state: Transport::Playing,
+        metadata: NowPlaying {
+            title: Some("Something else".into()),
+            ..NowPlaying::default()
+        },
+        position: None,
+    };
+    let room = || String::from("living-room");
+    assert_eq!(
+        host.take(),
+        [
+            Reported::PositionChanged {
+                device: room(),
+                play: 1,
+                position: Position {
+                    elapsed_ms: 4000,
+                    duration_ms: None
+                }
+            },
+            Reported::TransportChanged {
+                device: room(),
+                play: 1,
+                state: Transport::Stopped
+            },
+            Reported::ForeignChanged {
+                device: room(),
+                playing: Some(foreign)
+            },
+            Reported::VolumeChanged {
+                device: "kitchen".into(),
+                percent: 40
+            },
+        ]
+    );
+    assert_eq!(output.volume("living-room".into()), Ok(START_VOLUME));
+    assert_eq!(output.current("kitchen"), None, "a member has no request");
+}
+
+/// A device that joins a group gives up what someone else played on it, and the clip over its request, as well as
+/// its request: after the change of the groups is reported, each is reported over (contract 0.16).
+#[test]
+fn a_simulated_device_that_joins_a_group_gives_up_what_it_played() {
+    let Speakers { mut output, host } = speakers();
+    output.play("kitchen".into(), radio(1)).unwrap();
+    while output.tick() {}
+    output.take_over("bedroom").unwrap();
+    output.play("living-room".into(), radio(2)).unwrap();
+    while output.tick() {}
+    host.take();
+
+    output.join("bedroom".into(), "kitchen".into()).unwrap();
+    assert_eq!(
+        host.take(),
+        [
+            Reported::DevicesChanged,
+            Reported::ForeignChanged {
+                device: "bedroom".into(),
+                playing: None
+            },
+        ]
+    );
+    // The living room brings nothing along, and its request is over.
+    output.join("living-room".into(), "bedroom".into()).unwrap();
+    assert_eq!(
+        host.take(),
+        [
+            Reported::DevicesChanged,
+            Reported::TransportChanged {
+                device: "living-room".into(),
+                play: 2,
+                state: Transport::Stopped
+            },
+        ]
+    );
+    let coordinators: Vec<_> = (output.devices().unwrap().into_iter())
+        .map(|device| (device.id, device.coordinator))
+        .filter(|(_, coordinator)| coordinator.is_some())
+        .collect();
+    assert_eq!(
+        coordinators,
+        [
+            ("living-room".into(), Some("kitchen".into())),
+            ("bedroom".into(), Some("kitchen".into())),
+        ],
+        "a device that joins a member joins its group"
+    );
+    assert_eq!(
+        output.current("kitchen"),
+        Some((1, true)),
+        "the coordinator plays on"
+    );
+
+    // A group made before the output was, as outside the host: the member plays through its coordinator.
+    let host = Recorder::new();
+    let speaker = |id: &str, coordinator: Option<&str>| OutputDevice {
+        id: id.into(),
+        name: id.into(),
+        accepts: AcceptedForms {
+            http_schemes: vec!["http".into()],
+            ..AcceptedForms::default()
+        },
+        volume: true,
+        announce: Default::default(),
+        grouping: false,
+        coordinator: coordinator.map(String::from),
+    };
+    let devices = vec![speaker("hall", None), speaker("porch", Some("hall"))];
+    let mut output = SimulatedOutput::new(devices, Box::new(host.clone()));
+    output.play("porch".into(), radio(3)).unwrap();
+    while output.tick() {}
+    assert_eq!(output.current("hall"), Some((3, true)));
+    assert_eq!(
+        output.leave("porch".into()),
+        Err(Error::NotSupported),
+        "a device that declares no grouping leaves no group, also one made outside the host"
+    );
+}
+
 /// The speakers, telling the position of what plays just before each request, as a real device that reports once
 /// a second may: a report of the request that is replaced, sent while it was current (found by the review of C1).
 /// The second field holds the devices whose request still plays; one that stopped is not told of.
@@ -553,6 +707,12 @@ impl Output for Chatty {
     }
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.0.output.set_volume(device, percent)
+    }
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
+        self.0.output.join(device, coordinator)
+    }
+    fn leave(&mut self, device: String) -> Result<(), Error> {
+        self.0.output.leave(device)
     }
 }
 

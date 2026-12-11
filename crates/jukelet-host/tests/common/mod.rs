@@ -132,6 +132,12 @@ impl Output for Shared<SimulatedOutput> {
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.0.borrow_mut().set_volume(device, percent)
     }
+    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
+        self.0.borrow_mut().join(device, coordinator)
+    }
+    fn leave(&mut self, device: String) -> Result<(), Error> {
+        self.0.borrow_mut().leave(device)
+    }
 }
 
 impl Surface for Shared<VirtualSurface> {
@@ -225,6 +231,8 @@ impl Output for Fickle {
             accepts,
             volume: false,
             announce: Default::default(),
+            grouping: false,
+            coordinator: None,
         };
         Ok(if self.state.borrow().unplugged {
             vec![]
@@ -812,6 +820,8 @@ impl Plugins for Simulators {
                     ..AnnounceStrategies::default()
                 },
             },
+            grouping: false,
+            coordinator: None,
         };
         let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
         *self.output.borrow_mut() = Some(output.clone());

@@ -669,6 +669,10 @@ impl Worker {
                                 accepts: AcceptedForms::default(),
                                 volume: false,
                                 announce: AnnounceStrategies::default(),
+                                // The service's Web API groups no devices, so neither does the output: `join` and
+                                // `leave` answer `not-supported` (contract 0.16).
+                                grouping: false,
+                                coordinator: None,
                             },
                             accounts: Vec::new(),
                         });

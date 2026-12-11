@@ -560,6 +560,13 @@ impl Output for Sonos {
                 when_silent: true,
                 ..AnnounceStrategies::default()
             },
+            // The plugin reports no groups yet (contract 0.16): a speaker names no coordinator and joins and leaves
+            // nothing (`not-supported`). It reads the groups only to send a speaker's commands to the coordinator of
+            // its group, and reports what comes of them for the speaker it was asked for (ADR 0029), which a member of
+            // a group that the contract knows of may not do; so to the host each speaker is a device of its own, as
+            // before.
+            grouping: false,
+            coordinator: None,
         };
         Ok(self.speakers.iter().map(device).collect())
     }
