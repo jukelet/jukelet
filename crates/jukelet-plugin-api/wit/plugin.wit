@@ -4,16 +4,17 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.16 holds what milestones 0.3 to 0.5 use so far: a source that lists and offers items with their type,
+/// Version 0.17 holds what milestones 0.3 to 0.6 use so far: a source that lists and offers items with their type,
 /// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
 /// which of its accounts are signed in (F-SRC-9), signs one in, and is asked for the account of whoever listens or
 /// looks (F-SRC-10), searches its catalogue and marks a favourite at an account (F-SRC-1); an output that plays one
 /// item, with the account of whoever listens where it plays with an account of its own, says which services it plays
 /// with an account it holds itself, pauses and goes on, reports its position, what it plays and its volume, declares
 /// how it makes an announcement heard (ADR 0021), reports what someone else plays on it (F-SES-8), and groups its
-/// devices (F-SES-7); a control surface with a key grid; and the events a plugin reports to the host. It is a subset
+/// devices (F-SES-7); a control surface with a key grid; an integration that follows the node and asks it to act
+/// through the application API (F-ACT-12); and the events a plugin reports to the host. It is a subset
 /// of the draft in `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.16.0;
+package jukelet:plugin@0.17.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -611,6 +612,42 @@ interface host-events {
     volume-changed: func(device: string, percent: u8);
 }
 
+/// An integration (0.17, F-ACT-12): a plugin with no devices that follows what the node does and asks it to act, as a
+/// bridge to a home automation system does. It speaks the application API (ADR 0007): it is handed the events of the
+/// API's stream and asks the API's commands and queries by their names, with the API's JSON, through `host-api`. The
+/// host calls it only on the node's thread, one call at a time.
+interface integration {
+    /// Something changed: an event of the API's stream, as the JSON the stream carries in a message's `event`, with
+    /// the new state in full. A new instance is handed first the state the node last reported of every surface, output
+    /// and station, one event each, and then every change, in the order the node made them. An event of a kind the
+    /// plugin does not know is passed over, as the API adds kinds within its major version.
+    changed: func(event: string);
+    /// The answer to the request of `host-api` with this number: the operation's output as JSON (`null` for a command
+    /// that returns nothing), or the API's error as JSON, with its `kind`, `message` and `reason`. Every request is
+    /// answered once, at a later call than the one that asked it; a number the plugin does not know is passed over.
+    answered: func(request: u64, answer: result<string, string>);
+    /// The plugin's turn to do what it has to, as to pass on what its service sent: called on the node's thread at
+    /// each step of the node, many times a second. A plugin with nothing to do returns at once; a call that waits
+    /// holds the node.
+    poll: func();
+}
+
+/// What an integration asks of the host (0.17). Each call returns at once with the request's number, new for every
+/// request of the instance; the node performs the operation at its next step and answers with `answered`. The node
+/// performs them for the integration as the household's profile: it may control playback and read what any client
+/// of the API may, and may not make a private profile active, lift a restriction or read history (ADR 0013). A
+/// command or query of the configuration, of the accounts of sources, of users or of the node's setup (`config.*`,
+/// `account.*`, `user.*`, `setup.*`) is answered `permission`; a name the API does not have, or not of that kind, `validation`, with the reason
+/// `no-such-operation`; an input that is not the operation's, `validation`, with the reason `malformed`.
+interface host-api {
+    /// Asks the command of the API with this name (`playback.stop`), with its input as JSON, as the body of
+    /// `POST /api/v1/commands/{name}` carries it.
+    command: func(name: string, input: string) -> u64;
+    /// Asks the query of the API with this name (`playback.now-playing`), with its fields as a JSON object, as the
+    /// parameters of `GET /api/v1/queries/{name}` give them.
+    query: func(name: string, input: string) -> u64;
+}
+
 world source-plugin {
     export source;
 }
@@ -629,4 +666,9 @@ world output-plugin {
 world surface-plugin {
     import host-events;
     export surface;
+}
+
+world integration-plugin {
+    import host-api;
+    export integration;
 }

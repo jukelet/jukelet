@@ -14,13 +14,15 @@ use syn::{FnArg, GenericArgument, Item, Pat, PathArguments, ReturnType, TraitIte
 use wit_parser::{Resolve, Type, TypeDefKind};
 
 /// The interfaces of the contract; each has the module `src/<name with underscores>.rs`.
-const INTERFACES: [&str; 6] = [
+const INTERFACES: [&str; 8] = [
     "types",
     "source",
     "tree-provider",
     "output",
     "surface",
     "host-events",
+    "integration",
+    "host-api",
 ];
 
 /// Methods of a trait that stand for a world rather than a function of its interface, each with the trait it is of:
