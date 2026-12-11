@@ -3,7 +3,7 @@
 
 use jukelet_core::identifiers::{self, RESERVE_MS};
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::storage::{Record, Write};
+use jukelet_core::storage::{MemoryStore, Record, Store, Write};
 use jukelet_core::time::Reading;
 use jukelet_core::{Core, Event, Input, Output, Setup, StationSetup};
 use jukelet_domain::id::{ConfigKey, NodeId, RecordId, RecordKind};
@@ -310,4 +310,64 @@ fn a_kept_time_at_the_last_time_an_identifier_holds_is_not_read() {
     let (one, _) = core.record_id(RecordKind::Event);
     let (two, _) = core.record_id(RecordKind::Event);
     assert!(one < two, "identifiers still differ: {one:?} {two:?}");
+}
+
+#[test]
+fn after_a_restore_identifiers_begin_past_what_the_copied_node_made_since() {
+    // The node keeps its first time; a backup is taken; the node goes on for ten minutes.
+    let mut before = node();
+    read(&mut before, 0, NOON, true);
+    let (_, kept) = made(&mut before, 1);
+    let mut backup = MemoryStore::new();
+    let writes = (kept.into_iter()).map(|record| Write::Put {
+        collection: identifiers::COLLECTION.into(),
+        key: record.key,
+        value: record.value,
+    });
+    backup.apply(writes.collect()).unwrap();
+    let ten_minutes = 10 * 60_000;
+    read(&mut before, ten_minutes, NOON + ten_minutes, true);
+    let (since, _) = made(&mut before, 3);
+
+    // The backup is put back and the node starts again, at the time it stopped.
+    identifiers::mark_restored(&mut backup).unwrap();
+    let mut after = restored(backup.scan(identifiers::COLLECTION, "", 10).unwrap());
+    read(&mut after, 0, NOON + ten_minutes, true);
+    let (next, write) = after.record_id(RecordKind::Event);
+    assert!(
+        since.iter().all(|id| *id < next),
+        "{next:?} after {since:?}"
+    );
+    assert_eq!(next.time_ms(), NOON + ten_minutes + RESERVE_MS + 1);
+    let write = record(write.expect("the restored node keeps its time at once"));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&write.value).unwrap(),
+        serde_json::json!({ "until-ms": next.time_ms() + RESERVE_MS }),
+        "and the mark of the restore is gone"
+    );
+}
+
+#[test]
+fn a_store_without_a_kept_time_is_marked_as_restored_too() {
+    let mut store = MemoryStore::new();
+    identifiers::mark_restored(&mut store).unwrap();
+    let mut core = restored(store.scan(identifiers::COLLECTION, "", 10).unwrap());
+    read(&mut core, 0, NOON, true);
+    let (id, _) = core.record_id(RecordKind::Event);
+    assert_eq!(id.time_ms(), NOON + RESERVE_MS + 1);
+}
+
+#[test]
+fn identifiers_made_after_a_restore_before_a_reading_of_the_clock_keep_the_mark() {
+    let mut store = MemoryStore::new();
+    identifiers::mark_restored(&mut store).unwrap();
+    let mut core = restored(store.scan(identifiers::COLLECTION, "", 10).unwrap());
+    let (_, write) = core.record_id(RecordKind::Event);
+    let write = record(write.expect("the time is kept"));
+
+    // The node stops before its clock is read, and starts again.
+    let mut again = restored(vec![write]);
+    read(&mut again, 0, NOON, true);
+    let (id, _) = again.record_id(RecordKind::Event);
+    assert_eq!(id.time_ms(), NOON + RESERVE_MS + 1);
 }
