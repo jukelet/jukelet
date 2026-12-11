@@ -402,6 +402,8 @@ fn a_role_grants_what_the_table_of_adr_0013_says() {
             activate_private: Access::Only(profiles(&["own-private", "mia", "leo"])),
             override_restrictions: true,
             see_profiles: Access::Every,
+            // Manages users, tokens, plugins, sources, secrets and updates, and reads the audit trail.
+            administer: true,
         }
     );
     let member = Grants::of(Role::Member, &own, &permitted);
@@ -414,6 +416,7 @@ fn a_role_grants_what_the_table_of_adr_0013_says() {
             override_restrictions: true,
             // The profiles permitted to it, as ADR 0013 says; its own private profiles only if they are permitted.
             see_profiles: Access::Only(profiles(&["mia", "leo"])),
+            administer: false,
         }
     );
     // S-10: the member sees Mia's and Leo's history, and not Dad's profile.
@@ -528,6 +531,7 @@ fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
             override_restrictions: false,
             // Dad's profile was never the member's to see.
             see_profiles: Access::Only(profiles(&["mia"])),
+            administer: false,
         }
     );
     assert!(
