@@ -2693,11 +2693,14 @@ impl Core {
     }
 
     /// "Who is listening?" on the station `s` (F-ACT-10): the name of its active profile, whose limits, progress and
-    /// language the station goes by.
+    /// language the station goes by; for a private profile, that a private profile listens, and not which (C-04).
     fn say_profile(&self, s: usize, surface: SurfaceId) -> Vec<Output> {
-        let name = self.stations[s].active_profile().name.clone();
-        let message =
-            message::Message::new(message::LISTENING).with("name", message::Value::Text(name));
+        let profile = self.stations[s].active_profile();
+        let message = match profile.private {
+            true => message::Message::new(message::LISTENING_PRIVATE),
+            false => message::Message::new(message::LISTENING)
+                .with("name", message::Value::Text(profile.name.clone())),
+        };
         vec![self.speak(
             s,
             message,

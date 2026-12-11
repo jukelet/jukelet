@@ -267,17 +267,18 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
         kept(&sounds),
         [
             "Nie wiem, która jest godzina.",
+            "Słucha profil prywatny.",
             "Ta stacja nie mówi, co gra."
         ]
     );
-    assert_eq!(count(), 2);
+    assert_eq!(count(), 3);
 
     // Said now, it is not made again.
     says(&mut home, Message::new("station-does-not-say"));
     let (title, path) = sound(&home).expect("the output was handed the sound");
     assert_eq!(title, "Ta stacja nie mówi, co gra.");
     assert!(in_folder(&path, &sounds), "{path:?}");
-    assert_eq!(count(), 2);
+    assert_eq!(count(), 3);
 
     // A household that speaks English has its English sound made.
     let english = document(&script, true).replace("language: pl", "language: en");
@@ -288,13 +289,15 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
     assert_eq!(
         kept(&sounds),
         [
+            "A private profile is listening.",
             "I don't know what time it is.",
             "Nie wiem, która jest godzina.",
+            "Słucha profil prywatny.",
             "Ta stacja nie mówi, co gra.",
             "This station does not say what it plays."
         ]
     );
-    assert_eq!(count(), 4);
+    assert_eq!(count(), 6);
 
     // A text whose recording cannot be played is said by the voice, so its sound is made ahead as well; the log says
     // so once, not at each change.
@@ -318,10 +321,11 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
         kept(&sounds),
         [
             "Nie wiem, która jest godzina.",
+            "Słucha profil prywatny.",
             "Ta stacja nie mówi, co gra."
         ]
     );
-    assert_eq!(count(), 6);
+    assert_eq!(count(), 9);
 
     // One whose recording can be played has none made; a text without a recording still has.
     let folder = here.join("config");
@@ -332,8 +336,11 @@ fn the_texts_said_without_values_are_made_ahead_of_time_when_the_configuration_c
     home.node.use_speech_folder(other.clone());
     home.node.pump();
     home.node.wait_for_speech(Duration::from_secs(10));
-    assert_eq!(kept(&other), ["Nie wiem, która jest godzina."]);
-    assert_eq!(count(), 7);
+    assert_eq!(
+        kept(&other),
+        ["Nie wiem, która jest godzina.", "Słucha profil prywatny."]
+    );
+    assert_eq!(count(), 11);
     let _ = std::fs::remove_dir_all(&here);
 }
 

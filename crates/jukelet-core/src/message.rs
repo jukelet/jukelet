@@ -91,6 +91,9 @@ pub const TIME_UNKNOWN: &str = "time-unknown";
 /// Who is listening: the station's active profile (F-ACT-10): its value `name`, the profile's name.
 pub const LISTENING: &str = "listening";
 
+/// That a private profile is listening, which the station does not name (F-ACT-10, C-04).
+pub const LISTENING_PRIVATE: &str = "listening-private";
+
 /// The name of a key, as it is drawn (F-ACT-9): its value `name`.
 pub const TILE_NAME: &str = "tile-name";
 
