@@ -85,12 +85,12 @@ fn serve_with(
     file: PathBuf,
     media: Option<std::net::SocketAddr>,
 ) -> (Server, Arc<Mutex<Option<String>>>) {
-    serve_any(file, None, media, None)
+    serve_any(file, None, media, None, None)
 }
 
 /// As [`serve`], with a stream at `url` for the source's one item.
 fn serve_stream(url: String) -> (Server, Arc<Mutex<Option<String>>>) {
-    serve_any(PathBuf::new(), Some(url), None, None)
+    serve_any(PathBuf::new(), Some(url), None, None, None)
 }
 
 /// As [`serve_with`] a listener for media, with the node's log at its detailed level, its lines kept in `lines` as
@@ -104,14 +104,17 @@ fn serve_logged(
         None,
         Some("127.0.0.1:0".parse().unwrap()),
         Some(lines),
+        None,
     )
 }
 
+/// As [`serve_any`], where `found` holds the address the machine has on its local network, if any.
 fn serve_any(
     file: PathBuf,
     stream: Option<String>,
     media: Option<std::net::SocketAddr>,
     lines: Option<Arc<Mutex<Vec<String>>>>,
+    found: Option<Arc<Mutex<Option<std::net::IpAddr>>>>,
 ) -> (Server, Arc<Mutex<Option<String>>>) {
     let handed = Arc::new(Mutex::new(None));
     let seen = handed.clone();
@@ -133,6 +136,9 @@ fn serve_any(
             };
             let mut node = Node::start(&config, &plugins, Some(media))?;
             node.log_in_detail(lines.is_some());
+            if let Some(found) = found {
+                node.find_address_with(move || *found.lock().unwrap());
+            }
             let output = plugins
                 .simulators
                 .output
@@ -489,43 +495,83 @@ fn a_listener_for_media_serves_the_files_handed_out_and_nothing_else() {
     );
 }
 
-/// An address of every interface is named to outputs by an address of this machine on a local network, never by the
-/// unspecified one; a machine without such an address refuses to start, and says why.
+/// A listener of every interface is named to outputs by the address this machine has on its local network when a file
+/// is handed out, never by the unspecified one: a node starts before the network gives it an address, refuses a file
+/// while it has none and says why, and hands the file out once it has one.
 #[test]
-fn a_listener_on_every_interface_is_named_by_a_local_address() {
+fn a_listener_on_every_interface_is_named_when_a_file_is_handed_out() {
     let (file, _) = fixture("every-interface");
-    let pages = jukelet_host::server::Pages::None;
-    let started = Server::start_with_media(
-        "127.0.0.1:0".parse().unwrap(),
-        pages,
+    let found = Arc::new(Mutex::new(None));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let (server, handed) = serve_any(
+        file,
+        None,
         Some("0.0.0.0:0".parse().unwrap()),
-        move |media| {
-            let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").unwrap();
-            let plugins = WithFile {
-                simulators: Simulators::default(),
-                file,
-                stream: None,
-            };
-            let node = Node::start(&config, &plugins, Some(media))?;
-            Ok((node, Box::new(|_: &mut Node| {}) as Tick))
-        },
+        Some(lines.clone()),
+        Some(found.clone()),
     );
-    match started {
-        Ok(server) => {
-            let named = server.media_address().unwrap();
-            assert!(
-                !named.ip().is_unspecified() && !named.ip().is_loopback(),
-                "{named}"
-            );
-            server.stop();
-        }
-        Err(problems) => assert!(
-            problems
-                .iter()
-                .any(|problem| problem.contains("name an address of its own")),
-            "{problems:?}"
-        ),
+    let port = server.media_address().unwrap().port();
+    assert_ne!(port, 0);
+
+    let pressed = post(
+        server.address(),
+        "/api/v1/commands/surface.press",
+        json!({ "surface": "deck", "key": 0 }),
+    );
+    assert_eq!(pressed.status, 200);
+    let start = Instant::now();
+    while !lines
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|line| line.contains("no address on the local network now"))
+    {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            lines.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(10));
     }
+    assert_eq!(*handed.lock().unwrap(), None);
+
+    // A made-up address of a private network.
+    *found.lock().unwrap() = Some("10.0.0.7".parse().unwrap());
+    let pressed = post(
+        server.address(),
+        "/api/v1/commands/surface.press",
+        json!({ "surface": "deck", "key": 0 }),
+    );
+    assert_eq!(pressed.status, 200);
+    let start = Instant::now();
+    let url = loop {
+        if let Some(url) = handed.lock().unwrap().clone() {
+            break url;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the output was handed nothing: {:?}",
+            lines.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(
+        url.starts_with(&format!("http://10.0.0.7:{port}/media/")),
+        "{url}"
+    );
+    server.stop();
+}
+
+/// The address the program says for a listener of every interface is this machine's on a local network, or the
+/// unspecified one while it has none; never the loopback.
+#[test]
+fn a_listener_on_every_interface_is_said_by_a_local_address() {
+    let (file, _) = fixture("every-interface-said");
+    let (server, _) = serve_with(file, Some("0.0.0.0:0".parse().unwrap()));
+    let said = server.media_address().unwrap();
+    assert!(!said.ip().is_loopback(), "{said}");
+    assert_ne!(said.port(), 0);
+    server.stop();
 }
 
 /// A download that a speaker holds open without reading, as a paused one, does not keep the server from stopping.

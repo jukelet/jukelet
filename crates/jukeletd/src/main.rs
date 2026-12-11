@@ -44,8 +44,9 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
   --media <address>:<port>
                  Serve the local files the node hands to network speakers at this address of the local
                  network too, and nothing else there; 0.0.0.0 is every interface, named to the speakers by
-                 the first private IPv4 address of an interface that is up. Without it, only outputs on this
-                 machine can fetch them.
+                 the first private IPv4 address of an interface that is up when a file is handed out, so the
+                 node starts before the network gives it one. Without it, only outputs on this machine can
+                 fetch them.
   --hooks <address>:<port>
                  Take incoming webhooks at this address of the local network: POST /hooks/<token>
                  from senders on the local network, and nothing else there. A token is made with

@@ -106,7 +106,9 @@ A network speaker fetches a local file from the node, so start such a node with 
 listener, on the local network, that serves the files the node hands to outputs and nothing else, to senders of the
 local network only. The API stays on this machine. With `0.0.0.0` the node names itself to speakers by the first
 private IPv4 address of its interfaces; on a machine with several, or with a full-tunnel VPN, name the address
-(`--media 192.168.1.10:7879`). The address is read when the node starts.
+(`--media 192.168.1.10:7879`). With `0.0.0.0` the address is found each time the node hands a speaker a file, so a
+node started before the network gave the machine an address starts all the same, and one whose address changed
+hands out the new one.
 In the same way `--hooks 0.0.0.0:7880` takes incoming webhooks from the local network, `POST /hooks/<token>` and
 nothing else; `jukeletd hook <name> --state <folder>` makes a token, and a rule with `when: { webhook: <name> }`
 fires when it is called (`docs/config-schema.md`, "Incoming webhooks as built").

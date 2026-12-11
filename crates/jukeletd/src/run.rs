@@ -50,6 +50,9 @@ pub fn run(
     Ok(())
 }
 
+/// How a listener of every interface is named while the machine has no address on a local network to name it by.
+const EVERY_INTERFACE: &str = "0.0.0.0:";
+
 /// What the program says when it runs. It names the managed file and says when it is not there: a mistyped
 /// path must not pass for a household that changed nothing yet.
 fn banner(
@@ -68,11 +71,19 @@ fn banner(
         ),
         None => "  Changes cannot be made through it: it was started without --state\n".into(),
     };
-    let speakers = media.map_or(String::new(), |media| {
-        format!("  Speakers on the network fetch its files from http://{media}/media\n")
+    let speakers = media.map_or(String::new(), |media| match media.strip_prefix(EVERY_INTERFACE) {
+        Some(port) => format!(
+            "  Speakers on the network fetch its files from port {port} of this machine's address on the local \
+             network, which it has none of yet\n"
+        ),
+        None => format!("  Speakers on the network fetch its files from http://{media}/media\n"),
     });
-    let hooks = hooks.map_or(String::new(), |hooks| {
-        format!("  It takes webhooks at http://{hooks}/hooks/<token>\n")
+    let hooks = hooks.map_or(String::new(), |hooks| match hooks.strip_prefix(EVERY_INTERFACE) {
+        Some(port) => format!(
+            "  It takes webhooks at port {port} of this machine's address on the local network, which it has none \
+             of yet\n"
+        ),
+        None => format!("  It takes webhooks at http://{hooks}/hooks/<token>\n"),
     });
     format!(
         "Jukelet is running at http://{address}\n\n  Its configuration is {}\n{changes}{speakers}{hooks}  Stop it with Ctrl-C.\n",
@@ -240,6 +251,18 @@ mod tests {
                 "from http://192.0.2.10:7879/media\n  It takes webhooks at \
                  http://192.0.2.10:7880/hooks/<token>\n  Stop it with Ctrl-C.\n"
             ),
+            "{said}"
+        );
+        let said = banner(
+            "a",
+            Path::new("home.d"),
+            None,
+            (Some("0.0.0.0:7879"), Some("0.0.0.0:7880")),
+        );
+        let unnamed = "of this machine's address on the local network, which it has none of yet\n";
+        assert!(
+            said.contains(&format!("its files from port 7879 {unnamed}"))
+                && said.contains(&format!("webhooks at port 7880 {unnamed}")),
             "{said}"
         );
     }
