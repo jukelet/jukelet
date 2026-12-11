@@ -33,11 +33,11 @@
 # Run
 
 - [Installing a node on Linux](install.md)
-- [Configuration]()
+- [Configuration](run/configuration.md)
 - [Recipes]()
-- [Backups]()
+- [Backups](run/backups.md)
 - [Updates]()
-- [The log]()
+- [The log](run/log.md)
 - [Network, security and privacy]()
 
 # Extend
