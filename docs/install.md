@@ -93,7 +93,7 @@ A Stream Deck is a HID device, which on Linux is root's alone unless a rule give
 sudo install -m 0644 60-jukelet-streamdeck.rules /etc/udev/rules.d/
 sudo udevadm control --reload
 sudo udevadm trigger --subsystem-match=hidraw
-ls -l /dev/hidraw*        # the deck's device: crw-rw---- root plugdev
+ls -l /dev/hidraw*        # the deck's device: crw-rw---- root plugdev (crw-rw----+ beside a desktop session)
 ```
 
 Plugging the deck out and in again does the same as the last two commands. A rule written earlier for the deck
@@ -199,13 +199,13 @@ the terminal ("Accounts as built" in section 10 of [the configuration schema](co
 
 ## Updating
 
-Build and copy the new programs as in step 1. On the machine, keep the old program and a copy of the state, which a
-newer node may change in a way an older one does not read:
+Build and copy the new programs as in step 1. On the machine, keep the old programs and a copy of the state, which
+a newer node may change in a way an older one does not read:
 
 ```sh
 sudo systemctl stop jukelet
 sudo cp -a /var/lib/jukelet /var/lib/jukelet.before-update
-sudo cp -a /usr/local/bin/jukeletd /usr/local/bin/jukeletd.previous
+for program in jukeletd jukelet; do sudo cp -a /usr/local/bin/$program /usr/local/bin/$program.previous; done
 sudo install -m 0755 jukeletd jukelet /usr/local/bin/
 sudo systemctl start jukelet
 ```
@@ -214,7 +214,7 @@ To go back:
 
 ```sh
 sudo systemctl stop jukelet
-sudo cp -a /usr/local/bin/jukeletd.previous /usr/local/bin/jukeletd
+for program in jukeletd jukelet; do sudo cp -a /usr/local/bin/$program.previous /usr/local/bin/$program; done
 sudo rm -rf /var/lib/jukelet && sudo cp -a /var/lib/jukelet.before-update /var/lib/jukelet
 sudo systemctl start jukelet
 ```
@@ -228,7 +228,16 @@ copies once the new version runs as it should.
 Stop the old node for good (`sudo systemctl disable --now jukelet`), install the new machine as above without
 starting it, and move the state folder: `identity.json` holds the sign-ins of the accounts, and Spotify replaces a
 sign-in's token each time it is used, so two nodes with copies of one state folder sign each other out. On the old
-machine, `sudo tar -C /var/lib -czf jukelet-state.tar.gz jukelet`; on the new one, after copying the archive:
+machine, `sudo tar -C /var/lib -czf jukelet-state.tar.gz jukelet`.
+
+A service that has started once has made a state folder of its own, which the moved one must not be mixed into.
+If `/var/lib/jukelet` is there on the new machine, set it aside first:
+
+```sh
+sudo systemctl stop jukelet && sudo mv /var/lib/jukelet /var/lib/jukelet.unused
+```
+
+Then, on the new machine, after copying the archive:
 
 ```sh
 sudo tar -C /var/lib -xzf jukelet-state.tar.gz
@@ -237,7 +246,8 @@ sudo systemctl enable --now jukelet
 ```
 
 A node that was started by hand, with a state folder of another name, is stopped first (Ctrl-C, or `kill` with
-its process number), so that it writes what it keeps; then its folder is copied into place on the same machine:
+its process number), so that it writes what it keeps; then its folder is copied into place on the same machine,
+with `/var/lib/jukelet` set aside as above if it is there:
 
 ```sh
 sudo cp -a <its state folder> /var/lib/jukelet
@@ -245,7 +255,7 @@ sudo chown -R jukelet:jukelet /var/lib/jukelet && sudo chmod 0700 /var/lib/jukel
 sudo systemctl enable --now jukelet
 ```
 
-Delete the archive and the old folder once the new node runs.
+Delete the archive, the old folder and `/var/lib/jukelet.unused` once the new node runs.
 
 ## When something does not work
 
@@ -269,7 +279,7 @@ Delete the archive and the old folder once the new node runs.
 ```sh
 sudo systemctl disable --now jukelet
 sudo rm /etc/systemd/system/jukelet.service /etc/udev/rules.d/60-jukelet-streamdeck.rules
-sudo rm /usr/local/bin/jukeletd /usr/local/bin/jukelet
+sudo rm -f /usr/local/bin/jukeletd /usr/local/bin/jukelet /usr/local/bin/jukelet*.previous
 sudo systemctl daemon-reload
 ```
 
