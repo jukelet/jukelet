@@ -21,13 +21,15 @@ use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchPr
 use jukelet_api::surface::{Press, Screen};
 use jukelet_api::{Kind, Operation, document};
 use jukelet_domain::id::ConfigKey;
+use jukelet_domain::screen::ScreenId;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-/// The operations an integration may ask: a press on a surface, playback control, a switch to a profile that is
-/// neither private nor asks for a PIN, and the queries of a station's state that show nothing of a private profile.
+/// The operations an integration may ask: a press on a surface that neither asks for a PIN nor shows the station's
+/// profiles, playback control, a switch to a profile that is neither private nor asks for a PIN, and the queries of
+/// a station's state that show nothing of a private profile.
 /// Whoever reaches an integration's service reaches these, as anyone with access to a home automation system's broker;
 /// every other operation of the API, also one added later, is refused to an integration until it is added here.
 const FOR_INTEGRATIONS: [(Kind, &str); 7] = [
@@ -73,6 +75,33 @@ impl Node {
             return self.operate(&caller, kind, name, input);
         }
         match (kind, name) {
+            (Kind::Command, Press::NAME) => {
+                let press: Press = read(input)?;
+                // A PIN is entered on the surface by the person who knows it (ADR 0023: a confirmation by the caller
+                // itself does not count), and a profile is chosen through `station.switch-profile`, which checks it.
+                // The screen that asks for a PIN is the one `surface.screen` names `@pin/<profile>`; where the node
+                // cannot say what the surface shows, nothing is pressed on it.
+                let shows = (self.screen(
+                    &caller,
+                    &Screen {
+                        surface: press.surface.clone(),
+                    },
+                ))
+                .map(|shown| shown.screen);
+                match shows {
+                    Ok(ScreenId::Pin(_)) => Err(not_for_integrations(format!(
+                        "the surface '{}' asks for a PIN, and an integration may not press its keys",
+                        press.surface
+                    ))),
+                    Ok(ScreenId::Profiles) => Err(not_for_integrations(format!(
+                        "the surface '{}' shows the station's profiles, and an integration may not press its keys: \
+                         it switches with `station.switch-profile`",
+                        press.surface
+                    ))),
+                    Ok(_) => self.press(&caller, &press).map(json),
+                    Err(error) => Err(error),
+                }
+            }
             (Kind::Command, SwitchProfile::NAME) => {
                 let switch: SwitchProfile = read(input)?;
                 let profiles = self.core.profiles(&switch.station);
