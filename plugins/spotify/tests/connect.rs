@@ -245,6 +245,12 @@ fn devices_are_named_by_their_names_and_a_name_two_accounts_see_is_one() {
             ("bedroom", "Bedroom", false),
         ]
     );
+    // A device plays with the account a request names, never with one of its own (contract 0.15).
+    assert!(
+        devices
+            .iter()
+            .all(|device| device.accepts.own_accounts.is_empty())
+    );
     assert!(devices.iter().all(|device| !device.announce.native_overlay
         && !device.announce.duck
         && !device.announce.pause_resume

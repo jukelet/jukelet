@@ -5755,6 +5755,7 @@ impl Node {
                     local_files: device.accepts.local_files,
                     containers: words(&declared.containers, "containers"),
                     codecs: words(&declared.codecs, "codecs"),
+                    own_accounts: words(&declared.own_accounts, "services of its own accounts"),
                 };
                 // A device that declares anew stays attached, with what it plays.
                 inputs.push(match changed {

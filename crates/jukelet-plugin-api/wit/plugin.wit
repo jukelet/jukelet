@@ -4,16 +4,16 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.14 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
+/// Version 0.15 holds what milestones 0.3 and 0.4 use so far: a source that lists and offers items with their type,
 /// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
 /// which of its accounts are signed in (F-SRC-9), signs one in, and is asked for the account of whoever listens or
-/// looks (F-SRC-10), searches its catalogue and marks a favourite at an account (F-SRC-1); an output that plays
-/// one item, with the account of whoever listens where it plays with an account of its own, pauses and goes on,
-/// reports its position, what it plays and its volume, declares how it makes an announcement heard (ADR 0021), and
-/// reports what someone else plays on it (F-SES-8); a control surface with a key grid; and the events a plugin
-/// reports to the host. It is a subset of the draft in `docs/plugin-api.md` and grows towards it; section 14 there
-/// says what each version changed.
-package jukelet:plugin@0.14.0;
+/// looks (F-SRC-10), searches its catalogue and marks a favourite at an account (F-SRC-1); an output that plays one
+/// item, with the account of whoever listens where it plays with an account of its own, says which services it plays
+/// with an account it holds itself, pauses and goes on, reports its position, what it plays and its volume, declares
+/// how it makes an announcement heard (ADR 0021), and reports what someone else plays on it (F-SES-8); a control
+/// surface with a key grid; and the events a plugin reports to the host. It is a subset of the draft in
+/// `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
+package jukelet:plugin@0.15.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -376,6 +376,12 @@ interface output {
         /// is accepted and may fail when it is played.
         containers: list<string>,
         codecs: list<string>,
+        /// Of `services`, those whose items the device plays with an account it holds itself, whatever account a
+        /// request names (0.15): a network speaker to which its household added the service. The device ignores the
+        /// account of such a request, and the household's configuration says which account it is, so that the host
+        /// knows which streams of an account would stop one another. A service the device plays with the account a
+        /// request names, as a device that a service's app plays on does, is not listed.
+        own-accounts: list<string>,
     }
 
     record device {

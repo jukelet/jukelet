@@ -619,6 +619,7 @@ enum OutputFault {
     ReportsOthersWhileItPlays,
     KeepsSilentAboutPausingOthers,
     StopsOthers,
+    OwnsAnAccountOfAServiceItDoesNotPlay,
 }
 
 /// A host in front of the recorder that lets a broken output misreport.
@@ -698,6 +699,11 @@ fn broken_output(fault: OutputFault) -> BrokenOutput {
     let host = Recorder::new();
     let accepts = AcceptedForms {
         http_schemes: vec!["http".into()],
+        // It says that it plays a service with an account of its own that it does not say it plays.
+        own_accounts: match fault {
+            OutputFault::OwnsAnAccountOfAServiceItDoesNotPlay => vec!["spotify".into()],
+            _ => Vec::new(),
+        },
         ..AcceptedForms::default()
     };
     let device = OutputDevice {
@@ -974,6 +980,16 @@ fn an_output_that_reports_someone_else_while_its_request_plays() {
 #[should_panic(expected = "'speaker' leaves what someone else plays alone on a stop")]
 fn an_output_that_stops_what_someone_else_plays() {
     output::check(&mut broken_output(OutputFault::StopsOthers));
+}
+
+#[test]
+#[should_panic(
+    expected = "'speaker' plays 'spotify' with an account of its own, but does not list it"
+)]
+fn an_output_that_owns_an_account_of_a_service_it_does_not_play() {
+    output::check(&mut broken_output(
+        OutputFault::OwnsAnAccountOfAServiceItDoesNotPlay,
+    ));
 }
 
 #[test]
