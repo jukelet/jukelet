@@ -26,12 +26,15 @@ use serde_json::{Map, Value};
 /// The key that marks a removal.
 pub const REMOVE: &str = "$remove";
 
-/// Whose documents these are, from the lowest precedence to the highest. Packs and a subscribed remote
-/// configuration come between `Defaults` and `Files` when they are built.
+/// Whose documents these are, from the lowest precedence to the highest. A subscribed remote configuration comes
+/// between `Packs` and `Files` when it is built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Layer {
     /// What the release brings.
     Defaults,
+    /// The packs the household imported, each in its namespace. ADR 0005 writes a layer `packs/<namespace>` for each;
+    /// their keys cannot meet, as each pack's are in its own namespace, so they are one layer here.
+    Packs,
     /// What a person wrote with an editor; the program only reads it.
     Files,
     /// What the panel, MCP, the API and the CLI changed.
@@ -44,6 +47,7 @@ impl Layer {
     pub fn name(self) -> &'static str {
         match self {
             Layer::Defaults => "defaults",
+            Layer::Packs => "packs",
             Layer::Files => "files",
             Layer::Managed => "managed",
         }
