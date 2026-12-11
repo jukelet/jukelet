@@ -52,28 +52,29 @@ impl FromStr for NodeId {
     }
 }
 
-/// What a record identifier names, written as its prefix (ADR 0020).
+/// What a record identifier names, written as its prefix (ADR 0020). Kinds order as their prefixes' texts do, so that
+/// record identifiers of different kinds order by their texts too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RecordKind {
-    /// A session (ADR 0014): `ses_`.
-    Session,
-    /// An entry of a profile's history (ADR 0017): `his_`.
-    History,
-    /// A change set of the configuration (ADR 0005): `chg_`.
-    ChangeSet,
     /// An entry of the audit trail: `aud_`.
     Audit,
+    /// A change set of the configuration (ADR 0005): `chg_`.
+    ChangeSet,
     /// An event: `evt_`.
     Event,
+    /// An entry of a profile's history (ADR 0017): `his_`.
+    History,
+    /// A session (ADR 0014): `ses_`.
+    Session,
 }
 
 impl RecordKind {
     const ALL: [Self; 5] = [
-        Self::Session,
-        Self::History,
-        Self::ChangeSet,
         Self::Audit,
+        Self::ChangeSet,
         Self::Event,
+        Self::History,
+        Self::Session,
     ];
 
     /// The prefix of its identifiers.
@@ -93,7 +94,7 @@ impl RecordKind {
 ///
 /// The value is a hybrid logical clock value and the node that made it, most significant first: 48 bits of time in
 /// milliseconds since 1970-01-01 00:00 UTC (up to the year 10889), 16 bits of a counter, and the 64 bits of the
-/// [`NodeId`]. So identifiers of one kind order by their text as by their value: by time, then by counter, then by
+/// [`NodeId`]. So identifiers order by their text as by their value: by kind, then by time, then by counter, then by
 /// node. The node that makes them sees to it that each is after the one it made before (`jukelet-core`'s
 /// `identifiers`); the time in one is close to the time it was made, but it is not the record's time, which a record
 /// keeps beside it with its confidence. The digits are those of [`ItemId`](super::ItemId).
@@ -277,6 +278,20 @@ mod tests {
         assert!(ids.is_sorted(), "made in order of time, counter and node");
         let texts: Vec<_> = ids.iter().map(RecordId::to_string).collect();
         assert!(texts.is_sorted());
+    }
+
+    #[test]
+    fn identifiers_of_different_kinds_order_as_their_texts() {
+        let mut ids: Vec<RecordId> = (RecordKind::ALL.iter().rev())
+            .flat_map(|kind| {
+                [(RecordId::LAST_MS, NodeId(u64::MAX)), (0, NodeId(0))]
+                    .map(|(time_ms, node)| RecordId::new(*kind, time_ms, 0, node))
+            })
+            .collect();
+        ids.sort();
+        let texts: Vec<_> = ids.iter().map(RecordId::to_string).collect();
+        assert!(texts.is_sorted(), "{texts:?}");
+        assert!(texts[0].starts_with("aud_") && texts[9].starts_with("ses_"));
     }
 
     #[test]
