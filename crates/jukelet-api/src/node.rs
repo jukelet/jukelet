@@ -53,6 +53,44 @@ pub struct Described {
     /// 0.4).
     #[serde(default)]
     pub requests: Vec<SourceRequests>,
+    /// The plugin instances that failed and do not run now (F-PLG-4): those the node makes anew after a wait and
+    /// those it gave up on, sources first, then outputs, then surfaces, each in the order of its name. While an
+    /// instance is here, the items of a source are unavailable and the devices of an output or a surface count as gone.
+    #[serde(default)]
+    pub failed: Vec<FailedInstance>,
+}
+
+/// A plugin instance that failed, as `node.overview` describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct FailedInstance {
+    pub kind: InstanceKind,
+    /// How the configuration names it: a source or an output by its key, a surface by its place among its station's
+    /// surfaces, as `virtual-surface/1`.
+    pub name: String,
+    /// The station whose surface it is; none for a source or an output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub station: Option<ConfigKey>,
+    /// Its plugin, as the configuration names it.
+    pub plugin: String,
+    /// What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew.
+    pub failure: String,
+    /// How many times it failed within ten minutes of its last failure.
+    pub failures: u32,
+    /// The seconds until the node makes it anew. None once it failed five times within ten minutes: the node then
+    /// makes it anew only when it starts again or the configuration changes the instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub again_in_s: Option<u32>,
+}
+
+/// What a plugin instance is to the node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum InstanceKind {
+    Source,
+    Output,
+    Surface,
 }
 
 /// What a source asked of its service, as `node.overview` says it.

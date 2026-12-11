@@ -469,6 +469,26 @@ fn the_overview_of_a_node() {
                 wait_s: Some(30),
             },
         ],
+        failed: vec![
+            jukelet_api::node::FailedInstance {
+                kind: jukelet_api::node::InstanceKind::Output,
+                name: "speakers".into(),
+                station: None,
+                plugin: "simulated-output".into(),
+                failure: "panicked in output.play: no group".into(),
+                failures: 2,
+                again_in_s: Some(2),
+            },
+            jukelet_api::node::FailedInstance {
+                kind: jukelet_api::node::InstanceKind::Surface,
+                name: "virtual-surface/1".into(),
+                station: Some("living-room".parse().unwrap()),
+                plugin: "virtual-surface".into(),
+                failure: "panicked while it was made: no device".into(),
+                failures: 5,
+                again_in_s: None,
+            },
+        ],
     };
     is_written_as(
         &described,
@@ -492,6 +512,17 @@ fn the_overview_of_a_node() {
                 { "source": "files", "requests": 0 },
                 { "source": "stream", "requests": 1204, "wait-s": 30 },
             ],
+            "failed": [
+                {
+                    "kind": "output", "name": "speakers", "plugin": "simulated-output",
+                    "failure": "panicked in output.play: no group", "failures": 2, "again-in-s": 2,
+                },
+                {
+                    "kind": "surface", "name": "virtual-surface/1", "station": "living-room",
+                    "plugin": "virtual-surface",
+                    "failure": "panicked while it was made: no device", "failures": 5,
+                },
+            ],
         }),
     );
     // A node of before the fields were there keeps none and names no station.
@@ -502,6 +533,7 @@ fn the_overview_of_a_node() {
     assert!(older.station_details.is_empty());
     assert!(older.sources.is_empty());
     assert!(older.requests.is_empty());
+    assert!(older.failed.is_empty());
 }
 
 #[test]

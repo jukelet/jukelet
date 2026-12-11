@@ -351,6 +351,7 @@ fn a_client_learns_what_the_node_has() {
                 requests: 0,
                 wait_s: None,
             }],
+            failed: Vec::new(),
         }
     );
 

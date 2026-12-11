@@ -958,6 +958,13 @@ export interface components {
              */
             "default-output": string;
             /**
+             * @description The plugin instances that failed and do not run now (F-PLG-4): those the node makes anew after a wait and
+             *     those it gave up on, sources first, then outputs, then surfaces, each in the order of its name. While an
+             *     instance is here, the items of a source are unavailable and the devices of an output or a surface count as gone.
+             * @default []
+             */
+            failed: components["schemas"]["FailedInstance"][];
+            /**
              * @description Whether the node has a place to keep changes of its configuration (ADR 0005). Without one,
              *     `config.change` and `config.overrides` are refused, and a client need not offer or ask them.
              * @default false
@@ -1097,6 +1104,32 @@ export interface components {
             /** @description The value that applies: the first of `found`. */
             value: unknown;
         };
+        /** @description A plugin instance that failed, as `node.overview` describes it. */
+        FailedInstance: {
+            /**
+             * Format: uint32
+             * @description The seconds until the node makes it anew. None once it failed five times within ten minutes: the node then
+             *     makes it anew only when it starts again or the configuration changes the instance.
+             */
+            "again-in-s"?: number | null;
+            /** @description What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew. */
+            failure: string;
+            /**
+             * Format: uint32
+             * @description How many times it failed within ten minutes of its last failure.
+             */
+            failures: number;
+            kind: components["schemas"]["InstanceKind"];
+            /**
+             * @description How the configuration names it: a source or an output by its key, a surface by its place among its station's
+             *     surfaces, as `virtual-surface/1`.
+             */
+            name: string;
+            /** @description Its plugin, as the configuration names it. */
+            plugin: string;
+            /** @description The station whose surface it is; none for a source or an output. */
+            station?: string | null;
+        };
         /** @description A favourite of a profile. */
         Favourite: {
             item: string;
@@ -1203,6 +1236,11 @@ export interface components {
          * @enum {string}
          */
         Gesture: "press" | "long-press" | "double-press";
+        /**
+         * @description What a plugin instance is to the node.
+         * @enum {string}
+         */
+        InstanceKind: "source" | "output" | "surface";
         /**
          * @description An interaction the station blocked: its position in the journal; when, as the time service had it, in UTC as RFC
          *     3339 writes it, with the confidence of that time, which is missing for the system's time before the node read a

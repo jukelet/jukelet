@@ -2,8 +2,9 @@
 //! panics or stalls, for the tests of how a host contains a plugin that fails (F-PLG-4, ADR 0004).
 //!
 //! A call is named as the contract names it, `<interface>.<function>`: `output.play`, `surface.set-key-image`,
-//! `source.get`, `tree-provider.entries`, and `source.tree` for the Rust accessor of a source's tree. A call that is
-//! not armed is passed to the plugin as it is, so a faulty plugin with nothing armed is the plugin it wraps.
+//! `source.get`, `tree-provider.entries`, and `source.tree` for the Rust accessor of a source's tree; `drop` is the
+//! plugin's drop. A call that is not armed is passed to the plugin as it is, so a faulty plugin with nothing armed is
+//! the plugin it wraps.
 
 use jukelet_plugin_api::output::{Clip, Device as OutputDevice, Output, Overlay, PlayRequest};
 use jukelet_plugin_api::source::{AccountState, AuthBegun, AuthError, SignedIn, Source};
@@ -97,9 +98,11 @@ impl<P: ?Sized> Faulty<P> {
     }
 }
 
+/// A drop armed to panic, as `drop`, panics as the plugin is dropped, as a plugin that panics in its own drop.
 impl<P: ?Sized> Drop for Faulty<P> {
     fn drop(&mut self) {
         self.faults.armed().dropped = true;
+        self.faults.strike("drop");
     }
 }
 

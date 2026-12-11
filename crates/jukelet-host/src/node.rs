@@ -185,7 +185,8 @@ pub struct KeptSignIn {
 /// What the program keeps of sign-ins, whoever they are of (D181 of the plan of 0.4). The node asks it for the
 /// sign-ins that nothing uses, since no plugin runs for an account or a source that left the configuration, and
 /// has it forget one that a person asks to remove. The program that runs the node gives it one if it keeps
-/// sign-ins.
+/// sign-ins. It may ask its plugins whose sign-ins they are; the node calls it behind the boundary of the plugins
+/// (F-PLG-4), and a panic in it answers as an error that says what the panic said.
 pub trait KeptSignIns {
     /// Every sign-in something is kept of.
     fn kept(&self) -> Result<Vec<KeptSignIn>, String>;
@@ -1149,6 +1150,11 @@ pub struct Node {
     screens: BTreeMap<SurfaceId, Shown>,
     /// What each attached output plays of Jukelet's, as the API describes it.
     playing: BTreeMap<ConfigKey, Option<Now>>,
+    /// The instances that failed, with when each is made anew ([`Node::make_anew`]).
+    restarts: BTreeMap<contain::Named, contain::Restarts>,
+    /// The devices of each output, by its key, that were left playing what Jukelet played when an instance of the
+    /// output failed: the instance made anew stops it when it lists them, within ten minutes of the last failure.
+    left_playing: BTreeMap<ConfigKey, BTreeSet<String>>,
     /// What the clients of the stream were last told about each output's playback.
     published: BTreeMap<ConfigKey, Option<Now>>,
     /// Each station's profiles as clients of the stream were last told them.
@@ -1290,7 +1296,7 @@ impl Node {
         for (key, instance) in &config.outputs {
             match new_output(plugins, &queue, &mut next_instance, key, instance) {
                 Ok((number, output)) => drop(outputs.insert(number, output)),
-                Err(problem) => problems.push(problem),
+                Err(reason) => problems.push(unavailable("output", key, &instance.plugin, &reason)),
             }
         }
         let mut surfaces = BTreeMap::new();
@@ -1309,7 +1315,9 @@ impl Node {
                 place,
             ) {
                 Ok((number, surface)) => drop(surfaces.insert(number, surface)),
-                Err(problem) => problems.push(problem),
+                Err(reason) => {
+                    problems.push(unavailable("surface", station, &instance.plugin, &reason))
+                }
             }
         }
         problems.extend(unnamed_outputs(config));
@@ -1450,6 +1458,8 @@ impl Node {
             listing_artists: BTreeMap::new(),
             screens: BTreeMap::new(),
             playing: BTreeMap::new(),
+            restarts: BTreeMap::new(),
+            left_playing: BTreeMap::new(),
             published: BTreeMap::new(),
             published_profiles: BTreeMap::new(),
             streams: BTreeMap::new(),
@@ -1601,7 +1611,7 @@ impl Node {
     /// uses and `account.sign-out` removes one (D181). Without it the node knows the sign-ins of the accounts its
     /// sources name only.
     pub fn use_kept_sign_ins(&mut self, kept: Box<dyn KeptSignIns>) {
-        self.kept_sign_ins = Some(kept);
+        self.kept_sign_ins = Some(Box::new(contain::Guarded(kept)));
     }
 
     /// Gives the node the PINs of the profiles, which it checks when a device switches to a profile with one
@@ -2112,6 +2122,26 @@ impl Node {
     /// A changed instance is created while the one it replaces still exists, so a plugin that holds a device
     /// only one instance can hold refuses the change. An instance that was created for a change which is
     /// then refused is dropped again.
+    /// Lets go of what is being listed of the sources `replaced`, whose plugins were made again: the pages' cursors are
+    /// the old plugin's. A search of such a node begins again, of the new plugin, as the core still waits for it.
+    fn forget_lists_of(&mut self, replaced: &BTreeSet<ConfigKey>) {
+        let from_replaced =
+            |pending: &PendingNode| (pending.from.iter()).any(|at| replaced.contains(&at.source));
+        self.listing_nodes
+            .retain(|_, (pending, _)| !from_replaced(pending));
+        for (pending, _) in self.searching_nodes.values_mut() {
+            if (pending.from.iter()).any(|at| replaced.contains(&at.source)) {
+                let (node, from) = (pending.node.clone(), pending.from.clone());
+                let accounts = pending.accounts.clone();
+                *pending = PendingSearch::new(node, from, accounts, pending.prefixes.clone());
+            }
+        }
+        self.renewing
+            .retain(|_, (pending, _)| !from_replaced(pending));
+        self.further
+            .retain(|_, further| !from_replaced(&further.pending));
+    }
+
     pub fn apply(&mut self, config: &Config, plugins: &dyn Plugins) -> Result<bool, Vec<String>> {
         // A change a caller asked for is written to the audit trail before the node first runs it, and is not made
         // when the trail cannot have it: a privileged change is never made without a trace (ADR 0023).
@@ -2170,7 +2200,7 @@ impl Node {
             }
             match new_output(plugins, &self.queue, &mut next, key, instance) {
                 Ok(output) => new_outputs.push(output),
-                Err(problem) => problems.push(problem),
+                Err(reason) => problems.push(unavailable("output", key, &instance.plugin, &reason)),
             }
         }
         // Surfaces have no keys: one that the configuration says the same of as before is the same one. Each station
@@ -2210,7 +2240,12 @@ impl Node {
                         match new_surface(plugins, &self.queue, &mut next, station, instance, place)
                         {
                             Ok(surface) => new_surfaces.push(surface),
-                            Err(problem) => problems.push(problem),
+                            Err(reason) => problems.push(unavailable(
+                                "surface",
+                                station,
+                                &instance.plugin,
+                                &reason,
+                            )),
                         }
                     }
                 }
@@ -2226,16 +2261,25 @@ impl Node {
         }
 
         // From here on the change happens.
-        self.sources.retain(|key, source| {
-            let Some(instance) = (config.sources.get(key))
-                .filter(|instance| same_plugin(&source.instance, instance))
-            else {
-                return false;
-            };
-            source.budget.set_rate(instance.requests_per_second);
-            source.instance = instance.clone();
-            true
-        });
+        let leaving: Vec<ConfigKey> = (self.sources.iter())
+            .filter(|(key, source)| {
+                !(config.sources.get(*key))
+                    .is_some_and(|instance| same_plugin(&source.instance, instance))
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in leaving {
+            if let Some(mut source) = self.sources.remove(&key) {
+                let what = format!("source '{key}' (plugin '{}')", source.instance.plugin);
+                self.let_go_of(&what, &mut source.plugin.inner);
+            }
+        }
+        for (key, source) in &mut self.sources {
+            if let Some(instance) = config.sources.get(key) {
+                source.budget.set_rate(instance.requests_per_second);
+                source.instance = instance.clone();
+            }
+        }
         // Items of a source that is as it was are not asked for again: a source that does not answer just
         // now must not take away tiles that work, and a change costs no more than what it changes.
         let placed = placed_in(config);
@@ -2254,27 +2298,7 @@ impl Node {
         self.unreached.retain(keep);
         self.away.retain(keep);
         self.from_cache.retain(keep);
-        // A node being listed of a source made again is let go: its pages' cursors are the old plugin's.
-        let from_replaced = |pending: &PendingNode| {
-            pending
-                .from
-                .iter()
-                .any(|at| new_sources.contains_key(&at.source))
-        };
-        self.listing_nodes
-            .retain(|_, (pending, _)| !from_replaced(pending));
-        // A search of such a node begins again, of the new plugin, as the core still waits for it.
-        for (pending, _) in self.searching_nodes.values_mut() {
-            if (pending.from.iter()).any(|at| new_sources.contains_key(&at.source)) {
-                let (node, from) = (pending.node.clone(), pending.from.clone());
-                let accounts = pending.accounts.clone();
-                *pending = PendingSearch::new(node, from, accounts, pending.prefixes.clone());
-            }
-        }
-        self.renewing
-            .retain(|_, (pending, _)| !from_replaced(pending));
-        self.further
-            .retain(|_, further| !from_replaced(&further.pending));
+        self.forget_lists_of(&new_sources.keys().cloned().collect());
         let replaced: Vec<ConfigKey> = new_sources.keys().cloned().collect();
         self.sources.append(&mut new_sources);
         // Which accounts are signed in is asked of the plugins as they are now, for the accounts the new
@@ -2311,13 +2335,11 @@ impl Node {
                 }
                 self.step(Input::OutputDetached { output: key });
             }
-            if let Some(failure) = output.plugin.take_failure() {
-                let what = format!(
-                    "output '{}' (plugin '{}')",
-                    output.key, output.instance.plugin
-                );
-                self.log.push(failure.let_go(&what));
-            }
+            let what = format!(
+                "output '{}' (plugin '{}')",
+                output.key, output.instance.plugin
+            );
+            self.let_go_of(&what, &mut output.plugin);
         }
         for number in gone_surfaces {
             let Some(mut surface) = self.surfaces.remove(&number) else {
@@ -2332,13 +2354,11 @@ impl Node {
                 self.forget(id);
                 self.step(Input::SurfaceDetached { surface: id });
             }
-            if let Some(failure) = surface.plugin.take_failure() {
-                let what = format!(
-                    "surface '{}' of station '{}' (plugin '{}')",
-                    surface.place, surface.station, surface.instance.plugin
-                );
-                self.log.push(failure.let_go(&what));
-            }
+            let what = format!(
+                "surface '{}' of station '{}' (plugin '{}')",
+                surface.place, surface.station, surface.instance.plugin
+            );
+            self.let_go_of(&what, &mut surface.plugin);
         }
 
         // A surface that is on another station, or at another place, now is attached again under what it is now.
@@ -2431,6 +2451,17 @@ impl Node {
             self.surfaces.insert(number, surface);
             self.refresh_surface(number);
         }
+        // An instance that failed waits to be made anew only while the configuration keeps it as it was: one that it
+        // changed was made anew above, and one that it no longer has is gone. What a device was left playing is
+        // stopped by an instance of its output under the same key, also one that a change made.
+        let (sources, outputs, surfaces) = (&self.sources, &self.outputs, &self.surfaces);
+        self.restarts.retain(|named, _| match named {
+            contain::Named::Source(key) => sources.contains_key(key) && !replaced.contains(key),
+            contain::Named::Output(number) => outputs.contains_key(number),
+            contain::Named::Surface(number) => surfaces.contains_key(number),
+        });
+        self.left_playing
+            .retain(|key, _| config.outputs.contains_key(key));
         // Surfaces that left may have ended a clash of names; one that a change replaces keeps it going, and is not
         // said again (found by the review of A4).
         self.say_clashing_names();
@@ -6145,8 +6176,10 @@ impl Node {
                 )),
             }
         }
+        let listed: Vec<String> = present.keys().cloned().collect();
         instance.devices = present;
         instance.declared = declared;
+        self.stop_what_was_left_playing(index, &listed);
         inputs
             .into_iter()
             .chain(volumes)
@@ -6746,6 +6779,7 @@ impl Node {
                 ),
             }),
         };
+        self.note_left_playing(output, true);
         let what = handed.as_deref().unwrap_or("what it cannot be handed");
         self.log.trace(match &result {
             Ok(()) => format!(
@@ -6812,6 +6846,7 @@ impl Node {
         };
         // The core is told at once, so that it does not wait for an answer that will not come.
         if let Some(reason) = refused {
+            self.note_left_playing(output, false);
             self.log.push(reason);
             self.step(Input::VolumeNotSet {
                 output: output.clone(),
@@ -6828,6 +6863,7 @@ impl Node {
         if let Some((device, plugin)) = found
             && let Err(error) = plugin.stop(device)
         {
+            self.note_left_playing(output, false);
             self.log
                 .push(format!("the output '{output}' refused to stop: {error:?}"));
         }
@@ -6851,6 +6887,7 @@ impl Node {
         };
         // The core must know, or the key would say nothing of a press that did nothing.
         if let Err(reason) = done {
+            self.note_left_playing(output, false);
             self.log.push(reason);
             self.step(Input::PlayPauseNotDone {
                 output: output.clone(),
@@ -7237,7 +7274,7 @@ fn place(surfaces: &[PluginInstance], index: usize) -> String {
     format!("{plugin}/{}", before.count())
 }
 
-/// Creates an instance of an output plugin, under the next number.
+/// Creates an instance of an output plugin, under the next number, or says why the program has none.
 fn new_output(
     plugins: &dyn Plugins,
     queue: &Queue,
@@ -7252,22 +7289,19 @@ fn new_output(
         origin: Origin::Output(number),
     });
     let made = |fuse: &Fuse| plugins.fused_output(&instance.plugin, &instance.settings, sink, fuse);
-    match contain::made(Fuse::default(), made) {
-        Ok(plugin) => Ok((
-            number,
-            OutputInstance {
-                key: key.clone(),
-                instance: instance.clone(),
-                plugin,
-                devices: BTreeMap::new(),
-                declared: BTreeMap::new(),
-            },
-        )),
-        Err(reason) => Err(unavailable("output", key, &instance.plugin, &reason)),
-    }
+    contain::made(Fuse::default(), made).map(|plugin| {
+        let output = OutputInstance {
+            key: key.clone(),
+            instance: instance.clone(),
+            plugin,
+            devices: BTreeMap::new(),
+            declared: BTreeMap::new(),
+        };
+        (number, output)
+    })
 }
 
-/// Creates an instance of a surface plugin, under the next number.
+/// Creates an instance of a surface plugin, under the next number, or says why the program has none.
 fn new_surface(
     plugins: &dyn Plugins,
     queue: &Queue,
@@ -7284,19 +7318,16 @@ fn new_surface(
     });
     let made =
         |fuse: &Fuse| plugins.fused_surface(&instance.plugin, &instance.settings, sink, fuse);
-    match contain::made(Fuse::default(), made) {
-        Ok(plugin) => Ok((
-            number,
-            SurfaceInstance {
-                station: station.clone(),
-                instance: instance.clone(),
-                place,
-                plugin,
-                devices: BTreeMap::new(),
-            },
-        )),
-        Err(reason) => Err(unavailable("surface", station, &instance.plugin, &reason)),
-    }
+    contain::made(Fuse::default(), made).map(|plugin| {
+        let surface = SurfaceInstance {
+            station: station.clone(),
+            instance: instance.clone(),
+            place,
+            plugin,
+            devices: BTreeMap::new(),
+        };
+        (number, surface)
+    })
 }
 
 fn titles_of(items: &[Item]) -> BTreeMap<ItemId, String> {

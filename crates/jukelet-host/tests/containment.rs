@@ -1,15 +1,18 @@
 //! A linked plugin that panics is contained (F-PLG-4, ADR 0004): the node goes on with the others, takes what the
-//! instance had for gone, says so once and asks the instance nothing more.
+//! instance had for gone, says so once and asks the instance nothing more. It makes the instance anew after a wait
+//! that grows as it keeps failing, and gives it up when it fails too often.
 
 mod common;
 
 use common::*;
+use jukelet_api::account::SignOut;
+use jukelet_api::node::{FailedInstance, InstanceKind};
 use jukelet_api::surface::{Gesture, Press, Screen};
 use jukelet_core::{Event, Refusal};
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
-use jukelet_host::node::{ACCOUNTS_EVERY, Fuse, Node, Plugins, Settings};
+use jukelet_host::node::{ACCOUNTS_EVERY, Fuse, KeptSignIn, KeptSignIns, Node, Plugins, Settings};
 use jukelet_host::server::{Server, Tick};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::Output;
@@ -245,9 +248,23 @@ fn repeated(log: &[String]) -> Vec<&String> {
 }
 
 const OUTPUT_FAILED: &str = "output 'browser' (plugin 'simulated-output') panicked in output.play: made to panic in \
-                             output.play. It is asked nothing more until the node starts again or the configuration \
-                             changes it: its devices count as gone, and what they were playing may go on, as nothing \
-                             stops it until the output is made anew";
+                             output.play. It is made anew in 1 s; until then its devices count as gone, and what \
+                             Jukelet played on them, which may play on, is stopped when the output made anew finds \
+                             them";
+
+/// How many times the instances of this name were asked to stop what a device plays.
+fn stops(faults: &Faults) -> usize {
+    (faults.calls().iter())
+        .filter(|call| *call == "output.stop")
+        .count()
+}
+
+/// Lets `time` pass, and has the node make anew what failed and is due, as the program that runs it does.
+fn wait(node: &mut Node, plugins: &Faulted, time: Duration) {
+    node.advance(time);
+    node.make_anew(plugins);
+    node.pump();
+}
 
 #[test]
 fn a_surface_that_panics_is_let_go_and_the_other_surface_still_answers() {
@@ -269,8 +286,8 @@ fn a_surface_that_panics_is_let_go_and_the_other_surface_still_answers() {
     );
     let log = node.take_log();
     let line = "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') panicked in \
-                surface.set-key-image: made to panic in surface.set-key-image. It is asked nothing more until \
-                the node starts again or the configuration changes it: its devices count as gone";
+                surface.set-key-image: made to panic in surface.set-key-image. It is made anew in 1 s; until then \
+                its devices count as gone";
     assert_eq!(said(&log, line), 1, "{log:#?}");
     // Its failure is said once, not for each key it was to be sent.
     assert!(
@@ -301,6 +318,23 @@ fn a_surface_that_panics_is_let_go_and_the_other_surface_still_answers() {
     node.pump();
     assert_eq!(deck.calls().len(), calls, "the deck is asked nothing more");
     assert_eq!(said(&node.take_log(), line), 0);
+
+    // Made anew once its wait is over, the deck shows the screen again and takes presses.
+    node.make_anew(&plugins);
+    node.pump();
+    let made =
+        "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') was made anew";
+    assert_eq!(node.take_log(), [made]);
+    assert_eq!(
+        node.overview(&Caller::local()).surfaces,
+        [key("deck"), key("hall")]
+    );
+    assert_eq!(text(&node, "deck", 1), "Radio, starting");
+    let events = press(&mut node, "deck", 0);
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
 }
 
 #[test]
@@ -364,10 +398,10 @@ fn an_output_that_panics_detaches_and_presses_on_it_are_refused() {
     assert_eq!(node.take_log(), Vec::<String>::new());
 }
 
-/// What a device of an output that failed was playing is not stopped, as nothing is left to stop it: the node takes
-/// the device for gone, and the log says that it may still play.
+/// What a device of an output that failed was playing is not stopped as it fails, as nothing is left to stop it: the
+/// node takes the device for gone while a stream plays on. The output made anew stops it when it finds the device.
 #[test]
-fn an_output_that_fails_while_it_plays_is_said_to_leave_its_device_playing() {
+fn an_output_that_fails_while_it_plays_is_made_anew_and_stops_its_device() {
     let plugins = Faulted::default();
     let mut node = start(&plugins);
     let events = press(&mut node, "deck", 1);
@@ -377,7 +411,8 @@ fn an_output_that_fails_while_it_plays_is_said_to_leave_its_device_playing() {
     );
     assert_eq!(text(&node, "deck", 1), "Radio, starting");
     node.take_log();
-    plugins.faults("browser").arm("output.play", Fault::Panic);
+    let browser = plugins.faults("browser");
+    browser.arm("output.play", Fault::Panic);
 
     let events = press(&mut node, "deck", 0);
     assert!(
@@ -400,6 +435,118 @@ fn an_output_that_fails_while_it_plays_is_said_to_leave_its_device_playing() {
         .taken("tab")
         .map(|request| request.title.clone());
     assert_eq!(playing.as_deref(), Some("Trójka"));
+    assert_eq!(
+        node.overview(&Caller::local()).failed,
+        [FailedInstance {
+            kind: InstanceKind::Output,
+            name: "browser".into(),
+            station: None,
+            plugin: "simulated-output".into(),
+            failure: "panicked in output.play: made to panic in output.play".into(),
+            failures: 1,
+            again_in_s: Some(1),
+        }]
+    );
+    let stopped = stops(&browser);
+
+    // Not before its wait is over.
+    wait(&mut node, &plugins, Duration::from_millis(999));
+    assert!(node.overview(&Caller::local()).outputs.is_empty());
+    assert_eq!(node.take_log(), Vec::<String>::new());
+
+    wait(&mut node, &plugins, Duration::from_millis(1));
+    assert_eq!(
+        node.take_log(),
+        [
+            "output 'browser' (plugin 'simulated-output') was made anew",
+            "output 'browser': stopped what the device 'tab' was left playing when the output failed",
+        ]
+    );
+    assert_eq!(stops(&browser), stopped + 1);
+    let overview = node.overview(&Caller::local());
+    assert_eq!(overview.outputs, [key("browser/tab")]);
+    assert_eq!(overview.failed, []);
+
+    // The device plays what is pressed, and is not stopped again.
+    let events = press(&mut node, "deck", 1);
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
+    wait(&mut node, &plugins, Duration::from_secs(1));
+    assert_eq!(stops(&browser), stopped + 1);
+    assert_eq!(node.take_log(), Vec::<String>::new());
+}
+
+/// An instance that keeps failing waits twice as long each time, from a second, and is given up at its fifth failure
+/// within ten minutes: it is made anew only when the configuration changes it, and then waits a second again.
+#[test]
+fn an_instance_that_keeps_failing_waits_longer_each_time_and_is_given_up() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    plugins.faults("browser").arm("output.play", Fault::Panic);
+    press(&mut node, "deck", 0);
+    assert_eq!(node.take_log(), [OUTPUT_FAILED]);
+    plugins.breaking.borrow_mut().insert("browser".into());
+
+    let made_again = "output 'browser' (plugin 'simulated-output') panicked while it was made: browser made to \
+                      panic while it is made.";
+    for (waited, next) in [(1, 2), (2, 4), (4, 8)] {
+        wait(
+            &mut node,
+            &plugins,
+            Duration::from_millis(waited * 1000 - 1),
+        );
+        assert_eq!(node.take_log(), Vec::<String>::new(), "after {waited} s");
+        wait(&mut node, &plugins, Duration::from_millis(1));
+        let line = format!(
+            "{made_again} It is made anew in {next} s; until then its devices count as gone"
+        );
+        assert_eq!(node.take_log(), [line]);
+    }
+    wait(&mut node, &plugins, Duration::from_secs(8));
+    let given_up = format!(
+        "{made_again} It failed 5 times within 10 minutes and is not made anew until the node starts again or the \
+         configuration changes it: its devices count as gone"
+    );
+    assert_eq!(node.take_log(), [given_up]);
+    let failed = FailedInstance {
+        kind: InstanceKind::Output,
+        name: "browser".into(),
+        station: None,
+        plugin: "simulated-output".into(),
+        failure: "panicked while it was made: browser made to panic while it is made".into(),
+        failures: 5,
+        again_in_s: None,
+    };
+    assert_eq!(node.overview(&Caller::local()).failed, [failed]);
+
+    // Given up, it is not made anew as time goes by, also once it would be made.
+    plugins.breaking.borrow_mut().clear();
+    wait(&mut node, &plugins, Duration::from_secs(15 * 60));
+    assert_eq!(node.take_log(), Vec::<String>::new());
+    assert!(node.overview(&Caller::local()).outputs.is_empty());
+
+    // A change of the configuration makes it anew, and its failures count from none.
+    let changed = HOUSE.replacen(
+        "settings: { name: browser }",
+        "settings: { name: browser, again: true }",
+        1,
+    );
+    let config = parse(&changed, "home.yaml").expect("the document is valid");
+    assert_eq!(node.apply(&config, &plugins), Ok(true));
+    let overview = node.overview(&Caller::local());
+    assert_eq!(overview.outputs, [key("browser/tab")]);
+    assert_eq!(overview.failed, []);
+    plugins.faults("browser").arm("output.play", Fault::Panic);
+    press(&mut node, "deck", 0);
+    let log = node.take_log();
+    assert!(
+        (log.iter())
+            .any(|line| line.contains("panicked in output.play")
+                && line.contains("made anew in 1 s")),
+        "{log:#?}"
+    );
 }
 
 /// An instance that fails in a call as the configuration lets it go is said, though the node does not have it after.
@@ -439,8 +586,7 @@ fn a_panic_in_a_call_of_the_program_is_contained_as_one_of_the_node() {
     assert_eq!(plugins.poll("hall"), None);
     node.pump();
     let line = "surface 'virtual-surface/1' of station 'demo' (plugin 'virtual-surface') panicked in poll: made to \
-                panic in poll. It is asked nothing more until the node starts again or the configuration changes \
-                it: its devices count as gone";
+                panic in poll. It is made anew in 1 s; until then its devices count as gone";
     assert_eq!(node.take_log(), [line]);
     assert!(hall.dropped(), "the instance that panicked is dropped");
     assert_eq!(node.overview(&Caller::local()).surfaces, [key("deck")]);
@@ -456,8 +602,7 @@ fn a_panic_in_a_call_of_the_program_is_contained_as_one_of_the_node() {
 }
 
 const SOURCE_FAILED: &str = "source 'catalogue' (plugin 'simulated-source') panicked in source.get: made to panic \
-                             in source.get. It is asked nothing more until the node starts again or the \
-                             configuration changes it, and its items are unavailable meanwhile";
+                             in source.get. It is made anew in 1 s, and its items are unavailable meanwhile";
 
 #[test]
 fn a_source_that_panics_leaves_its_items_unavailable_and_the_other_source_answers() {
@@ -521,6 +666,43 @@ fn a_source_that_panics_leaves_its_items_unavailable_and_the_other_source_answer
     assert_eq!(text(&node, "deck", 1), "Radio");
 }
 
+/// A source made anew is asked for its items again, which are available once more.
+#[test]
+fn a_source_made_anew_has_its_items_available_again() {
+    let folder = folder("source-made-anew");
+    let plugins = Faulted::default();
+    let mut node = start_cached(&folder, &plugins);
+    node.take_log();
+    plugins.faults("catalogue").arm("source.get", Fault::Panic);
+    node.advance(Duration::from_secs(u64::from(KEPT_FOR) + 1));
+    node.pump();
+    assert_eq!(said(&node.take_log(), SOURCE_FAILED), 1);
+    assert_eq!(text(&node, "deck", 0), "Sam, unavailable");
+    let failed = node.overview(&Caller::local()).failed;
+    assert_eq!(
+        (failed.iter())
+            .map(|failed| (failed.kind, failed.name.as_str(), failed.again_in_s))
+            .collect::<Vec<_>>(),
+        [(InstanceKind::Source, "catalogue", Some(1))]
+    );
+
+    wait(&mut node, &plugins, Duration::from_secs(1));
+    let log = node.take_log();
+    let made = "source 'catalogue' (plugin 'simulated-source') was made anew";
+    assert_eq!(said(&log, made), 1, "{log:#?}");
+    assert_eq!(repeated(&log), Vec::<&String>::new());
+    for surface in ["deck", "hall"] {
+        assert_eq!(text(&node, surface, 0), "Sam");
+        assert_eq!(text(&node, surface, 2), "Album");
+    }
+    assert_eq!(node.overview(&Caller::local()).failed, []);
+    let events = press(&mut node, "deck", 0);
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
+}
+
 #[test]
 fn a_source_that_panics_as_the_node_starts_is_said_and_the_node_runs() {
     let plugins = Faulted::default();
@@ -581,8 +763,7 @@ fn a_source_that_panics_in_a_call_of_its_tree_is_contained() {
         let log = node.take_log();
         let line = format!(
             "source 'catalogue' (plugin 'simulated-source') panicked in {call}: made to panic in {call}. It is \
-             asked nothing more until the node starts again or the configuration changes it, and its items are \
-             unavailable meanwhile"
+             made anew in 1 s, and its items are unavailable meanwhile"
         );
         assert_eq!(said(&log, &line), 1, "{call}: {log:#?}");
         assert_eq!(repeated(&log), Vec::<&String>::new(), "{call}");
@@ -667,27 +848,134 @@ fn a_source_with_accounts_that_failed_is_said_once() {
         node.pump();
     }
     let line = "source 'streaming' (plugin 'simulated-source') panicked in source.accounts: made to panic in \
-                source.accounts. It is asked nothing more until the node starts again or the configuration \
-                changes it, and its items are unavailable meanwhile";
+                source.accounts. It is made anew in 1 s, and its items are unavailable meanwhile";
     assert_eq!(node.take_log(), [line]);
     assert!(streaming.dropped());
 }
 
+/// A plugin that panics while it is made fails as one that panics in a call, as the start and as a change of the
+/// configuration make it: the node runs without it and makes it anew after a second. A reason that the program gives
+/// why it has none is a mistake of the configuration, which still stops the start.
 #[test]
-fn a_plugin_that_panics_while_it_is_made_is_a_reason_the_node_does_not_start() {
+fn a_plugin_that_panics_while_it_is_made_fails_and_the_node_runs_without_it() {
     let plugins = Faulted::default();
+    plugins.breaking.borrow_mut().insert("deck".into());
+    let mut node = start(&plugins);
+    node.pump();
+    let line = "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') panicked while it was made: \
+                deck made to panic while it is made. It is made anew in 1 s; until then its devices count as gone";
+    let log = node.take_log();
+    assert_eq!(said(&log, line), 1, "{log:#?}");
+    assert_eq!(node.overview(&Caller::local()).surfaces, [key("hall")]);
+    assert_eq!(text(&node, "hall", 1), "Radio");
+
+    plugins.breaking.borrow_mut().clear();
+    wait(&mut node, &plugins, Duration::from_secs(1));
+    assert_eq!(
+        node.overview(&Caller::local()).surfaces,
+        [key("deck"), key("hall")]
+    );
+    assert_eq!(text(&node, "deck", 1), "Radio");
+
+    // A change that makes the output anew, whose plugin panics as it is made, is made all the same.
     plugins.breaking.borrow_mut().insert("browser".into());
-    let config = parse(HOUSE, "home.yaml").expect("the document is valid");
+    let changed = HOUSE.replacen(
+        "settings: { name: browser }",
+        "settings: { name: browser, again: true }",
+        1,
+    );
+    let config = parse(&changed, "home.yaml").expect("the document is valid");
+    node.take_log();
+    assert_eq!(node.apply(&config, &plugins), Ok(true));
+    node.pump();
+    let line = "output 'browser' (plugin 'simulated-output') panicked while it was made: browser made to panic \
+                while it is made. It is made anew in 1 s; until then its devices count as gone";
+    let log = node.take_log();
+    assert_eq!(said(&log, line), 1, "{log:#?}");
+    assert!(node.overview(&Caller::local()).outputs.is_empty());
+
+    // A plugin the program does not have stops the start.
+    plugins.breaking.borrow_mut().clear();
+    let unknown = HOUSE.replacen("plugin: simulated-output", "plugin: no-such-output", 1);
+    let config = parse(&unknown, "home.yaml").expect("the document is valid");
     let problems = Node::start(&config, &plugins, None)
         .err()
         .expect("the node does not start");
-    assert_eq!(
-        problems,
-        [
-            "output 'browser': the plugin 'simulated-output' is not available: it panicked while it was made: \
-             browser made to panic while it is made"
-        ]
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(
+        problems[0].starts_with("output 'browser': the plugin 'no-such-output' is not available"),
+        "{problems:?}"
     );
+}
+
+/// An instance that panics as the configuration lets it go is said, though it is gone either way.
+#[test]
+fn an_instance_that_panics_as_it_is_let_go_is_said() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    node.take_log();
+    let browser = plugins.faults("browser");
+    browser.arm("drop", Fault::Panic);
+
+    let changed = HOUSE.replacen(
+        "settings: { name: browser }",
+        "settings: { name: browser, again: true }",
+        1,
+    );
+    let config = parse(&changed, "home.yaml").expect("the document is valid");
+    assert_eq!(node.apply(&config, &plugins), Ok(true));
+    let log = node.take_log();
+    let line = "output 'browser' (plugin 'simulated-output') panicked as the configuration let it go: made to \
+                panic in drop";
+    assert_eq!(said(&log, line), 1, "{log:#?}");
+    assert_eq!(
+        node.overview(&Caller::local()).outputs,
+        [key("browser/tab")]
+    );
+}
+
+/// What the program keeps of sign-ins, which may ask its plugins, panics.
+struct Broken;
+
+impl KeptSignIns for Broken {
+    fn kept(&self) -> Result<Vec<KeptSignIn>, String> {
+        panic!("the store is broken")
+    }
+
+    fn forget(&self, _: &str, _: &str) -> Result<bool, String> {
+        panic!("the store is broken")
+    }
+}
+
+/// The node reads what the program keeps of sign-ins behind the boundary: a panic there is a reason it cannot be
+/// read or changed now, as any other.
+#[test]
+fn what_the_program_keeps_of_sign_ins_is_read_behind_the_boundary() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    node.use_kept_sign_ins(Box::new(Broken));
+    node.take_log();
+
+    node.advance(ACCOUNTS_EVERY);
+    node.pump();
+    let line = "what is kept of sign-ins cannot be read, so the notices do not list a kept sign-in that nothing \
+                uses: it panicked: the store is broken";
+    assert_eq!(node.take_log(), [line]);
+    assert_eq!(
+        node.account_notices(&Caller::local()),
+        node.account_notices(&Caller::local())
+    );
+    let out = SignOut {
+        source: key("gone"),
+        account: "home".into(),
+    };
+    assert!(node.sign_out(&Caller::local(), &out).is_err());
+    let log = node.take_log();
+    assert!(
+        (log.iter()).any(|line| line.contains("it panicked: the store is broken")),
+        "{log:#?}"
+    );
+    assert_eq!(text(&node, "hall", 1), "Radio");
 }
 
 /// The node's thread goes on after a plugin panicked in it: the API answers what is asked of the other surface.

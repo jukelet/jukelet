@@ -786,6 +786,7 @@ fn a_client_learns_what_the_node_has_and_where_a_stream_is() {
             "station-details": [{ "station": "demo", "output": "browser/tab", "surfaces": ["deck"] }],
             "sources": [],
             "requests": [{ "source": "catalogue", "requests": 0 }],
+            "failed": [],
         })
     );
     assert_eq!(
