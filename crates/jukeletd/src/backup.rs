@@ -39,6 +39,7 @@ use jukelet_host::identity::{IDENTITY, Identity};
 use jukelet_host::storage;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
+use unicode_normalization::UnicodeNormalization;
 
 /// The name of the file in the node's state folder that a node, and a restore, lock while they use the folder.
 pub const STATE_LOCK: &str = "state.lock";
@@ -129,11 +130,13 @@ pub fn back_up(
     let identity_data = state.join(IDENTITY);
     if let (Some(to), Some(identity)) = (to, identity) {
         // Each copy is written under its name and under that name with `.partial` after, so the four must differ.
-        // Names are compared as the system finds their folders, and without case, as some file systems compare them.
+        // Names are compared as the system finds their folders, without case and in one Unicode form, as some file
+        // systems compare them: macOS takes an accented letter written as one character or as a letter and its accent
+        // for one name.
         let names = |path: &Path| -> Result<[String; 2], String> {
             let resolved = resolved(path)?;
             Ok([&resolved, &beside(&resolved, PARTIAL)]
-                .map(|name| name.to_string_lossy().to_lowercase()))
+                .map(|name| (name.to_string_lossy().to_lowercase().nfc()).collect::<String>()))
         };
         let (database_names, identity_names) = (names(to)?, names(identity)?);
         if database_names
@@ -200,6 +203,13 @@ pub fn back_up(
     if let (Some(identity), Some(kept)) = (identity, kept) {
         write_new(identity, |partial| {
             std::fs::write(partial, &kept).map_err(|error| error.to_string())
+        })
+        .map_err(|reason| {
+            // The copy of the state database written before is said too, so that it is not taken for missing.
+            let done = said.first().map_or(String::new(), |done: &String| {
+                format!("{}, but ", done.trim_end_matches('.'))
+            });
+            format!("{done}{reason}")
         })?;
         said.push(format!(
             "The identity data of '{}' are copied to '{}', readable only by the user who ran this. Keep the file as \

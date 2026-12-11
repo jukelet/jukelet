@@ -331,12 +331,16 @@ fn the_identity_data_are_copied_apart_readable_by_their_owner_only() {
     let upper = folder.join("ONE-FILE");
     let through = folder.join("empty").join("..").join("one-file");
     std::fs::create_dir_all(folder.join("empty")).unwrap();
+    // An accented letter as one character, and as a letter followed by its accent.
+    let composed = folder.join("caf\u{e9}");
+    let decomposed = folder.join("cafe\u{301}");
     for (database, identity) in [
         (&one, &one),
         (&one, &through),
         (&partial, &one),
         (&one, &partial),
         (&upper, &one),
+        (&composed, &decomposed),
     ] {
         let both = backup(&[
             "--to".as_ref(),
@@ -347,6 +351,7 @@ fn the_identity_data_are_copied_apart_readable_by_their_owner_only() {
         assert_eq!(both.status.code(), Some(1), "{}", said(&both));
         assert!(said(&both).contains("into two files"), "{}", said(&both));
         assert!(!one.exists() && !partial.exists() && !upper.exists());
+        assert!(!composed.exists() && !decomposed.exists());
     }
 
     // A file left where a copy is written first is not taken away.
@@ -359,6 +364,31 @@ fn the_identity_data_are_copied_apart_readable_by_their_owner_only() {
         "left by a backup that stopped"
     );
     assert!(!one.exists());
+    std::fs::remove_file(&partial).unwrap();
+
+    // When the identity data cannot be written after the state database was copied, here into a folder that may not be
+    // written to, the answer says that the database was.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shut = folder.join("shut");
+        std::fs::create_dir_all(&shut).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let half = backup(&[
+            "--to".as_ref(),
+            one.as_os_str(),
+            "--identity".as_ref(),
+            shut.join("identity.json").as_os_str(),
+        ]);
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(half.status.code(), Some(1), "{}", said(&half));
+        assert!(
+            said(&half).contains("is copied to") && said(&half).contains(", but "),
+            "{}",
+            said(&half)
+        );
+        assert!(one.exists());
+    }
 }
 
 /// What a store keeps under the marker of these tests.
