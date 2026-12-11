@@ -34,6 +34,10 @@ enum Fault {
     WritesOneByOne,
     /// Leaves out the record at `from` itself.
     ScansAfterFrom,
+    /// Erases the entry at `before` too.
+    ErasesThroughBefore,
+    /// Answers the position of the last entry still in the journal, not of the last one appended.
+    LastOfTheEntriesLeft,
 }
 
 struct Broken {
@@ -58,7 +62,22 @@ impl Store for Broken {
         self.inner.read(journal, from, limit)
     }
 
-    fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
+    fn last(&self, journal: &str) -> Result<u64, StoreError> {
+        if self.fault != Fault::LastOfTheEntriesLeft {
+            return self.inner.last(journal);
+        }
+        let entries = self.inner.read(journal, 0, usize::MAX)?;
+        Ok(entries.last().map_or(0, |entry| entry.position))
+    }
+
+    fn apply(&mut self, mut batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
+        if self.fault == Fault::ErasesThroughBefore {
+            for write in &mut batch {
+                if let Write::Erase { before, .. } = write {
+                    *before = before.saturating_add(1);
+                }
+            }
+        }
         if self.fault != Fault::WritesOneByOne {
             return self.inner.apply(batch);
         }
@@ -87,4 +106,16 @@ fn a_store_that_half_applies_a_refused_batch() {
 #[should_panic(expected = "from is inclusive")]
 fn a_store_that_scans_from_after_the_key() {
     contract::check(&mut || broken(Fault::ScansAfterFrom));
+}
+
+#[test]
+#[should_panic(expected = "from is inclusive and before is not")]
+fn a_store_that_erases_the_entry_at_before() {
+    contract::check(&mut || broken(Fault::ErasesThroughBefore));
+}
+
+#[test]
+#[should_panic(expected = "erasing the last entry keeps its position")]
+fn a_store_that_forgets_the_position_of_an_erased_last_entry() {
+    contract::check(&mut || broken(Fault::LastOfTheEntriesLeft));
 }

@@ -38,6 +38,14 @@ fn truncate(journal: &str, before: u64) -> Write {
     }
 }
 
+fn erase(journal: &str, from: u64, before: u64) -> Write {
+    Write::Erase {
+        journal: journal.into(),
+        from,
+        before,
+    }
+}
+
 fn keys(records: &[Record]) -> Vec<&str> {
     records.iter().map(|record| record.key.as_str()).collect()
 }
@@ -53,6 +61,8 @@ pub fn check(new: &mut dyn FnMut() -> Box<dyn Store>) {
     journals(&mut *new());
     batches(&mut *new());
     names(&mut *new());
+    erasures(&mut *new());
+    last_positions(&mut *new());
 }
 
 fn records(store: &mut dyn Store) {
@@ -263,6 +273,149 @@ fn journals(store: &mut dyn Store) {
     );
 }
 
+fn erasures(store: &mut dyn Store) {
+    let writes = (1..=6)
+        .map(|number| append("history", &[number]))
+        .chain([append("audit", b"other")]);
+    assert_eq!(store.apply(writes.collect()), Ok(vec![1, 2, 3, 4, 5, 6, 1]));
+    let history = |store: &dyn Store| positions(&store.read("history", 0, 10).unwrap());
+
+    // A period from the middle.
+    store.apply(vec![erase("history", 2, 4)]).unwrap();
+    assert_eq!(
+        history(store),
+        [1, 4, 5, 6],
+        "from is inclusive and before is not"
+    );
+    assert_eq!(
+        store.read("history", 4, 1).unwrap()[0].entry,
+        [4],
+        "the entries after the gap keep their positions"
+    );
+    assert_eq!(
+        positions(&store.read("history", 2, 10).unwrap()),
+        [4, 5, 6],
+        "a read from inside the gap starts after it"
+    );
+    assert_eq!(
+        positions(&store.read("history", 1, 2).unwrap()),
+        [1, 4],
+        "a limit counts entries, not positions"
+    );
+
+    // Ranges that hold nothing.
+    let nothing = vec![
+        erase("history", 2, 4),
+        erase("history", 5, 5),
+        erase("history", 6, 5),
+        erase("history", u64::MAX - 1, u64::MAX),
+        erase("unknown", 1, 10),
+    ];
+    assert_eq!(store.apply(nothing), Ok(vec![]));
+    assert_eq!(
+        history(store),
+        [1, 4, 5, 6],
+        "an empty range, an erased one or one beyond the end changes nothing"
+    );
+    assert_eq!(
+        store.last("unknown"),
+        Ok(0),
+        "erasing does not make a journal"
+    );
+
+    // To the end, and from the start.
+    store.apply(vec![erase("history", 5, u64::MAX)]).unwrap();
+    assert_eq!(
+        history(store),
+        [1, 4],
+        "erasing before the largest position reaches the end"
+    );
+    assert_eq!(
+        store.apply(vec![append("history", b"seven")]),
+        Ok(vec![7]),
+        "positions are not reused"
+    );
+    store.apply(vec![erase("history", 0, 2)]).unwrap();
+    assert_eq!(history(store), [4, 7]);
+
+    // In a batch, an erasure applies where it stands among the other writes.
+    let batch = vec![
+        append("history", b"eight"),
+        erase("history", 7, 9),
+        append("history", b"nine"),
+        truncate("history", 5),
+    ];
+    assert_eq!(store.apply(batch), Ok(vec![8, 9]));
+    assert_eq!(history(store), [9]);
+
+    store.apply(vec![erase("history", 0, u64::MAX)]).unwrap();
+    assert_eq!(
+        store.read("history", 0, 10),
+        Ok(vec![]),
+        "erasing every position empties the journal"
+    );
+    assert_eq!(store.apply(vec![append("history", b"ten")]), Ok(vec![10]));
+    assert_eq!(
+        positions(&store.read("audit", 0, 10).unwrap()),
+        [1],
+        "other journals are untouched"
+    );
+}
+
+fn last_positions(store: &mut dyn Store) {
+    assert_eq!(
+        store.last("history"),
+        Ok(0),
+        "an unknown journal has no last position"
+    );
+    store
+        .apply(vec![
+            append("history", b"one"),
+            append("history", b"two"),
+            append("audit", b"other"),
+        ])
+        .unwrap();
+    assert_eq!(store.last("history"), Ok(2));
+    assert_eq!(
+        store.last("audit"),
+        Ok(1),
+        "each journal has its own last position"
+    );
+
+    store.apply(vec![erase("history", 2, 3)]).unwrap();
+    assert_eq!(
+        store.last("history"),
+        Ok(2),
+        "erasing the last entry keeps its position"
+    );
+    store.apply(vec![truncate("history", 100)]).unwrap();
+    assert_eq!(
+        store.last("history"),
+        Ok(2),
+        "an emptied journal keeps its last position"
+    );
+    assert_eq!(
+        store.apply(vec![append("history", b"three")]),
+        Ok(vec![3]),
+        "the next append follows the last position"
+    );
+    assert_eq!(store.last("history"), Ok(3));
+
+    let refused = vec![append("history", b"never"), put("", "nowhere", b"x")];
+    assert_eq!(store.apply(refused), Err(StoreError::InvalidName));
+    assert_eq!(
+        store.last("history"),
+        Ok(3),
+        "a refused append moves nothing"
+    );
+    store.apply(vec![put("history", "key", b"record")]).unwrap();
+    assert_eq!(
+        store.last("history"),
+        Ok(3),
+        "a collection of the same name is not the journal"
+    );
+}
+
 fn batches(store: &mut dyn Store) {
     // The writes of a batch apply in order.
     let batch = vec![
@@ -290,6 +443,7 @@ fn batches(store: &mut dyn Store) {
         delete("counters", "a"),
         append("history", b"never happened"),
         truncate("history", 2),
+        erase("history", 1, 3),
         put("", "nowhere", b"x"),
     ];
     assert_eq!(store.apply(broken), Err(StoreError::InvalidName));
@@ -306,7 +460,7 @@ fn batches(store: &mut dyn Store) {
     assert_eq!(
         positions(&store.read("history", 0, 10).unwrap()),
         [1, 2],
-        "nothing appended, nothing truncated"
+        "nothing appended, truncated or erased"
     );
     assert_eq!(
         store.apply(vec![append("history", b"next")]),
@@ -320,11 +474,13 @@ fn names(store: &mut dyn Store) {
     assert_eq!(store.get("", "key"), invalid);
     assert_eq!(store.scan("", "", 10), Err(StoreError::InvalidName));
     assert_eq!(store.read("", 0, 10), Err(StoreError::InvalidName));
+    assert_eq!(store.last(""), Err(StoreError::InvalidName));
     for write in [
         put("", "k", b"v"),
         delete("", "k"),
         append("", b"e"),
         truncate("", 1),
+        erase("", 1, 2),
     ] {
         assert_eq!(store.apply(vec![write]), Err(StoreError::InvalidName));
     }
@@ -352,11 +508,18 @@ pub fn check_durable(open: &mut dyn FnMut() -> Box<dyn Store>) {
             append("history", b"one"),
             append("history", b"two"),
             append("history", b"three"),
+            append("audit", b"a"),
+            append("audit", b"b"),
+            append("audit", b"c"),
+            append("audit", b"d"),
         ];
-        assert_eq!(store.apply(batch), Ok(vec![1, 2, 3]));
-        store
-            .apply(vec![delete("progress", "mia/gone"), truncate("history", 3)])
-            .unwrap();
+        assert_eq!(store.apply(batch), Ok(vec![1, 2, 3, 1, 2, 3, 4]));
+        let deletions = vec![
+            delete("progress", "mia/gone"),
+            truncate("history", 3),
+            erase("audit", 2, 4),
+        ];
+        store.apply(deletions).unwrap();
     }
     {
         let mut store = open();
@@ -375,6 +538,12 @@ pub fn check_durable(open: &mut dyn FnMut() -> Box<dyn Store>) {
             [3],
             "a journal survives, truncated"
         );
+        assert_eq!(
+            positions(&store.read("audit", 0, 10).unwrap()),
+            [1, 4],
+            "an erasure survives"
+        );
+        assert_eq!(store.last("audit"), Ok(4), "the last position survives");
         assert_eq!(
             store.apply(vec![append("history", b"four")]),
             Ok(vec![4]),

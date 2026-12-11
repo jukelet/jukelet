@@ -38,7 +38,7 @@ const TABLES: &str = "
 ///
 /// Keys are stored as bytes, so that they order as the port says, by their bytes, whatever they contain.
 /// `journals` keeps the last position of each journal apart from its entries, so that a journal emptied by
-/// truncation does not start counting again.
+/// truncation or erasure does not start counting again.
 pub struct SqliteStore {
     connection: Connection,
 }
@@ -166,6 +166,20 @@ impl Store for SqliteStore {
         rows.map(|row| row.map_err(failed)).collect()
     }
 
+    fn last(&self, journal: &str) -> Result<u64, StoreError> {
+        named(journal)?;
+        let last: Option<i64> = self
+            .connection
+            .prepare_cached("SELECT last FROM journals WHERE journal = ?1")
+            .and_then(|mut statement| {
+                statement
+                    .query_row(params![journal], |row| row.get(0))
+                    .optional()
+            })
+            .map_err(failed)?;
+        Ok(last.map_or(0, |last| last as u64))
+    }
+
     fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
         validate(&batch)?;
         // If anything below fails, the transaction is dropped without a commit and nothing was written.
@@ -229,6 +243,27 @@ impl Store for SqliteStore {
                         )
                         .and_then(|mut statement| {
                             statement.execute(params![journal, signed(*before), all])
+                        })
+                        .map_err(failed)?;
+                }
+                Write::Erase {
+                    journal,
+                    from,
+                    before,
+                } => {
+                    // From a position beyond SQLite's numbers nothing is erased; up to one, everything from
+                    // `from` on is.
+                    let Ok(from) = i64::try_from(*from) else {
+                        continue;
+                    };
+                    let to_end = i64::try_from(*before).is_err();
+                    transaction
+                        .prepare_cached(
+                            "DELETE FROM entries
+                             WHERE journal = ?1 AND position >= ?2 AND (?4 OR position < ?3)",
+                        )
+                        .and_then(|mut statement| {
+                            statement.execute(params![journal, from, signed(*before), to_end])
                         })
                         .map_err(failed)?;
                 }
