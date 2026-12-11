@@ -1,15 +1,73 @@
 # Summary
 
-<!-- The table of contents of the documentation site. A document that is not listed here is not on the site;
-     a test in CI fails when a Markdown file under docs/ is missing from this list. -->
+<!-- The table of contents of the documentation site, in the sections of ADR 0041. A document that is not listed
+     here is not on the site; a test in CI fails when a Markdown file under docs/ is missing from this list. A
+     chapter with an empty link, `[Title]()`, is a page that is planned but not written yet; mdBook shows it greyed
+     out. New pages go into the folder of their section: use/, devices/, run/, extend/, reference/, develop/. -->
 
 [About these documents](README.md)
 
-# Running Jukelet
+# Introduction
+
+- [What Jukelet is]()
+- [Try the demo]()
+
+# Use
+
+- [Getting started]()
+- [Everyday use]()
+- [The panel]()
+- [When something does not work]()
+
+# Devices and services
+
+- [Compatibility list]()
+- [Stream Deck]()
+- [Sonos speakers]()
+- [The node's own audio output]()
+- [Spotify]()
+- [Local files]()
+- [Radio]()
+- [Podcasts]()
+
+# Run
 
 - [Installing a node on Linux](install.md)
+- [Configuration]()
+- [Recipes]()
+- [Backups]()
+- [Updates]()
+- [The log]()
+- [Network, security and privacy]()
 
-# The project
+# Extend
+
+- [Writing a plugin]()
+- [Testing a plugin]()
+- [Compatibility and deprecation]()
+
+# Reference
+
+- [Command line]()
+- [Configuration schema](config-schema.md)
+- [Application API]()
+- [MCP tools]()
+- [Plugin API](plugin-api.md)
+- [Glossary]()
+
+# Develop
+
+- [Contributing]()
+- [A first contribution]()
+- [Domain model](domain-model.md)
+- [Architecture overview](architecture/README.md)
+  - [Reference flows](architecture/flows.md)
+  - [Threat model](architecture/threat-model.md)
+  - [Performance budgets](architecture/performance-budgets.md)
+  - [Test strategy](architecture/test-strategy.md)
+- [Releasing]()
+
+# Project
 
 - [Vision](vision.md)
 - [Requirements](requirements.md)
@@ -22,22 +80,9 @@
   - [Plan of milestone 0.5](plan-0.5.md)
   - [Plan of milestone 0.6](plan-0.6.md)
   - [Plan of the demo in the browser](plan-browser-demo.md)
+  - [Plan of the documentation site](plan-documentation.md)
 - [Risks](risks.md)
 - [Open questions and decisions](open-questions.md)
-
-# Design
-
-- [Domain model](domain-model.md)
-- [Architecture overview](architecture/README.md)
-  - [Reference flows](architecture/flows.md)
-  - [Threat model](architecture/threat-model.md)
-  - [Performance budgets](architecture/performance-budgets.md)
-  - [Test strategy](architecture/test-strategy.md)
-- [Plugin API](plugin-api.md)
-- [Configuration schema](config-schema.md)
-
-# Decisions
-
 - [Architecture decision records](adr/README.md)
   - [0001. Record architecture decisions](adr/0001-record-architecture-decisions.md)
   - [0002. Language and stack](adr/0002-language-and-stack.md)
@@ -79,8 +124,10 @@
   - [0038. A key whose list is awaited shows the busy mark](adr/0038-busy-mark-for-an-awaited-list.md)
   - [0039. The sign-in relay page has a repository and a name of its own](adr/0039-sign-in-relay-page-of-its-own.md)
   - [0040. The storage port erases a range of a journal, reads its last position and purges](adr/0040-journal-erasure-and-purge.md)
-
-# About
-
+  - [0041. The documentation site](adr/0041-documentation-site.md)
+- [Governance]()
+- [Security policy]()
+- [Releases and support]()
+- [Changelog]()
 - [The task that produced the first documents](bootstrap-prompt.md)
 - [Licence of the documentation](LICENSE.md)

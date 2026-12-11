@@ -45,17 +45,25 @@ project owner accepts them.
 | [0038](0038-busy-mark-for-an-awaited-list.md) | A key whose list is awaited shows the busy mark | The busy mark of ADR 0022 means "asked for and not shown yet", a list too; until it opens or the press is refused – **proposed** 2026-12-08 |
 | [0039](0039-sign-in-relay-page-of-its-own.md) | The sign-in relay page has a repository and a name of its own | `jukelet/auth.jukelet.org`, served at `auth.jukelet.org/callback`; returns the browser to the node, on a local network only; changes ADR 0019 – **proposed** 2026-12-11 |
 | [0040](0040-journal-erasure-and-purge.md) | The storage port erases a range of a journal, reads its last position and purges | A deletion a person asked for is followed by a purge, which SQLite does with `VACUUM` and a truncated log; the file system and the medium are not reached; changes ADR 0006 – **proposed** 2026-12-11 |
+| [0041](0041-documentation-site.md) | The documentation site | One mdBook site at `docs.jukelet.org`, built here, in eight sections by reader; reference generated; plans named only at a fixed revision; changes ADR 0019 – **proposed** 2026-12-11 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
 ADR 0028 was added during milestone 0.1, when the node first wrote a file, and ADR 0029 with the first network
-speaker (D4 of `plan-0.1.md`), ADR 0030 with the node's own audio output (D5) and ADR 0031 with the stream proxy
-(D17). ADR 0032 was added during milestone 0.3, when the tree provider port was first built (D48 of
-`plan-0.3.md`). ADR 0033 was added then too, for a clock far ahead (D47), ADR 0034 when the `fluent` crates were
-found not to build for the core's targets (D125), and ADR 0035 for a step of a sequence that fails after it was
+speaker (D4 of [`plan-0.1.md`][plan-0.1]), ADR 0030 with the node's own audio output (D5) and ADR 0031 with the stream
+proxy (D17). ADR 0032 was added during milestone 0.3, when the tree provider port was first built (D48 of
+[`plan-0.3.md`][plan-0.3]). ADR 0033 was added then too, for a clock far ahead (D47), ADR 0034 when the `fluent` crates
+were found not to build for the core's targets (D125), and ADR 0035 for a step of a sequence that fails after it was
 handed over (D129). ADR 0036 renames a role of ADR 0013 before users are built, so that the documents describe
 any household or venue. ADR 0037 was added when the owner asked for the demo on the project's website
-([`plan-browser-demo.md`](../plan-browser-demo.md)). ADR 0038 was added when a service that counts its requests made
-a press wait for its list (D224 of `plan-0.4.md`). ADR 0039 was added when the owner asked that a household sign in
-to a service without a terminal (D242 of `plan-0.4.md`). ADR 0040 was added when the deletion of a period of history
-needed more of the storage port than ADR 0006 gives (D276 and D288 of `plan-0.5.md`).
+([`plan-browser-demo.md`][plan-browser-demo]). ADR 0038 was added when a service that counts its requests made
+a press wait for its list (D224 of [`plan-0.4.md`][plan-0.4]). ADR 0039 was added when the owner asked that a household
+sign in to a service without a terminal (D242 of [`plan-0.4.md`][plan-0.4]). ADR 0040 was added when the deletion
+of a period of history needed more of the storage port than ADR 0006 gives (D276 and D288 of [`plan-0.5.md`][plan-0.5]).
+ADR 0041 was added when the owner asked which documentation the project keeps from 1.0 on.
+
+[plan-0.1]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.1.md
+[plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md
+[plan-0.4]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.4.md
+[plan-0.5]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.5.md
+[plan-browser-demo]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-browser-demo.md

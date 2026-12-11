@@ -3,8 +3,8 @@
 #   mdbook build docs      writes the site to target/docs-site
 #   mdbook serve docs      shows it at http://localhost:3000 and rebuilds on every change
 #
-# SUMMARY.md is the table of contents. The sections for users, administrators, plugin authors and contributors
-# are added to it as they are written; so far the site holds the specification and the design.
+# SUMMARY.md is the table of contents, in eight sections by reader (ADR 0041). A page not written yet is a draft
+# chapter, `- [Title]()`, which mdBook shows greyed out.
 
 [book]
 title = "Jukelet"
