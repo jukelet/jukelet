@@ -2470,6 +2470,8 @@ integrations:
       password: { secret: mqtt-password }
 ```
 
+- The program links no integration plugin for a household yet; `simulated-integration`, which has no settings, is
+  for tests. The example shows the settings of the MQTT plugin as they are planned.
 - The settings are the plugin's. A value `{ secret: <name> }` at any depth is the secret of that name from the
   node's state folder, set with `jukeletd secret <name> --state <folder>`; the plugin gets the secret, never the
   name.
