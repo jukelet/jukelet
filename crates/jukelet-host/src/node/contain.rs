@@ -5,10 +5,11 @@
 //! devices of an output or a surface detach, and the items of a source are unavailable. An instance that panics while
 //! it is made fails the same way, and the node runs without it.
 //!
-//! The node makes an instance that failed anew after a wait ([`Node::make_anew`]): a second at first, twice as long
-//! after each failure that follows within ten minutes, up to five minutes. One that failed five times within ten
-//! minutes is not made anew until the node starts again or the configuration changes it, as it would only fail again;
-//! [`Node::overview`] names it, as it names one that waits. The devices of an output that were left playing what
+//! The node makes a source, an output or a surface that failed anew after a wait ([`Node::make_anew`]): a second at
+//! first, twice as long after each failure that follows within ten minutes, up to five minutes. One that failed five
+//! times within ten minutes is not made anew until the node starts again or the configuration changes it, as it would
+//! only fail again; [`Node::overview`] names it, as it names one that waits. An integration that failed is not made
+//! anew, nor named there, until the node starts again or the configuration changes it. The devices of an output that were left playing what
 //! Jukelet played when it failed are stopped by the instance made anew as soon as it finds them: nothing else stops a
 //! stream that goes on while the node takes the speaker for silent.
 //!
@@ -37,6 +38,7 @@ use crate::watch;
 use jukelet_api::node::{FailedInstance, InstanceKind};
 use jukelet_core::Input;
 use jukelet_domain::id::{ConfigKey, ItemId};
+use jukelet_plugin_api::integration::Integration;
 use jukelet_plugin_api::output::{Clip, Device as OutputDevice, Output, Overlay, PlayRequest};
 use jukelet_plugin_api::source::{AccountState, AuthBegun, AuthError, SignedIn, Source};
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, Surface};
@@ -382,6 +384,24 @@ impl Output for Contained<dyn Output> {
     }
 }
 
+impl Integration for Contained<dyn Integration> {
+    fn changed(&mut self, event: String) {
+        self.call("integration.changed", |integration| {
+            integration.changed(event)
+        });
+    }
+
+    fn answered(&mut self, request: u64, answer: Result<String, String>) {
+        self.call("integration.answered", |integration| {
+            integration.answered(request, answer)
+        });
+    }
+
+    fn poll(&mut self) {
+        self.call("integration.poll", |integration| integration.poll());
+    }
+}
+
 impl Surface for Contained<dyn Surface> {
     fn devices(&mut self) -> Result<Vec<SurfaceDevice>, PluginError> {
         self.ask("surface.devices", |surface| surface.devices())
@@ -665,6 +685,19 @@ impl Node {
         let surfaces: Vec<(usize, Failure)> = (self.surfaces.iter_mut())
             .filter_map(|(number, surface)| Some((*number, surface.plugin.take_failure()?)))
             .collect();
+        let integrations: Vec<(ConfigKey, Failure)> = (self.integrations.iter_mut())
+            .filter_map(|(key, made)| Some((key.clone(), made.plugin.take_failure()?)))
+            .collect();
+        // An integration has nothing the node must take for gone: what it asked and was not performed is dropped
+        // with it. It is not made anew after a wait, as the instances below are, and `node.overview` does not name
+        // it: it stays as it is until the node starts again or the configuration changes it.
+        for (key, Failure { call, said }) in integrations {
+            let plugin = &self.integrations[&key].instance.plugin;
+            self.log.push(format!(
+                "integration '{key}' (plugin '{plugin}') panicked in {call}: {said}. It is asked nothing more until \
+                 the node starts again or the configuration changes it"
+            ));
+        }
         for (key, failure) in sources {
             let next = self.note_failure(Named::Source(key.clone()), &failure);
             self.source_failed(key, &failure, next);

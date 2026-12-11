@@ -30,7 +30,8 @@ are those of that commit. Three things found then:
 
 Taken as recommended, as section 2 of [`plan-0.5.md`](plan-0.5.md) says (the owner, 2026-12-11): a row builds what
 is recommended and says so in its pull request, and the owner confirms or changes it afterwards. They are the
-numbered points under each stage's table, D298 to D310 and D430 to D437, and those rows added later.
+numbered points under each stage's table, D298 to D310 and D430 to D437, and those rows added later (D420 to D423 in
+A1).
 
 ## 3. Stages
 
@@ -64,7 +65,7 @@ depend on tokens. A's acceptance is S-08's MQTT criterion (`docs/roadmap.md:231`
 
 | id | what is built | needs hardware | state |
 |---|---|---|---|
-| A1 | The contract's next minor version: the world `integration-plugin`. It exports `integration` (`changed`: the API's stream message as JSON; `answered`) and imports `host-api` (`command` and `query` by the API's names; they return at once and are answered later). Rust module, conformance test, `Plugins::integration`, the node hands every change to each instance. **Serves** F-ACT-12, F-PLG-1. **Files** `plugin.wit`, `crates/jukelet-plugin-api/src/integration.rs`, `crates/jukelet-host/src/node.rs`, `crates/jukeletd/src/plugins.rs`. **Shared** WIT version, `docs/plugin-api.md` §14, `docs/config-schema.md`. **Needs** – | no | not started |
+| A1 | The contract's next minor version: the world `integration-plugin`. It exports `integration` (`changed`: the API's stream message as JSON; `answered`) and imports `host-api` (`command` and `query` by the API's names; they return at once and are answered later). Rust module, conformance test, `Plugins::integration`, the node hands every change to each instance. **Serves** F-ACT-12, F-PLG-1. **Files** `plugin.wit`, `crates/jukelet-plugin-api/src/integration.rs`, `crates/jukelet-host/src/node.rs`, `crates/jukeletd/src/plugins.rs`. **Shared** WIT version, `docs/plugin-api.md` §14, `docs/config-schema.md`. **Needs** – | no | built (2026-12-11), against the simulated integration only; no broker or service tried. Contract 0.17 (D298): the world `integration-plugin` exports `integration` (`changed`, `answered`, `poll`) and imports `host-api` (`command`, `query`). The section `integrations.<key>` (D299) gives each instance its `settings`, a `{ secret }` filled in by the host (D423). The node hands each instance the last state of every surface, output and station first, then every change (D422); it performs requests at its next step as a caller that may only control playback, `config`, `account`, `user` and `setup` refused (D421); `poll` gives each instance a turn on the node's thread at every step (D420). `integration::check` in `jukelet-sdk`, `SimulatedIntegration` in the simulators and `simulated-integration` in `jukeletd`; the boundary check lists the kind with its suite. Not done: an integration that panicked is asked nothing more until the node starts again or the configuration changes it; unlike a source, an output or a surface (row M2 of 0.5), it is not made anew after a wait and `node.overview` does not list it, as `InstanceKind` has no integration. A2 and A7 change other seams (the API, the core's rules) and stay their own rows. A3 (#229) builds on this world: `plugins/mqtt` implements `Integration` in place of its own `Link`, takes its password from the settings as the host filled it in, runs `integration::check` in a test, is linked in `jukeletd`'s `Plugins::integration`, and the boundary check needs no list of kinds without a suite |
 | A2 | What the entities need from the API: `volume` in `Playing`, a volume command, `scene.run`, a `mode-changed` event. **Serves** F-ACT-12, F-ACT-5. **Files** `crates/jukelet-api/src/{playback,station,stream,rules}.rs`, `node/api.rs`, `server.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** –; serialise with every other row that changes the API | no | not started |
 | A3 | `plugins/mqtt`: rumqttc without TLS, settings (broker, user, password as `{ secret }`, base topic, discovery prefix), last will, reconnect with back-off, a made-up broker for the tests. **Serves** F-ACT-12. **Files** `plugins/mqtt/**`, `Cargo.toml`, `Cargo.lock`. **Shared** `config-schema.md`. **Needs** – (A1 for the trait) | no | built: the client, `jukelet-plugin-mqtt`, behind its own `Link` (publish plain and retained, subscribe, events); settings checked (`mqtt://` broker, user, password as a value the host reads from a secret, base topic, which is also the client's identifier, discovery prefix); `<base>/status` `online`/`offline` retained, the last will `offline`; clean sessions, at most once, a publish while not connected refused; `online` and the subscriptions sent first on every connection, a subscription the client could not take not kept; a message over 256 KiB neither sent nor passed on (said instead), one over 1 MiB ending the connection; at most 1024 events and 4 MiB of messages waiting for the node, the oldest messages dropped and said; a drop holding the node's thread 50 ms at most; reconnection after 1 s doubling to 60 s, from 1 s again after a minute connected; rumqttc 0.25.1 without TLS on a thread of its own; a made-up broker on the loopback in the tests. The boundary check knows the kind `integration`, without a suite until A1 adds one. Not built: wiring into the node and `jukeletd`, the section `integrations` (D299, A1). Not verified: against Mosquitto (A8) |
 | A4 | Retained state per output and station (transport, title, volume, profile, mode); a private profile is published as `private`. **Serves** F-ACT-12, NF-PRIV-1, S-08. **Files** `plugins/mqtt/src/state.rs`. **Needs** A1, A2, A3; the private flag from the people work for the S-08 test | no | not started |
@@ -83,9 +84,10 @@ alongside A4–A6.
 
 **Open decisions:**
 - **D298**, **Contract shape:** mirror the API (JSON commands, queries and stream) rather than the draft's typed
-  `svc-*`. Reason: one surface for the WebUI, MCP and integrations, with the same scopes later.
+  `svc-*`. Reason: one surface for the WebUI, MCP and integrations, with the same scopes later. Put to the owner,
+  built as recommended in A1.
 - **D299**, **Configuration:** a new section `integrations.<key>` with `plugin` and `settings`. Reason: it is built as
-  `sources` and `outputs` are, and allows two brokers.
+  `sources` and `outputs` are, and allows two brokers. Put to the owner, built as recommended in A1.
 - **D300**, **Client:** rumqttc 0.25.1 (Apache-2.0, released 2025-11-21, last commit 2026-05-01). Reason: most widely
   used, and its packet types (re-exported `mqttbytes::v4`) can build the test broker. Keep rust-mqtt 0.6.0 (no_std, MIT
   OR Apache-2.0 on crates.io; GitHub says Apache-2.0) for the Embedded variant. Put to the owner, built as recommended
@@ -101,7 +103,22 @@ alongside A4–A6.
 - **D302**, **Which commands MQTT may send:** only control commands from the allowlist, never private profiles, and
   broker credentials by default. Reason: anyone with broker access gets these commands.
 - **D303**, **Actor of MQTT's commands under ADR 0023:** a plugin principal with its granted `commands: [names]`. The
-  users rows are told.
+  users rows are told. Not built: until that principal exists, A1 performs an integration's requests as D421 says.
+- **D420**, **Whose thread an integration waits on:** `poll` in the contract, called by the node on its own thread at
+  every step, rather than a program polling its plugins outside the contract. Reason: it serves a linked and a
+  sandboxed plugin alike, and an integration's requests and answers stay on the node's thread. Put to the owner,
+  built as recommended in A1.
+- **D421**, **As whom an integration's requests are performed until D303:** the household's profile with the grant
+  to control playback only (no private profile, no override, no history; ADR 0013), and `config`, `account`, `user`
+  and `setup` refused with `permission`. Reason: anyone who reaches the broker reaches these requests (D302). Put to the owner,
+  built as recommended in A1.
+- **D422**, **What a new instance starts from:** the event the node last reported of each surface, output and
+  station, before any change. Reason: an instance made after the start, or made again, knows the state as a client
+  that subscribes now does. What the configuration removes is not taken out of it. Put to the owner, built as
+  recommended in A1.
+- **D423**, **Secrets in an integration's settings:** each `{ secret: <name> }` is filled in by the host before the
+  instance is made; one not set means no instance and a line in the log. Reason: as HTTP requests have them, and a
+  plugin never reads the identity data. Put to the owner, built as recommended in A1.
 
 **Cannot be verified without real devices or services:**
 - that Home Assistant accepts, groups and removes the entities;

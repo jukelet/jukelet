@@ -1,0 +1,276 @@
+//! The integrations of the configuration (F-ACT-12, contract 0.17): plugins that follow what the node does and ask it
+//! to act through the application API.
+//!
+//! The node hands each instance every change of the API's stream, after the state it last reported of every
+//! surface, output and station, and performs what it asks at the next step, as [`Caller::integration`], answering
+//! each request once. It does all of it on its own thread, in [`Node::pump`], where it also gives each instance its
+//! turn ([`Integration::poll`]).
+//!
+//! An integration is made by [`Node::integrate`], with the secrets its settings name filled in from the identity
+//! data: at the start, again once the program gives the node its identity data, and after the configuration
+//! changes. One that cannot be made does not stop the node: the log says why, and it is tried again then.
+
+use super::contain::{self, Contained};
+use super::{Fuse, Node, Plugins, Settings, unavailable};
+use crate::identity::Identity;
+use jukelet_api::Kind;
+use jukelet_api::stream::{Event, Topic};
+use jukelet_core::config::PluginInstance;
+use jukelet_domain::id::ConfigKey;
+use jukelet_plugin_api::host_api::HostApi;
+use jukelet_plugin_api::integration::Integration;
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+
+/// An instance of an integration plugin.
+pub(super) struct IntegrationInstance {
+    /// The instance as the configuration has it, with its secrets named and not filled in.
+    pub(super) instance: PluginInstance,
+    pub(super) plugin: Contained<dyn Integration>,
+    /// What it asked and the node has not performed yet.
+    asked: Rc<RefCell<Asked>>,
+    /// Whether it was handed the state the node last reported.
+    started: bool,
+}
+
+/// The requests of an instance: the number of the last one, and those not performed yet.
+#[derive(Default)]
+struct Asked {
+    last: u64,
+    waiting: VecDeque<Request>,
+}
+
+/// A request of an integration.
+struct Request {
+    number: u64,
+    kind: Kind,
+    name: String,
+    input: String,
+}
+
+/// The host's side of an integration: each request is numbered and waits for the node's next step.
+struct Requests(Rc<RefCell<Asked>>);
+
+impl Requests {
+    fn ask(&mut self, kind: Kind, name: String, input: String) -> u64 {
+        let mut asked = self.0.borrow_mut();
+        asked.last += 1;
+        let number = asked.last;
+        asked.waiting.push_back(Request {
+            number,
+            kind,
+            name,
+            input,
+        });
+        number
+    }
+}
+
+impl HostApi for Requests {
+    fn command(&mut self, name: String, input: String) -> u64 {
+        self.ask(Kind::Command, name, input)
+    }
+
+    fn query(&mut self, name: String, input: String) -> u64 {
+        self.ask(Kind::Query, name, input)
+    }
+}
+
+/// Why an instance's settings could not be filled in.
+enum Unfilled {
+    /// The node has no identity data, as before the program gives it or without a state folder.
+    NoIdentity(String),
+    /// A secret the settings name is not set.
+    NotSet(String),
+}
+
+/// The settings with every `{ secret: <name> }` in them, at any depth, replaced by the secret of that name from the
+/// identity data, as the HTTP requests of the configuration are filled in.
+fn with_secrets(settings: &Settings, identity: Option<&Identity>) -> Result<Settings, Unfilled> {
+    fn fill(
+        value: &serde_json::Value,
+        identity: Option<&Identity>,
+    ) -> Result<serde_json::Value, Unfilled> {
+        use serde_json::Value;
+        match value {
+            Value::Object(map) => match (map.len(), map.get("secret")) {
+                (1, Some(Value::String(name))) => {
+                    let identity = identity.ok_or_else(|| Unfilled::NoIdentity(name.clone()))?;
+                    let secret = identity
+                        .secret(name)
+                        .ok_or_else(|| Unfilled::NotSet(name.clone()))?;
+                    Ok(Value::String(secret.to_owned()))
+                }
+                _ => (map.iter())
+                    .map(|(key, value)| Ok((key.clone(), fill(value, identity)?)))
+                    .collect::<Result<_, _>>()
+                    .map(Value::Object),
+            },
+            Value::Array(values) => (values.iter())
+                .map(|value| fill(value, identity))
+                .collect::<Result<_, _>>()
+                .map(Value::Array),
+            other => Ok(other.clone()),
+        }
+    }
+    (settings.iter())
+        .map(|(key, value)| Ok((key.clone(), fill(value, identity)?)))
+        .collect()
+}
+
+/// The topic an event of the stream is of.
+fn topic(event: &Event) -> Topic {
+    match event {
+        Event::SurfaceChanged { surface, .. } => Topic::Surface {
+            surface: surface.clone(),
+        },
+        Event::PlaybackChanged { playing } => Topic::Playback {
+            output: playing.output.clone(),
+        },
+        Event::ProfileChanged { profiles } => Topic::Station {
+            station: profiles.station.clone(),
+        },
+    }
+}
+
+impl Node {
+    /// Makes each integration of the configuration that has no instance, or whose instance the configuration changed,
+    /// and drops those it no longer has. One that cannot be made, as one whose settings name a secret that is not set
+    /// or that the node cannot read without identity data, is said in the log and tried again at the next call.
+    ///
+    /// A program that gives the node its identity data calls this once it has, whether it has any or not.
+    pub fn integrate(&mut self, plugins: &dyn Plugins) {
+        self.integrate_quietly(plugins, false);
+    }
+
+    /// Makes the integrations as [`integrate`](Self::integrate) does; `waiting` says nothing of those whose secrets
+    /// wait for the identity data, as at the start, before the program could give it.
+    pub(super) fn integrate_quietly(&mut self, plugins: &dyn Plugins, waiting: bool) {
+        let config = self.config.integrations.clone();
+        self.integrations
+            .retain(|key, made| config.get(key) == Some(&made.instance));
+        for (key, instance) in &config {
+            if self.integrations.contains_key(key) {
+                continue;
+            }
+            let settings = match with_secrets(&instance.settings, self.identity.as_deref()) {
+                Ok(settings) => settings,
+                Err(Unfilled::NoIdentity(_)) if waiting => continue,
+                Err(Unfilled::NoIdentity(name)) => {
+                    self.log.push(format!(
+                        "integration '{key}' is not made: the secret '{name}' cannot be read: the node runs without \
+                         a state folder"
+                    ));
+                    continue;
+                }
+                Err(Unfilled::NotSet(name)) => {
+                    self.log.push(format!(
+                        "integration '{key}' is not made: the secret '{name}' is not set: set it with `jukeletd \
+                         secret {name} --state <folder>` and start the node again, which reads secrets when it \
+                         starts"
+                    ));
+                    continue;
+                }
+            };
+            let asked = Rc::new(RefCell::new(Asked::default()));
+            let host = Box::new(Requests(asked.clone()));
+            let made =
+                |fuse: &Fuse| plugins.fused_integration(&instance.plugin, &settings, host, fuse);
+            let what = format!("integration '{key}' (plugin '{}')", instance.plugin);
+            match contain::made(Fuse::default(), what, made) {
+                Ok(plugin) => drop(self.integrations.insert(
+                    key.clone(),
+                    IntegrationInstance {
+                        instance: instance.clone(),
+                        plugin,
+                        asked,
+                        started: false,
+                    },
+                )),
+                Err(reason) => {
+                    let said = unavailable("integration", key, &instance.plugin, &reason);
+                    self.log.push(said);
+                }
+            }
+        }
+    }
+
+    /// Hands every integration what changed since the last step, a new one the state the node last reported first;
+    /// gives each its turn; and performs what each asked, answering it.
+    pub(super) fn step_integrations(&mut self) {
+        // What an integration asks is performed by methods that step the node themselves; the changes they make are
+        // handed at the next step, and an integration that asks at every turn is not given another turn within this
+        // one, which would never end.
+        if self.integrating {
+            return;
+        }
+        self.integrating = true;
+        self.hand_and_perform();
+        self.integrating = false;
+    }
+
+    fn hand_and_perform(&mut self) {
+        let fresh: Vec<Event> = (self.unhanded.drain(..))
+            .chain(self.changes[self.handed..].iter().cloned())
+            .collect();
+        self.handed = self.changes.len();
+        for event in &fresh {
+            let of = topic(event);
+            match self.reported.iter_mut().find(|(topic, _)| *topic == of) {
+                Some((_, last)) => *last = event.clone(),
+                None => self.reported.push((of, event.clone())),
+            }
+        }
+        if self.integrations.is_empty() {
+            return;
+        }
+        let as_json = |event: &Event| serde_json::to_string(event).unwrap_or_default();
+        for made in self.integrations.values_mut() {
+            let handed = match made.started {
+                true => &fresh[..],
+                false => {
+                    made.started = true;
+                    for (_, event) in &self.reported {
+                        made.plugin.changed(as_json(event));
+                    }
+                    &[]
+                }
+            };
+            for event in handed {
+                made.plugin.changed(as_json(event));
+            }
+            made.plugin.poll();
+        }
+        let keys: Vec<ConfigKey> = self.integrations.keys().cloned().collect();
+        for key in keys {
+            let waiting = match self.integrations.get(&key) {
+                // What an instance that failed asked is dropped with it: nobody is left to answer.
+                Some(made) if made.plugin.failed() => {
+                    made.asked.borrow_mut().waiting.clear();
+                    continue;
+                }
+                Some(made) => std::mem::take(&mut made.asked.borrow_mut().waiting),
+                None => continue,
+            };
+            for request in waiting {
+                let answer =
+                    self.operate_for_integration(request.kind, &request.name, &request.input);
+                let answer = match answer {
+                    Ok(output) => Ok(output.to_string()),
+                    Err(error) => Err(serde_json::to_string(&error).unwrap_or_default()),
+                };
+                if let Some(made) = self.integrations.get_mut(&key) {
+                    made.plugin.answered(request.number, answer);
+                }
+            }
+        }
+    }
+
+    /// Keeps the changes the integrations were not handed yet, as the clients of the API take them.
+    pub(super) fn keep_unhanded(&mut self) {
+        let unhanded = self.changes[self.handed..].to_vec();
+        self.unhanded.extend(unhanded);
+        self.handed = 0;
+    }
+}

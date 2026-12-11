@@ -185,6 +185,21 @@ impl Caller {
         }
     }
 
+    /// An integration of the configuration, which asks the node through the plugin contract (contract 0.17): no user,
+    /// acting as the household's profile, granted only to control playback. It may not make a private profile active,
+    /// lift a restriction or view history: whoever reaches the integration's service, as anyone with access to a
+    /// home automation system's broker, would otherwise have them.
+    pub fn integration() -> Self {
+        Self {
+            user: None,
+            acting_profile: None,
+            grants: Grants {
+                control_playback: true,
+                ..Grants::none()
+            },
+        }
+    }
+
     /// A signed-in user, by the name the node knows the user by, with the role, the profile the user acts as (none
     /// for the household's profile), the user's own private profiles and the profiles the user is permitted.
     ///

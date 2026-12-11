@@ -10,7 +10,9 @@ use jukelet_host::config::{Config, SourceInstance};
 use jukelet_host::identity::SignIns;
 use jukelet_host::node::{Configuration, Fuse, LARGEST_KEY, Node, Plugins, Settings};
 use jukelet_host::server::Tick;
+use jukelet_plugin_api::host_api::HostApi;
 use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::integration::Integration;
 use jukelet_plugin_api::output::{
     AcceptedForms, AnnounceStrategies, Clip, Device as OutputDevice, Output, Overlay, PlayRequest,
 };
@@ -21,7 +23,7 @@ use jukelet_plugin_local_files::LocalFiles;
 use jukelet_plugin_local_output::{LocalOutput, START_VOLUME};
 use jukelet_plugin_podcasts::{Feed, Podcasts};
 use jukelet_plugin_radio::{RADIO_BROWSER, Radio, Station};
-use jukelet_plugin_simulators::{SimulatedOutput, VirtualSurface};
+use jukelet_plugin_simulators::{SimulatedIntegration, SimulatedOutput, VirtualSurface};
 use jukelet_plugin_sonos::Sonos;
 #[cfg(feature = "spotify")]
 use jukelet_plugin_spotify::{
@@ -43,8 +45,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The linked plugins: `local-files`, `radio`, `podcasts`, `spotify`, `local-output`, `simulated-output`, `sonos`,
-/// `spotify-connect`, `virtual-surface` and `streamdeck`. `spotify` and `spotify-connect` are linked only with the
-/// feature `spotify`, on by default (D168): a build without it refuses them by name.
+/// `spotify-connect`, `virtual-surface`, `streamdeck` and `simulated-integration`. `spotify` and `spotify-connect` are
+/// linked only with the feature `spotify`, on by default (D168): a build without it refuses them by name.
 ///
 /// The node owns the instances. This list only knows them, so that an instance which a changed configuration
 /// drops is gone, and its device with it. It calls those it polls through their fuses, as the node calls them, so
@@ -892,6 +894,24 @@ impl Plugins for Linked {
                 Ok(Box::new(Decks(plugin)))
             }
             _ => Err("this program has no such surface plugin".into()),
+        }
+    }
+
+    /// The integration `simulated-integration`, whose service is a test: it has no settings.
+    fn integration(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostApi>,
+    ) -> Result<Box<dyn Integration>, String> {
+        match plugin.as_str() {
+            "simulated-integration" => match settings.keys().next() {
+                Some(unknown) => Err(format!(
+                    "'simulated-integration' has no settings; found '{unknown}'"
+                )),
+                None => Ok(Box::new(SimulatedIntegration::new(host))),
+            },
+            _ => Err("this program has no such integration plugin".into()),
         }
     }
 }
