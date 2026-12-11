@@ -1,0 +1,160 @@
+# Jukelet – Plan of milestone 0.6
+
+> Working plan, begun 2026-12-11 with two of the milestone's pieces. The scope and the exit criteria are those of
+> [`roadmap.md`](roadmap.md), section 0.6; this document only orders the work, and is kept current as
+> [`plan-0.5.md`](plan-0.5.md) is.
+
+Two pieces of 0.6 do not wait for users, roles and tokens (ADR 0023) and are planned here: the MQTT plugin with
+Home Assistant's discovery (stage A) and content packs (stage B). The MCP adapter and the complete CLI get their
+stages once the users rows of [`plan-0.4.md`](plan-0.4.md) are merged, since every tool call needs a token and its
+scopes.
+
+The rules of [`plan-0.5.md`](plan-0.5.md), section 3, hold for these rows too: one row a pull request, the API's
+generated files changed by one pull request at a time, the contract's version given at the merge, no plan or
+decision number in code.
+
+## 1. Where these stages started
+
+Read from `main` at `c97f3fd6` on 2026-12-11 (contract 0.14). Paths are relative to the repository; line numbers
+are those of that commit. Three things found then:
+
+- **A pack cannot yet refer to content in a way another household can use**: `explore:` names the household's own
+  source key (`docs/config-schema.md:1391-1397`), and a podcast item is `feed/<household key>`
+  (`plugins/podcasts/src/lib.rs:6-9`). Row B3 answers it.
+- **No world of the contract fits an integration** that watches the core and sends commands. Row A1 adds one.
+- Versions and licences of the crates named below were read on 2026-12-11 from crates.io and the crates'
+  repositories.
+
+## 2. Decisions
+
+Put to the owner and not decided, as section 2 of [`plan-0.5.md`](plan-0.5.md) says: a row builds what is
+recommended and says so in its pull request. They are the numbered points under each stage's table, D298 to
+D310.
+
+## 3. Stages
+
+### A. MQTT and Home Assistant (F-ACT-12, C-15; S-08's criterion of external state)
+
+**What kind of plugin it is.** None of the four worlds of contract 0.14 fits
+(`crates/jukelet-plugin-api/wit/plugin.wit:563-581`). The draft has no world that watches the core and sends commands
+either (`docs/plugin-api.md:642-690`). It names `svc-commands`, `svc-now-playing`, `svc-limits` and `svc-progress`
+(`docs/plugin-api.md:54-60`) but leaves them unspecified until 0.7 (`:639-640`). It would be a linked first-party plugin
+(ADR 0004).
+
+**What the host would have to offer it:**
+- **The event stream.** It has only surface, playback and profile events (`crates/jukelet-api/src/stream.rs:30-72`).
+  There is no volume, mode or limit event.
+- **Commands.** The API has no volume command, and `scene.run` "waits for MCP" (`docs/config-schema.md:2276`).
+- **Rule triggers.** They are a closed enum (`crates/jukelet-core/src/rules.rs:75-93`).
+
+**What 0.3 gives already:**
+- HTTP actions already call Home Assistant's REST services (`docs/config-schema.md:2150-2156`).
+- Webhooks let Home Assistant fire rules, without a payload (`:2188-2212`).
+- Scenes run from presses and rules.
+
+**Scenarios.** None of S-05, S-13 or S-24 belongs here. S-13 belongs to B. S-05 and S-24 belong to the MCP adapter and
+depend on tokens. A's acceptance is S-08's MQTT criterion (`docs/roadmap.md:231`).
+
+**Dependence on ADR 0023 — independent except at three points:**
+- A6 needs a command context. Every handler will check the permission from it
+  (`docs/adr/0023-authentication-and-authorisation.md:52`), so MQTT needs a plugin principal.
+- S-08 needs private profiles, which only a signed-in user enables (`docs/requirements.md:331-333`).
+- A2's new commands need rows in the permission matrix (`docs/roadmap.md:213`).
+
+| id | what is built | needs hardware | state |
+|---|---|---|---|
+| A1 | The contract's next minor version: the world `integration-plugin`. It exports `integration` (`changed`: the API's stream message as JSON; `answered`) and imports `host-api` (`command` and `query` by the API's names; they return at once and are answered later). Rust module, conformance test, `Plugins::integration`, the node hands every change to each instance. **Serves** F-ACT-12, F-PLG-1. **Files** `plugin.wit`, `crates/jukelet-plugin-api/src/integration.rs`, `crates/jukelet-host/src/node.rs`, `crates/jukeletd/src/plugins.rs`. **Shared** WIT version, `docs/plugin-api.md` §14, `docs/config-schema.md`. **Needs** – | no | not started |
+| A2 | What the entities need from the API: `volume` in `Playing`, a volume command, `scene.run`, a `mode-changed` event. **Serves** F-ACT-12, F-ACT-5. **Files** `crates/jukelet-api/src/{playback,station,stream,rules}.rs`, `node/api.rs`, `server.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** –; serialise with every other row that changes the API | no | not started |
+| A3 | `plugins/mqtt`: rumqttc without TLS, settings (broker, user, password as `{ secret }`, base topic, discovery prefix), last will, reconnect with back-off, a made-up broker for the tests. **Serves** F-ACT-12. **Files** `plugins/mqtt/**`, `Cargo.toml`, `Cargo.lock`. **Shared** `config-schema.md`. **Needs** – (A1 for the trait) | no | not started |
+| A4 | Retained state per output and station (transport, title, volume, profile, mode); a private profile is published as `private`. **Serves** F-ACT-12, NF-PRIV-1, S-08. **Files** `plugins/mqtt/src/state.rs`. **Needs** A1, A2, A3; the private flag from the people work for the S-08 test | no | not started |
+| A5 | Device discovery (`homeassistant/device/<node>/config`, with `origin`): sensors, select (public selectable profiles, mode), number (volume), button (scene, stop), Jukelet events as `device_trigger`. Sent again on `homeassistant/status` = `online`; entities that went are cleared. Snapshot tests. **Serves** F-ACT-12, C-15. **Needs** A4 | no | not started |
+| A6 | Command topics to API commands through `host-api`, with an allowlist; refusals logged. **Serves** F-ACT-12. **Needs** A5 | no | not started |
+| A7 | Trigger `when: { integration: <key>, event: <name> }`, fired as the draft's `rule-trigger` (`docs/plugin-api.md:539`). **Serves** F-RULE-0. **Files** `crates/jukelet-core/src/rules.rs`, `crates/jukelet-core/src/config.rs`. **Shared** `config-schema.md`. **Needs** A1, A3 | no | not started |
+| A8 | By hand against Mosquitto and Home Assistant, including restarts of both; recorded in the plan | yes | not started |
+| A9 | Later: the Home Assistant WebSocket plugin, signed in with a long-lived token from the secrets. **Serves** C-15 | no | not started |
+| A10 | Later: Home Assistant events as Jukelet triggers, through A7 | no | not started |
+| A11 | Later: Home Assistant services as tile and rule actions. **Shared** WIT (an action extension point) | no | not started |
+| A12 | Later: Home Assistant as a time source (ADR 0018). **Shared** WIT | no | not started |
+| A13 | Later: the WebSocket rows by hand | yes | not started |
+
+**Can run in parallel:** A1, A2 and A3 (they touch different files and different sections of `config-schema.md`). A7
+alongside A4–A6.
+
+**Open decisions:**
+- **D298**, **Contract shape:** mirror the API (JSON commands, queries and stream) rather than the draft's typed
+  `svc-*`. Reason: one surface for the WebUI, MCP and integrations, with the same scopes later.
+- **D299**, **Configuration:** a new section `integrations.<key>` with `plugin` and `settings`. Reason: it is built as
+  `sources` and `outputs` are, and allows two brokers.
+- **D300**, **Client:** rumqttc 0.25.1 (Apache-2.0, released 2025-11-21, last commit 2026-05-01). Reason: most widely
+  used, and its packet types (re-exported `mqttbytes::v4`) can build the test broker. Keep rust-mqtt 0.6.0 (no_std, MIT
+  OR Apache-2.0 on crates.io; GitHub says Apache-2.0) for the Embedded variant. Excluded:
+  - paho-mqtt 0.14.0 (EPL-2.0), which is not in `deny.toml:13-30`;
+  - minimq 0.13.6 (MIT), which speaks MQTT v5 only;
+  - ntex-mqtt 10.0.2, which brings its own runtime.
+- **D301**, **Testing:** a made-up broker in the tests, not rumqttd 0.20.0 (Apache-2.0). Reason: rumqttd pulls in axum
+  0.7, clap and Prometheus, compiled on two test runners. Mosquitto runs by hand, as a separate program.
+- **D302**, **Which commands MQTT may send:** only control commands from the allowlist, never private profiles, and
+  broker credentials by default. Reason: anyone with broker access gets these commands.
+- **D303**, **Actor of MQTT's commands under ADR 0023:** a plugin principal with its granted `commands: [names]`. The
+  users rows are told.
+
+**Cannot be verified without real devices or services:**
+- that Home Assistant accepts, groups and removes the entities;
+- what happens after Home Assistant or the broker restarts;
+- the broker's access rules;
+- S-08 with a real private profile.
+
+### B. Content packs (F-COL-2, F-COL-3; S-13)
+
+**What is already fixed:**
+- ADR 0005 fixes the layer `packs/<namespace>` between `defaults` and `files`. An update replaces the layer, the
+  difference including stale overrides is shown first, and local changes stay in `managed`
+  (`docs/adr/0005-configuration-source-of-truth.md:40,70-75`).
+- ADR 0016 makes a pack's tree a configured tree shipped in a layer, so no new port is needed
+  (`docs/adr/0016-category-tree-source.md:51`).
+
+**What the code offers:**
+- `Layer` has only `Defaults`, `Files` and `Managed`, and it is `Copy`
+  (`crates/jukelet-core/src/config/layers.rs:29-39`).
+- `ConfigKey::in_pack` exists (`crates/jukelet-domain/src/id/key.rs:50-82`).
+- `overrides()` is at `layers.rs:422`.
+- `config.change` edits only `managed`.
+
+**Dependence on ADR 0023:** independent except two points. The import must be confirmed by an administrator
+(`docs/config-schema.md:390`), and a change set records its author. Doing the CLI first avoids both.
+
+| id | what is built | needs hardware | state |
+|---|---|---|---|
+| B1 | `pack.yaml` read and checked (`docs/config-schema.md:361-394`): only permitted kinds, entities only in the pack's namespace; `jukelet pack check`. **Serves** F-COL-2. **Files** `crates/jukelet-core/src/config/pack.rs`, `crates/jukelet/src/pack.rs`. **Shared** `config-schema.md`. **Needs** – | no | not started |
+| B2 | The pack layer read from the state folder, merged, watched and shown in `--origins`. **Files** `layers.rs`, `crates/jukelet-host/src/config.rs`, `config/watch.rs`. **Shared** `config-schema.md`. **Needs** B1 | no | not started |
+| B3 | Source binding: a pack names a plugin, and the import binds it to one of the household's instances. **Needs** B2 | no | not started |
+| B4 | `jukelet pack import`: missing plugins, capabilities, review flags (threat model 4.6), attachment to profiles through `config.change`, terminal confirmation. **Serves** F-COL-3, S-13. **Needs** B3 | no | not started |
+| B5 | An availability query on the node (each item asked of its source for the account); unavailable items imported with ⚠️. **Serves** F-COL-3, S-13. **Files** `crates/jukelet-api/src/pack.rs`, `node/api.rs`, `server.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** B4 | no | not started |
+| B6 | Update with a difference view; a renamed tile is kept. **Serves** F-COL-3, S-13. **Needs** B2; can run beside B4 | no | not started |
+| B7 | Export to a pack folder without secrets, accounts or sources. **Serves** F-COL-2, F-CFG-6. **Needs** B1 | no | not started |
+| B8 | Archive (tar.gz) and import from a URL with a checksum. **Serves** F-COL-2. **Needs** B4 | no | not started |
+| B9 | Sample packs in `packs/` (ADR 0019:40): fairy tales as LibriVox feeds, Polish radio as directory stations; CI runs B1's check on them. **Serves** NF-DEV-1. **Needs** B1, B3 | internet by hand | not started |
+| B10 | The demo offers B9's pack (README open work 4). **Needs** B9 | no | not started |
+
+**Can run in parallel:** B4, B6 and B7 after B3. B9's curation alongside everything after B1.
+
+**Open decisions:**
+- **D304**, **Binding sources:** bind by plugin at import, automatically where the household has one instance. Reason:
+  source keys are the household's own.
+- **D305**, **Namespacing:** authors write plain keys and the loader prefixes them; references to household entities are
+  refused. Reason: matches threat model 4.6.
+- **D306**, **Permitted kinds:** §7 omits profiles, while §3 allows them (`docs/config-schema.md:160`). Allow scenes
+  with a review flag; refuse `http-requests` and profiles in the first version. Reason: S-13 needs neither.
+- **D307**, **Where packs live:** `<state>/packs/<ns>/`, keeping the previous version for rollback. Reason: like
+  `managed`, it is written by the program.
+- **D308**, **Archive format:** tar.gz. Reason: `tar` 0.4.46 is MIT OR Apache-2.0 and `flate2` is already in
+  `Cargo.lock`.
+- **D309**, **Import through the API:** wait for the administration scope. Reason: importing is an administrator's act.
+- **D310**, **The demo pack:** it is the same format and the same `packs/` content as the sample packs, but not the same
+  deliverable. `cargo demo` needs no network (`crates/jukeletd/src/demo.rs:1-3`) and S-11 runs in CI. So keep the
+  generated tunes offline, or commit small public-domain files (owner's choice; check the licence of each file).
+
+**Cannot be verified without real services:**
+- availability of Spotify items in other countries;
+- dead stations and feeds;
+- whether the reference speaker plays LibriVox or Archive.org addresses, which redirect.

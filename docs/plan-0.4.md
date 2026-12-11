@@ -45,8 +45,8 @@ section 4. No test in CI reaches Spotify; CI runs the scenarios against the simu
 
 Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names
 one decision in the whole project: a new one takes the number after the highest in all of `docs/plan-*.md` (the
-highest is D310, in `plan-0.6.md`; D247 to D252 are kept for row F3, D253 to D310 are those of
-`plan-0.5.md` and `plan-0.6.md`; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
+highest is D310, in `plan-0.6.md`; D247 to D252 are kept for row F3, D253 to D310 are those of `plan-0.5.md` and
+`plan-0.6.md`; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
 
 Every decision below was taken as recommended unless its State says otherwise, so the Decision column gives what
 holds. "Built first" means it was built before the owner decided and confirmed as built.
