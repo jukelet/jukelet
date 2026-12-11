@@ -17,4 +17,5 @@
 - [ ] The checks in CONTRIBUTING.md pass locally.
 - [ ] Every commit follows Conventional Commits and carries a `Signed-off-by` line.
 - [ ] Tests cover the change, or the description says why they cannot.
-- [ ] Documents that the change makes wrong are updated in the same pull request.
+- [ ] Documents that the change makes wrong are updated in the same pull request, the pages of the documentation
+      site included (`AGENTS.md`, "Documentation").
