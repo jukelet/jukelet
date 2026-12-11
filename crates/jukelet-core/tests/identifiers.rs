@@ -259,3 +259,31 @@ fn a_kept_time_that_cannot_be_read_is_said_and_passed_over() {
     let (id, _) = core.record_id(RecordKind::Event);
     assert_eq!(id.time_ms(), core.now().unwrap().unix_ms);
 }
+
+#[test]
+fn a_batch_that_is_not_kept_makes_the_next_identifier_keep_the_time_again() {
+    let mut core = node();
+    read(&mut core, 0, NOON, true);
+    let (_, kept) = core.record_id(RecordKind::Event);
+    assert!(kept.is_some());
+    assert_eq!(core.record_id(RecordKind::Event).1, None);
+
+    // The disk was full: the batch with the time kept was not.
+    core.step(Input::StoreFailed {
+        reason: "no space left".into(),
+    });
+    let (_, again) = core.record_id(RecordKind::Event);
+    assert!(again.is_some(), "the time is kept again");
+}
+
+#[test]
+fn identifiers_made_before_the_first_reading_of_the_clock_are_kept_too() {
+    let mut first = node();
+    let (id, write) = first.record_id(RecordKind::Event);
+    assert_eq!(id.time_ms(), 0);
+    let write = write.expect("the first identifier keeps how far identifiers go");
+
+    let mut after = restored(vec![record(write)]);
+    let (next, _) = after.record_id(RecordKind::Event);
+    assert!(id < next, "{next:?} after {id:?}");
+}

@@ -7644,7 +7644,11 @@ impl Core {
                     .map(Output::Event)
                     .collect()
             }
-            Input::StoreFailed { reason } => vec![Output::Event(Event::StateNotKept { reason })],
+            Input::StoreFailed { reason } => {
+                // The batch may have carried how far record identifiers go.
+                self.identifiers.not_kept();
+                vec![Output::Event(Event::StateNotKept { reason })]
+            }
             Input::PinChecked {
                 profile,
                 outcome,
