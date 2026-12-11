@@ -82,3 +82,36 @@ Every pull request that changes code is reviewed before the owner is asked to me
 - The WebUI needs Node.js 22.12 or later; its end-to-end tests drive the demo in a real browser.
 - Tests on real hardware (speakers, Stream Deck) make sound and may take devices from a jukebox in use: ask the
   owner of the devices before each run and restore the previous state afterwards.
+
+## Documentation
+
+The documentation site has eight sections by reader (ADR 0041); what is still to write is in
+`docs/plan-documentation.md`. These rules hold for every page of it.
+
+- **With the change.** A pull request that changes what a reader meets (a command, a setting, a device's behaviour,
+  a screen or a message) updates its page in the same pull request. A page not written yet stays a draft chapter
+  (`[Title]()`) in `docs/SUMMARY.md`.
+- **Where.** A new page goes into the folder of its section (`docs/use/`, `devices/`, `run/`, `extend/`,
+  `reference/`, `develop/`; Introduction and Project at the top of `docs/`) and into `docs/SUMMARY.md`, or CI fails.
+  One page has one job: a task, a device, a screen.
+- **Short.** A page fits on a screen or two, in short steps. Leave out what few readers need, or put it in
+  Reference. A diagram or a simple picture is welcome where it says more than words (a Mermaid diagram of how the
+  parts connect, a tile or a screen made by the build, never a screenshot taken by hand); a page without one is
+  fine.
+- **Plain words.** Pages of Introduction, Use, Devices and services and Run say what is, for a person who did not
+  follow the project: no ADR or decision numbers, no plan, no account of how it came to be.
+- **No terminal for a household.** Use, and the household's part of a device page, describe only the WebUI and the
+  devices. Command lines belong to Run, Reference and Develop. Where a household's step still needs one, the page
+  says so and that it is for makers until the WebUI can do it.
+- **True for every device of its kind.** Check each fact against the code on `main`, not against a plan. What one
+  trial showed stays in the pull request. Examples use made-up addresses, names and serial numbers.
+- **Generated, not written.** Reference that can be derived from the code (command line, configuration, API, MCP
+  tools, plugin contract, compatibility list) is generated; never edit a generated page by hand. The levels of the
+  compatibility list are the one part kept by hand.
+- **Plans are temporary.** `docs/plan-*.md` will be removed. A lasting document (a page of the site, an ADR,
+  `requirements.md`, a code comment) does not name a plan; it names a requirement, an ADR or a scenario, or links to
+  the plan at a fixed revision. `AGENTS.md`, `docs/README.md`, `docs/SUMMARY.md` and the plans themselves name plans
+  while they exist, and lose those names when a plan is removed. When a milestone closes, what its plan knows that a
+  reader needs moves to the site.
+- **Before pushing.** `mdbook build docs`, then `python3 tools/check-docs-site.py`; lines of Markdown wrap at 120
+  characters.
