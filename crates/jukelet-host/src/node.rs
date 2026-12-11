@@ -3507,7 +3507,10 @@ impl Node {
         });
         if !shows || self.holding.is_some() || self.core.items_in_sight() == self.sight {
             self.carry_out(outputs, true);
-            self.settle_refusals();
+            // A step within another leaves its surfaces to the outer one, which draws them first.
+            if self.holding.is_none() {
+                self.settle_refusals();
+            }
             return;
         }
         self.holding = Some(BTreeMap::new());
@@ -3817,10 +3820,15 @@ impl Node {
         let mut checked = Vec::new();
         let mut pins = Vec::new();
         let mut blocked = Vec::new();
-        // The entries at which a queue ended: their refusal is said once, as the queue's end.
-        let ended: Vec<ItemId> = (outputs.iter())
+        // The entries at which a queue ended for an account that streams elsewhere: their refusal is said once, as the
+        // queue's end.
+        let ended: Vec<(ItemId, jukelet_core::Refusal)> = (outputs.iter())
             .filter_map(|output| match output {
-                CoreOutput::Event(Event::QueueEnded { item, .. }) => Some(*item),
+                CoreOutput::Event(Event::QueueEnded {
+                    item,
+                    reason: reason @ jukelet_core::Refusal::AccountBusy { .. },
+                    ..
+                }) => Some((*item, reason.clone())),
                 _ => None,
             })
             .collect();
@@ -3975,12 +3983,12 @@ impl Node {
                             surface,
                             item,
                             reason:
-                                jukelet_core::Refusal::AccountBusy {
+                                reason @ jukelet_core::Refusal::AccountBusy {
                                     source,
                                     account,
                                     output,
                                 },
-                        } if !ended.contains(item) => {
+                        } if !ended.contains(&(*item, reason.clone())) => {
                             let title = self.titles.get(item).map_or("an item", String::as_str);
                             let what = match surface {
                                 Some(_) => "the key was refused",
