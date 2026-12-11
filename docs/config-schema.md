@@ -1140,6 +1140,50 @@ profiles:
   refused says why on its key the same way. What someone else plays on a device, and a stream of the account outside
   Jukelet, are not known: the service may still stop one stream for another.
 
+### Users as built
+
+Since milestone 0.4, row B4 (2026-12-11), a node has users (F-USR-1, ADR 0023): the people who manage it through the
+WebUI, the API and MCP, each with a role of ADR 0013 as ADR 0036 names them. They are identity data, never in a
+configuration document, an export or a log (F-CFG-10, D340):
+
+- The users are in `identity.json` of the node's state folder, beside the PINs, secrets, webhooks and sign-ins, under
+  `users`, by name. Every program that changes them holds the lock on `identity.json.lock`, changes what the file says
+  at that moment and writes it whole, readable by the service's user only, as for sign-ins above. The node reads them
+  each time it needs them, so a change made beside a running node holds at once. A node without a state folder, as the
+  demo, keeps them in memory, and they end with it. A user is (D341):
+
+  ```json
+  {
+    "schema": 1,
+    "users": {
+      "ada": {
+        "role": "administrator",
+        "password": "$argon2id$v=19$…",
+        "acting_profile": "dad",
+        "own_profiles": ["dad"],
+        "permitted_profiles": ["leo", "mia"]
+      }
+    }
+  }
+  ```
+
+  The name, the key, is what the user signs in with and never changes; an audit trail records it. It has 1 to 32
+  lower-case ASCII letters, digits and hyphens and starts with a letter. `role` is `administrator`, `member` or `guest`.
+  `password` is the Argon2id hash of the password in the PHC string format, made as a PIN's hash is (D342). The other
+  fields may be left out: `acting_profile` is the profile that owns what the user plays from the remote, the household's
+  without it; `own_profiles` are the user's own private profiles and `permitted_profiles` those it is permitted, both
+  empty without them. Nothing sets these three yet. A file with a user whose name breaks the rule, whose password is not
+  an Argon2id hash in that format, or with a field not listed here is refused, as anything else in the file that this
+  program would not have written.
+- A password has 8 to 128 characters, counted as characters, not bytes; any character counts and there are no rules of
+  composition (D342). It is checked against the hash by Argon2's verifier, in constant time. It is never written to a
+  log, never returned by the API, and nothing the node prints shows it or its hash.
+- A node always keeps one administrator at least: removing the last one, or giving it another role, is refused
+  (`last-administrator`, D345).
+- Going back to a program older than this row needs a hand, as for sign-ins: such a program refuses an `identity.json`
+  with a `users` block. Stop the node and take the block out of the file, keeping the file's mode; the users are made
+  again after coming forward.
+
 ### Progress as built
 
 Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got in each item (ADR 0012, F-PRG-1):

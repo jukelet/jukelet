@@ -4,8 +4,10 @@
 //! Argon2id hashes, set with `jukeletd pin`, the secrets as they are, since a request sends them, set with
 //! `jukeletd secret`, the tokens of incoming webhooks, made with `jukeletd hook`, and what a source keeps of the
 //! sign-in of an account at its service (F-CFG-10, D87 of `plan-0.4.md`), written by the node when someone signs in
-//! and when the service renews what it gave ([`SignIns`]).
+//! and when the service renews what it gave ([`SignIns`]), and the users of the node with their roles and the hashes
+//! of their passwords ([`crate::users`]).
 
+use crate::users::{self, Record};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -35,6 +37,9 @@ struct Document {
     /// What a source keeps of the sign-in of each account, by `<source>/<account>`: a text only its plugin reads.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     sign_ins: BTreeMap<String, String>,
+    /// Each user, by its name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    users: BTreeMap<String, Record>,
 }
 
 /// The identity data of a node, as its file has them.
@@ -45,6 +50,7 @@ pub struct Identity {
     secrets: BTreeMap<String, String>,
     hooks: BTreeMap<String, String>,
     sign_ins: BTreeMap<String, String>,
+    users: BTreeMap<String, Record>,
 }
 
 /// How many random bytes a webhook's token has: 256 bits, written as 64 hexadecimal digits.
@@ -64,7 +70,7 @@ impl Identity {
                 path.display()
             )
         };
-        let (pins, secrets, hooks, sign_ins) = match std::fs::read(&path) {
+        let (pins, secrets, hooks, sign_ins, users) = match std::fs::read(&path) {
             Ok(bytes) => {
                 let document: Document =
                     serde_json::from_slice(&bytes).map_err(|error| cannot(error.to_string()))?;
@@ -107,11 +113,22 @@ impl Identity {
                         )));
                     }
                 }
+                // A user edited in by hand is held to what the program keeps: a name it would take, and a password
+                // that some password matches.
+                for (name, record) in &document.users {
+                    users::valid_name(name).map_err(&cannot)?;
+                    if let Some(why) = record.invalid() {
+                        return Err(cannot(format!(
+                            "the user '{name}' is not one this program keeps: {why}"
+                        )));
+                    }
+                }
                 (
                     document.pins,
                     document.secrets,
                     document.hooks,
                     document.sign_ins,
+                    document.users,
                 )
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
@@ -123,7 +140,22 @@ impl Identity {
             secrets,
             hooks,
             sign_ins,
+            users,
         })
+    }
+
+    /// The users, by their names.
+    pub(crate) fn users(&self) -> &BTreeMap<String, Record> {
+        &self.users
+    }
+
+    /// Changes the users as [`change_if`](Self::change_if) changes the identity data: `change` says, beside its answer,
+    /// whether it changed anything, and the file is written only if it did.
+    pub(crate) fn change_users<T>(
+        &mut self,
+        change: impl FnOnce(&mut BTreeMap<String, Record>) -> (T, bool),
+    ) -> Result<T, String> {
+        self.change_if(|now| change(&mut now.users))
     }
 
     /// What is kept of the sign-in of the account of a source, if anything.
@@ -262,7 +294,7 @@ impl Identity {
         Self::read(path.to_owned())
     }
 
-    /// Makes the identity data of the state folder `folder` those of `copy`, every PIN, secret, webhook and sign-in,
+    /// Makes the identity data of the state folder `folder` those of `copy`, every PIN, secret, webhook, sign-in and user,
     /// and writes the file, readable by its owner only, as every change is written. What the folder had is not read,
     /// so a file that cannot be read any more is replaced too.
     pub fn put_back(folder: &Path, copy: Self) -> Result<(), String> {
@@ -341,6 +373,7 @@ impl Identity {
             secrets: self.secrets.clone(),
             hooks: self.hooks.clone(),
             sign_ins: self.sign_ins.clone(),
+            users: self.users.clone(),
         };
         let text = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
         if let Some(folder) = self.path.parent() {
@@ -510,7 +543,7 @@ fn valid_token(token: &str) -> bool {
 }
 
 /// Whether two byte strings are the same, compared in a time that depends on their lengths only.
-fn same(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn same(left: &[u8], right: &[u8]) -> bool {
     left.len() == right.len()
         && (left.iter().zip(right)).fold(0, |differ, (left, right)| differ | (left ^ right)) == 0
 }
