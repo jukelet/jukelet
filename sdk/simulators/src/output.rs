@@ -12,7 +12,9 @@ use std::collections::VecDeque;
 ///
 /// Devices that declare `grouping` join and leave groups (contract 0.16). A group plays as its coordinator: every
 /// call and every hand of a test that is about what a device plays, made for a member, is made for its coordinator,
-/// which alone reports it. A group made outside the host, as in a speaker's own app, is made with the same calls.
+/// which alone reports it. A test changes the groups outside the host, as in a speaker's own app, with
+/// [`join_elsewhere`](Self::join_elsewhere), [`leave_elsewhere`](Self::leave_elsewhere) and
+/// [`hand_over`](Self::hand_over), and takes a device away with [`remove`](Self::remove).
 pub struct SimulatedOutput {
     devices: Vec<Simulated>,
     host: Box<dyn HostEvents>,
@@ -284,6 +286,130 @@ impl SimulatedOutput {
             }
         }
     }
+
+    /// The device, with its members when it coordinates a group, joins the group of `coordinator`, whatever either
+    /// declares: what the device played is over, and is reported so after the change.
+    fn group(&mut self, device: &str, coordinator: &str) -> Result<(), Error> {
+        let leader = self.leader(coordinator)?;
+        if leader == device || self.leader(device)? == leader {
+            return Ok(());
+        }
+        let joining = self.with_members(device);
+        self.set_coordinator(&joining, Some(&leader));
+        self.host.devices_changed();
+        // A member plays nothing of its own, so what the device played is over. Its members, if it had any, played
+        // only what it played, and have nothing more to give up.
+        let simulated = self.find(device)?;
+        simulated.pending.clear();
+        simulated.paused = false;
+        let ended = simulated.current.take();
+        let clip = simulated.clip.take();
+        let foreign = simulated.foreign.take();
+        if let Some(play) = ended {
+            (self.host).transport_changed(device.into(), play, Transport::Stopped);
+        }
+        if let Some((clip, _)) = clip {
+            (self.host).transport_changed(device.into(), clip.play, Transport::Stopped);
+        }
+        if foreign.is_some() {
+            self.host.foreign_changed(device.into(), None);
+        }
+        Ok(())
+    }
+
+    /// The device leaves its group, or splits up the group it coordinates, whatever it declares.
+    fn ungroup(&mut self, device: &str) -> Result<(), Error> {
+        let member = self.find(device)?.device.coordinator.is_some();
+        let leaving = match member {
+            true => vec![device.into()],
+            false => (self.with_members(device).into_iter())
+                .filter(|member| member != device)
+                .collect(),
+        };
+        if !leaving.is_empty() {
+            self.set_coordinator(&leaving, None);
+            self.host.devices_changed();
+        }
+        Ok(())
+    }
+
+    /// The device joins the group of `coordinator` outside the host, as a person does in a speaker's own app, also
+    /// when neither declares `grouping`; it is reported as [`Output::join`] reports it (contract 0.16).
+    pub fn join_elsewhere(&mut self, device: &str, coordinator: &str) -> Result<(), Error> {
+        self.find(device)?;
+        self.group(device, coordinator)
+    }
+
+    /// The device leaves its group outside the host, or splits up the group it coordinates, also when it does not
+    /// declare `grouping`; it is reported as [`Output::leave`] reports it (contract 0.16).
+    pub fn leave_elsewhere(&mut self, device: &str) -> Result<(), Error> {
+        self.ungroup(device)
+    }
+
+    /// Outside the host, the coordinator leaves its group and its member `to` takes the group over and plays on, as a
+    /// speaker's own app has it (contract 0.16). After the change is reported, `to` reports at once the state of the
+    /// request and of the clip over it, which it reports from then on, and begins what someone else played, which the
+    /// coordinator reports over; the coordinator plays nothing. `not-supported` if `to` is not a member of the group
+    /// that `coordinator` coordinates.
+    pub fn hand_over(&mut self, coordinator: &str, to: &str) -> Result<(), Error> {
+        self.find(coordinator)?;
+        if self.find(to)?.device.coordinator.as_deref() != Some(coordinator) {
+            return Err(Error::NotSupported);
+        }
+        let members: Vec<String> = (self.with_members(coordinator).into_iter())
+            .filter(|member| member != coordinator && member != to)
+            .collect();
+        self.set_coordinator(&[coordinator.into(), to.into()], None);
+        self.set_coordinator(&members, Some(to));
+        let old = self.find(coordinator)?;
+        let current = old.current.take();
+        let taken = old.taken.clone();
+        let pending = std::mem::take(&mut old.pending);
+        let paused = std::mem::replace(&mut old.paused, false);
+        let clip = old.clip.take();
+        let foreign = old.foreign.take();
+        let new = self.find(to)?;
+        new.current = current;
+        new.taken = taken;
+        new.pending = pending;
+        new.paused = paused;
+        new.clip = clip;
+        new.foreign = foreign.clone();
+        // The state reported at once is the next one still to come, if there is one, or the one reached.
+        let state = match (new.pending.pop_front(), paused) {
+            (Some(state), _) => state,
+            (None, true) => Transport::Paused,
+            (None, false) => Transport::Playing,
+        };
+        let clip = (new.clip.as_mut())
+            .map(|(clip, pending)| (clip.play, pending.pop_front().unwrap_or(Transport::Playing)));
+        self.host.devices_changed();
+        if let Some(play) = current {
+            self.host.transport_changed(to.into(), play, state);
+        }
+        if let Some((play, state)) = clip {
+            self.host.transport_changed(to.into(), play, state);
+        }
+        if foreign.is_some() {
+            self.host.foreign_changed(coordinator.into(), None);
+            self.host.foreign_changed(to.into(), foreign);
+        }
+        Ok(())
+    }
+
+    /// The device goes away, as one that is unplugged: it is no longer listed, and the members of the group it
+    /// coordinated name none. Only the change is reported.
+    pub fn remove(&mut self, device: &str) -> Result<(), Error> {
+        self.find(device)?;
+        let members: Vec<String> = (self.with_members(device).into_iter())
+            .filter(|member| member != device)
+            .collect();
+        self.set_coordinator(&members, None);
+        self.devices
+            .retain(|simulated| simulated.device.id != device);
+        self.host.devices_changed();
+        Ok(())
+    }
 }
 
 /// Whether the device takes the form: by its kind, and for a stream or a file also by its encoding, as far as
@@ -450,53 +576,19 @@ impl Output for SimulatedOutput {
     fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
         let groups = self.find(&device)?.device.grouping;
         let leader = self.leader(&coordinator)?;
-        if !groups || !self.find(&coordinator)?.device.grouping {
+        let named = self.find(&coordinator)?.device.grouping;
+        if !groups || !named || !self.find(&leader)?.device.grouping {
             return Err(Error::NotSupported);
         }
-        if leader == device || self.leader(&device)? == leader {
-            return Ok(());
-        }
-        let joining = self.with_members(&device);
-        self.set_coordinator(&joining, Some(&leader));
-        self.host.devices_changed();
-        // A member plays nothing of its own, so what the device played is over. Its members, if it had any, played
-        // only what it played, and have nothing more to give up.
-        let simulated = self.find(&device)?;
-        simulated.pending.clear();
-        simulated.paused = false;
-        let ended = simulated.current.take();
-        let clip = simulated.clip.take();
-        let foreign = simulated.foreign.take();
-        if let Some(play) = ended {
-            (self.host).transport_changed(device.clone(), play, Transport::Stopped);
-        }
-        if let Some((clip, _)) = clip {
-            (self.host).transport_changed(device.clone(), clip.play, Transport::Stopped);
-        }
-        if foreign.is_some() {
-            self.host.foreign_changed(device, None);
-        }
-        Ok(())
+        self.group(&device, &coordinator)
     }
 
     /// A member leaves at once, and a coordinator's group splits up at once; the change is reported. Nothing else is:
     /// a member that leaves had nothing of its own to play, and the coordinator plays on.
     fn leave(&mut self, device: String) -> Result<(), Error> {
-        let simulated = self.find(&device)?;
-        if !simulated.device.grouping {
+        if !self.find(&device)?.device.grouping {
             return Err(Error::NotSupported);
         }
-        let member = simulated.device.coordinator.is_some();
-        let leaving = match member {
-            true => vec![device],
-            false => (self.with_members(&device).into_iter())
-                .filter(|member| *member != device)
-                .collect(),
-        };
-        if !leaving.is_empty() {
-            self.set_coordinator(&leaving, None);
-            self.host.devices_changed();
-        }
-        Ok(())
+        self.ungroup(&device)
     }
 }
