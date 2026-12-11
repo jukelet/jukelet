@@ -1,16 +1,26 @@
-//! `jukeletd backup` and `jukeletd restore`: copies of what a node keeps in its state folder (ADR 0028), taken while
-//! it runs and put back while none does (F-CFG-7, F-CFG-10, ADR 0006).
+//! `jukeletd backup` and `jukeletd restore`: copies of the state and the identity data that a node keeps in its state
+//! folder (ADR 0028), taken while it runs and put back while none does (F-CFG-7, F-CFG-10, ADR 0006).
 //!
 //! The state database is copied by SQLite in one read transaction ([`storage::copy`]), so the copy is whole whatever
 //! the node writes meanwhile. The identity data are copied apart from it, into a file readable by its owner only; the
-//! state database never holds them (F-CFG-6).
+//! state database never holds them (F-CFG-6). The rest of the folder is not copied: `managed.yaml` is configuration
+//! (ADR 0005), which the node writes whole, so a plain copy of the file is whole too; the cache and the sounds of speech
+//! are made again.
 //!
 //! A node holds the lock of its state folder, the file [`STATE_LOCK`], for as long as it runs, and a restore holds it
 //! while it puts files back: a restore is refused while a node runs, and a node does not start while a restore or
 //! another node holds the folder. The lock is the system's lock of an open file (`flock` on Linux and macOS,
 //! `LockFileEx` on Windows). The system lets go of it when the file is closed, and closes every file of a program that
 //! ends, also one that crashed or was killed: on Linux and macOS at once, on Windows once the system has got to it.
-//! The file itself stays and means nothing on its own.
+//! The file itself stays and means nothing on its own. Where the file cannot be locked at all, because the system has
+//! no such locks or the file system refuses them (NFS without its lock manager answers so), a node runs without the
+//! lock, as it did before there was one, and says so; a restore is refused there, since it cannot tell whether a node
+//! runs.
+//!
+//! A backup takes no lock, so it may run while a restore does. The restore first moves every commit of the old
+//! database's log into its file ([`storage::checkpoint`]), which waits for a copy that reads the log, so a backup
+//! copies the old database or the restored one, whole either way. On Windows a file that a backup holds open cannot be
+//! taken away or replaced, and the restore stops with the old database whole.
 
 use crate::run::STATE_DATABASE;
 use jukelet_host::identity::{IDENTITY, Identity};

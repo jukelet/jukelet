@@ -79,8 +79,11 @@ without showing it when that is a terminal, and keeps its Argon2id hash in `iden
 its owner only, for a profile whose configuration says `switch: { pin: required }`; `--clear` takes it away.
 `jukeletd backup --state <folder> --to <file>` copies `state.db`, also while a node runs on the folder, whole as it was
 at one moment, and `--identity <file>` copies `identity.json` into a file readable by its owner only.
-`jukeletd restore --state <folder> --from <file>` (and `--identity <file>`) checks the copies and puts them back; it is
-refused while a node runs on the folder, which the node holds through the lock of `state.lock`.
+Nothing else of the folder is copied: `managed.yaml` is configuration, which the node writes whole, so copy it as a file
+with the configuration; the cache and `speech` are made again. `jukeletd restore --state <folder> --from <file>` (and
+`--identity <file>`) checks the copies and puts them back; it is refused while a node runs on the folder, which the node
+holds through the lock of `state.lock`, and where that file cannot be locked (NFS without its lock manager), where a
+node runs without the lock and says so.
 `jukeletd query <name> [<key>=<value> …] [--node <address>:<port>]` asks a running node's API one of its queries and
 prints the answer as JSON, as `jukeletd query station.blocked station=living-room` or
 `jukeletd query screen.users screen=stories`. While the node runs, an edit to
