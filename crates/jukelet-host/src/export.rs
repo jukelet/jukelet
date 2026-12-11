@@ -3,9 +3,11 @@
 //! and of the export's format. An import into another implementation of the storage port reads it back.
 //!
 //! It is written one record and one entry at a time as SQLite reads them, so a journal of any length is exported in
-//! little memory. It holds no identity data: the state database never holds them (F-CFG-6). The reason an HTTP request
-//! of a rule failed is kept in the rule log without the secrets the request named; the export also shows every address
-//! in the rule log's entries as the log does, without what grants access to it (NF-OBS-2).
+//! little memory. It names no collection and no journal: it gives whatever the database holds, also what a later
+//! version of the program added. It holds no identity data: the state database never holds them (F-CFG-6). The node's
+//! identifier is not one: it names the node, grants nothing, and an import needs it to be the same node. The reason an
+//! HTTP request of a rule failed is kept in the rule log without the secrets the request named; the export also shows
+//! every address in the rule log's entries as the log does, without what grants access to it (NF-OBS-2).
 //!
 //! The format, version [`VERSION`]:
 //!

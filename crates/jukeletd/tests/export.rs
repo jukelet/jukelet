@@ -226,8 +226,8 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
 
     let _node = start(&file, &state);
     // Written beside the node, as the node writes: values of every form, a journal whose first entries were dropped,
-    // and an HTTP request of a rule that failed at an address with a name, a password and a key in it, as this
-    // version and another write it.
+    // a collection and a journal that this version never writes, as a later one may, and an HTTP request of a rule
+    // that failed at an address with a name, a password and a key in it, as this version and another write it.
     let mut store = SqliteStore::open(state.join("state.db")).unwrap();
     let address = format!("http://made-up:{PLANTED_PASSWORD}@lamp.example/hook?key={PLANTED_KEY}");
     let other_version = format!(
@@ -269,6 +269,8 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
                 journal: "blocked".into(),
                 before: 3,
             },
+            put("made-up-later", "node/made-up", br#""made-up-node-7""#),
+            append("made-up-later", br#"{"made-up":1}"#),
             append(rule_log::JOURNAL, &serde_json::to_vec(&failed).unwrap()),
             append(rule_log::JOURNAL, other_version.as_bytes()),
             append(rule_log::JOURNAL, not_json.as_bytes()),
@@ -315,7 +317,12 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
         .map(|name| text.find(&format!("\n    \"{name}\": [")).unwrap())
         .collect();
     assert!(at.is_sorted(), "{names:?} stand at {at:?}");
-    for name in ["progress", "service-waits", "made-up-bytes"] {
+    for name in [
+        "progress",
+        "service-waits",
+        "made-up-bytes",
+        "made-up-later",
+    ] {
         let stored = store.scan(name, "", usize::MAX).unwrap();
         let records = collections[name].as_array().unwrap();
         assert_eq!(records.len(), stored.len(), "the records of {name}");
@@ -334,6 +341,9 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
     assert_eq!(blocked.len(), 1);
     assert_eq!(blocked[0]["position"], 3);
     gives(&text, &blocked[0], br#"{"at":3}"#);
+    let made_up = journals["made-up-later"]["entries"].as_array().unwrap();
+    assert_eq!(made_up.len(), 1);
+    gives(&text, &made_up[0], br#"{"made-up":1}"#);
     // The rule log's entries with every address cut, and every other part as it is stored; one that is not JSON is
     // left out.
     let rules = journals[rule_log::JOURNAL]["entries"].as_array().unwrap();
