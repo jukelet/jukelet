@@ -2412,6 +2412,32 @@ impl Core {
         self.account_for(whose, source, item, mode)
     }
 
+    /// Forgets, in every session and in all that may go on as one, the account a session took of a source that the
+    /// setup no longer gives it, as the source or the account is gone: the session's next request for an item of the
+    /// source takes the account anew, as one it never took, and does not name one that no sign-in mends.
+    fn keep_accounts(&mut self) {
+        let definitions = self.behaviours.definitions();
+        let kept = |source: &ConfigKey, account: &Slug| {
+            let key = behaviour::account_key(source.name());
+            matches!(
+                definitions.get(&key).map(|definition| &definition.kind),
+                Some(behaviour::Kind::OneOf(accounts)) if accounts.iter().any(|one| one == account.as_str())
+            )
+        };
+        self.playback.keep_accounts(&kept);
+        for awaited in self.awaiting_next.values_mut() {
+            awaited.following.whose.keep_accounts(&kept);
+        }
+        let entering = (self.entering.values_mut()).filter_map(|entering| entering.before.as_mut());
+        let before = (self.stations.iter_mut()).filter_map(|station| station.before.as_mut());
+        for left in entering
+            .chain(before)
+            .filter_map(|before| before.played.as_mut())
+        {
+            left.whose.keep_accounts(&kept);
+        }
+    }
+
     /// The account of `source` that the session `whose` streams `item` with: the one it took for the source when it
     /// first played an item of it, or, for a source it took none for, the one its owner hears the item with under the
     /// station's mode `mode` (`core.account.<source>`, F-SRC-10). None for a source without accounts.
@@ -7834,6 +7860,7 @@ impl Core {
                 // What the household shares changes first: the stations' lists and screens are made again from it.
                 self.screens = screens;
                 self.behaviours = behaviours;
+                self.keep_accounts();
                 self.household_slots = household_slots;
                 self.progresses.rule = finished_rule;
                 self.timings = gestures;
