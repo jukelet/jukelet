@@ -77,5 +77,6 @@ sudo systemctl start jukelet
 
 `restore` checks both copies before it puts them back; `managed.yaml` is put back as a plain file.
 
-Do not run two nodes from copies of one state folder: they use the same sign-ins to services, and a service may
-take a sign-in back from one when the other uses it.
+A copy put back is the same node as before, with the identifier its records carry. Do not run two nodes from copies of
+one state folder: they use the same sign-ins to services, and a service may take a sign-in back from one when the
+other uses it; and their records could no longer be told apart.
