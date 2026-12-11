@@ -1,12 +1,11 @@
 use super::Slug;
+use super::digits::{self, Unread};
 use core::fmt;
 use core::str::FromStr;
 use sha2::{Digest, Sha256};
 
 const PREFIX: &str = "itm_";
 const DIGITS: usize = 26;
-/// Crockford's base 32, lower case: no `i`, `l`, `o` or `u`.
-const ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
 
 /// The identifier of an item: `itm_` and 26 characters.
 ///
@@ -40,11 +39,7 @@ impl ItemId {
 
 impl fmt::Display for ItemId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut text = [0; DIGITS];
-        for (index, digit) in text.iter_mut().enumerate() {
-            let shift = 5 * (DIGITS - 1 - index);
-            *digit = ALPHABET[(self.0 >> shift) as usize & 31];
-        }
+        let text = digits::write::<DIGITS>(self.0);
         f.write_str(PREFIX)?;
         f.write_str(core::str::from_utf8(&text).expect("the alphabet is ASCII"))
     }
@@ -62,22 +57,13 @@ impl FromStr for ItemId {
     /// Accepts exactly what `Display` writes: identifiers are compared as text in configuration and state, so
     /// an upper-case or otherwise alternative spelling is refused, not normalised.
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let digits = text.strip_prefix(PREFIX).ok_or(ParseItemIdError::Prefix)?;
-        if digits.len() != DIGITS {
-            return Err(ParseItemIdError::Length);
-        }
-        let mut value: u128 = 0;
-        for (index, character) in digits.bytes().enumerate() {
-            let digit = ALPHABET
-                .iter()
-                .position(|&known| known == character)
-                .ok_or(ParseItemIdError::Digit)?;
-            // 26 digits hold 130 bits; the first may only carry the top three of the 128.
-            if index == 0 && digit > 7 {
-                return Err(ParseItemIdError::Range);
-            }
-            value = value << 5 | digit as u128;
-        }
+        let text = text.strip_prefix(PREFIX).ok_or(ParseItemIdError::Prefix)?;
+        // 26 digits hold 130 bits; the first may only carry the top three of the 128.
+        let value = digits::read::<DIGITS>(text, 128).map_err(|unread| match unread {
+            Unread::Length => ParseItemIdError::Length,
+            Unread::Digit => ParseItemIdError::Digit,
+            Unread::Range => ParseItemIdError::Range,
+        })?;
         Ok(Self(value))
     }
 }

@@ -1,7 +1,7 @@
 //! Identifiers are written as text wherever they are stored or sent: in configuration documents, in state and
 //! in the application API. Reading one checks it, so an invalid identifier never enters the program.
 
-use super::{ConfigKey, ItemId, Slug};
+use super::{ConfigKey, ItemId, NodeId, RecordId, Slug};
 use crate::screen::ScreenId;
 use alloc::string::String;
 use core::fmt::Display;
@@ -25,7 +25,7 @@ macro_rules! as_text {
     )*};
 }
 
-as_text!(Slug, ConfigKey, ItemId, ScreenId);
+as_text!(Slug, ConfigKey, ItemId, ScreenId, NodeId, RecordId);
 
 fn parse<T, E>(text: &str) -> Result<T, E>
 where
@@ -93,6 +93,21 @@ mod tests {
         }
         assert!(serde_json::from_str::<ScreenId>(r#""@pin/""#).is_err());
         assert!(serde_json::from_str::<ScreenId>(r#""@other""#).is_err());
+
+        let node = NodeId::new(42);
+        assert_eq!(
+            serde_json::to_string(&node).unwrap(),
+            r#""nod_000000000001a""#
+        );
+        assert_eq!(
+            serde_json::from_str::<NodeId>(r#""nod_000000000001a""#).unwrap(),
+            node
+        );
+        let record = RecordId::new(crate::id::RecordKind::Audit, 1, 2, node);
+        let json = serde_json::to_string(&record).unwrap();
+        assert_eq!(json, alloc::format!("\"{record}\""));
+        assert!(json.starts_with(r#""aud_"#));
+        assert_eq!(serde_json::from_str::<RecordId>(&json).unwrap(), record);
 
         let item = ItemId::derive(&"radio".parse().unwrap(), "trojka");
         let json = serde_json::to_string(&item).unwrap();
