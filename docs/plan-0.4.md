@@ -72,8 +72,11 @@ holds. "Built first" means it was built before the owner decided and confirmed a
   or two requests for the read at an item's expected end; (b) that an accepted command may take a window over 30,
   to 38 and beyond (section 4, "D176 and D3").
 - **D4**: the choices made while building (row D4's notes).
-- **E1**: what a press on an artist does; `core.on-enter`, `core.sort` and `core.next` do not apply to the type
-  `artist`, and the PoC's artist settings wait for it (P7, P18).
+- **E1**: what a press on an artist does. The owner, 2026-12-11: as the configuration says, it plays without
+  leaving the screen, plays and shows the artist's list, or only shows it, and an album likewise; the list may hold
+  albums, top tracks and a search in the combination the configuration names. Built: `core.on-enter`, `core.sort`
+  and `core.next` apply to the type `artist`, and `core.on-enter` takes `play-and-list`. Open: the sections of an
+  artist's list (P7, P18); a new app does not get an artist's top tracks (A1).
 - **ADR 0038** (D224) is proposed, for the owner to accept.
 - **ADR 0039** (D241) is proposed, for the owner to accept.
 - **D242**: the hosts the relay page returns a browser to: an IP address of a loopback, private or link-local range,
