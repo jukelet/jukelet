@@ -458,6 +458,7 @@ mod tests {
 
     fn refusal(reason: &str) -> Problem {
         Problem {
+            kind: Some("unavailable".into()),
             reason: Some(reason.into()),
             said: format!("the node refused account.sign-in.finish: made up ({reason})"),
             message: Some(format!("made up ({reason})")),

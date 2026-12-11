@@ -1,0 +1,476 @@
+//! `jukelet mcp` as an assistant on the machine meets it: the built program started as a subprocess, spoken to on
+//! its standard input and read on its standard output, against something that answers like a node and against a
+//! node itself (F-MCP-2, F-MCP-6).
+
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+
+/// What the program wrote: its exit code, each line of its standard output as JSON, and its standard error.
+struct Spoken {
+    code: Option<i32>,
+    messages: Vec<Value>,
+    said: String,
+}
+
+impl Spoken {
+    /// The answer to the request with this id.
+    fn to(&self, id: u64) -> &Value {
+        (self.messages.iter())
+            .find(|message| message["id"] == id)
+            .unwrap_or_else(|| panic!("no answer to {id} in {:?}", self.messages))
+    }
+
+    /// The text of a tool's result, and whether it is the tool's error.
+    fn tool(&self, id: u64) -> (String, bool) {
+        let result = &self.to(id)["result"];
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        (text.to_owned(), result["isError"] == true)
+    }
+}
+
+/// Starts `jukelet mcp` for the node at `node`, writes `lines` to it one a line, closes its input and reads all it
+/// writes until it ends.
+fn speak(node: &str, lines: &[String]) -> Spoken {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_jukelet"))
+        .args(["mcp", "--node", node])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    let mut stdin = program.stdin.take().unwrap();
+    for line in lines {
+        writeln!(stdin, "{line}").unwrap();
+    }
+    drop(stdin);
+    let output = program.wait_with_output().unwrap();
+    let stdout = String::from_utf8(output.stdout).expect("standard output is UTF-8");
+    // Every line of standard output is one message of the protocol.
+    let messages = (stdout.lines())
+        .map(|line| {
+            let message: Value = serde_json::from_str(line)
+                .unwrap_or_else(|error| panic!("{line:?} on standard output is not JSON: {error}"));
+            assert_eq!(message["jsonrpc"], "2.0", "{line}");
+            message
+        })
+        .collect();
+    Spoken {
+        code: output.status.code(),
+        messages,
+        said: String::from_utf8_lossy(&output.stderr).into_owned(),
+    }
+}
+
+/// A request of the revision 2026-07-28, which names it in `_meta`.
+fn modern(id: u64, method: &str, mut params: Value) -> String {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { "name": "made-up-assistant", "version": "1.0.0" },
+    });
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+}
+
+/// A request of the revisions with a handshake, which name none.
+fn plain(id: u64, method: &str, params: Value) -> String {
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+}
+
+/// The requests a made-up node was sent: the request line and the body.
+type Heard = Arc<Mutex<Vec<(String, String)>>>;
+
+/// Something that answers like a node on a port of this machine: for each request line, the status and body that
+/// `answers` give it, and 404 for any other. It keeps what it was sent.
+fn made_up_node(answers: &'static [(&'static str, &'static str, &'static str)]) -> (String, Heard) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let heard: Heard = Arc::default();
+    let keep = heard.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                reader.read_line(&mut header).unwrap();
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = header.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let first = first.trim().trim_end_matches(" HTTP/1.1").to_owned();
+            keep.lock()
+                .unwrap()
+                .push((first.clone(), String::from_utf8(body).unwrap()));
+            let (status, body) = (answers.iter())
+                .find(|(asked, _, _)| *asked == first)
+                .map_or(
+                    (
+                        "404 Not Found",
+                        r#"{"kind":"validation","message":"unknown"}"#,
+                    ),
+                    |(_, status, body)| (*status, *body),
+                );
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    (address, heard)
+}
+
+/// An assistant of the revisions with a handshake initialises, lists the tools, reads, presses a key, is refused a
+/// change of the configuration and sends a line that is not JSON; one of the newer revision discovers the server
+/// and reads too. Only what was offered reaches the node.
+#[test]
+fn an_assistant_reads_and_presses_and_is_refused_what_is_not_offered() {
+    let (node, heard) = made_up_node(&[
+        (
+            "GET /api/v1/queries/node.overview",
+            "200 OK",
+            r#"{"surfaces":["deck"],"outputs":["speaker/kitchen"]}"#,
+        ),
+        (
+            "GET /api/v1/queries/surface.screen?surface=deck",
+            "200 OK",
+            r#"{"screen":"stories","name":"Bajki","keys":[{"label":"Sam"}]}"#,
+        ),
+        ("POST /api/v1/commands/surface.press", "200 OK", "null"),
+        (
+            "POST /api/v1/commands/playback.stop",
+            "400 Bad Request",
+            r#"{"kind":"validation","message":"there is no output 'hall'","reason":"no-such-output"}"#,
+        ),
+    ]);
+    let spoken = speak(
+        &node,
+        &[
+            plain(
+                1,
+                "initialize",
+                json!({
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": { "name": "made-up-assistant", "version": "1.0.0" },
+                }),
+            ),
+            json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string(),
+            plain(2, "tools/list", json!({})),
+            plain(
+                3,
+                "tools/call",
+                json!({ "name": "node_overview", "arguments": {} }),
+            ),
+            plain(
+                4,
+                "tools/call",
+                json!({ "name": "surface_press", "arguments": { "surface": "deck", "key": 0 } }),
+            ),
+            plain(
+                5,
+                "tools/call",
+                json!({ "name": "config_change", "arguments": { "edits": [] } }),
+            ),
+            plain(
+                6,
+                "tools/call",
+                json!({ "name": "playback_stop", "arguments": { "output": "hall" } }),
+            ),
+            "{\"jsonrpc\": \"2.0\", \"id\": 7, \"method\": ".into(),
+            modern(8, "server/discover", json!({})),
+            modern(
+                9,
+                "resources/read",
+                json!({ "uri": "jukelet://queries/surface.screen?surface=deck" }),
+            ),
+        ],
+    );
+    assert_eq!((spoken.code, spoken.said.as_str()), (Some(0), ""));
+    // One answer to each request, none to the notification.
+    assert_eq!(spoken.messages.len(), 9, "{:?}", spoken.messages);
+
+    let initialized = &spoken.to(1)["result"];
+    assert_eq!(initialized["protocolVersion"], "2025-11-25");
+    assert_eq!(
+        initialized["capabilities"],
+        json!({ "tools": {}, "resources": {} })
+    );
+    let tools: Vec<&str> = (spoken.to(2)["result"]["tools"].as_array().unwrap().iter())
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    for offered in [
+        "node_overview",
+        "surface_press",
+        "playback_stop",
+        "source_search",
+    ] {
+        assert!(tools.contains(&offered), "{offered} is not in {tools:?}");
+    }
+    for refused in [
+        "config_change",
+        "counters_reset",
+        "account_sign-in_begin",
+        "user_create",
+        "user_list",
+    ] {
+        assert!(!tools.contains(&refused), "{refused} is in {tools:?}");
+    }
+    assert_eq!(
+        spoken.tool(3),
+        (
+            r#"{"outputs":["speaker/kitchen"],"surfaces":["deck"]}"#.into(),
+            false
+        )
+    );
+    assert_eq!(spoken.tool(4), ("done".into(), false));
+    let refused = &spoken.to(5)["error"];
+    assert_eq!(refused["code"], -32602);
+    assert!(
+        refused["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Tool not offered: config_change: "),
+        "{refused}"
+    );
+    let (error, failed) = spoken.tool(6);
+    assert!(failed);
+    assert_eq!(
+        serde_json::from_str::<Value>(&error).unwrap(),
+        json!({ "kind": "validation", "reason": "no-such-output", "message": "there is no output 'hall'" })
+    );
+    let malformed = (spoken.messages.iter())
+        .find(|message| message["id"].is_null())
+        .expect("an answer to the line that is not JSON");
+    assert_eq!(malformed["error"]["code"], -32700);
+    assert_eq!(
+        spoken.to(8)["result"]["supportedVersions"],
+        json!(["2026-07-28"])
+    );
+    let read = &spoken.to(9)["result"];
+    assert_eq!(read["resultType"], "complete");
+    assert_eq!(
+        read["contents"][0]["text"],
+        r#"{"keys":[{"label":"Sam"}],"name":"Bajki","screen":"stories"}"#
+    );
+
+    // What reached the node: the queries and the commands offered, the press with its arguments as its body.
+    let heard = heard.lock().unwrap().clone();
+    assert_eq!(
+        heard,
+        [
+            ("GET /api/v1/queries/node.overview".into(), String::new()),
+            (
+                "POST /api/v1/commands/surface.press".into(),
+                r#"{"key":0,"surface":"deck"}"#.into()
+            ),
+            (
+                "POST /api/v1/commands/playback.stop".into(),
+                r#"{"output":"hall"}"#.into()
+            ),
+            (
+                "GET /api/v1/queries/surface.screen?surface=deck".into(),
+                String::new()
+            ),
+        ]
+    );
+}
+
+/// With no node running, a tool says so, so that the assistant can tell its person; the program goes on.
+#[test]
+fn an_assistant_is_told_when_no_node_answers() {
+    let closed = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let spoken = speak(
+        &closed,
+        &[
+            modern(1, "tools/call", json!({ "name": "node_overview" })),
+            modern(2, "ping", json!({})),
+        ],
+    );
+    assert_eq!((spoken.code, spoken.said.as_str()), (Some(0), ""));
+    let (said, failed) = spoken.tool(1);
+    assert!(failed);
+    assert!(
+        said.starts_with(&format!("no node answers at {closed}: ")),
+        "{said}"
+    );
+    assert_eq!(spoken.to(2)["result"]["resultType"], "complete");
+}
+
+const HOUSEHOLD: &str = "\
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Family, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      radio: { order: 10, item: { source: catalogue, path: radio }, label: Radio }
+";
+
+/// The plugins of a node: a source with one radio station, an output with one device that plays streams, and a
+/// virtual deck of two rows of three keys.
+struct Simulators;
+
+impl jukelet_host::node::Plugins for Simulators {
+    fn source(
+        &self,
+        _: &jukelet_domain::id::Slug,
+        _: &jukelet_host::node::Settings,
+    ) -> Result<Box<dyn jukelet_plugin_api::source::Source>, String> {
+        let stream = jukelet_plugin_api::types::PlayableForm::HttpStream(
+            jukelet_plugin_api::types::HttpStream {
+                url: "https://stream.example/radio.aac".into(),
+                encoding: Default::default(),
+                live: true,
+            },
+        );
+        Ok(Box::new(jukelet_plugin_simulators::SimulatedSource::new(
+            vec![jukelet_plugin_simulators::Node::track(
+                "radio",
+                "Made-up Radio",
+                stream,
+            )],
+        )))
+    }
+    fn output(
+        &self,
+        _: &jukelet_domain::id::Slug,
+        _: &jukelet_host::node::Settings,
+        host: Box<dyn jukelet_plugin_api::host_events::HostEvents>,
+    ) -> Result<Box<dyn jukelet_plugin_api::output::Output>, String> {
+        let tab = jukelet_plugin_api::output::Device {
+            id: "tab".into(),
+            name: "Browser tab".into(),
+            accepts: jukelet_plugin_api::output::AcceptedForms {
+                http_schemes: vec!["http".into(), "https".into()],
+                ..Default::default()
+            },
+            volume: false,
+            announce: Default::default(),
+            grouping: false,
+            coordinator: None,
+        };
+        Ok(Box::new(jukelet_plugin_simulators::SimulatedOutput::new(
+            vec![tab],
+            host,
+        )))
+    }
+    fn surface(
+        &self,
+        _: &jukelet_domain::id::Slug,
+        _: &jukelet_host::node::Settings,
+        host: Box<dyn jukelet_plugin_api::host_events::HostEvents>,
+    ) -> Result<Box<dyn jukelet_plugin_api::surface::Surface>, String> {
+        let deck = jukelet_plugin_api::surface::Device {
+            id: "deck".into(),
+            name: "Virtual deck".into(),
+            keys: jukelet_plugin_api::surface::KeyGrid {
+                rows: 2,
+                columns: 3,
+                image_width: 72,
+                image_height: 72,
+            },
+        };
+        Ok(Box::new(jukelet_plugin_simulators::VirtualSurface::new(
+            vec![deck],
+            host,
+        )))
+    }
+}
+
+/// Against a node: the assistant finds the surface and the output, reads the screen, presses the radio's key, hears
+/// from the node that it starts, stops it, and is told in the API's words what the node refuses.
+#[test]
+fn an_assistant_presses_a_key_of_a_running_node_and_stops_what_plays() {
+    let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), |_| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").expect("valid");
+        let node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
+        Ok((
+            node,
+            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
+        ))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let call = |id: u64, name: &str, arguments: Value| {
+        modern(
+            id,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+
+    let spoken = speak(
+        &node,
+        &[
+            call(1, "node_overview", json!({})),
+            call(2, "surface_screen", json!({ "surface": "deck" })),
+            call(3, "surface_press", json!({ "surface": "deck", "key": 0 })),
+            call(
+                4,
+                "playback_now-playing",
+                json!({ "output": "browser/tab" }),
+            ),
+            call(5, "playback_stop", json!({ "output": "browser/tab" })),
+            call(
+                6,
+                "playback_now-playing",
+                json!({ "output": "browser/tab" }),
+            ),
+            call(7, "surface_press", json!({ "surface": "hall", "key": 0 })),
+        ],
+    );
+    assert_eq!((spoken.code, spoken.said.as_str()), (Some(0), ""));
+    let answer = |id| {
+        let (text, failed) = spoken.tool(id);
+        assert!(!failed, "{id}: {text}");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    let overview = answer(1);
+    assert_eq!(overview["surfaces"], json!(["deck"]));
+    assert_eq!(overview["outputs"], json!(["browser/tab"]));
+    let screen = answer(2);
+    assert_eq!(screen["keys"][0]["label"], "Radio");
+    assert_eq!(spoken.tool(3), ("done".into(), false));
+    let playing = answer(4);
+    assert_eq!(playing["now"]["title"], "Made-up Radio");
+    assert_eq!(spoken.tool(5), ("done".into(), false));
+    assert_eq!(answer(6)["now"], Value::Null);
+    let (refused, failed) = spoken.tool(7);
+    assert!(failed);
+    let refused: Value = serde_json::from_str(&refused).unwrap();
+    assert_eq!(
+        refused,
+        json!({ "kind": "unavailable", "reason": "no-such-surface", "message": "there is no surface 'hall'" })
+    );
+    server.stop();
+}
