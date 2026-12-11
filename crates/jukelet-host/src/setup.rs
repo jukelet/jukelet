@@ -7,7 +7,10 @@
 //! Crockford's base32, 40 random bits, shown as two groups of four (`7KQM-2XRB`). It is entered without regard to case,
 //! spaces or the hyphen, with `I` and `L` read as `1` and `O` as `0`, as Crockford's alphabet reads them, so that what
 //! is misread from a key is still right; it is compared in constant time. After [`WRONG_ENTRIES`] wrong entries the
-//! node makes a new code, so that guessing one is no use.
+//! node makes a new code and says it again. That limits how many guesses meet one code, not how many are made: each
+//! still has one chance in 2^40, and nothing here limits how fast they come, which is for whatever receives them to
+//! limit, for each sender. Whoever may enter codes can also make the node change its code, which a person at the device
+//! then reads anew.
 
 use crate::identity::same;
 use std::fmt;
