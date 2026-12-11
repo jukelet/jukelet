@@ -8473,6 +8473,7 @@ impl Core {
                 self.playback.on(&station.output),
                 profiles,
                 profile,
+                (&self.profiles, &self.household),
                 self.modes.active(&station.key),
                 &self.behaviours,
                 &self.progresses,
