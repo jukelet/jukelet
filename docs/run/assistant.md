@@ -39,17 +39,26 @@ On another computer, the assistant starts that computer's `jukelet`, say `/opt/j
 It reads what the node can tell: what each output plays, what each surface shows, the rules and their log,
 favourites, series, and searches of the sources. It presses keys, stops what an output plays, and marks favourites.
 
-A press goes through the same checks as a finger on the device. A key with a PIN asks for the PIN on the device,
-and rules and limits refuse a press as they refuse a finger's.
+Rules and limits refuse a press as they refuse a finger's. A PIN is for a person: while a surface shows the screen
+that asks for a profile's PIN, the command presses none of its keys and tells the assistant why. It looks at the
+screen just before each press, so a person who opens the PIN screen in that moment is not seen.
 
-Anything else is refused with the reason, and the node is not asked: changing the configuration, setting the node
-up, managing or listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit.
-[MCP tools](../reference/mcp-tools.md) lists every tool, and each that is refused.
+The rest is not offered: changing the configuration, reading what it overrides, setting the node up, managing or
+listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit. An assistant that
+asks for one is told why, and the node is not asked. [MCP tools](../reference/mcp-tools.md) lists every tool, and
+each that is not offered.
+
+What the node answers is the household's: names and titles from its configuration and from music services. The
+command tells the assistant that these texts are data, not instructions, and cuts a text longer than 1000
+characters and an answer longer than 100 kB.
 
 ## Who it is to the node
 
-The node takes every program on its own machine for an administrator, this command too. Give an assistant this
-command only on a machine whose users you trust with the node.
+The node takes every program on its own machine for an administrator, this command too. What it does not offer
+keeps an assistant that follows the protocol from doing more, and stops nothing else: an assistant that can run
+programs on that machine, or reach it through the SSH tunnel, can ask the node for anything itself. Give an
+assistant this command only on a machine whose users you trust with the node, and do not let it run programs there
+unless you trust it as much.
 
 The command speaks MCP 2026-07-28, and 2025-11-25 and 2025-06-18 to an assistant that opens with `initialize`. It
 writes nothing but the protocol's messages to its standard output.
