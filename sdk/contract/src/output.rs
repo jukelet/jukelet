@@ -42,7 +42,7 @@ pub trait Harness {
     }
 
     /// Makes the coordinator leave its group outside the host while its member `to` takes the group over and plays
-    /// on, as a speaker's own app may, if the harness can (contract 0.16); `false` otherwise, as this default says.
+    /// on, as contract 0.16 allows for, if the harness can; `false` otherwise, as this default says.
     fn hand_over(&mut self, _coordinator: &Device, _to: &Device) -> bool {
         false
     }
@@ -84,8 +84,9 @@ pub trait Harness {
 ///   `join` and `leave` for a device that does not declare `grouping`, also to a join to itself; and, where a device
 ///   declares it, answer `device-gone` to them for a device it does not have. Keep a member's volume its own, and say
 ///   nothing of what its group plays. Report a group made outside the host, also of devices that do not declare
-///   `grouping`, where the harness can make one ([`Harness::regroup_elsewhere`]) (contract 0.16). The suite does not group devices, and plays on no member of a
-///   group, only on its coordinator; [`check_grouping`] takes the groups through the contract.
+///   `grouping`, where the harness can make one ([`Harness::regroup_elsewhere`]) (contract 0.16). The suite groups
+///   devices only there, plays on no member of a group, only on its coordinator, and leaves [`check_grouping`] to
+///   take the groups through the contract.
 pub fn check(harness: &mut dyn Harness) {
     let devices = harness.output().devices().expect("devices succeeds");
     assert_eq!(
