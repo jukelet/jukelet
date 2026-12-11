@@ -5,6 +5,10 @@
 
 [About these documents](README.md)
 
+# Running Jukelet
+
+- [Installing a node on Linux](install.md)
+
 # The project
 
 - [Vision](vision.md)
