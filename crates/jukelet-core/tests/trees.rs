@@ -644,6 +644,24 @@ fn a_tree_of_the_configuration_is_checked_where_it_is_written() {
         problems(fine, "kids/b"),
         ["screens.home.placements.tree.explore: the tree 'kids' has no node 'b'"]
     );
+    // A pack's tree, by its namespace and its key.
+    let of_a_pack = json!({ "classic-tales/tales": { "roots": [{ "key": "a", "name": "A", "from": ["files/x"] }] } });
+    assert_eq!(
+        problems(of_a_pack.clone(), "classic-tales/tales"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        problems(of_a_pack.clone(), "classic-tales/tales/a"),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        problems(of_a_pack.clone(), "classic-tales/tales/b"),
+        ["screens.home.placements.tree.explore: the tree 'classic-tales/tales' has no node 'b'"]
+    );
+    assert_eq!(
+        problems(of_a_pack, "classic-tales/other"),
+        ["screens.home.placements.tree.explore: there is no source or tree 'classic-tales'"]
+    );
     let wrong = json!({
         "files": { "roots": [{ "key": "a", "name": "A", "from": ["files/x"] }] },
         "kids": {
