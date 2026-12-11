@@ -978,6 +978,49 @@ fn counters_reset_asks_the_node_and_says_what_it_answered() {
     );
 }
 
+#[test]
+fn audit_log_prints_the_trail_page_by_page_and_says_a_refusal() {
+    let node = answering(&[
+        (
+            "/api/v1/queries/audit.log",
+            "200 OK",
+            r#"{"entries":[{"position":1,"at":"2026-12-11T19:00:00Z","confidence":"trusted","who":{"kind":"local"},"what":{"kind":"config-changed","edits":[{"set":{"path":["screens","stories","name"]}}]}}],"more-after":1}"#,
+        ),
+        (
+            "/api/v1/queries/audit.log?after=1",
+            "200 OK",
+            r#"{"entries":[{"position":2,"at":"2026-12-11T19:05:00Z","who":{"kind":"user","name":"mum"},"what":{"kind":"signed-in","source":"spotify","account":"family"}}]}"#,
+        ),
+    ]);
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (code, out, problems) = jukelet(here, &["audit", "log", "--node", &node]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        out,
+        "2026-12-11T19:00:00Z  this machine: changed the configuration: set screens.stories.name\n\
+         2026-12-11T19:05:00Z  the user mum: signed in the account family of the source spotify\n"
+    );
+
+    let empty = answering(&[("/api/v1/queries/audit.log", "200 OK", r#"{"entries":[]}"#)]);
+    let (code, out, _) = jukelet(here, &["audit", "log", "--node", &empty]);
+    assert_eq!(
+        (code, out.as_str()),
+        (Some(0), "The audit trail has nothing yet.\n")
+    );
+
+    let refusing = answering(&[(
+        "/api/v1/queries/audit.log",
+        "403 Forbidden",
+        r#"{"kind":"permission","message":"the audit trail is read only by those who may administer the node","reason":"administration-needed"}"#,
+    )]);
+    let (code, _, problems) = jukelet(here, &["audit", "log", "--node", &refusing]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the node refused audit.log: the audit trail is read only by those who may administer the node\n"
+    );
+}
+
 /// What a node with two outputs and three sources answers `node.compatibility`.
 const MATRIX: &str = r#"{"sources":[{"source":"files","items":5,"undescribed":0,"forms":["local-file"]},{"source":"stream","items":3,"undescribed":2,"forms":["http-stream/https","service-uri/songs"]},{"source":"radio","items":0,"undescribed":0,"forms":[]},{"source":"shelf","items":0,"undescribed":1,"forms":[]}],"outputs":[{"output":"speaker/kitchen","services":[],"schemes":["http"],"local-files":false,"containers":["mp3"],"codecs":["mp3"]},{"output":"local/jack","services":["songs"],"schemes":["http","https"],"local-files":true,"containers":[],"codecs":[]}],"transformers":["file-server","stream-proxy"],"cells":[{"source":"files","output":"speaker/kitchen","plays":"some","playable":3,"opened":1,"through":["file-server"],"unplayable":[{"because":"encoding-not-supported","reason":"the output does not play the container ogg","items":1}]},{"source":"files","output":"local/jack","plays":"all","playable":5,"opened":0,"through":[],"unplayable":[]},{"source":"stream","output":"speaker/kitchen","plays":"none","playable":0,"opened":0,"through":[],"unplayable":[{"because":"service-not-supported","reason":"the output cannot play content of the service 'songs'","items":3}]},{"source":"stream","output":"local/jack","plays":"all","playable":3,"opened":0,"through":[],"unplayable":[]},{"source":"radio","output":"speaker/kitchen","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"radio","output":"local/jack","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"shelf","output":"speaker/kitchen","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"shelf","output":"local/jack","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]}]}"#;
 

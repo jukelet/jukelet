@@ -1,0 +1,118 @@
+//! `jukelet audit log`: the audit trail of a running node (ADR 0023), through the query `audit.log`, oldest first:
+//! who changed the configuration and who signed accounts in and out, never with the content.
+
+use crate::Said;
+use crate::status::read;
+use jukelet_api::audit::{Audited, Edited, Entry, Trail, Who};
+use jukelet_api::rules::Confidence;
+use std::fmt::Write;
+
+pub fn log(node: &str) -> Said {
+    match lines(node) {
+        Ok(out) => Said {
+            out,
+            ..Said::default()
+        },
+        Err(problem) => Said {
+            problems: format!("jukelet: {problem}\n"),
+            ..Said::default()
+        },
+    }
+}
+
+fn lines(node: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut after: Option<u64> = None;
+    loop {
+        let argument = after.map_or(String::new(), |after| format!("?after={after}"));
+        let trail: Trail = read(node, "audit.log", &argument)?;
+        for entry in &trail.entries {
+            let _ = writeln!(out, "{}", line(entry));
+        }
+        match trail.more_after {
+            Some(more) => after = Some(more),
+            None => break,
+        }
+    }
+    if out.is_empty() {
+        out.push_str("The audit trail has nothing yet.\n");
+    }
+    Ok(out)
+}
+
+/// One entry as a line: when, how sure that time is, who, and what to what.
+fn line(entry: &Entry) -> String {
+    let sure = match entry.confidence {
+        Some(Confidence::Uncertain) => " (time uncertain)",
+        _ => "",
+    };
+    let who = match &entry.who {
+        Who::Local => "this machine".to_string(),
+        Who::User { name } => format!("the user {name}"),
+    };
+    format!("{}{sure}  {who}: {}", entry.at, what(&entry.what))
+}
+
+fn what(what: &Audited) -> String {
+    match what {
+        Audited::ConfigChanged { edits } => {
+            let edits: Vec<String> = (edits.iter())
+                .map(|edit| match edit {
+                    Edited::Set { path } => format!("set {}", path.join(".")),
+                    Edited::Drop { path } => format!("dropped {}", path.join(".")),
+                })
+                .collect();
+            format!("changed the configuration: {}", edits.join("; "))
+        }
+        Audited::SignedIn { source, account } => {
+            format!("signed in the account {account} of the source {source}")
+        }
+        Audited::SignedOut { source, account } => {
+            format!("signed out the account {account} of the source {source}")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_says_when_who_and_what() {
+        let entry = Entry {
+            position: 3,
+            at: "2026-12-11T19:00:00Z".into(),
+            confidence: Some(Confidence::Trusted),
+            who: Who::Local,
+            what: Audited::ConfigChanged {
+                edits: vec![
+                    Edited::Set {
+                        path: vec!["screens".into(), "stories".into(), "name".into()],
+                    },
+                    Edited::Drop {
+                        path: vec!["stations".into(), "hall".into(), "brightness".into()],
+                    },
+                ],
+            },
+        };
+        assert_eq!(
+            line(&entry),
+            "2026-12-11T19:00:00Z  this machine: changed the configuration: set screens.stories.name; dropped \
+             stations.hall.brightness"
+        );
+        let entry = Entry {
+            position: 4,
+            at: "2026-12-11T19:00:01Z".into(),
+            confidence: Some(Confidence::Uncertain),
+            who: Who::User { name: "mum".into() },
+            what: Audited::SignedOut {
+                source: "spotify".parse().unwrap(),
+                account: "family".into(),
+            },
+        };
+        assert_eq!(
+            line(&entry),
+            "2026-12-11T19:00:01Z (time uncertain)  the user mum: signed out the account family of the source spotify"
+        );
+    }
+}
