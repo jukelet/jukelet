@@ -75,13 +75,20 @@ use volume::Volumes;
 
 /// What a node is set up with. The configuration is read into this by the host. A core is created from one,
 /// and is given another when the configuration changes ([`Input::SetupChanged`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// The default is a household with nothing set up: no station, screen, item, transformer, series, collection, tree,
+/// mode, rule or account of an output, no behaviour known, and the times of the keys and the rule of when an item is
+/// finished that a household has when it sets none. A core made from it starts, refuses every surface, as it has no
+/// station, and plays nothing. A configuration always has a station, so none is read into the default as it is; a
+/// setup made in code names the fields it needs and takes the rest from the default, so that a field added here
+/// changes only the setups that set it. The host names every field, so that a new one is read from the configuration.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Setup {
     /// The library screens, by key. Every screen that a placement opens is among them, and so is `home`; the
     /// configuration's validation sees to it. A reference to a screen that is not there leads nowhere.
     pub screens: BTreeMap<ConfigKey, Screen>,
-    /// The stations of the node (ADR 0013), at least one, each with a key and an output of its own (D84); a surface is
-    /// attached to one of them ([`Input::SurfaceAttached`]). The configuration's validation sees to it.
+    /// The stations of the node (ADR 0013), each with a key and an output of its own (D84); a surface is attached to
+    /// one of them ([`Input::SurfaceAttached`]). A configuration has at least one; its validation sees to it.
     pub stations: Vec<StationSetup>,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
@@ -127,6 +134,23 @@ pub struct StationSetup {
     pub output: ConfigKey,
     /// How bright the station's surfaces are and whether they dim (F-CS-6). Nothing leaves them as they are.
     pub light: Option<Light>,
+}
+
+impl StationSetup {
+    /// The station `key` with these profiles, playing on `output`, and with the default of everything else: its
+    /// surfaces left as bright as they are.
+    ///
+    /// A station has no default of its own, as no key, profile or output stands for none: the household names them.
+    /// A setup that sets nothing else of a station builds it with this, or takes the rest from it by a struct update,
+    /// so that a field added to a station changes only the setups that set it.
+    pub fn new(key: ConfigKey, profiles: Profiles, output: ConfigKey) -> Self {
+        Self {
+            key,
+            profiles,
+            output,
+            light: None,
+        }
+    }
 }
 
 /// A control surface attached to the node. The host gives each attached surface a handle and uses it in every
