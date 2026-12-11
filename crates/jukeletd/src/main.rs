@@ -39,9 +39,10 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  applied while the node runs, or reported and left out if it is not valid.
   --state <folder>
                  Where the node keeps what it writes itself: managed.yaml, the changes made through
-                 the panel and the API, which override the configuration value by value,
-                 state.db, the state of the household, and cache, what the sources said of their
-                 items, which may be deleted. Without it the node keeps no such change and refuses
+                 the panel and the API, which override the configuration value by value, packs,
+                 the content packs the household imported, one folder for each named after its
+                 namespace, below what the configuration says, state.db, the state of the household,
+                 and cache, what the sources said of their items, which may be deleted. Without it the node keeps no such change and refuses
                  them, and keeps its state in memory only. Keep it outside the
                  configuration folder, or below a folder there whose name starts with a dot.
   --managed <file>
@@ -89,8 +90,8 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  of webhooks and sign-ins of accounts), readable only by the user who runs it. Keep
                  that one as a password. The copy of the state never holds the identity data, and a
                  node restored without them has no PIN, secret, webhook or sign-in. Nothing else of
-                 the folder is copied: managed.yaml is configuration, kept with it, and the node writes
-                 it whole, so copy it as a file; the cache and the sounds of speech are made again.
+                 the folder is copied: managed.yaml and packs are configuration, kept with it, so
+                 copy them as files; the cache and the sounds of speech are made again.
   restore        Put back what backup copied: the state database from the file of --from, the
                  identity data from the file of --identity. Each is checked first and replaces what
                  the folder has. Refused while a node runs on the folder: a node holds the folder's

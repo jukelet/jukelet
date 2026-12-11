@@ -3,9 +3,9 @@
 //!
 //! The state database is copied by SQLite in one read transaction ([`storage::copy`]), so the copy is whole whatever
 //! the node writes meanwhile. The identity data are copied apart from it, into a file readable by its owner only; the
-//! state database never holds them (F-CFG-6). The rest of the folder is not copied: `managed.yaml` is configuration
-//! (ADR 0005), which the node writes whole, so a plain copy of the file is whole too; the cache and the sounds of speech
-//! are made again.
+//! state database never holds them (F-CFG-6). The rest of the folder is not copied: `managed.yaml` and the folder
+//! `packs` are configuration (ADR 0005), which a plain copy of the files keeps whole, as the node writes `managed.yaml`
+//! whole; the cache and the sounds of speech are made again.
 //!
 //! A node holds the lock of its state folder, the file [`STATE_LOCK`], for as long as it runs, and a restore holds it
 //! while it puts files back: a restore is refused while a node runs, and a node does not start while a restore or

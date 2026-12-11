@@ -103,7 +103,8 @@ fn banner(
 /// With `state`, the node keeps its state in the database `state.db` in that folder (ADR 0006, ADR 0028), which is
 /// created with the folder when there is none; without it, the node keeps its state in memory. The node reads the
 /// machine's clock, and never trusts it with `untrusted_clock` (ADR 0018). Its users are kept with the identity data of
-/// `state`, or in memory. What the node had to say on the console when it started comes with the server, for whoever
+/// `state`, or in memory. The packs the household imported are read from the folder `packs` in `state`, each in its
+/// folder, as the layer of packs. What the node had to say on the console when it started comes with the server, for whoever
 /// started the program: the setup code of a node without users.
 pub fn start(
     files: &Path,
@@ -114,16 +115,29 @@ pub fn start(
     untrusted_clock: bool,
 ) -> Result<(Server, Vec<String>), Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
-    let layers = Layers::read(files, managed).map_err(said)?;
+    let packs = state.map(|folder| folder.join(PACKS_FOLDER));
+    let layers = Layers::read_with_packs(files, managed, packs.as_deref()).map_err(said)?;
     for line in layers.passed_over() {
         crate::say(line);
     }
     let config = layers.config().map_err(said)?;
     // From now on the files are watched: a change is applied without a restart, or not at all (S-25).
-    let watcher = Watcher::start(files.into(), managed.map(Into::into), LOOK, layers);
+    let watcher = Watcher::start_with_packs(
+        files.into(),
+        managed.map(Into::into),
+        packs.clone(),
+        LOOK,
+        layers,
+    );
 
     // With a place for the managed layer, the API can change the configuration; without one it refuses.
-    let managed = managed.map(|path| Managed::new(files, path));
+    let managed = managed.map(|path| {
+        let managed = Managed::new(files, path);
+        match &packs {
+            Some(packs) => managed.with_packs(packs),
+            None => managed,
+        }
+    });
 
     // Picture files are named relative to the folder of the configuration.
     let folder = folder_of(files);
@@ -208,6 +222,10 @@ pub fn start(
 
 /// The name of the folder of the sounds of speech in the node's state folder.
 pub const SPEECH_FOLDER: &str = "speech";
+
+/// The name of the folder of the packs the household imported in the node's state folder, one folder for each, named
+/// after its namespace.
+pub const PACKS_FOLDER: &str = "packs";
 
 /// The name of the state database in the node's state folder.
 pub const STATE_DATABASE: &str = "state.db";

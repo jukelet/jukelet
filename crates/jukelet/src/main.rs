@@ -26,9 +26,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: jukelet config check <configuration> [--managed <file>]
-       jukelet config show [--effective] <configuration> [--managed <file>] [--origins]
-       jukelet config diff <configuration> --managed <file>
+Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>]
+       jukelet config show [--effective] <configuration> [--managed <file>] [--packs <folder>] [--origins]
+       jukelet config diff <configuration> --managed <file> [--packs <folder>]
        jukelet pack check <folder>
        jukelet status [--node <host:port>]
        jukelet matrix [--node <host:port>]
@@ -81,6 +81,8 @@ Usage: jukelet config check <configuration> [--managed <file>]
   <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
   <folder>          A pack's folder: pack.yaml at the top, and every other *.yaml and *.yml file in and below it.
   --managed <file>  The file with what was changed through the program; it need not exist.
+  --packs <folder>  The folder of the content packs the household imported, one folder for each, named after
+                    its namespace; a node keeps it in its state folder as packs. It need not exist.
   --node <host:port>
                     Where the node's API listens (default 127.0.0.1:7878).
 ";
@@ -91,15 +93,18 @@ enum Command {
     Check {
         files: PathBuf,
         managed: Option<PathBuf>,
+        packs: Option<PathBuf>,
     },
     Show {
         files: PathBuf,
         managed: Option<PathBuf>,
+        packs: Option<PathBuf>,
         origins: bool,
     },
     Diff {
         files: PathBuf,
         managed: PathBuf,
+        packs: Option<PathBuf>,
     },
     PackCheck {
         folder: PathBuf,
@@ -356,12 +361,16 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             if !["check", "show", "diff"].contains(&action) {
                 return Err(format!("there is no command 'config {action}'"));
             }
-            let (mut files, mut managed, mut origins) = (None, None, false);
+            let (mut files, mut managed, mut packs, mut origins) = (None, None, None, false);
             while let Some(argument) = arguments.next() {
                 match argument {
                     "--managed" => {
                         let path = arguments.next().ok_or("--managed needs a value")?;
                         managed = Some(PathBuf::from(path));
+                    }
+                    "--packs" => {
+                        let path = arguments.next().ok_or("--packs needs a value")?;
+                        packs = Some(PathBuf::from(path));
                     }
                     "--origins" if action == "show" => origins = true,
                     // What `show` prints; ADR 0005 writes the command with it.
@@ -381,16 +390,22 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 "config {action} needs a configuration: a file or a folder"
             ))?;
             Ok(match action {
-                "check" => Command::Check { files, managed },
+                "check" => Command::Check {
+                    files,
+                    managed,
+                    packs,
+                },
                 "show" => Command::Show {
                     files,
                     managed,
+                    packs,
                     origins,
                 },
                 _ => Command::Diff {
                     files,
                     managed: managed
                         .ok_or("config diff needs --managed: the file with the overrides")?,
+                    packs,
                 },
             })
         }
@@ -418,13 +433,22 @@ fn main() -> ExitCode {
             out: format!("jukelet {}\n", env!("CARGO_PKG_VERSION")),
             ..Said::default()
         },
-        Ok(Command::Check { files, managed }) => config::check(&files, managed.as_deref()),
+        Ok(Command::Check {
+            files,
+            managed,
+            packs,
+        }) => config::check(&files, managed.as_deref(), packs.as_deref()),
         Ok(Command::Show {
             files,
             managed,
+            packs,
             origins,
-        }) => config::show(&files, managed.as_deref(), origins),
-        Ok(Command::Diff { files, managed }) => config::diff(&files, &managed),
+        }) => config::show(&files, managed.as_deref(), packs.as_deref(), origins),
+        Ok(Command::Diff {
+            files,
+            managed,
+            packs,
+        }) => config::diff(&files, &managed, packs.as_deref()),
         Ok(Command::PackCheck { folder }) => pack::check(&folder),
         Ok(Command::Status { node }) => status::status(&node),
         Ok(Command::Matrix { node }) => matrix::matrix(&node),
@@ -548,7 +572,8 @@ mod tests {
             command("config check home.d"),
             Ok(Command::Check {
                 files: "home.d".into(),
-                managed: None
+                managed: None,
+                packs: None
             })
         );
         assert_eq!(
@@ -556,6 +581,7 @@ mod tests {
             Ok(Command::Show {
                 files: "home.yaml".into(),
                 managed: Some("m.yaml".into()),
+                packs: None,
                 origins: true
             })
         );
@@ -563,8 +589,22 @@ mod tests {
             command("config diff home.d --managed m.yaml"),
             Ok(Command::Diff {
                 files: "home.d".into(),
-                managed: "m.yaml".into()
+                managed: "m.yaml".into(),
+                packs: None
             })
+        );
+        assert_eq!(
+            command("config show home.d --packs state/packs --origins"),
+            Ok(Command::Show {
+                files: "home.d".into(),
+                managed: None,
+                packs: Some("state/packs".into()),
+                origins: true
+            })
+        );
+        assert_eq!(
+            command("config check home.d --packs"),
+            Err("--packs needs a value".into())
         );
         assert_eq!(
             command("config diff home.d"),
