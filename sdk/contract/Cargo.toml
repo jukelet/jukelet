@@ -13,3 +13,4 @@ workspace = true
 
 [dependencies]
 jukelet-plugin-api = { workspace = true }
+serde_json = { workspace = true }

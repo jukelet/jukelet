@@ -1,5 +1,7 @@
 //! The simulators pass the contract suites of their kinds, as every plugin must (NF-TEST-1).
 
+use jukelet_plugin_api::api::Kind;
+use jukelet_plugin_api::integration::Integration;
 use jukelet_plugin_api::output::{
     AcceptedForms, Device as OutputDevice, Foreign, NowPlaying, Output, PlayRequest, Position,
     Transport,
@@ -8,9 +10,11 @@ use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surfa
 use jukelet_plugin_api::types::{
     Encoding, Error, HttpStream, ItemKind, LocalFile, Picture, PlayableForm, ServiceUri,
 };
+use jukelet_plugin_simulators::SimulatedIntegration;
 use jukelet_plugin_simulators::{
     Accounts, Favourites, Node, START_VOLUME, SimulatedOutput, SimulatedSource, VirtualSurface,
 };
+use jukelet_sdk::integration::{self, Asked, Asking};
 use jukelet_sdk::{Recorder, Reported, output, source, surface, tree};
 use std::collections::BTreeSet;
 
@@ -1398,4 +1402,97 @@ fn a_simulated_source_says_what_the_terms_of_its_service_ask() {
     // An item that says nothing asks for nothing, and is kept by the host's own rule.
     let album = source.get("album".into(), None).unwrap();
     assert_eq!((album.policy, album.cache_for), (Default::default(), None));
+}
+
+// --- The integration ------------------------------------------------------------------------------------------
+
+/// The simulated integration with the host's side that remembers what it asked.
+struct Bridge {
+    integration: SimulatedIntegration,
+    host: Asking,
+}
+
+fn bridge() -> Bridge {
+    let host = Asking::new();
+    Bridge {
+        integration: SimulatedIntegration::new(Box::new(host.clone())),
+        host,
+    }
+}
+
+impl integration::Harness for Bridge {
+    fn integration(&mut self) -> &mut dyn Integration {
+        &mut self.integration
+    }
+
+    fn asked(&mut self) -> Vec<Asked> {
+        self.host.take()
+    }
+
+    fn settle(&mut self) {
+        self.integration.poll();
+    }
+
+    /// Its service asks what an output plays.
+    fn provoke(&mut self) -> bool {
+        (self.integration).send(
+            Kind::Query,
+            "playback.now-playing",
+            r#"{"output":"made-up-speaker"}"#,
+        );
+        true
+    }
+}
+
+#[test]
+fn the_simulated_integration_passes_the_integration_suite() {
+    integration::check(&mut bridge());
+}
+
+/// What its service asks for is asked of the node at its next turn, and each answer is kept with its request; an
+/// answer to a number it did not ask is passed over, as is one it was answered already.
+#[test]
+fn the_simulated_integration_asks_at_its_turn_and_keeps_the_answers() {
+    let Bridge {
+        mut integration,
+        host,
+    } = bridge();
+    integration.send(
+        Kind::Command,
+        "playback.stop",
+        r#"{"output":"made-up-speaker"}"#,
+    );
+    integration.send(
+        Kind::Query,
+        "station.profile",
+        r#"{"station":"made-up-room"}"#,
+    );
+    assert_eq!(host.take(), [], "nothing is asked before its turn");
+    integration.poll();
+    let asked = host.take();
+    let named: Vec<(u64, Kind, &str)> = (asked.iter())
+        .map(|asked| (asked.request, asked.kind, asked.name.as_str()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (1, Kind::Command, "playback.stop"),
+            (2, Kind::Query, "station.profile")
+        ]
+    );
+    assert_eq!(integration.waiting(), 2);
+    integration.answered(2, Err("refused".into()));
+    integration.answered(7, Ok("null".into()));
+    integration.answered(1, Ok("null".into()));
+    integration.answered(1, Ok("again".into()));
+    assert_eq!(
+        integration.take_answers(),
+        [
+            (2, "station.profile".into(), Err("refused".into())),
+            (1, "playback.stop".into(), Ok("null".into())),
+        ]
+    );
+    assert_eq!(integration.waiting(), 0);
+    integration.changed(integration::EVENTS[1].into());
+    assert_eq!(integration.take_changes(), [integration::EVENTS[1]]);
 }

@@ -1,15 +1,19 @@
 //! The Jukelet plugin SDK.
 //!
 //! For now it holds the **contract suites** (NF-TEST-1, F-PLG-6): one per extension point, in [`source`],
-//! [`tree`], [`output`] and [`surface`]. A suite takes a plugin through the contract and panics, as a test does, at the
-//! first thing the plugin gets wrong. Every plugin of a kind passes the same suite, a simulator and a real
-//! integration alike, which is what lets the core treat them the same.
+//! [`tree`], [`output`], [`surface`] and [`integration`]. A suite takes a plugin through the contract and panics, as
+//! a test does, at the first thing the plugin gets wrong. Every plugin of a kind passes the same suite, a simulator
+//! and a real one alike, which is what lets the core treat them the same.
 //!
 //! A suite checks what the WIT cannot say: that identifiers are stable, that pages do not overlap, that an
-//! unknown device is reported as gone, that transport reports name their request.
+//! unknown device is reported as gone, that transport reports name their request, that an integration asks only
+//! for operations the API has.
 //!
 //! [`Recorder`] is the host's side for such tests: a [`HostEvents`] that remembers what a plugin reported.
+//! [`integration::Asking`] is an integration's: a [`HostApi`](jukelet_plugin_api::host_api::HostApi) that numbers and
+//! keeps what the integration asked.
 
+pub mod integration;
 pub mod output;
 pub mod source;
 pub mod surface;

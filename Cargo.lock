@@ -1458,6 +1458,7 @@ name = "jukelet-sdk"
 version = "0.0.0"
 dependencies = [
  "jukelet-plugin-api",
+ "serde_json",
 ]
 
 [[package]]

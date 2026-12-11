@@ -6,6 +6,7 @@
 //! plugin's drop. A call that is not armed is passed to the plugin as it is, so a faulty plugin with nothing armed is
 //! the plugin it wraps.
 
+use jukelet_plugin_api::integration::Integration;
 use jukelet_plugin_api::output::{Clip, Device as OutputDevice, Output, Overlay, PlayRequest};
 use jukelet_plugin_api::source::{AccountState, AuthBegun, AuthError, SignedIn, Source};
 use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, Surface};
@@ -155,6 +156,23 @@ impl<P: Output + ?Sized> Output for Faulty<P> {
     fn leave(&mut self, device: String) -> Result<(), Error> {
         self.faults.strike("output.leave");
         self.plugin.leave(device)
+    }
+}
+
+impl<P: Integration + ?Sized> Integration for Faulty<P> {
+    fn changed(&mut self, event: String) {
+        self.faults.strike("integration.changed");
+        self.plugin.changed(event)
+    }
+
+    fn answered(&mut self, request: u64, answer: Result<String, String>) {
+        self.faults.strike("integration.answered");
+        self.plugin.answered(request, answer)
+    }
+
+    fn poll(&mut self) {
+        self.faults.strike("integration.poll");
+        self.plugin.poll()
     }
 }
 

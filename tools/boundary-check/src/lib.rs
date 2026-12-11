@@ -412,7 +412,7 @@ fn binary(path: &Path) -> bool {
 }
 
 /// The kinds of plugin, each with its contract suite in the SDK (`jukelet_sdk::<kind>::check`).
-pub const KINDS: &[&str] = &["source", "output", "surface"];
+pub const KINDS: &[&str] = &["source", "output", "surface", "integration"];
 
 /// The kinds a plugin may name whose suite the SDK does not have, and whose plugins therefore run none: an integration
 /// plugin (F-ACT-12), which watches the node and sends it commands, while the contract has no world for it. A kind
