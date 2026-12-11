@@ -631,9 +631,9 @@ const SAMPLED: &str = "rules";
 
 /// Puts into a pack's document a rule for each of its templates, made with a value in every hole, under `rules`,
 /// which a pack does not otherwise have, by the template's name. Validated with the rest of the pack, these rules
-/// show what each template itself refers to: within the pack only, as everything else of a pack, while what a hole
-/// stands for is the household's to give in the rule it makes from the template, and is checked there. [`placed`]
-/// takes a problem of such a rule back to its template.
+/// show what each template itself refers to: within the pack only, as everything else of a pack. A default is the
+/// template's own value too. What a hole without a default stands for is the household's to give in the rule it
+/// makes from the template, and is checked there. [`placed`] takes a problem of such a rule back to its template.
 fn sample_templates(document: &mut Map<String, Value>) -> Sampled {
     let mut rules = Map::new();
     let mut holes = BTreeMap::new();
@@ -710,14 +710,30 @@ fn in_template(template: &str, inside: &str) -> String {
     }
 }
 
-/// A problem of what a pack defines, at the template it is about when it is about a rule of [`sample_templates`];
-/// nothing when it is about a value a hole stood for, which the rule a household makes is checked for.
+/// A problem of what a pack defines, at the template it is about when it is about a rule of [`sample_templates`]: at
+/// a parameter's default when it is about the value the default put in a hole; and nothing when it is about a value a
+/// hole without a default stood for, which the rule a household makes is checked for.
 fn placed(sampled: &Sampled, problem: Problem) -> Option<Problem> {
     let Some((template, inside, holes)) = in_sampled(sampled, &problem.path) else {
         return Some(problem);
     };
-    if (holes.iter()).any(|hole| near(inside, &hole.at)) {
+    let mut near = (holes.iter()).filter(|hole| near(inside, &hole.at));
+    if near.clone().any(|hole| !hole.default) {
         return None;
+    }
+    let within =
+        |hole: &&templates::Hole| inside == hole.at || inside.starts_with(&format!("{}.", hole.at));
+    if let Some(hole) = near.find(within) {
+        return Some(Problem {
+            path: format!(
+                "{TEMPLATES}.{template}.parameters.{}.default",
+                hole.parameter
+            ),
+            message: format!(
+                "{} (where the default is put, at rule.{})",
+                problem.message, hole.at
+            ),
+        });
     }
     Some(Problem {
         path: in_template(template, inside),
