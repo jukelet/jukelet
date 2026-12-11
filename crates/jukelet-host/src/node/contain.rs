@@ -1030,12 +1030,18 @@ impl Node {
             call: REMAKING,
             said: reason,
         };
-        let next = self.note_failure(named, &failure);
-        (self.log).push(format!(
-            "{what} {}. {}",
-            failure.happened(),
-            what_follows(next)
-        ));
+        let next = self.note_failure(named.clone(), &failure);
+        let mut line = format!("{what} {}. {}", failure.happened(), what_follows(next));
+        // An output that is given up forgets what its devices were left playing, as one that fails in a call does.
+        if let (None, Named::Output(number)) = (next, &named)
+            && let Some(output) = self.outputs.get(number)
+            && self.left_playing.remove(&output.key).is_some()
+        {
+            line.push_str(
+                "; what Jukelet played on its devices may play on, as nothing is left to stop it",
+            );
+        }
+        self.log.push(line);
     }
 
     /// Stops, with the output `index` made anew, what the devices it lists now were left playing when an instance of
