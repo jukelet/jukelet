@@ -408,12 +408,14 @@ fn a_role_grants_what_the_table_of_adr_0013_says() {
             // Its own private profiles only.
             activate_private: Access::Only(profiles(&["own-private"])),
             override_restrictions: true,
-            see_profiles: Access::Only(profiles(&["own-private", "mia", "leo"])),
+            // The profiles permitted to it, as ADR 0013 says; its own private profiles only if they are permitted.
+            see_profiles: Access::Only(profiles(&["mia", "leo"])),
         }
     );
     // S-10: the member sees Mia's and Leo's history, and not Dad's profile.
     assert!(member.see_profiles.allows(&key("mia")) && member.see_profiles.allows(&key("leo")));
     assert!(!member.see_profiles.allows(&key("dad")));
+    assert!(!member.see_profiles.allows(&key("own-private")));
     // A guest plays within the limits of a party, and there are no parties.
     assert_eq!(Grants::of(Role::Guest, &own, &permitted), Grants::none());
     assert_eq!(

@@ -18,8 +18,8 @@ use std::collections::BTreeSet;
 pub enum Role {
     /// Manages the node: everything a member may, and users, tokens, plugins, sources, secrets and updates.
     Administrator,
-    /// Plays from the remote, edits screens and rules, overrides restrictions and sees the profiles permitted to
-    /// it.
+    /// Plays from the remote, edits screens and rules, overrides restrictions, activates its own private profiles
+    /// and views the history of the profiles permitted to it.
     Member,
     /// Plays within the limits of a party (ADR 0013). Parties do not exist, so a guest is granted nothing.
     Guest,
@@ -74,8 +74,8 @@ pub struct Grants {
     pub activate_private: Access,
     /// May lift a standing restriction until a time it chooses: an override (F-RULE-7, C-01).
     pub override_restrictions: bool,
-    /// The profiles the caller may see: their names, where a private profile otherwise reads `private` (C-04), and
-    /// their history and statistics (F-STAT-4). A query of history covers these profiles and no other.
+    /// The profiles whose history and statistics the caller may view (F-STAT-4). A query of history covers these
+    /// profiles and no other.
     pub see_profiles: Access,
 }
 
@@ -88,7 +88,7 @@ impl Grants {
     /// | control playback | yes | yes | no, as parties do not exist |
     /// | activate private profiles | own and permitted | own | none |
     /// | override standing restrictions | yes | yes | no |
-    /// | see profiles | every | own and permitted | none |
+    /// | see profiles (view history and statistics) | every | permitted | none |
     ///
     /// The other rows of ADR 0013's table become grants when an operation checks them.
     pub fn of(role: Role, own: &Access, permitted: &Access) -> Self {
@@ -103,7 +103,7 @@ impl Grants {
                 control_playback: true,
                 activate_private: own.clone(),
                 override_restrictions: true,
-                see_profiles: own.or(permitted),
+                see_profiles: permitted.clone(),
             },
             Role::Guest => Self::none(),
         }
