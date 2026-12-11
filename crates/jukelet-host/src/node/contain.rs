@@ -473,6 +473,9 @@ impl Node {
 
     /// The items the configuration places of a source that failed are unavailable, as items it does not have, and are
     /// not shown as the cache kept them: they are described at once, which a source that failed is not asked for.
+    ///
+    /// The entries of its lists that the node shows keep their tiles: they play from the forms their list gave, as
+    /// they do while their source is out of reach, and one that needs its source to play is refused when pressed.
     fn source_failed(&mut self, key: ConfigKey, Failure { call, said }: Failure) {
         let Some(source) = self.sources.get(&key) else {
             return;

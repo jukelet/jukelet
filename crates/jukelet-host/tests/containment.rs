@@ -59,7 +59,11 @@ fn catalogue() -> SimulatedSource {
         Entry::track(id, title, form).kept_for(KEPT_FOR)
     };
     SimulatedSource::new(vec![
-        Entry::folder("sam", "Strażak Sam", vec![kept("sam/1", "Wielki pożar")]),
+        Entry::folder(
+            "sam",
+            "Strażak Sam",
+            vec![kept("sam/1", "Wielki pożar"), kept("sam/2", "Na ratunek")],
+        ),
         kept("trojka", "Trójka"),
         kept("album", "Kind of Blue"),
     ])
@@ -545,6 +549,23 @@ fn start_with(document: &str, plugins: &Faulted) -> Node {
     node
 }
 
+/// The words of the keys of a surface that show something.
+fn texts(node: &Node, surface: &str) -> Vec<String> {
+    let shown = node.screen(
+        &Caller::local(),
+        &Screen {
+            surface: key(surface),
+        },
+    );
+    (shown
+        .expect("the surface shows its screen")
+        .keys
+        .into_iter())
+    .map(|key| key.text)
+    .filter(|text| !text.is_empty())
+    .collect()
+}
+
 /// The calls of a source's tree are contained as its own: the accessor of the tree, and a call of the tree.
 #[test]
 fn a_source_that_panics_in_a_call_of_its_tree_is_contained() {
@@ -579,6 +600,50 @@ fn a_source_that_panics_in_a_call_of_its_tree_is_contained() {
         assert_eq!(catalogue.calls().len(), calls, "{call}");
         assert_eq!(repeated(&node.take_log()), Vec::<&String>::new(), "{call}");
     }
+}
+
+/// The entries of a source's lists that the node shows, here a node of its tree, keep their tiles once it failed:
+/// they play from the forms their list gave, without the source.
+#[test]
+fn a_listed_entry_of_a_source_that_failed_plays_from_what_its_list_gave() {
+    let plugins = Faulted::default();
+    let mut node = start_with(&with_tree(), &plugins);
+    press(&mut node, "deck", 3);
+    node.pump();
+    // The node "Strażak Sam" is the second key, after "back".
+    press(&mut node, "deck", 1);
+    node.pump();
+    assert_eq!(texts(&node, "deck"), ["↩", "Wielki pożar", "Na ratunek"]);
+    node.take_log();
+    let catalogue = plugins.faults("catalogue");
+    catalogue.arm("source.get", Fault::Panic);
+
+    // The items in sight on the hall are asked for again once what was said of them is over.
+    node.advance(Duration::from_secs(u64::from(KEPT_FOR) + 1));
+    node.pump();
+    assert_eq!(said(&node.take_log(), SOURCE_FAILED), 1);
+    // A placed item that no list shows is unavailable; "Sam" is an entry of the list too.
+    assert_eq!(text(&node, "hall", 2), "Album, unavailable");
+    assert_eq!(texts(&node, "deck"), ["↩", "Wielki pożar", "Na ratunek"]);
+    let calls = catalogue.calls().len();
+    let events = press(&mut node, "deck", 2);
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
+    let device = plugins
+        .plugins
+        .output
+        .borrow()
+        .clone()
+        .expect("the output was made");
+    let playing = device
+        .borrow()
+        .taken("tab")
+        .map(|request| request.title.clone());
+    assert_eq!(playing.as_deref(), Some("Na ratunek"));
+    assert_eq!(catalogue.calls().len(), calls, "the source is not asked");
+    assert_eq!(node.take_log(), Vec::<String>::new());
 }
 
 /// A source with accounts that failed is not said again as one that did not say which of them are signed in, as
