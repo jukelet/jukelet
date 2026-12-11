@@ -17,6 +17,7 @@ use crate::node::{Compatibility, Overview};
 use crate::playback::{NowPlaying, Stop};
 use crate::rules;
 use crate::screen::Users;
+use crate::search::Search;
 use crate::series::{Entries, Finish, Refresh, Restart, StepBack};
 use crate::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use crate::stream::{Message, Subscribe};
@@ -73,6 +74,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Press>(schemas),
         describe::<Screen>(schemas),
         describe::<Users>(schemas),
+        describe::<Search>(schemas),
         describe::<Entries>(schemas),
         describe::<Favourites>(schemas),
         describe::<SetFavourite>(schemas),

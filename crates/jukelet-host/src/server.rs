@@ -49,6 +49,7 @@ use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::node::{Compatibility, Overview};
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
+use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
 use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
@@ -99,6 +100,7 @@ enum Ask {
         jukelet_api::rules::Reset,
         oneshot::Sender<Result<(), Error>>,
     ),
+    Search(Search, oneshot::Sender<Result<serde_json::Value, Error>>),
     Favourites(
         Favourites,
         oneshot::Sender<Result<serde_json::Value, Error>>,
@@ -444,6 +446,7 @@ fn run(
             Ok(Ask::Favourites(query, answer)) => {
                 drop(answer.send(node.favourites(&query).map(json)))
             }
+            Ok(Ask::Search(query, answer)) => drop(answer.send(node.search(&query).map(json))),
             Ok(Ask::StepBack(step, answer)) => drop(answer.send(node.step_back_series(&step))),
             Ok(Ask::Restart(restart, answer)) => drop(answer.send(node.restart_series(&restart))),
             Ok(Ask::Refresh(refresh, answer)) => drop(answer.send(node.refresh_series(&refresh))),
@@ -846,6 +849,10 @@ async fn query(State(api): State<Api>, Path(name): Path<String>, uri: Uri) -> Re
         },
         Favourites::NAME => match read::<Favourites>(&uri) {
             Ok(query) => answer(&api, |reply| Ask::Favourites(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        Search::NAME => match read::<Search>(&uri) {
+            Ok(query) => answer(&api, |reply| Ask::Search(query, reply)).await,
             Err(error) => Err(error),
         },
         Entries::NAME => match read::<Entries>(&uri) {

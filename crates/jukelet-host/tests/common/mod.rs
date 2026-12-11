@@ -467,6 +467,9 @@ impl Source for Remote {
         account: Option<jukelet_plugin_api::types::AccountId>,
     ) -> Result<jukelet_plugin_api::types::ItemPage, Error> {
         self.called();
+        if self.unsearched.get() {
+            return Err(Error::NotSupported);
+        }
         if self.waiting.get() > 0 {
             self.waiting.set(self.waiting.get() - 1);
             return Err(Error::Timeout);
@@ -602,7 +605,7 @@ pub struct Simulators {
     /// While set, the trees answer a page of entries one short of what is asked, as a provider whose pages are of a
     /// size of its own.
     pub short: Rc<std::cell::Cell<bool>>,
-    /// While set, the trees answer that they do not search, as the local files do.
+    /// While set, the sources and their trees answer that they do not search, as the local files do.
     pub unsearched: Rc<std::cell::Cell<bool>>,
     /// How many calls the sources and their trees were made, of every kind.
     pub calls: Rc<std::cell::Cell<usize>>,

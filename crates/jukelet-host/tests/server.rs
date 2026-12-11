@@ -670,6 +670,52 @@ fn a_client_reads_and_switches_the_profile_of_a_station() {
     );
 }
 
+/// A search of a source over HTTP: the query's fields are parameters of the address, the types a list separated
+/// by commas, and a mistake is answered as any other.
+#[test]
+fn a_client_searches_a_source() {
+    let server = serve();
+    let at = server.address();
+    let found = get(
+        at,
+        "/api/v1/queries/source.search?source=catalogue&query=wielki%20po&types=track,folder&limit=5",
+    );
+    assert_eq!(found.status, 200);
+    let page = found.json();
+    assert_eq!(
+        (&page["state"], &page["station"], &page["profile"]),
+        (&json!("found"), &json!("demo"), &json!("family"))
+    );
+    assert!(
+        page.get("account").is_none(),
+        "the catalogue has no accounts"
+    );
+    let item = &page["items"][0];
+    assert_eq!(
+        (
+            &item["path"],
+            &item["title"],
+            &item["type"],
+            &item["playable"]
+        ),
+        (
+            &json!("sam/1"),
+            &json!("Wielki pożar"),
+            &json!("track"),
+            &json!(true)
+        )
+    );
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(1));
+    let wrong = get(
+        at,
+        "/api/v1/queries/source.search?source=catalogue&query=x&types=series",
+    );
+    assert_eq!(
+        (wrong.status, wrong.json()["reason"].as_str()),
+        (400, Some("malformed"))
+    );
+}
+
 /// The matrix of sources and outputs over HTTP (F-OUT-5): what a running node answers for the household of these
 /// tests is the file that the command line's test prints from, so the two are tested against each other.
 #[test]

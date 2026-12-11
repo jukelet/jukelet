@@ -446,6 +446,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/source.search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station */
+        get: operations["source.search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/station.blocked": {
         parameters: {
             query?: never;
@@ -899,6 +916,31 @@ export interface components {
              */
             rung: number;
             value: unknown;
+        };
+        /** @description An item a search found, as its source describes it. */
+        FoundItem: {
+            /** @description The badge of that rule's feedback, which a device shows on the item's key. */
+            badge?: string | null;
+            /**
+             * @description The rule that keeps it from the profile there (`play: deny`, or `unlock` for an entry of a series), as a press
+             *     on it would be refused; nothing when no rule does.
+             */
+            "denied-by"?: string | null;
+            /** @description Its Jukelet identifier, the one it has wherever it is placed or listed. */
+            item: string;
+            /** @description Whether it has entries, which a press on it opens or plays. */
+            opens: boolean;
+            path: string;
+            /** @description The address of its picture, where its source gives one; nothing for a picture the source hands over itself. */
+            picture?: string | null;
+            /** @description Whether its source has it in a form to play; whether the station's output plays that form is another matter. */
+            playable: boolean;
+            /** @description The source and the source's own identifier of it: what a placement names it with, `item: { source, path }`. */
+            source: string;
+            subtitle?: string | null;
+            title: string;
+            /** @description Its type as the configuration writes it, `album`; nothing when its source does not say. */
+            type?: string | null;
         };
         /**
          * @description How a key was pressed (F-ACT-7). A key does for a long or a double press what it binds for it; a long press on a
@@ -1356,6 +1398,62 @@ export interface components {
         Screen: {
             surface: string;
         };
+        /**
+         * @description `source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as
+         *     it acts on a station. The source is asked with the account `core.account.<source>` names for the profile under the
+         *     station's active mode, a value set only for an item or an item type not counting; what it finds comes in its
+         *     order, and the rules that bind the profile there are heeded.
+         *
+         *     A source that asks its service answers `pending` first: the same query is sent again, a moment later, until the
+         *     answer is another; the source's requests a second (`requests-per-second`) count each page, as they count a page
+         *     of a tree, and a query asked while none is left is `pending` too. What is found is not kept by the node: an item
+         *     found is not known to the node until a surface shows it, so it is placed through `config.change` by its `source`
+         *     and `path`.
+         *
+         *     Refused with `validation` for a source, a station or a profile the node does not have (`unknown-source`,
+         *     `no-such-station`, `no-such-profile`), for a word of `types` that is no item type and for a `limit` of 0 or more
+         *     than 50 (`malformed`); with `restriction` when a rule `explore: deny` that binds the profile there selects any
+         *     node of the source's own tree, since a search finds what every branch holds (`explore-denied`, naming the rule);
+         *     and with `unavailable` when the source is not running (`unavailable`), does not search (`not-supported`), needs the
+         *     account to be signed in (`sign-in-needed`), cannot reach its service (`unreachable`), is held back for a wait its
+         *     service asked for (`rate-limited`, with the seconds in the message), or fails otherwise (`failed`).
+         */
+        Search: {
+            /** @description Where to go on, as [`SearchPage::next`] said; without it, the first page. */
+            cursor?: string | null;
+            /**
+             * Format: uint32
+             * @description How many items a page holds at most, from 1 to 50; 20 without it. A page may hold fewer though more follow,
+             *     as a service that gives a few results a request does.
+             */
+            limit?: number | null;
+            /** @description The profile that searches, one that can be chosen on the station; without it, the station's active profile. */
+            profile?: string | null;
+            /** @description Words as a person types them. A query that is empty or only spaces finds nothing. */
+            query: string;
+            source: string;
+            /** @description The station whose rules and mode bind the search; without it, the node's first. */
+            station?: string | null;
+            /**
+             * @description The types of items to find, as the configuration writes them, separated by commas: `artist,album`. Without
+             *     it, every type the source finds.
+             */
+            types?: string | null;
+        };
+        /** @description What a search found. */
+        SearchPage: {
+            /** @description The account the source was asked for, its key in the configuration; nothing for a source without accounts. */
+            account?: string | null;
+            /** @description What the page found, in the source's order; nothing while `pending`. */
+            items: components["schemas"]["FoundItem"][];
+            /** @description The cursor of the next page; nothing after the last, and while `pending`. */
+            next?: string | null;
+            profile: string;
+            source: string;
+            state: components["schemas"]["SearchState"];
+            station: string;
+        };
+        SearchState: "pending" | "found";
         /** @description A series as the household sees it. */
         Series: {
             entries: components["schemas"]["Entry"][];
@@ -2441,6 +2539,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Series"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "source.search": {
+        parameters: {
+            query: {
+                cursor?: string | null;
+                limit?: number | null;
+                profile?: string | null;
+                query: string;
+                source: string;
+                station?: string | null;
+                types?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchPage"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

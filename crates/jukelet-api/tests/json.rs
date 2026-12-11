@@ -845,3 +845,64 @@ fn the_rule_log() {
                           ] } }),
     );
 }
+
+#[test]
+fn a_search_of_a_source() {
+    use jukelet_api::search::{FoundItem, Search, SearchPage, SearchState};
+    assert_eq!((Search::NAME, Search::KIND), ("source.search", Kind::Query));
+    is_written_as(
+        &Search {
+            source: "spotify".parse().unwrap(),
+            query: "miles da".into(),
+            types: Some("album,track".into()),
+            station: None,
+            profile: Some("mia".parse().unwrap()),
+            cursor: Some("album:10".into()),
+            limit: Some(10),
+        },
+        json!({ "source": "spotify", "query": "miles da", "types": "album,track", "profile": "mia",
+                "cursor": "album:10", "limit": 10 }),
+    );
+    let item = "itm_72x8ws9vs0ytzn5rbpe61m8ngr".parse().unwrap();
+    is_written_as(
+        &SearchPage {
+            state: SearchState::Found,
+            source: "spotify".parse().unwrap(),
+            station: "demo".parse().unwrap(),
+            profile: "mia".parse().unwrap(),
+            account: Some("kids".into()),
+            items: vec![FoundItem {
+                item,
+                source: "spotify".parse().unwrap(),
+                path: "spotify:album:1".into(),
+                title: "Kind of Blue".into(),
+                subtitle: Some("Miles Davis".into()),
+                item_type: Some("album".into()),
+                opens: true,
+                playable: true,
+                picture: Some("https://images.example/1.jpg".into()),
+                denied_by: Some("no-jazz".parse().unwrap()),
+                badge: Some("lock".into()),
+            }],
+            next: Some("album:20".into()),
+        },
+        json!({ "state": "found", "source": "spotify", "station": "demo", "profile": "mia", "account": "kids",
+                "items": [ { "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "source": "spotify",
+                             "path": "spotify:album:1", "title": "Kind of Blue", "subtitle": "Miles Davis",
+                             "type": "album", "opens": true, "playable": true,
+                             "picture": "https://images.example/1.jpg", "denied-by": "no-jazz", "badge": "lock" } ],
+                "next": "album:20" }),
+    );
+    is_written_as(
+        &SearchPage {
+            state: SearchState::Pending,
+            source: "spotify".parse().unwrap(),
+            station: "demo".parse().unwrap(),
+            profile: "mia".parse().unwrap(),
+            account: None,
+            items: Vec::new(),
+            next: None,
+        },
+        json!({ "state": "pending", "source": "spotify", "station": "demo", "profile": "mia", "items": [] }),
+    );
+}
