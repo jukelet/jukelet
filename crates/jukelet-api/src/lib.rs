@@ -19,6 +19,7 @@
 extern crate alloc;
 
 pub mod account;
+pub mod audit;
 pub mod behaviour;
 pub mod config;
 pub mod document;

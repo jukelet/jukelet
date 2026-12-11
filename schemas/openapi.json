@@ -59,6 +59,91 @@
         ],
         "type": "object"
       },
+      "AuditLog": {
+        "additionalProperties": false,
+        "description": "`audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and\nout. Each entry says what was done and to what, never the content: no value of the configuration, nothing a person\nbrought back from a sign-in, not who the service knows an account as. The node journals each entry with the time\nservice's time and its confidence. A node keeps every entry of the last 90 days and older ones only while\nit has no more than a thousand in all, and keeps them only with a state folder. Only a caller that may administer\nthe node reads it. `after` gives only those after a position an earlier answer gave; at most a hundred come in\none answer.",
+        "properties": {
+          "after": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "Audited": {
+        "description": "What was done, and to what.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "The managed layer of the configuration was changed (`config.change`): its edits, in their order, by the path\neach set or dropped, without the values set.",
+            "properties": {
+              "edits": {
+                "items": {
+                  "$ref": "#/components/schemas/Edited"
+                },
+                "type": "array"
+              },
+              "kind": {
+                "const": "config-changed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "edits"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An account of a source was signed in, by the account's name in the configuration.",
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "signed-in",
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "source",
+              "account"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "An account of a source was signed out.",
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "signed-out",
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "source",
+              "account"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "BeginSignIn": {
         "additionalProperties": false,
         "description": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before\nfor it. Refused with `validation` for a source or an account the configuration does not have (`unknown-source`,\n`unknown-account`), and with `unavailable` for a source that has no sign-in (`not-supported`) or cannot begin one.",
@@ -520,6 +605,61 @@
           }
         ]
       },
+      "Edited": {
+        "description": "One edit of a change of the managed layer, by its path alone.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A value was put at the path.",
+            "properties": {
+              "set": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "set"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "What the managed layer had at the path was taken out of it.",
+            "properties": {
+              "drop": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "drop"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Effect": {
         "description": "What an override does to the layers below.",
         "oneOf": [
@@ -568,6 +708,43 @@
         "type": "object"
       },
       "Entry": {
+        "additionalProperties": false,
+        "description": "An entry of the audit trail: its position in the journal; when, as the time service had it, in UTC as RFC 3339\nwrites it, with the confidence of that time, which is missing for the system's time before the node read a\nclock; who; and what, to what.",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Confidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "position": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "what": {
+            "$ref": "#/components/schemas/Audited"
+          },
+          "who": {
+            "$ref": "#/components/schemas/Who"
+          }
+        },
+        "required": [
+          "position",
+          "at",
+          "who",
+          "what"
+        ],
+        "type": "object"
+      },
+      "Entry2": {
         "additionalProperties": false,
         "description": "An entry of a series.",
         "properties": {
@@ -2726,7 +2903,7 @@
         "properties": {
           "entries": {
             "items": {
-              "$ref": "#/components/schemas/Entry"
+              "$ref": "#/components/schemas/Entry2"
             },
             "type": "array"
           },
@@ -3291,6 +3468,31 @@
           }
         ]
       },
+      "Trail": {
+        "additionalProperties": false,
+        "description": "Entries of the audit trail.",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/Entry"
+            },
+            "type": "array"
+          },
+          "more-after": {
+            "description": "The position to ask `after` to read on from, when the trail may have more than this answer gave. A further\nanswer may then be empty. Missing when the answer read the trail to its end.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
+      },
       "Unplayable": {
         "additionalProperties": false,
         "description": "Items of a source that an output does not play for one reason.",
@@ -3404,6 +3606,43 @@
           "screen"
         ],
         "type": "object"
+      },
+      "Who": {
+        "description": "Who did what an entry says.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Whoever used the API on the node's own machine, without a user.",
+            "properties": {
+              "kind": {
+                "const": "local",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A user, by name.",
+            "properties": {
+              "kind": {
+                "const": "user",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "name"
+            ],
+            "type": "object"
+          }
+        ]
       }
     }
   },
@@ -4243,6 +4482,49 @@
           }
         },
         "summary": "`account.notices`: what the node has to say about the accounts of its sources, for a person to act on"
+      }
+    },
+    "/api/v1/queries/audit.log": {
+      "get": {
+        "operationId": "audit.log",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Trail"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and out"
       }
     },
     "/api/v1/queries/behaviour.explain": {

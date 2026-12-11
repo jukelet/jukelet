@@ -4,15 +4,18 @@
 //! and is tested here.
 //!
 //! Every operation is asked by a [`Caller`], and decides here, from the caller's grants, whether the caller may do
-//! what it asks (ADR 0023), so that every way of asking passes the same check. What the operations built so far
-//! do, anyone who reaches the API may do, so none of them refuses a caller yet.
+//! what it asks (ADR 0023), so that every way of asking passes the same check. Most of what the operations built so
+//! far do, anyone who reaches the API may do; `audit.log` is read only by a caller that may administer the node. An
+//! operation that does what an administrator would want traced writes it to the audit trail with its caller.
 
 use super::Node;
+use crate::audit;
 use crate::caller::Caller;
 use jukelet_api::account::{
     BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
     SignInState, SignOut,
 };
+use jukelet_api::audit::{Audited, Entry as Audit, Log as AuditLog, Trail};
 use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
@@ -445,9 +448,15 @@ impl Node {
         })
     }
 
-    /// `config.change`: edits the managed layer and applies what results, as a whole or not at all.
-    pub fn change_configuration(&mut self, _caller: &Caller, change: &Change) -> Result<(), Error> {
-        self.change_managed_layer(change)
+    /// `config.change`: edits the managed layer and applies what results, as a whole or not at all. A change that was
+    /// made is written to the audit trail by the paths it edited, without the values.
+    pub fn change_configuration(&mut self, caller: &Caller, change: &Change) -> Result<(), Error> {
+        self.change_managed_layer(change)?;
+        // A change of no edits changed nothing.
+        if !change.edits.is_empty() {
+            self.audit(caller, audit::changed(change));
+        }
+        Ok(())
     }
 
     /// Edits the managed layer and applies what results, as a whole or not at all: for `config.change`, and for what
@@ -640,6 +649,51 @@ impl Node {
             more_after = entries.last().map(|last| last.position);
         }
         Ok(Logged {
+            entries,
+            more_after,
+        })
+    }
+
+    /// `audit.log`: the audit trail, oldest first, at most [`AUDITED_AT_ONCE`] entries after the position asked for.
+    /// Only a caller that may administer the node reads it, as the trail says who did what (ADR 0013's administrator,
+    /// and with a token its administration scope). An entry the node cannot read is passed over and said in the log.
+    pub fn audit_log(&mut self, caller: &Caller, query: &AuditLog) -> Result<Trail, Error> {
+        if !caller.grants().administer {
+            return Err(Error {
+                kind: ErrorKind::Permission,
+                message: "the audit trail is read only by those who may administer the node".into(),
+                reason: Some("administration-needed".into()),
+            });
+        }
+        let from = query.after.map_or(1, |after| after.saturating_add(1));
+        let read =
+            (self.store.read(audit::JOURNAL, from, AUDITED_AT_ONCE)).map_err(|error| Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("the audit trail cannot be read: {error}"),
+                reason: None,
+            })?;
+        // An answer that read as many entries as one reads may have more after it, readable or not.
+        let more_after = match read.len() == AUDITED_AT_ONCE {
+            true => read.last().map(|entry| entry.position),
+            false => None,
+        };
+        let mut entries = Vec::new();
+        for entry in read {
+            match serde_json::from_slice::<audit::Journaled>(&entry.entry) {
+                Ok(journaled) => entries.push(Audit {
+                    position: entry.position,
+                    at: utc(journaled.at),
+                    confidence: journaled.confidence.map(confidence),
+                    who: journaled.who,
+                    what: journaled.what,
+                }),
+                Err(error) => self.log.push(format!(
+                    "the entry {} of the audit trail cannot be read: {error}",
+                    entry.position
+                )),
+            }
+        }
+        Ok(Trail {
             entries,
             more_after,
         })
@@ -1201,7 +1255,7 @@ impl Node {
     /// answer was lost, is found signed in.
     pub fn finish_sign_in(
         &mut self,
-        _caller: &Caller,
+        caller: &Caller,
         finish: &FinishSignIn,
     ) -> Result<SignInFinished, Error> {
         use jukelet_plugin_api::source::AuthError;
@@ -1230,6 +1284,14 @@ impl Node {
                 (self.log).push(format!(
                     "the account '{account}' of the source '{source}' was signed in"
                 ));
+                // Who the service knows the account as is the person's, and stays out of the trail.
+                self.audit(
+                    caller,
+                    Audited::SignedIn {
+                        source: source.clone(),
+                        account: account.clone(),
+                    },
+                );
                 Ok(SignInFinished {
                     state: SignInState::SignedIn,
                     who: signed_in.who,
@@ -1272,7 +1334,7 @@ impl Node {
     /// `account.sign-out`: has the source forget the sign-in of an account. The account is signed out even when
     /// the source could not take away what it kept, which is then the refusal; the node asks its sources at its
     /// next step either way.
-    pub fn sign_out(&mut self, _caller: &Caller, out: &SignOut) -> Result<(), Error> {
+    pub fn sign_out(&mut self, caller: &Caller, out: &SignOut) -> Result<(), Error> {
         use jukelet_plugin_api::types::Error as PluginError;
         let (source, account) = (&out.source, &out.account);
         // A sign-in of an account, or of a whole source, that the configuration no longer names: no plugin runs
@@ -1286,6 +1348,7 @@ impl Node {
                         "what was kept of the sign-in of the account '{account}' of the source '{source}', \
                          which the configuration does not name, was removed"
                     ));
+                    self.audit(caller, signed_out(source, account));
                     return Ok(());
                 }
                 // Nothing is kept under these keys: the refusal says what the configuration lacks.
@@ -1316,6 +1379,8 @@ impl Node {
         (self.log).push(format!(
             "the account '{account}' of the source '{source}' was signed out"
         ));
+        // Signed out even when the source could not take away what it kept.
+        self.audit(caller, signed_out(source, account));
         ended.map_err(|error| Error {
             kind: ErrorKind::Unavailable,
             message: format!(
@@ -1859,6 +1924,14 @@ fn confidence(confidence: jukelet_core::time::Confidence) -> jukelet_api::rules:
     }
 }
 
+/// The sign-out of an account of a source, as the audit trail says it.
+fn signed_out(source: &ConfigKey, account: &str) -> Audited {
+    Audited::SignedOut {
+        source: source.clone(),
+        account: account.into(),
+    }
+}
+
 /// Whether a query of the rule log asks for an entry: of its station and its rule, when it names them.
 fn wanted(query: &rules::Log, what: &RuleDid) -> bool {
     {
@@ -1897,6 +1970,9 @@ fn wanted(query: &rules::Log, what: &RuleDid) -> bool {
 
 /// How many blocked interactions one answer of `station.blocked` gives at most.
 const BLOCKED_AT_ONCE: usize = 100;
+
+/// How many entries of the audit trail one answer of `audit.log` reads at most.
+const AUDITED_AT_ONCE: usize = 100;
 
 /// A moment, in milliseconds since 1970 in UTC, as RFC 3339 writes it in UTC, to the second.
 fn utc(millis: u64) -> String {

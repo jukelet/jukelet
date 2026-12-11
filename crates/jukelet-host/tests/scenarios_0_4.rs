@@ -859,6 +859,30 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
             (ErrorKind::Validation, Some(reason))
         );
     }
+    // The audit trail has each sign-out that was made, and none that was refused.
+    let trail = (node.audit_log(&Caller::local(), &jukelet_api::audit::Log::default()))
+        .unwrap()
+        .entries;
+    let signed_out: Vec<_> = (trail.into_iter())
+        .map(|entry| (entry.who, entry.what))
+        .collect();
+    let out = |source: &str, account: &str| {
+        (
+            jukelet_api::audit::Who::Local,
+            jukelet_api::audit::Audited::SignedOut {
+                source: source.parse().unwrap(),
+                account: account.into(),
+            },
+        )
+    };
+    assert_eq!(
+        signed_out,
+        [
+            out("streaming", "guests"),
+            out("music", "family"),
+            out("streaming", "kids"),
+        ]
+    );
 }
 
 /// The household of S-19 with the service's library in place of its folder of songs: as a folder to enter, or as a
