@@ -201,7 +201,7 @@ machine where the node runs. So the stage is split. C1 needs no users. The rows 
 - **The operations.** There are 31: 15 commands and 16 queries, each with a JSON Schema
   (`jukelet_api::document::operations`). The users rows of `plan-0.4.md`, merged later that day, added
   `setup.status`, `setup.show-code`, `setup.finish`, `user.list`, `user.create`, `user.remove`, `user.set-role` and
-  `user.set-password`.
+  `user.set-password`, and the audit trail added `audit.log`.
 - **Who asks.** `server.rs`'s guard takes every request from the machine itself as `Caller::local()`, an
   administrator without a user (`caller.rs`). The CLI asks the node that way. So until tokens exist, whatever asks
   over loopback may do everything, and a bridge must limit what it offers by itself.
@@ -224,7 +224,7 @@ flowchart LR
 
 | id | what is built | needs hardware | state |
 |---|---|---|---|
-| C1 | `jukelet mcp [--node <host:port>]`: the stdio bridge, as a subcommand of the CLI. JSON-RPC written by hand, both eras. A tool for each query and for each command D432 offers, generated from the API's operations and schemas; a test fails for a command that is neither offered nor refused with a reason. Each offered query is also a resource. What the node refuses comes back as the tool's error in the API's own words; a refused tool is refused without asking the node. The owner's page is `docs/install.md`, section 8. **Serves** F-MCP-2 and F-MCP-4 in part, F-MCP-6 (stdio). **Files** `crates/jukelet/src/mcp.rs`, `crates/jukelet/src/mcp/catalogue.rs`, `crates/jukelet/tests/mcp.rs`, `docs/install.md`. **Needs** – | no | not started |
+| C1 | `jukelet mcp [--node <host:port>]`: the stdio bridge, as a subcommand of the CLI. JSON-RPC written by hand, both eras. A tool for each query and for each command D432 offers, generated from the API's operations and schemas; a test fails for a command that is neither offered nor refused with a reason. Each offered query is also a resource. What the node refuses comes back as the tool's error in the API's own words; a refused tool is refused without asking the node. The pages are `docs/run/assistant.md` and the generated `docs/reference/mcp-tools.md`. **Serves** F-MCP-2 and F-MCP-4 in part, F-MCP-6 (stdio). **Files** `crates/jukelet/src/mcp.rs`, `crates/jukelet/src/mcp/catalogue.rs`, `crates/jukelet/tests/mcp.rs`, `docs/run/assistant.md`, `docs/reference/mcp-tools.md`. **Needs** – | no | built (2026-12-11): 19 tools, the 16 queries and three commands; 6 resources, for the queries that need no field, and 12 templates, for those that take fields. The methods are `server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list` and `resources/read`. A query that answers `pending` is asked again for up to ten seconds. Tests: the protocol against a made-up node (unit tests of each method, both eras and malformed requests), the built program as a subprocess against a made-up node and against a node over the simulators, and with no node running. By hand on 2026-12-11: Claude Code 2.1.346 with Haiku against `jukeletd demo` probed with `server/discover`, spoke 2026-07-28, listed the 19 tools, read the screen, pressed a key, read what played and stopped it. Not verified: a client that opens with `initialize`; an assistant on the Raspberry Pi; a key with a PIN pressed through the bridge |
 | C2 | The operations F-MCP-2 lacks: play an item on an output for a profile, pause and resume, next and previous; the volume comes with A2. Each goes through the checks a press goes through, and is then offered to the local assistant (D432). **Serves** F-MCP-2. **Files** `crates/jukelet-api/src/playback.rs`, `node/api.rs`, `server.rs`, `crates/jukelet/src/mcp/catalogue.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** –; serialise with every other row that changes the API | no | not started |
 | C3 | The adapter in `jukeletd`: Streamable HTTP at `/mcp` on the LAN, a bearer token on every request, `Origin` checked. C1's protocol moves to a crate both use, or the bridge relays (D430). **Serves** F-MCP-6, NF-SEC-8. **Needs** the users and tokens rows of `plan-0.4.md` | no | not started |
 | C4 | The bridge with a token from its configuration (ADR 0023) in place of the local caller. The tools are listed by the token's scopes, and D432's lists give way to them. **Serves** F-MCP-5. **Needs** the tokens rows | no | not started |
@@ -256,6 +256,7 @@ flowchart LR
   - `config.change` waits for C6, and sign-ins are a person's;
   - setting the node up and managing users are privileged (ADR 0023), and the list of users is identity data
     (F-CFG-10), so `setup.*` and `user.*` are refused, their queries too;
+  - `audit.log` is for an administrator to read, as its documentation says;
   - editing progress and `series.restart` cannot be undone from the device.
 - **D433**, **Tool names:** the operation's name with `.` as `_` (`playback_now-playing`). Reason: MCP allows dots,
   but the Claude API takes `^[a-zA-Z0-9_-]{1,128}$` (platform.claude.com, read 2026-12-11), and Claude Code replaces
