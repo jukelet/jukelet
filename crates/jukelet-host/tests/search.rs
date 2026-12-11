@@ -446,6 +446,47 @@ fn a_wait_the_service_asked_for_refuses_a_search_until_it_is_over() {
     found(&mut node, &search("song"));
 }
 
+/// While a wait the service asked for lasts, a search is told so even when the budget is spent, rather than to ask
+/// again; and it spends nothing of the budget, which the device's exploration needs once the wait is over.
+#[test]
+fn a_wait_is_said_before_the_budget_and_spends_none_of_it() {
+    let document = SERVICE.replace(
+        "    default-account: family\n",
+        "    default-account: family\n    requests-per-second: 1\n",
+    );
+    let (mut node, plugins) = start(&document);
+    plugins.throttle.wait(2);
+    assert_eq!(
+        refused(&mut node, &search("song")).reason.as_deref(),
+        Some("rate-limited"),
+        "the service was asked, and asks to wait"
+    );
+    plugins.throttle.wait(0);
+    for _ in 0..3 {
+        assert_eq!(
+            refused(&mut node, &search("song")).reason.as_deref(),
+            Some("rate-limited"),
+            "the node keeps the wait, and says it though the budget is spent"
+        );
+    }
+    // The wait is over, and the budget has had a second to fill: the first search is answered, as nothing was spent
+    // of it during the wait.
+    node.advance(Duration::from_secs(2));
+    found(&mut node, &search("song"));
+}
+
+/// Words that are only spaces find nothing, and the source is not asked.
+#[test]
+fn an_empty_query_finds_nothing_without_asking_the_source() {
+    let (mut node, plugins) = start(SERVICE);
+    let calls = plugins.calls.get();
+    for query in ["", "   "] {
+        let page = found(&mut node, &search(query));
+        assert!(page.items.is_empty() && page.next.is_none(), "{query:?}");
+    }
+    assert_eq!(plugins.calls.get(), calls);
+}
+
 /// A source out of reach, and one that does not search, are said so.
 #[test]
 fn a_source_out_of_reach_or_without_a_search_is_said_so() {
