@@ -424,3 +424,19 @@ fn says_offline_and_disconnects_when_dropped_while_it_sends() {
         );
     }
 }
+
+#[test]
+fn a_client_dropped_while_it_connects_ends_at_once() {
+    // A broker that takes the connection and never answers: the attempt lasts until rumqttc gives up on it.
+    let broker = Broker::start();
+    broker.mute(true);
+    let client = start(&settings(&broker));
+    std::thread::sleep(Duration::from_millis(50));
+    let dropped = Instant::now();
+    drop(client);
+    assert!(
+        dropped.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        dropped.elapsed()
+    );
+}
