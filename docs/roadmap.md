@@ -185,8 +185,8 @@ and knob gestures, until the project has a Plus – in a milestone before 1.0 if
 - S-06, S-19, S-21, S-22, S-29 pass against the simulated source, and once by hand on the reference speaker and
   deck against a test account, recorded in the milestone's plan; the hardware pipeline that runs them nightly comes
   in 0.5 (changed by the owner on 2026-12-01).
-- The reference household runs on Jukelet for two weeks with the PoC switched off, and its defect list is empty of
-  blockers.
+- The reference household runs on Jukelet with the PoC switched off, and its defect list is empty of blockers
+  (changed by the owner on 2026-12-11: no fixed time).
 - The compatibility matrix (F-OUT-5) is generated from declared forms and shown by the CLI.
 
 **Postponed**: a genre tree for Spotify ([arch], Q-02); other music services.

@@ -11,7 +11,7 @@ in one session of a coding agent, which starts from this document and from `AGEN
 earlier sessions: whatever a later stage needs is written here or in the documents this one points to.
 
 0.4 is the milestone after which the reference household runs on Jukelet and the PoC is switched off. Two of its
-criteria are not code: two weeks of use, and runs by hand against a real account.
+criteria are not code: the household's use with the PoC switched off, and runs by hand against a real account.
 
 ## 1. Where 0.4 started
 
@@ -174,7 +174,7 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 | D248 | How the programs for such a machine are built | `packaging/linux/build.sh`: a container of Debian 12, aarch64 and x86_64, the toolchain of `rust-toolchain.toml`; no build in CI before 0.8, whose minutes are paid | F3 | owner, 2026-12-11; built |
 | D249 | The address speakers fetch files by, with `--media 0.0.0.0:<port>` | Found each time a file is handed out, so that a node starts without a network and follows a new address; with none, the file is refused and the log says why | F3 | owner, 2026-12-11; built |
 | D250 | The way back to the PoC | The PoC stays installed on its machine, stopped and without its autostart; going back is the node disabled, the deck's cable moved and the PoC started (section 4, F3) | F3, F4 | owner, 2026-12-11; written, not tried |
-| D251 | When F4's two weeks start | From the day the node first runs as a service, 2026-12-11, not from its days by hand since 2026-12-09: the start at boot and the service are part of what F4 tries | F4 | owner, 2026-12-11 |
+| D251 | When F4 starts, and how long it runs | On the day the node first runs as a service, 2026-12-11, not with its days by hand since 2026-12-09; it runs until it is done, for no fixed time (the owner, 2026-12-11) | F4 | owner, 2026-12-11 |
 | D252 | Whether the Raspberry Pi 4 is measured in 0.4 | Once, in F3: the node at rest, a start at boot, the press benchmark and NF-PERF-2's catalogue (section 4); the nightly measurement stays in 0.5 | F3 | owner, 2026-12-11; measured |
 
 ## 3. Stages
@@ -354,7 +354,7 @@ B3 to B6, D5, F4, G2, G3.
 | F1 | The migration (D92), as section 9 of `config-schema.md` describes it; `jukelet config check` accepts what it writes | no | yes: `tools/poc-migration`; Spotify's items wait in `migration-pending.yaml.txt` unless `--spotify write` (D165); run once on the household's configuration outside the repository, and `jukelet config check` accepted the result either way |
 | F2 | The parity list of section 5, for D94 | no | yes (2026-12-04): 61 rows from the PoC's code and configuration, not run |
 | F3 | The node in the household (D93): the deck on Linux (D3 of `plan-0.1.md`), a build for the machine, start at boot, the state folder, the written way back to the PoC | yes | partly (2026-12-11): `packaging/linux/`, `docs/install.md`; the household's node runs as a service; section 4 |
-| F4 | Two weeks with the PoC switched off: the dates, the defects and what became of each, in section 4; it ends after two weeks without an open blocker | yes | |
+| F4 | The household on Jukelet with the PoC switched off: the defects, their dates and what became of each, in section 4; done when none of them is an open blocker | yes | |
 | F5 | The node's log for F4's defects (NF-OBS-2, D227 to D229) | no | yes (2026-12-08): `crates/jukeletd/src/log.rs`, `crates/jukelet-host/src/node/trace.rs` (each press a step a line, `Core::acts`), the detailed level for the media listener, Sonos (`plugins/sonos/src/logged.rs`) and Connect (`log_in_detail`) |
 
 - **F1** carries the main screen's keys, genres and collections as screens, local files, radio stations, icons and
