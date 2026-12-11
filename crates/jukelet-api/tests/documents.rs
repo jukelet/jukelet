@@ -71,6 +71,7 @@ fn every_operation_has_its_path_and_its_method() {
             "series.refresh",
             "series.restart",
             "series.step-back",
+            "source.search",
             "station.blocked",
             "station.mode",
             "station.profile",

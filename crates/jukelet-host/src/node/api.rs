@@ -19,6 +19,7 @@ use jukelet_api::node::{
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::rules::{self, LogEntry, Logged, RuleDid};
 use jukelet_api::screen::{Used, Users};
+use jukelet_api::search::{FoundItem, SEARCH_LIMIT, SEARCH_PAGE, Search, SearchPage, SearchState};
 use jukelet_api::series::{
     Entries, Entry as SeriesEntry, Finish, Progress as SeriesProgress, Refresh, Restart, Series,
     StepBack,
@@ -32,7 +33,7 @@ use jukelet_api::surface::{Gesture, Key, Live, Press, Screen, Shown};
 use jukelet_core::behaviour::{BehaviourKey, Context};
 use jukelet_core::rules::Limit;
 use jukelet_core::{Event, Input, SurfaceId, Transport};
-use jukelet_domain::id::ConfigKey;
+use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::ItemType;
 use jukelet_domain::playback::{Form, NotPlayable, Scheme, Transformer};
 use jukelet_domain::tile::{BadgeKind, Icon, Live as TileLive, Tile, Widget};
@@ -890,6 +891,206 @@ impl Node {
         }
     }
 
+    /// `source.search`: what a source's catalogue has for words a person typed, for a profile as it acts on a station,
+    /// with the account it hears the source with and within the rules that bind it there. The source is asked within
+    /// its requests a second, as for a page of its tree; what it found is not kept, and is not known to the node until
+    /// a surface shows it.
+    pub fn search(&mut self, query: &Search) -> Result<SearchPage, Error> {
+        use jukelet_plugin_api::source::Source as _;
+        use jukelet_plugin_api::types::Error as PluginError;
+        let invalid = |reason: &str, message: String| Error {
+            kind: ErrorKind::Validation,
+            message,
+            reason: Some(reason.into()),
+        };
+        let unavailable = |reason: &str, message: String| Error {
+            kind: ErrorKind::Unavailable,
+            message,
+            reason: Some(reason.into()),
+        };
+        let station =
+            (query.station.clone()).unwrap_or_else(|| self.config.stations[0].key.clone());
+        self.station(&station)?;
+        let profile = match &query.profile {
+            Some(profile) => profile.clone(),
+            None => (self.core.active_profile(&station))
+                .map(|active| active.key.clone())
+                .expect("the core has an active profile for each station it runs"),
+        };
+        if (self.core.profiles(&station)).is_none_or(|profiles| profiles.get(&profile).is_none()) {
+            return Err(invalid(
+                "no-such-profile",
+                format!("the profile '{profile}' cannot be chosen on the station '{station}'"),
+            ));
+        }
+        let source = &query.source;
+        if !self.config.sources.contains_key(source) {
+            return Err(invalid(
+                "unknown-source",
+                format!("there is no source '{source}'"),
+            ));
+        }
+        let kinds = match &query.types {
+            None => Vec::new(),
+            Some(types) => {
+                let mut kinds = Vec::new();
+                for word in types
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|word| !word.is_empty())
+                {
+                    let kind = (word.parse::<ItemType>().ok())
+                        .and_then(kind_of)
+                        .ok_or_else(|| {
+                            invalid(
+                                "malformed",
+                                format!("'{word}' is no type of item that a source finds"),
+                            )
+                        })?;
+                    if !kinds.contains(&kind) {
+                        kinds.push(kind);
+                    }
+                }
+                kinds
+            }
+        };
+        let limit = query.limit.unwrap_or(SEARCH_PAGE);
+        if !(1..=SEARCH_LIMIT).contains(&limit) {
+            return Err(invalid(
+                "malformed",
+                format!("a page holds from 1 to {SEARCH_LIMIT} items, not {limit}"),
+            ));
+        }
+        if let Some(denial) = self.core.search_denial(&station, &profile, source) {
+            return Err(Error {
+                kind: ErrorKind::Restriction,
+                message: format!(
+                    "the rule '{}' does not let the profile '{profile}' explore the source '{source}' on the \
+                     station '{station}', so it may not search it",
+                    denial.rule
+                ),
+                reason: Some("explore-denied".into()),
+            });
+        }
+        let account = self.core.account_on(source, &station, &profile);
+        let whom = |account: &Option<jukelet_domain::id::Slug>| match account {
+            Some(account) => format!("the account '{account}' of the source '{source}'"),
+            None => format!("the source '{source}'"),
+        };
+        let signed_out = (account.as_ref())
+            .and_then(|account| self.accounts.get(source)?.get(account))
+            .is_some_and(|signed_in| !signed_in);
+        if signed_out {
+            return Err(unavailable(
+                "sign-in-needed",
+                format!("{} is not signed in", whom(&account)),
+            ));
+        }
+        let pending = || SearchPage {
+            state: SearchState::Pending,
+            source: source.clone(),
+            station: station.clone(),
+            profile: profile.clone(),
+            account: account.as_ref().map(ToString::to_string),
+            items: Vec::new(),
+            next: None,
+        };
+        let Some(instance) = self.sources.get_mut(source) else {
+            return Err(unavailable(
+                "unavailable",
+                format!("the source '{source}' is not running"),
+            ));
+        };
+        // A page of a search is a request of exploration, as a page of a tree is: nothing is asked while none is
+        // left, and one that is asked costs one, whatever it answers.
+        if !instance.budget.open() {
+            return Ok(pending());
+        }
+        instance.budget.spend();
+        let kind = instance.instance.plugin.clone();
+        let asked = instance.plugin.search(
+            query.query.clone(),
+            kinds,
+            jukelet_plugin_api::types::Page {
+                cursor: query.cursor.clone(),
+                limit,
+            },
+            account.as_ref().map(ToString::to_string),
+        );
+        let found = match asked {
+            Ok(found) => found,
+            Err(PluginError::Timeout) => return Ok(pending()),
+            Err(PluginError::NotSupported) => {
+                return Err(unavailable(
+                    "not-supported",
+                    format!("the source '{source}' does not search its catalogue"),
+                ));
+            }
+            Err(PluginError::AuthorisationNeeded) => {
+                // The source said so before the node learnt it: it asks for the accounts at its next step.
+                self.accounts_now = true;
+                return Err(unavailable(
+                    "sign-in-needed",
+                    format!("{} needs a sign-in", whom(&account)),
+                ));
+            }
+            Err(error @ PluginError::Unreachable(_)) => {
+                return Err(unavailable(
+                    "unreachable",
+                    format!("the source '{source}' cannot search: {}", said_of(&error)),
+                ));
+            }
+            Err(error @ PluginError::RateLimited(_)) => {
+                return Err(unavailable(
+                    "rate-limited",
+                    format!(
+                        "the source '{source}' cannot search now: {}",
+                        said_of(&error)
+                    ),
+                ));
+            }
+            Err(error) => {
+                return Err(unavailable(
+                    "failed",
+                    format!("the source '{source}' cannot search: {}", said_of(&error)),
+                ));
+            }
+        };
+        let items = (found.items.into_iter())
+            .map(|item| {
+                let id = ItemId::derive(&kind, &item.external);
+                let item_type = item.kind.map(super::item_type);
+                let ancestors: Vec<ItemId> = (item.ancestors.iter())
+                    .map(|ancestor| ItemId::derive(&kind, ancestor))
+                    .collect();
+                let denial =
+                    (self.core).found_denial(&station, &profile, id, item_type, &ancestors);
+                FoundItem {
+                    item: id,
+                    source: source.clone(),
+                    path: item.external,
+                    title: item.title,
+                    subtitle: item.subtitle,
+                    item_type: item_type.map(|kind| kind.as_str().to_owned()),
+                    opens: item.has_children,
+                    playable: item.playable,
+                    picture: match item.artwork {
+                        Some(jukelet_plugin_api::types::Artwork::Url(url)) => Some(url),
+                        _ => None,
+                    },
+                    badge: (denial.as_ref()).map(|denial| denial.feedback.badge.as_str().into()),
+                    denied_by: denial.map(|denial| denial.rule),
+                }
+            })
+            .collect();
+        Ok(SearchPage {
+            state: SearchState::Found,
+            items,
+            next: found.next,
+            ..pending()
+        })
+    }
+
     /// The plugin of a source's account that the API names, or why there is none.
     fn account_of(
         &mut self,
@@ -1711,6 +1912,24 @@ fn unavailable_for(
         message: format!("the source '{source}' cannot {what}: {why}"),
         reason: Some(reason.into()),
     }
+}
+
+/// The kind of item a source finds for a type of the configuration; none for a type that only the configuration
+/// makes, as a collection or a series.
+fn kind_of(item_type: ItemType) -> Option<jukelet_plugin_api::types::ItemKind> {
+    use jukelet_plugin_api::types::ItemKind;
+    Some(match item_type {
+        ItemType::Artist => ItemKind::Artist,
+        ItemType::Album => ItemKind::Album,
+        ItemType::Track => ItemKind::Track,
+        ItemType::Playlist => ItemKind::Playlist,
+        ItemType::Podcast => ItemKind::Podcast,
+        ItemType::Episode => ItemKind::Episode,
+        ItemType::Station => ItemKind::Station,
+        ItemType::File => ItemKind::File,
+        ItemType::Folder => ItemKind::Folder,
+        ItemType::Collection | ItemType::Series => return None,
+    })
 }
 
 /// The error of a series the configuration does not have.

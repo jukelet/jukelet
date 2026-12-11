@@ -919,6 +919,77 @@
         ],
         "type": "object"
       },
+      "FoundItem": {
+        "additionalProperties": false,
+        "description": "An item a search found, as its source describes it.",
+        "properties": {
+          "badge": {
+            "description": "The badge of that rule's feedback, which a device shows on the item's key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "denied-by": {
+            "description": "The rule that keeps it from the profile there (`play: deny`, or `unlock` for an entry of a series), as a press\non it would be refused; nothing when no rule does.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item": {
+            "description": "Its Jukelet identifier, the one it has wherever it is placed or listed.",
+            "type": "string"
+          },
+          "opens": {
+            "description": "Whether it has entries, which a press on it opens or plays.",
+            "type": "boolean"
+          },
+          "path": {
+            "type": "string"
+          },
+          "picture": {
+            "description": "The address of its picture, where its source gives one; nothing for a picture the source hands over itself.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "playable": {
+            "description": "Whether its source has it in a form to play; whether the station's output plays that form is another matter.",
+            "type": "boolean"
+          },
+          "source": {
+            "description": "The source and the source's own identifier of it: what a placement names it with, `item: { source, path }`.",
+            "type": "string"
+          },
+          "subtitle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "description": "Its type as the configuration writes it, `album`; nothing when its source does not say.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "item",
+          "source",
+          "path",
+          "title",
+          "opens",
+          "playable"
+        ],
+        "type": "object"
+      },
       "Gesture": {
         "description": "How a key was pressed (F-ACT-7). A key does for a long or a double press what it binds for it; a long press on a\nkey that binds none does what `core.gesture.long-press` says there, and a double press on such a key does what a\npress does, once.",
         "enum": [
@@ -2393,6 +2464,122 @@
           "surface"
         ],
         "type": "object"
+      },
+      "Search": {
+        "additionalProperties": false,
+        "description": "`source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as\nit acts on a station. The source is asked with the account `core.account.<source>` names for the profile under the\nstation's active mode, a value set only for an item or an item type not counting; what it finds comes in its\norder, and the rules that bind the profile there are heeded.\n\nA source that asks its service answers `pending` first: the same query is sent again, a moment later, until the\nanswer is another; the source's requests a second (`requests-per-second`) count each page, as they count a page\nof a tree, and a query asked while none is left is `pending` too. What is found is not kept by the node: an item\nfound is not known to the node until a surface shows it, so it is placed through `config.change` by its `source`\nand `path`.\n\nRefused with `validation` for a source, a station or a profile the node does not have (`unknown-source`,\n`no-such-station`, `no-such-profile`), for a word of `types` that is no item type and for a `limit` of 0 or more\nthan 50 (`malformed`); with `restriction` when a rule `explore: deny` that binds the profile there selects any\nnode of the source's own tree, since a search finds what every branch holds (`explore-denied`, naming the rule);\nand with `unavailable` when the source is not running (`unavailable`), does not search (`not-supported`), needs the\naccount to be signed in (`sign-in-needed`), cannot reach its service (`unreachable`), is held back for a wait its\nservice asked for (`rate-limited`, with the seconds in the message), or fails otherwise (`failed`).",
+        "properties": {
+          "cursor": {
+            "description": "Where to go on, as [`SearchPage::next`] said; without it, the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "How many items a page holds at most, from 1 to 50; 20 without it. A page may hold fewer though more follow,\nas a service that gives a few results a request does.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "profile": {
+            "description": "The profile that searches, one that can be chosen on the station; without it, the station's active profile.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "Words as a person types them. A query that is empty or only spaces finds nothing.",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "station": {
+            "description": "The station whose rules and mode bind the search; without it, the node's first.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "types": {
+            "description": "The types of items to find, as the configuration writes them, separated by commas: `artist,album`. Without\nit, every type the source finds.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "query"
+        ],
+        "type": "object"
+      },
+      "SearchPage": {
+        "additionalProperties": false,
+        "description": "What a search found.",
+        "properties": {
+          "account": {
+            "description": "The account the source was asked for, its key in the configuration; nothing for a source without accounts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "items": {
+            "description": "What the page found, in the source's order; nothing while `pending`.",
+            "items": {
+              "$ref": "#/components/schemas/FoundItem"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "The cursor of the next page; nothing after the last, and while `pending`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SearchState"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "source",
+          "station",
+          "profile",
+          "items"
+        ],
+        "type": "object"
+      },
+      "SearchState": {
+        "oneOf": [
+          {
+            "const": "pending",
+            "description": "The source is asking its service, or the source's requests are spent for now: the same query is sent again.",
+            "type": "string"
+          },
+          {
+            "const": "found",
+            "description": "The page is there.",
+            "type": "string"
+          }
+        ]
       },
       "Series": {
         "additionalProperties": false,
@@ -4067,6 +4254,115 @@
           }
         },
         "summary": "`series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry"
+      }
+    },
+    "/api/v1/queries/source.search": {
+      "get": {
+        "operationId": "source.search",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "Where to go on, as [`SearchPage::next`] said; without it, the first page.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "description": "How many items a page holds at most, from 1 to 50; 20 without it. A page may hold fewer though more follow,\nas a service that gives a few results a request does.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "description": "The profile that searches, one that can be chosen on the station; without it, the station's active profile.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "description": "Words as a person types them. A query that is empty or only spaces finds nothing.",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "station",
+            "required": false,
+            "schema": {
+              "description": "The station whose rules and mode bind the search; without it, the node's first.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "types",
+            "required": false,
+            "schema": {
+              "description": "The types of items to find, as the configuration writes them, separated by commas: `artist,album`. Without\nit, every type the source finds.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchPage"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station"
       }
     },
     "/api/v1/queries/station.blocked": {

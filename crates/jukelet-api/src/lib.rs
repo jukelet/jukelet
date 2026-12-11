@@ -28,6 +28,7 @@ pub mod node;
 pub mod playback;
 pub mod rules;
 pub mod screen;
+pub mod search;
 pub mod series;
 pub mod station;
 pub mod stream;
