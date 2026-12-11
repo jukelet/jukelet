@@ -5,9 +5,12 @@
 //! The export only reads. It runs beside a node that writes the database, and reads it in one read transaction
 //! ([`Snapshot`]), so it holds every batch committed before it began and none committed after; it takes no lock of the
 //! state folder, which would keep it from running while a node does. As long as it reads, a purge of the database,
-//! which follows a deletion a person asked for, is held, as it is while a backup is taken. A restore that starts
-//! meanwhile waits for it up to SQLite's busy timeout and then stops with nothing changed. The records and the entries
-//! are written one at a time as SQLite reads them, so a journal of any length is exported in little memory.
+//! which follows a deletion a person asked for, is held, as it is while a backup is taken. A restore of the folder that
+//! starts meanwhile waits for it, up to SQLite's busy timeout, only when it reads commits from the write-ahead log, and
+//! then stops with nothing changed; otherwise the restore puts the database back meanwhile, and the export gives the
+//! database as it was when it began. An export that begins while a restore runs gives the database from before the
+//! restore or the one put back. The records and the entries are written one at a time as SQLite reads them, so a
+//! journal of any length is exported in little memory.
 //!
 //! It gives every collection and journal the database holds, without naming them. It holds no identity data: the PINs,
 //! secrets, tokens of webhooks and sign-ins are in `identity.json`, which the export does not open, and the state

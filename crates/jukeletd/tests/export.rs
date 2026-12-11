@@ -3,8 +3,8 @@
 //! moment, and no identity data or secret in it.
 
 use jukelet_core::rule_log;
-use jukelet_core::storage::{Store, Write};
-use jukelet_host::storage::SqliteStore;
+use jukelet_core::storage::{Store, StoreError, Write};
+use jukelet_host::storage::{Snapshot, SqliteStore};
 use jukelet_plugin_api::log;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write as _};
@@ -502,4 +502,80 @@ fn an_export_taken_while_the_state_is_written_is_of_one_moment() {
     stop.store(true, Ordering::Relaxed);
     writer.join().unwrap();
     eprintln!("committed before, held by the export, committed after: {held:?}");
+}
+
+/// The value of the marker of this test in the snapshot `snapshot`.
+fn marked(snapshot: &Snapshot) -> Vec<u8> {
+    let mut marker = Vec::new();
+    snapshot
+        .records::<StoreError>(|collection, _, value| {
+            if collection == "made-up-marker" {
+                marker = value.to_vec();
+            }
+            Ok(())
+        })
+        .unwrap();
+    marker
+}
+
+/// An export does not keep a restore from starting. A restore that starts while an export reads waits for it only
+/// when the export reads commits from the write-ahead log, and then stops with nothing changed; otherwise it puts the
+/// database back, and the export goes on giving the database as it was when it began.
+#[test]
+fn a_restore_while_an_export_reads_waits_for_it_or_leaves_it_its_moment() {
+    let folder = folder("restore");
+    let state = folder.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let database = state.join("state.db");
+    let copy = folder.join("copy.db");
+    let mark = |path: &Path, value: &[u8]| {
+        SqliteStore::open(path)
+            .unwrap()
+            .apply(vec![put("made-up-marker", "marker", value)])
+            .unwrap();
+    };
+    mark(&copy, b"put back");
+    let restore = || {
+        jukeletd(
+            &[
+                "restore".as_ref(),
+                "--state".as_ref(),
+                state.as_os_str(),
+                "--from".as_ref(),
+                copy.as_os_str(),
+            ],
+            "",
+        )
+    };
+
+    // The store closed, its log emptied into the database: an export that begins now reads the database file alone.
+    mark(&database, b"before");
+    let snapshot = Snapshot::open(&database).unwrap();
+    let restored = restore();
+    assert!(restored.status.success(), "{}", said(&restored));
+    assert_eq!(marked(&snapshot), b"before");
+    drop(snapshot);
+    assert_eq!(marked(&Snapshot::open(&database).unwrap()), b"put back");
+
+    // A store that stays open keeps its commits in the log, and an export that begins then reads them from it.
+    let mut store = SqliteStore::open(&database).unwrap();
+    store
+        .apply(vec![put("made-up-marker", "marker", b"logged")])
+        .unwrap();
+    let snapshot = Snapshot::open(&database).unwrap();
+    assert_eq!(marked(&snapshot), b"logged");
+    let refused = restore();
+    assert_eq!(refused.status.code(), Some(1), "{}", said(&refused));
+    assert!(
+        said(&refused).contains("nothing was changed"),
+        "{}",
+        said(&refused)
+    );
+    drop(snapshot);
+    assert_eq!(
+        store.get("made-up-marker", "marker").unwrap().unwrap(),
+        b"logged"
+    );
+    drop(store);
+    assert_eq!(marked(&Snapshot::open(&database).unwrap()), b"logged");
 }
