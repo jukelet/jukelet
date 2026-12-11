@@ -45,7 +45,7 @@ section 4. No test in CI reaches Spotify; CI runs the scenarios against the simu
 
 Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names
 one decision in the whole project: a new one takes the number after the highest in all of `docs/plan-*.md` (the
-highest is D234; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
+highest is D239; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
 
 Every decision below was taken as recommended unless its State says otherwise, so the Decision column gives what
 holds. "Built first" means it was built before the owner decided and confirmed as built.
@@ -136,7 +136,7 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 | D216 | Whether a rule of `inactivity` is a rule of the clock for `no-alarm` | No: it answers silence, and plays such an item | D6 | owner, 2026-12-07; built |
 | D217 | A node that starts with a rule of the clock over a `no-alarm` item | It starts, says so in its log, and refuses the rule when it fires | D6 | owner, 2026-12-07; built |
 | D218 | C2's choices (1) to (9) | All as built: the permission `sources.<key>.permissions: [favourites]`; the wish `core.favourite.to-account`; a mark asked as playback, at most five of an account in 30 s; no episodes in a search; `artist` bounded to the first 10 albums; the artist among the ancestors of albums and tracks; `search` called by E3 (D219); a profile without an account of its own marks at `default-account`; an un-mark also removes a like made in the service's app | C2 | owner, 2026-12-07; built |
-| D219 | Who calls a source's `search` | An API query for the WebUI and MCP (row E3); the device's letter search (E1) does not use the catalogue | C2, E3 | owner, 2026-12-07; E3 not built |
+| D219 | Who calls a source's `search` | An API query for the WebUI and MCP (row E3); the device's letter search (E1) does not use the catalogue | C2, E3 | owner, 2026-12-07; E3 built 2026-12-11 (`source.search`) |
 | D220 | The account of a request that names none (a source without accounts, an announcement's clip) | The source's default account if it lists the device unrestricted; otherwise `not-playable`; never another account | D3 | the coordinator's choice of 2026-12-07, put to the owner, who did not object; built |
 | D221 | Whether F1 writes an output `spotify-connect` for the PoC's Connect device | A commented block beside the output `sonos`, with the device's name (`--spotify-device`) and the `source` key, for the household to confirm | D3 | owner, 2026-12-07; built |
 | D222 | How long the plugin remembers what the service said | A page and the items it lists 15 minutes; a description an hour (`DESCRIBED`) | C1 | owner, 2026-12-07; built; its spread over a second hour went with D230 |
@@ -152,6 +152,11 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 | D232 | Whether a wait the service asked for outlives a restart | Kept in `state.db` (`service-waits`) by the machine's clock, cut to a day; a node that starts within it asks that source nothing, a press neither, and logs until when | C1 | owner, 2026-12-08; built. A board without a real-time clock that starts before its clock is set holds the source up to a day |
 | D233 | How large a household's catalogue may grow (the owner: "even hundreds of thousands of items") | NF-PERF-2 `[arch]`: what using the jukebox costs does not grow with the catalogue, up to at least several hundred thousand items. The description path costs what is in sight only (`Node::placed_at`, an index of the configuration's items); what else grows is in section 4 | NF-PERF-2 | requirement added 2026-12-08; **its budgets put to the owner** |
 | D234 | Where a play starts in an item its listener left midway (the owner, 2026-12-10: resuming from the last moment everywhere is unintuitive; by default only after a pause, elsewhere configured per container) | F-PRG-10: only what is paused goes on from where it is (play and pause; the paused or playing item pressed again by its owner; an item the output let go of while paused, short of its end). Any other play starts from the beginning unless `core.resume` (`false` by default) is `true` for it, set as `core.next` is (a container's type, a profile, a screen, a container's placement, a container, the type `series`); the press decides it for the queue it starts; an entry reads its container, then the nearest enclosing container with a value. "Continue series" keeps `core.series.mode`. Progress is kept as before | row D2 of 0.2 | owner, 2026-12-10; built |
+| D235 | For whom and under which rules a search of a source's catalogue (E3) is made | The query names a station (the node's first without it) and a profile that can be chosen there (the station's active one without it), as `rules.explain` does; the rules and the station's active mode bind it as a press there. The account is `core.account.<source>` for that profile and mode, values set only for an item or a type not counting | E3 | owner, 2026-12-11; built |
+| D236 | When `explore: deny` refuses a search | When a rule that binds the profile there selects any node of the source's own tree, one branch included, since a search finds what every branch holds (`restriction`, `explore-denied`). A tree of the configuration over the source's nodes is another tree and does not refuse it | E3 | owner, 2026-12-11; built |
+| D237 | What a search does with an item a rule keeps from the profile | Found and marked with the rule and its badge (`denied-by`, `badge`), as its key is on a device: `play: deny` by the item, its type, its ancestors or what the node listed them through, and `unlock` of a series (S-28) | E3 | owner, 2026-12-11; built |
+| D238 | A slow service and the request budget for a search | A page counts in the source's `requests-per-second` (D118) as a page of a tree; a source's `timeout` and an empty budget are `pending`, and the client sends the same query again, as for `account.sign-in.finish`; a service's wait (D172) is `unavailable`, `rate-limited`, with its seconds | E3 | owner, 2026-12-11; built |
+| D239 | Whether what a search finds becomes known to the node | No (D230, NF-PERF-2): a found item is placed by `config.change` with its `source` and `path`; `favourite.set` and `rules.explain` refuse it (`unknown-item`, `no-such-item`) until a surface shows it | E3 | owner, 2026-12-11; built |
 
 ## 3. Stages
 
@@ -163,8 +168,8 @@ or D3; D5 needs D4 and B1; D6 needs D2 or D3; E1 needs C2; E2 needs E1; F1 and F
 needs everything the owner marks "before the switch" (D94); F5 comes before the runs that look for F4's defects. G is
 last.
 
-**State on 2026-12-11.** Done: A1, A2, B1, B2, C1, C2, D1 to D4, D6, E1, E2, F1, F2, F5. Partly: A3, G1. Not done:
-B3, D5, E3, F3, F4, G2, G3.
+**State on 2026-12-11.** Done: A1, A2, B1, B2, C1, C2, D1 to D4, D6, E1 to E3, F1, F2, F5. Partly: A3, G1. Not done:
+B3, D5, F3, F4, G2, G3.
 
 ### A. What is true today
 
@@ -232,7 +237,7 @@ B3, D5, E3, F3, F4, G2, G3.
   `favourite.set` needs only a known profile and writes to a service account; it needs the role check when the API
   opens.
 - **C2** not verified against the service: whether a search's last page has no `next`, which scopes `PUT
-  /me/library` needs for a playlist, its answer for an unknown URI. Nothing in the node calls `search` yet (E3).
+  /me/library` needs for a playlist, its answer for an unknown URI. The API's `source.search` calls `search` (E3).
 
 ### D. Spotify playback (F-OUT-3, F-OUT-5, F-OUT-8, F-SES-8; S-21, S-22, S-29)
 
@@ -300,7 +305,7 @@ B3, D5, E3, F3, F4, G2, G3.
 |---|---|---|---|
 | E1 | The Spotify library explored on the device with letter search; labels at once, covers after; an artist shows its albums | no | yes (2026-12-06), against the simulated source (`Node::listed` makes an artist an entry); `s_06_find_an_artist_without_a_phone` |
 | E2 | The item menu on a long press, for profiles that may pin, and "pin" (F-EXP-6); S-06 passes | no | yes (2026-12-06; D170, D186 to D193): `@menu/<item>` and `@pin-to/<item>`, the pin written through the same change as `config.change` (`Effect::Pin`, `Input::Pinned`), each refusal an event `NotPinned` |
-| E3 | A search of a source's catalogue through the API, for the WebUI and MCP (D219), for the profile's account and within its rules | no | |
+| E3 | A search of a source's catalogue through the API, for the WebUI and MCP (D219), for the profile's account and within its rules | no | yes (2026-12-11; D235 to D239): the query `source.search` (`Node::search`, `Core::search_denial`, `Core::found_denial`, `Core::account_on`); `crates/jukelet-host/tests/search.rs` and S-28's search in `scenarios.rs` |
 
 - **E1**, limits: a shelf is searched in its first 500 entries, since the Spotify source answers `not-supported` to
   `entries-by-prefix`; letter search is within one node, so the top of the library has no 🔍; entries come in the
@@ -310,6 +315,10 @@ B3, D5, E3, F3, F4, G2, G3.
   a choice among more screens than one page shows other than by paging. Limits: pinning to a screen of a content pack
   not tried; a pinned entry carries no account; a collection shown as an entry is pinned as the item it is listed as.
   Not verified on a Stream Deck or with the real library.
+- **E3**: not built: a screen of the panel (0.5) and MCP's tools (0.6), which are its clients; a search of several
+  sources at once; playing a found item through the API, which has no command to play. Limits: a picture is given
+  only as an address its source gives; the device's letter search does not use it (D219); items carry no `explicit`
+  flag to filter by (D123). Not verified against the Spotify service, nor through a client other than the tests.
 
 ### F. Replacing the PoC (C-16)
 
