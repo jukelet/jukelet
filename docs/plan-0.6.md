@@ -224,10 +224,10 @@ flowchart LR
 
 | id | what is built | needs hardware | state |
 |---|---|---|---|
-| C1 | `jukelet mcp [--node <host:port>]`: the stdio bridge, as a subcommand of the CLI. JSON-RPC written by hand, both eras. A tool for each query and for each command D432 offers, generated from the API's operations and schemas; a test fails for a command that is neither offered nor refused with a reason. Each offered query is also a resource. What the node refuses comes back as the tool's error in the API's own words; a refused tool is refused without asking the node. The pages are `docs/run/assistant.md` and the generated `docs/reference/mcp-tools.md`. **Serves** F-MCP-2 and F-MCP-4 in part, F-MCP-6 (stdio). **Files** `crates/jukelet/src/mcp.rs`, `crates/jukelet/src/mcp/catalogue.rs`, `crates/jukelet/tests/mcp.rs`, `docs/run/assistant.md`, `docs/reference/mcp-tools.md`. **Needs** – | no | built (2026-12-11): 19 tools, the 16 queries and three commands; 6 resources, for the queries that need no field, and 12 templates, for those that take fields. The methods are `server/discover`, `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`, `resources/templates/list` and `resources/read`. A query that answers `pending` is asked again for up to ten seconds. Tests: the protocol against a made-up node (unit tests of each method, both eras and malformed requests), the built program as a subprocess against a made-up node and against a node over the simulators, and with no node running. By hand on 2026-12-11: Claude Code 2.1.346 with Haiku against `jukeletd demo` probed with `server/discover`, spoke 2026-07-28, listed the 19 tools, read the screen, pressed a key, read what played and stopped it. Not verified: a client that opens with `initialize`; an assistant on the Raspberry Pi; a key with a PIN pressed through the bridge |
+| C1 | `jukelet mcp [--node <host:port>]`: the stdio bridge, as a subcommand of the CLI. JSON-RPC written by hand, both eras. A tool for each query and command D432 offers, generated from the API's operations and schemas; a test fails for an operation that is neither offered nor refused with a reason. Each offered query is also a resource. What the node refuses comes back as the tool's error in the API's own words; a refused tool is refused without asking the node. No key of the PIN screen is pressed. What the node says is framed as data and bounded. The pages are `docs/run/assistant.md` and the generated `docs/reference/mcp-tools.md`. **Serves** F-MCP-2 and F-MCP-4 in part, F-MCP-6 (stdio). **Files** `crates/jukelet/src/mcp.rs`, `crates/jukelet/src/mcp/catalogue.rs`, `crates/jukelet/tests/mcp.rs`, `docs/run/assistant.md`, `docs/reference/mcp-tools.md`. **Needs** – | no | built (2026-12-12): 18 tools, 15 queries and three commands; 5 resources, for the queries that need no field, and 12 templates, for those that take fields. The methods are `server/discover`, `initialize`, `ping` (also before `initialize`), `tools/list`, `tools/call`, `resources/list`, `resources/templates/list` and `resources/read`. A query that answers `pending` is asked again for up to ten seconds. A line from the assistant is at most 1 MiB; a text of an answer at most 1000 characters, an answer at most 100 kB. Tests: the protocol against a made-up node (each method, both eras, malformed and over-long requests, the PIN screen, the bounds), the built program as a subprocess against a made-up node, against a node over the simulators (a press, a stop, a refusal, a profile with a PIN whose screen is not pressed) and with no node running. By hand on 2026-12-11: Claude Code 2.1.346 with Haiku against `jukeletd demo` probed with `server/discover`, spoke 2026-07-28, listed the tools, read the screen, pressed a key, read what played and stopped it. Not verified: a client that opens with `initialize`; an assistant on the Raspberry Pi |
 | C2 | The operations F-MCP-2 lacks: play an item on an output for a profile, pause and resume, next and previous; the volume comes with A2. Each goes through the checks a press goes through, and is then offered to the local assistant (D432). **Serves** F-MCP-2. **Files** `crates/jukelet-api/src/playback.rs`, `node/api.rs`, `server.rs`, `crates/jukelet/src/mcp/catalogue.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** –; serialise with every other row that changes the API | no | not started |
 | C3 | The adapter in `jukeletd`: Streamable HTTP at `/mcp` on the LAN, a bearer token on every request, `Origin` checked. C1's protocol moves to a crate both use, or the bridge relays (D430). **Serves** F-MCP-6, NF-SEC-8. **Needs** the users and tokens rows of `plan-0.4.md` | no | not started |
-| C4 | The bridge with a token from its configuration (ADR 0023) in place of the local caller. The tools are listed by the token's scopes, and D432's lists give way to them. **Serves** F-MCP-5. **Needs** the tokens rows | no | not started |
+| C4 | The bridge with a token from its configuration (ADR 0023) in place of the local caller, ending D431's interim state. The tools are listed by the token's scopes, and D432's lists give way to them. **Serves** F-MCP-5. **Needs** row B5 of `plan-0.4.md` on `main` (every command and query checked against a role) and a token a program can carry | no | not started |
 | C5 | Confirmation outside the conversation: a privileged tool answers "confirmation pending", and a person confirms in the WebUI. Destructive tools are marked in their descriptions and with `destructiveHint`. **Serves** F-MCP-7, F-MCP-5, S-24. **Needs** C4 | no | not started |
 | C6 | Proposals with a preview: the assistant proposes a change of the configuration as a change set, which a person sees and applies, with undo and an entry in the audit log. **Serves** F-MCP-3, F-MCP-5, S-05. **Needs** C5 and change sets in the API | no | not started |
 | C7 | The resources of F-MCP-4 that no query gives yet (the configuration, its schema, profiles, statistics), and subscriptions to what plays, from the event stream. **Serves** F-MCP-4. **Needs** C3 | no | not started |
@@ -237,21 +237,32 @@ flowchart LR
 **Can run in parallel:** C2 beside C1, serialised with the other rows that change the API. C7's queries beside C3.
 
 **Open decisions:**
-- **D430**, **Shape of the local bridge:** a subcommand, `jukelet mcp`, of the CLI that is already installed, not a
-  program of its own. ADR 0007 asks for "a small stdio bridge binary"; the CLI is that binary, with nothing more to
-  install, and it already asks the node as every command does. The protocol stays in one module, the only place
-  that knows the revision. When C3 brings the adapter into the daemon, the module moves to a crate both use, or the
-  bridge relays to the daemon's `/mcp`. For the owner: whether ADR 0007's "binary" means a program of its own.
-- **D431**, **Who the bridge is to the node:** the local caller, as every command of the CLI is, until tokens exist.
-  ADR 0023's token in the bridge's configuration comes with C4. Reason: nothing can sign a request today, and the
-  guard admits only the machine itself.
-- **D432**, **What a local assistant may call:** every query. Of the commands, `surface.press`, `playback.stop` and
-  `favourite.set`, which do what a key does and can be undone. The rest are refused, each with a reason the
-  assistant is told. A new query is offered as it lands. A new command is offered to no assistant until it is put on
-  one of the two lists, and a test fails until then. Reasons:
+- **D430**, **Shape of the local bridge:** a subcommand, `jukelet mcp`, of the CLI that is already installed, that
+  speaks MCP itself. ADR 0007 asks for "an adapter inside the daemon that exposes selected commands and queries as
+  tools and state as resources, over Streamable HTTP, plus a small stdio bridge binary for local agents (F-MCP-6)".
+  Here there is no adapter in the daemon yet, and the bridge is not a relay to one: the protocol is in the CLI's
+  module, the only place that knows the revision. Agreed by the owner 2026-12-12 as an interim state, until C3 builds
+  the adapter in the daemon; then the module moves to a crate both use, or the bridge relays to the daemon's `/mcp`.
+- **D431**, **Who the bridge is to the node:** the local caller, `Caller::local()`, as every command of the CLI is.
+  ADR 0023 says "stdio transport: the bridge runs as the local user and uses a token from its configuration."; here
+  the bridge carries no token and the node takes it for an administrator. Agreed by the owner 2026-12-12 as an
+  interim state. C4 moves the bridge to a token from its configuration once row B5 of `plan-0.4.md` is on `main`.
+  Reason: nothing can sign a request today, and the guard admits only the machine itself.
+- **D432**, **What a local assistant may call:** the queries `OFFERED_QUERIES` names, those of the household's
+  state. Of the commands, `surface.press`, `playback.stop` and `favourite.set`, which do what a key does and can be
+  undone. The rest are refused, each with a reason the assistant is told. An operation added to the API is offered
+  to no assistant until it is put on one of the lists, and a test fails until then. These lists guide an assistant
+  that keeps to the protocol and stop nothing that can run programs on the node's machine, which can ask the node
+  for anything as the local caller; `docs/run/assistant.md` says so. Reasons:
   - as the local caller the bridge could do everything, and ADR 0023 says the privileged list starts wide;
-  - a press asks for a PIN on the device, and rules and limits refuse it as they refuse a key;
-  - `station.switch-profile` asks for no PIN, so the assistant presses the profile's key instead;
+  - rules and limits refuse a press as they refuse a key. A PIN that the caller enters itself confirms nothing
+    (ADR 0023), and the keys of the PIN screen are its digits, so the bridge asks `surface.screen` before a press
+    and presses nothing while the screen's name begins with `@pin/`, or when the node does not name the screen. A
+    person who opens the PIN screen between the two requests is not seen;
+  - `station.switch-profile` asks for no PIN. Pressing the profile's key switches to a profile without a PIN and
+    opens the PIN screen for one with a PIN, where a person enters it;
+  - `config.overrides` answers with values of the configuration as they are written, which can hold an address with
+    a password;
   - a mode changes which rules bind, and `counters.reset` lifts a limit;
   - `config.change` waits for C6, and sign-ins are a person's;
   - setting the node up and managing users are privileged (ADR 0023), and the list of users is identity data
@@ -288,6 +299,11 @@ flowchart LR
 
 **Not built in this stage's first row:** subscriptions, prompts, completions and logging; cancelling a call, since
 each call is answered before the next is read; `outputSchema`.
+
+**What the node says reaches a model.** Names, titles and descriptions come from the household's configuration and
+from music services. A tool's result from the node is preceded by a text that says its texts are data, not
+instructions, and the server's instructions say the same; each text is cut at 1000 characters and an answer at
+100 kB. This lessens what a crafted title can do and does not prevent it.
 
 **Cannot be verified without users or a real assistant:**
 - that a real assistant starts the bridge and calls its tools as the tests' made-up client does;
