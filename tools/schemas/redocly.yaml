@@ -1,0 +1,15 @@
+# How Redocly lints `schemas/openapi.json` (`.github/workflows/schemas.yml`): its recommended rules, less three that
+# the API does not meet, each for its reason.
+extends:
+  - recommended
+rules:
+  # Until users can sign in, the API serves the local network without credentials (NF-SEC-8), so no operation
+  # names a security scheme, and no operation has a 4XX answer of its own: every error shares the `default`
+  # answer, whose status follows the error's kind. Turn both on when sign-in exists.
+  security-defined: off
+  operation-4xx-response: off
+  # Each household's node has an address of its own, which the document cannot name. OpenAPI reads a missing
+  # `servers` as `/`, the node that serves the document, which is what the API means.
+  no-empty-servers: off
+# Lint locally and in CI without telling Redocly about it.
+telemetry: off

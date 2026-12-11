@@ -3,7 +3,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "firmware", "plugins/*", "sdk/*", "tools/*"]
-exclude = ["spikes"]
+# `tools/schemas` holds the npm package of the schema validators, not a crate.
+exclude = ["spikes", "tools/schemas"]
 
 [workspace.package]
 version = "0.0.0"
