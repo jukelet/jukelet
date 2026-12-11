@@ -1,6 +1,6 @@
 # 0023. Authentication and authorisation
 
-- Status: proposed
+- Status: accepted (2026-12-11, by the project owner)
 - Date: 2026-11-29
 - Requirements: NF-SEC-1, NF-PRIV-1, F-USR-1, F-USR-2, F-MCP-5 to F-MCP-7, F-PRF-10, F-CFG-6, F-CFG-10, F-WEB-1,
   F-WEB-6; decisions Q-03, Q-06, Q-09, C-11

@@ -21,13 +21,13 @@ project owner accepts them.
 | [0014](0014-playback-session-model.md) | Playback session model | One owned session per output, suspended sessions, foreign sessions – **accepted** 2026-12-01 |
 | [0015](0015-playback-resolution.md) | Playback resolution and content policy | Playable forms matched to accepted forms, with transformers and policy flags – **accepted** 2026-11-29 |
 | [0016](0016-category-tree-source.md) | Category tree source | A tree provider port: source-native, configured, pack – **accepted** 2026-12-03 |
-| [0017](0017-history-and-statistics-storage.md) | History and statistics storage | Filtered journal with retention plus daily rollups |
+| [0017](0017-history-and-statistics-storage.md) | History and statistics storage | Filtered journal with retention plus daily rollups – **accepted** 2026-12-11 |
 | [0018](0018-time-sources-and-offline-operation.md) | Time sources and offline operation | Time with a confidence; a household date that only moves forward – **accepted** 2026-12-03 |
 | [0019](0019-repository-structure.md) | Repository structure | Monorepo for what is released together – **accepted** 2026-11-29 |
 | [0020](0020-identifiers.md) | Identifiers | Configuration keys, deterministic item identifiers, time-ordered record identifiers – **accepted** 2026-11-29 |
 | [0021](0021-announcements-and-speech.md) | Announcements and speech | A strategy chain per output, limited by content policy – **accepted** 2026-12-03 |
 | [0022](0022-tile-rendering.md) | Tile rendering | A portable pure-Rust renderer from a tile description – **accepted** 2026-11-29 |
-| [0023](0023-authentication-and-authorisation.md) | Authentication and authorisation | Setup code, users, scoped tokens, confirmation outside the conversation |
+| [0023](0023-authentication-and-authorisation.md) | Authentication and authorisation | Setup code, users, scoped tokens, confirmation outside the conversation – **accepted** 2026-12-11 |
 | [0024](0024-internationalisation.md) | Internationalisation | Fluent messages across core, WebUI, plugins and packs – **accepted** 2026-12-03, its portable core changed by ADR 0034 |
 | [0025](0025-platform-support-tiers.md) | Platform support tiers | Three tiers; Linux is tier 1 |
 | [0026](0026-licence.md) | Licence | MIT or Apache-2.0 for code, CC BY 4.0 for documentation – **accepted** 2026-11-29 |

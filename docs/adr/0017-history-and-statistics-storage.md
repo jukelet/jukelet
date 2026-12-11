@@ -1,6 +1,6 @@
 # 0017. History and statistics storage
 
-- Status: proposed
+- Status: accepted (2026-12-11, by the project owner)
 - Date: 2026-11-29
 - Requirements: F-STAT-1 to F-STAT-7, A-2, NF-PRIV-1, NF-REL-2, V-2, F-NODE-3; decision C-06
 
