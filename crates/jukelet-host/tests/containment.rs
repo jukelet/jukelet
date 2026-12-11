@@ -81,6 +81,8 @@ struct Faulted {
     faults: RefCell<BTreeMap<String, Faults>>,
     /// The instances that panic as they are made, by the same names.
     breaking: RefCell<BTreeSet<String>>,
+    /// The instances that the program cannot make now, and says why, by the same names.
+    refusing: RefCell<BTreeSet<String>>,
     /// The fuses the node made the outputs and the surfaces with, by the same names, for the calls a program makes
     /// of them itself.
     fuses: RefCell<BTreeMap<String, Fuse>>,
@@ -94,11 +96,14 @@ impl Faulted {
             .clone()
     }
 
-    fn made(&self, name: &str) -> Faults {
+    fn made(&self, name: &str) -> Result<Faults, String> {
         if self.breaking.borrow().contains(name) {
             panic!("{name} made to panic while it is made");
         }
-        self.faults(name)
+        if self.refusing.borrow().contains(name) {
+            return Err(format!("{name} cannot be made now"));
+        }
+        Ok(self.faults(name))
     }
 
     /// A call that a program makes itself of the instance of this name, outside the node, as one that polls its
@@ -125,7 +130,7 @@ impl Plugins for Faulted {
         instance: &jukelet_host::config::SourceInstance,
         requests: &jukelet_host::http::Requests,
     ) -> Result<Box<dyn Source>, String> {
-        let faults = self.made(&key.to_string());
+        let faults = self.made(&key.to_string())?;
         let source = match instance.settings.get("service") {
             Some(_) => self.plugins.source_of(key, instance, requests)?,
             None => Box::new(catalogue()),
@@ -139,7 +144,7 @@ impl Plugins for Faulted {
         settings: &Settings,
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Output>, String> {
-        let faults = self.made(named(settings, "name", "output"));
+        let faults = self.made(named(settings, "name", "output"))?;
         let output = self.plugins.output(plugin, settings, host)?;
         Ok(Box::new(Faulty::new(output, faults)))
     }
@@ -150,7 +155,7 @@ impl Plugins for Faulted {
         settings: &Settings,
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Surface>, String> {
-        let faults = self.made(named(settings, "id", "deck"));
+        let faults = self.made(named(settings, "id", "deck"))?;
         let surface = self.plugins.surface(plugin, settings, host)?;
         Ok(Box::new(Faulty::new(surface, faults)))
     }
@@ -600,39 +605,46 @@ fn what_an_output_left_playing_is_not_stopped_ten_minutes_after_it_failed() {
     }
 }
 
-/// An output that is given up forgets what its devices were left playing: whenever a change of the configuration
-/// brings it back, what they play then is not known to be Jukelet's, and is not stopped.
+/// An output that is given up forgets what its devices were left playing, whether it panicked while it was made anew
+/// or the program could not make it: whenever a change of the configuration brings it back, what they play then is not
+/// known to be Jukelet's, and is not stopped.
 #[test]
 fn an_output_given_up_does_not_stop_its_devices_when_the_configuration_brings_it_back() {
-    let plugins = Faulted::default();
-    let mut node = start(&plugins);
-    press(&mut node, "deck", 1);
-    let browser = plugins.faults("browser");
-    browser.arm("output.play", Fault::Panic);
-    press(&mut node, "deck", 0);
-    plugins.breaking.borrow_mut().insert("browser".into());
-    for waited in [1, 2, 4, 8] {
-        wait(&mut node, &plugins, Duration::from_secs(waited));
-    }
-    let log = node.take_log();
-    assert!(
-        (log.last()).is_some_and(|line| line.contains("It failed 5 times within 10 minutes")
-            && line.ends_with("may play on, as nothing is left to stop it")),
-        "{log:#?}"
-    );
-    let before = stops(&browser);
+    for refused in [false, true] {
+        let plugins = Faulted::default();
+        let mut node = start(&plugins);
+        press(&mut node, "deck", 1);
+        let browser = plugins.faults("browser");
+        browser.arm("output.play", Fault::Panic);
+        press(&mut node, "deck", 0);
+        let failing = match refused {
+            false => &plugins.breaking,
+            true => &plugins.refusing,
+        };
+        failing.borrow_mut().insert("browser".into());
+        for waited in [1, 2, 4, 8] {
+            wait(&mut node, &plugins, Duration::from_secs(waited));
+        }
+        let log = node.take_log();
+        assert!(
+            (log.last()).is_some_and(|line| line.contains("It failed 5 times within 10 minutes")
+                && line.ends_with("may play on, as nothing is left to stop it")),
+            "{log:#?}"
+        );
+        let before = stops(&browser);
 
-    // A minute later, well within ten minutes of its last failure, the household brings it back.
-    plugins.breaking.borrow_mut().clear();
-    wait(&mut node, &plugins, Duration::from_secs(60));
-    assert_eq!(node.apply(&browser_changed(), &plugins), Ok(true));
-    assert_eq!(
-        node.overview(&Caller::local()).outputs,
-        [key("browser/tab")]
-    );
-    let log = node.take_log();
-    assert_eq!(said(&log, STOPPED_LEFT), 0, "{log:#?}");
-    assert_eq!(stops(&browser), before);
+        // A minute later, well within ten minutes of its last failure, the household brings it back.
+        failing.borrow_mut().clear();
+        wait(&mut node, &plugins, Duration::from_secs(60));
+        assert_eq!(node.apply(&browser_changed(), &plugins), Ok(true));
+        assert_eq!(
+            node.overview(&Caller::local()).outputs,
+            [key("browser/tab")]
+        );
+        let log = node.take_log();
+        assert_eq!(said(&log, STOPPED_LEFT), 0, "refused: {refused}, {log:#?}");
+        assert_eq!(stops(&browser), before, "refused: {refused}");
+    }
 }
 
 /// A node that shuts down makes no instance anew, though the program that runs it lets time pass once more.
