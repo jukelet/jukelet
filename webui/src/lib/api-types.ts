@@ -385,7 +385,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and out */
+        /** `audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and out, and who set up the node and made, changed and took away its users */
         get: operations["audit.log"];
         put?: never;
         post?: never;
@@ -759,9 +759,10 @@ export interface components {
             who: components["schemas"]["AuditWho"];
         };
         /**
-         * @description `audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and
-         *     out. Each entry says what was done and to what, never the content: no value of the configuration, nothing a person
-         *     brought back from a sign-in, not who the service knows an account as. The node journals each entry with the time
+         * @description `audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and
+         *     out, and who set up the node and made, changed and took away its users. Each entry says what was done and to what,
+         *     never the content: no value of the configuration, nothing a person brought back from a sign-in, not who the service
+         *     knows an account as, no password and no setup code. The node journals each entry with the time
          *     service's time and its confidence. A node keeps every entry of the last 90 days and older ones only while
          *     it has no more than a thousand in all, and keeps them only with a state folder. Only a caller that may administer
          *     the node reads it. `after` gives only those after a position an earlier answer gave; at most a hundred come in
@@ -801,6 +802,28 @@ export interface components {
             /** @constant */
             kind: "signed-out";
             source: string;
+        } | {
+            /** @constant */
+            kind: "setup-finished";
+            user: string;
+        } | {
+            /** @constant */
+            kind: "user-created";
+            role: components["schemas"]["Role"];
+            user: string;
+        } | {
+            /** @constant */
+            kind: "user-removed";
+            user: string;
+        } | {
+            /** @constant */
+            kind: "user-role-set";
+            role: components["schemas"]["Role"];
+            user: string;
+        } | {
+            /** @constant */
+            kind: "user-password-set";
+            user: string;
         };
         /** @description Who did what an entry says. */
         AuditWho: {

@@ -2,6 +2,7 @@
 //! traced, who did it and to what, never with the content.
 
 use crate::rules::Confidence;
+use crate::user::Role;
 use crate::{Kind, Operation};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -9,9 +10,10 @@ use jukelet_domain::id::ConfigKey;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and
-/// out. Each entry says what was done and to what, never the content: no value of the configuration, nothing a person
-/// brought back from a sign-in, not who the service knows an account as. The node journals each entry with the time
+/// `audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and
+/// out, and who set up the node and made, changed and took away its users. Each entry says what was done and to what,
+/// never the content: no value of the configuration, nothing a person brought back from a sign-in, not who the service
+/// knows an account as, no password and no setup code. The node journals each entry with the time
 /// service's time and its confidence. A node keeps every entry of the last 90 days and older ones only while
 /// it has no more than a thousand in all, and keeps them only with a state folder. Only a caller that may administer
 /// the node reads it. `after` gives only those after a position an earlier answer gave; at most a hundred come in
@@ -93,6 +95,17 @@ pub enum Audited {
         source: ConfigKey,
         account: String,
     },
+    /// The node's first administrator was made with the setup code (`setup.finish`), by its name: not the code, not
+    /// the password.
+    SetupFinished { user: String },
+    /// A user was made (`user.create`), by its name and its role: not its password.
+    UserCreated { user: String, role: Role },
+    /// A user was taken away (`user.remove`).
+    UserRemoved { user: String },
+    /// A user was given a role (`user.set-role`).
+    UserRoleSet { user: String, role: Role },
+    /// A user was given a new password (`user.set-password`): not the password.
+    UserPasswordSet { user: String },
 }
 
 /// One edit of a change of the managed layer, by its path alone.

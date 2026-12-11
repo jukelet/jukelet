@@ -153,7 +153,7 @@
       },
       "AuditLog": {
         "additionalProperties": false,
-        "description": "`audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and\nout. Each entry says what was done and to what, never the content: no value of the configuration, nothing a person\nbrought back from a sign-in, not who the service knows an account as. The node journals each entry with the time\nservice's time and its confidence. A node keeps every entry of the last 90 days and older ones only while\nit has no more than a thousand in all, and keeps them only with a state folder. Only a caller that may administer\nthe node reads it. `after` gives only those after a position an earlier answer gave; at most a hundred come in\none answer.",
+        "description": "`audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and\nout, and who set up the node and made, changed and took away its users. Each entry says what was done and to what,\nnever the content: no value of the configuration, nothing a person brought back from a sign-in, not who the service\nknows an account as, no password and no setup code. The node journals each entry with the time\nservice's time and its confidence. A node keeps every entry of the last 90 days and older ones only while\nit has no more than a thousand in all, and keeps them only with a state folder. Only a caller that may administer\nthe node reads it. `after` gives only those after a position an earlier answer gave; at most a hundred come in\none answer.",
         "properties": {
           "after": {
             "format": "uint64",
@@ -276,6 +276,104 @@
               "kind",
               "source",
               "account"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The node's first administrator was made with the setup code (`setup.finish`), by its name: not the code, not\nthe password.",
+            "properties": {
+              "kind": {
+                "const": "setup-finished",
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "user"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A user was made (`user.create`), by its name and its role: not its password.",
+            "properties": {
+              "kind": {
+                "const": "user-created",
+                "type": "string"
+              },
+              "role": {
+                "$ref": "#/components/schemas/Role"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "user",
+              "role"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A user was taken away (`user.remove`).",
+            "properties": {
+              "kind": {
+                "const": "user-removed",
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "user"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A user was given a role (`user.set-role`).",
+            "properties": {
+              "kind": {
+                "const": "user-role-set",
+                "type": "string"
+              },
+              "role": {
+                "$ref": "#/components/schemas/Role"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "user",
+              "role"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A user was given a new password (`user.set-password`): not the password.",
+            "properties": {
+              "kind": {
+                "const": "user-password-set",
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "user"
             ],
             "type": "object"
           }
@@ -4612,7 +4710,7 @@
             "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and out"
+        "summary": "`audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and out, and who set up the node and made, changed and took away its users"
       }
     },
     "/api/v1/queries/behaviour.explain": {
