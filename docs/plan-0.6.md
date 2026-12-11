@@ -129,7 +129,7 @@ alongside A4–A6.
 
 | id | what is built | needs hardware | state |
 |---|---|---|---|
-| B1 | `pack.yaml` read and checked (`docs/config-schema.md:361-394`): only permitted kinds, entities only in the pack's namespace; `jukelet pack check`. **Serves** F-COL-2. **Files** `crates/jukelet-core/src/config/pack.rs`, `crates/jukelet/src/pack.rs`. **Shared** `config-schema.md`. **Needs** – | no | built: the manifest (namespace, name, version, plugins with Cargo-style requirements, capabilities, `provides`) and the documents checked in the core, `semver` added; only the permitted sections; keys without a namespace; `$remove` and `speech.voices` refused; references outside the pack refused by validating the pack on its own; `jukelet pack check`; "Packs as built" in `config-schema.md` with the draft's corrections. Not built: the namespace prefix (B2), sources (B3). Not verified: the Xtensa build with `semver` (CI does it); a pack's pictures and recordings are not looked for. For B2: `explore` ends the tree's key at the first `/`, so a namespaced tree needs a written form |
+| B1 | `pack.yaml` read and checked (`docs/config-schema.md:361-394`): only permitted kinds, entities only in the pack's namespace; `jukelet pack check`. **Serves** F-COL-2. **Files** `crates/jukelet-core/src/config/pack.rs`, `crates/jukelet/src/pack.rs`. **Shared** `config-schema.md`. **Needs** – | no | built: the manifest (namespace, name, version, plugins with Cargo-style requirements, capabilities, `provides`) and the documents checked in the core, `semver` added; only the permitted sections; keys without a namespace; `$remove`, `items` and `speech` refused (D314); references outside the pack refused by validating the pack on its own, a rule template's with its holes filled; a link, a special file and files above the size limits refused; `jukelet pack check`; "Packs as built" in `config-schema.md` with the draft's corrections. Not built: the namespace prefix (B2), sources (B3). Not verified: the Xtensa build with `semver` (CI does it); a pack's pictures and recordings are not looked for. For B2: `explore` ends the tree's key at the first `/`, so a namespaced tree needs a written form |
 | B2 | The pack layer read from the state folder, merged, watched and shown in `--origins`. **Files** `layers.rs`, `crates/jukelet-host/src/config.rs`, `config/watch.rs`. **Shared** `config-schema.md`. **Needs** B1 | no | not started |
 | B3 | Source binding: a pack names a plugin, and the import binds it to one of the household's instances. **Needs** B2 | no | not started |
 | B4 | `jukelet pack import`: missing plugins, capabilities, review flags (threat model 4.6), attachment to profiles through `config.change`, terminal confirmation. **Serves** F-COL-3, S-13. **Needs** B3 | no | not started |
@@ -159,6 +159,14 @@ alongside A4–A6.
 - **D310**, **The demo pack:** it is the same format and the same `packs/` content as the sample packs, but not the same
   deliverable. `cargo demo` needs no network (`crates/jukeletd/src/demo.rs:1-3`) and S-11 runs in CI. So keep the
   generated tunes offline, or commit small public-domain files (owner's choice; check the licence of each file).
+- **D314**, **Values on items and recorded speech in a pack:** §7 lists item overrides and speech recordings, but an
+  item is nobody's (ADR 0020), so a value a pack sets on one holds wherever the household shows it (`core.hidden`,
+  `core.favourite.to-account`, even `core.label`), and a recording is said in the place of its text whoever says it,
+  the node's PIN prompts included. Refuse `items` and `speech` in a pack until a value can hold for the pack's own
+  placements only and a recording for the pack's own messages; a pack sets labels, icons and behaviours on its own
+  screens and placements meanwhile. The other choice is an allowlist of behaviours on items the pack's entities place,
+  which still renames or reorders the household's tiles of the same items. Reason: threat model 4.6, a pack cannot
+  modify entities outside its namespace. A question put to the owner; built as recommended in B1.
 
 **Cannot be verified without real services:**
 - availability of Spotify items in other countries;

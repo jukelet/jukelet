@@ -5,7 +5,8 @@
 //! are written as a household's are, with three differences:
 //!
 //! - They have only the sections of [`PERMITTED`]: what is arranged to be listened to and shown. The household's
-//!   sources, outputs, stations, profiles, rules, HTTP requests and settings are its own, and a pack brings none.
+//!   sources, outputs, stations, profiles, rules, HTTP requests and settings are its own, and a pack brings none; nor
+//!   values on items or recorded speech, which would hold beyond the pack.
 //! - The keys of their entities are written without a namespace, and a reference names what the pack itself defines,
 //!   or an item by its identifier. A node puts every key of a pack in the pack's namespace when it reads the pack as a
 //!   layer, so that a pack can neither change nor name what the household or another pack defines.
@@ -32,9 +33,9 @@ use serde_json::{Map, Value};
 /// The name of a pack's manifest, at the top of the pack's folder.
 pub const MANIFEST: &str = "pack.yaml";
 
-/// The sections a pack's documents may have, each with the word for one of its entities. The entities of all but
-/// `items` and `speech` have keys, which the pack's namespace is put in front of.
-pub const PERMITTED: [(&str, &str); 10] = [
+/// The sections a pack's documents may have, each with the word for one of its entities, whose keys the pack's
+/// namespace is put in front of.
+pub const PERMITTED: [(&str, &str); 8] = [
     ("screens", "screen"),
     ("templates", "layout template"),
     ("series", "series"),
@@ -43,16 +44,7 @@ pub const PERMITTED: [(&str, &str); 10] = [
     ("modes", "mode"),
     ("rule-templates", "rule template"),
     ("scenes", "scene"),
-    // Behaviour values of single items, which are keyed by their identifiers and are nobody's namespace's.
-    ("items", "item"),
-    // Recorded speech only: a voice runs a program.
-    ("speech", "speech"),
 ];
-
-/// The sections whose entities have keys of their own: those a manifest may say the pack provides.
-fn keyed(section: &str) -> bool {
-    section != "items" && section != "speech"
-}
 
 /// The word for one entity of a permitted section.
 fn entity(section: &str) -> Option<&'static str> {
@@ -77,7 +69,14 @@ fn refusal(section: &str) -> String {
             "a pack cannot have 'household': what holds for the whole household is the household's own".into()
         }
         "behaviours" => "a pack cannot have 'behaviours', the values for the whole household and for item types; it \
-                         sets behaviours on its own entities and on items"
+                         sets behaviours on its own entities"
+            .into(),
+        "items" => "a pack cannot have 'items': a value set on an item holds wherever the household shows the item, \
+                    as an item is nobody's; a pack sets its values on its own screens and placements, and a placement \
+                    has a label and an icon of its own"
+            .into(),
+        "speech" => "a pack cannot have 'speech': a recording is said in the place of its text whoever says it, the \
+                     node's own messages included, and a voice runs a program"
             .into(),
         "plugins" | "packs" => format!(
             "a pack cannot have '{section}': it is data, installs nothing, and names the plugins it needs in its \
@@ -284,11 +283,8 @@ pub fn manifest(written: &ManifestDocument) -> Result<Manifest, Vec<Problem>> {
 
     for (section, keys) in &written.provides {
         let at = format!("provides.{section}");
-        if entity(section).is_none() || !keyed(section) {
-            let sections: Vec<&str> = (PERMITTED.iter())
-                .map(|(name, _)| *name)
-                .filter(|name| keyed(name))
-                .collect();
+        if entity(section).is_none() {
+            let sections: Vec<&str> = PERMITTED.iter().map(|(name, _)| *name).collect();
             problem(
                 at,
                 format!(
@@ -373,7 +369,7 @@ impl Gathered {
 
 /// Reads the documents of a pack as one layer: within it, as within a household's layer, the documents add up and an
 /// entity is in one of them. What a pack may not say is a problem and is left out: a section that is not permitted, a
-/// key with a namespace, a removal marker, a voice.
+/// key with a namespace, a removal marker, an action a pack does not do.
 #[must_use]
 pub fn gather(documents: &[Written<'_>]) -> Gathered {
     let mut problems = Vec::new();
@@ -420,16 +416,7 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                     problem(at, MARKER.into());
                     continue;
                 }
-                if section == "speech" && key == "voices" {
-                    problem(
-                        at,
-                        "a voice runs a program, and a pack is data: it brings recorded speech only".into(),
-                    );
-                    continue;
-                }
-                if keyed(section)
-                    && let Some((_, name)) = key.rsplit_once('/')
-                {
+                if let Some((_, name)) = key.rsplit_once('/') {
                     problem(
                         at,
                         format!(

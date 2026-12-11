@@ -146,8 +146,6 @@ fn the_pack() -> Vec<Value> {
                 },
             },
             "scenes": { "lights-down": { "steps": [{ "do": "playback.stop" }] } },
-            "items": { "itm_0000000000000000000000000a": { "core.on-enter": "play" } },
-            "speech": { "recorded": [{ "language": "pl", "text": "Dobranoc", "file": "dobranoc.ogg" }] },
         }),
     ]
 }
@@ -290,12 +288,12 @@ fn a_pack_has_only_the_sections_it_may_have() {
         refused(&pack),
         [
             "0: behaviours: a pack cannot have 'behaviours', the values for the whole household and for item types; \
-             it sets behaviours on its own entities and on items",
+             it sets behaviours on its own entities",
             "0: household: a pack cannot have 'household': what holds for the whole household is the household's own",
             "0: http-requests: a pack cannot have 'http-requests': it sends nothing over the network",
             "0: outputs: a pack cannot have 'outputs': the household's sources, outputs and stations are its own",
             "0: playlists: a pack has no section 'playlists'; its sections are screens, templates, series, \
-             collections, trees, modes, rule-templates, scenes, items, speech",
+             collections, trees, modes, rule-templates, scenes",
             "0: plugins: a pack cannot have 'plugins': it is data, installs nothing, and names the plugins it needs \
              in its manifest",
             "0: profiles: a pack cannot have 'profiles': the household attaches what a pack provides to its own \
@@ -335,7 +333,6 @@ fn the_keys_of_a_pack_are_written_without_a_namespace() {
         "schema": 1,
         "screens": { "other-pack/stories": { "name": "Not ours" }, "classic-tales/grimm": { "name": "Ours" } },
         "rule-templates": { "other-pack/after": {} },
-        "items": { "itm_0000000000000000000000000a": { "core.on-enter": "play" } },
     })]);
     assert_eq!(
         refused(&pack),
@@ -348,7 +345,6 @@ fn the_keys_of_a_pack_are_written_without_a_namespace() {
              them in the pack's own",
         ]
     );
-    assert!(pack.defines("items", "itm_0000000000000000000000000a"));
     assert!(!pack.defines("screens", "stories"));
 }
 
@@ -385,24 +381,35 @@ fn a_pack_removes_nothing() {
 }
 
 #[test]
-fn a_pack_brings_recorded_speech_and_no_voice() {
+fn a_pack_sets_no_values_on_items_and_brings_no_speech() {
+    // A value on an item holds wherever the household shows the item; a recording is said in the place of its text,
+    // whoever says it, the node's PIN prompts included.
     let pack = gathered(&[json!({
         "schema": 1,
+        "items": {
+            "itm_0000000000000000000000000a": {
+                "core.hidden": true,
+                "core.label": "Bajka",
+                "core.favourite.to-account": true,
+            },
+        },
         "speech": {
             "voices": { "say": { "command": ["say", "{text}"] } },
-            "recorded": [{ "language": "pl", "text": "Dobranoc", "file": "dobranoc.ogg" }],
+            "recorded": [{ "language": "en", "text": "Enter the PIN", "file": "pin.ogg" }],
         },
     })]);
     assert_eq!(
         refused(&pack),
         [
-            "0: speech.voices: a voice runs a program, and a pack is data: it brings recorded speech only"
+            "0: items: a pack cannot have 'items': a value set on an item holds wherever the household shows the item, \
+             as an item is nobody's; a pack sets its values on its own screens and placements, and a placement has a \
+             label and an icon of its own",
+            "0: speech: a pack cannot have 'speech': a recording is said in the place of its text whoever says it, the \
+             node's own messages included, and a voice runs a program",
         ]
     );
-    assert_eq!(
-        pack.document["speech"],
-        json!({ "recorded": [{ "language": "pl", "text": "Dobranoc", "file": "dobranoc.ogg" }] })
-    );
+    let sections: Vec<&str> = pack.document.keys().map(String::as_str).collect();
+    assert_eq!(sections, ["schema"]);
 }
 
 #[test]
@@ -581,13 +588,11 @@ fn what_a_pack_defines_is_kept_as_written() {
         sections,
         [
             "collections",
-            "items",
             "modes",
             "rule-templates",
             "scenes",
             "schema",
             "screens",
-            "speech",
             "templates",
             "trees"
         ]
