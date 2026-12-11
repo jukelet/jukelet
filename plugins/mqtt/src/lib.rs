@@ -9,11 +9,11 @@
 //!   when the connection is lost (its last will), the client publishes `online` on every connection and `offline`
 //!   before it disconnects. These are the payloads Home Assistant takes for available and not available by default.
 //! - The session is clean: the broker keeps nothing for the node while it is away, so that no command waits there to
-//!   be run late. After each [`Event::Connected`], the client has subscribed again to every filter, and what the
-//!   plugin keeps retained is its to publish again.
-//! - A message goes at most once. One published while the client is not connected is refused rather than kept, and
-//!   one the client took just before a connection broke may be lost; the state published again on the next
-//!   connection replaces it.
+//!   be run late. On each connection the client sends `online` and subscribes again to every filter before anything
+//!   else, and then says [`Event::Connected`]; what the plugin keeps retained is its to publish again then.
+//! - A message goes at most once. One published while the client is not connected is refused rather than kept. One
+//!   the client took just before a connection broke may be lost, or sent on the next connection after `online`; the
+//!   state published again on that connection replaces it.
 //! - A message larger than [`client::LARGEST`] is neither sent nor passed on; one larger than [`client::READ`] cannot
 //!   be read past, and ends the connection. Events wait for [`Link::events`] within [`client::KEPT_EVENTS`] and
 //!   [`client::KEPT_BYTES`]; past them the oldest messages are dropped, and that is said.
@@ -49,7 +49,7 @@ pub trait Link {
 /// What happened to the connection, or came through it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// The broker took a connection. The client has said `online` and subscribed to every filter again.
+    /// The broker took a connection. The client sends `online` and its subscriptions on it before anything else.
     Connected,
     /// A connection broke, or the broker could not be reached or refused the node; the client tries again after
     /// `again_in`.
