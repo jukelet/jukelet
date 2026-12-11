@@ -688,12 +688,16 @@ pub fn defined(
         .filter_map(|problem| placed(&sampled, problem))
         .collect();
     let mut document = Value::Object(document);
-    let mut left_out: Vec<String> = Vec::new();
+    // The entities left out, by the word a reference to one of their kind is said with, and their keys.
+    let mut left_out: Vec<(Option<&str>, String)> = Vec::new();
     loop {
         match read(&document) {
             Ok(model) => {
                 let names_left_out = |problem: &Problem| {
-                    (left_out.iter()).any(|key| problem.message.contains(&format!("'{key}'")))
+                    (left_out.iter()).any(|(one, key)| match one {
+                        Some(one) => problem.message.contains(&format!("{one} '{key}'")),
+                        None => problem.message.contains(&format!("'{key}'")),
+                    })
                 };
                 problems.extend(
                     (validate(&model).into_iter())
@@ -713,8 +717,11 @@ pub fn defined(
                     break;
                 }
                 // Nothing names the rule of a template.
+                // A reference says the last word of the entity's kind, as "there is no template 'x'" of a layout
+                // template.
                 if section != SAMPLED {
-                    left_out.push(key.clone());
+                    let one = entity(section).and_then(|one| one.rsplit(' ').next());
+                    left_out.push((one, key.clone()));
                 }
             }
         }

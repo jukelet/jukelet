@@ -641,6 +641,35 @@ fn a_template_and_a_rule_of_a_mode_may_share_a_name() {
 }
 
 #[test]
+fn what_is_left_out_hides_references_to_it_only() {
+    // A scene that cannot be read is left out, and what names it is not said again; a collection of the same key,
+    // which is not there, is.
+    let pack = json!({
+        "schema": 1,
+        "scenes": { "calm": { "steps": 5 } },
+        "screens": {
+            "stories": {
+                "name": "Stories",
+                "placements": {
+                    "calm": { "order": 10, "collection": "calm" },
+                    "wind-down": {
+                        "order": 20,
+                        "gestures": { "press": { "action": "scene.run", "with": { "scene": "calm" } } },
+                    },
+                },
+            },
+        },
+    });
+    assert_eq!(
+        validated(&[pack]),
+        [
+            "scenes.calm.steps: invalid type: integer `5`, expected a sequence",
+            "screens.stories.placements.calm.collection: there is no collection 'calm'",
+        ]
+    );
+}
+
+#[test]
 fn a_default_of_a_template_of_a_pack_is_the_pack_s() {
     // A default is written in the pack: it names what the pack defines, as the rest of the template does.
     let pack = json!({
