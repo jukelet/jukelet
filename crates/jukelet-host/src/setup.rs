@@ -1,13 +1,13 @@
 //! The setup code of a node without users (ADR 0023): what proves that whoever makes the first administrator is at
 //! the device, since only there can it be read.
 //!
-//! A node that starts with no user makes a code and shows it where a person at the device sees it: its log, its
-//! console and, when the page of the setup asks for it, its control surfaces. The code is kept in memory only, and
-//! a new one is made each time a node starts without a user. It is eight characters of Crockford's base32, 40 random
-//! bits, shown as two groups of four (`7KQM-2XRB`). It is entered without regard to case, spaces or the hyphen, with
-//! `I` and `L` read as `1` and `O` as `0`, as Crockford's alphabet reads them, so that what is misread from a key is
-//! still right; it is compared in constant time. After [`WRONG_ENTRIES`] wrong entries the node makes a new code, so
-//! that guessing one is no use.
+//! A node that has no user makes a code and shows it where a person at the device sees it: its log, its console and,
+//! when the page of the setup asks for it, its control surfaces. The code is kept in memory only, and a new one is made
+//! each time the node is without a user: at a start, or when its users are all taken away. It is eight characters of
+//! Crockford's base32, 40 random bits, shown as two groups of four (`7KQM-2XRB`). It is entered without regard to case,
+//! spaces or the hyphen, with `I` and `L` read as `1` and `O` as `0`, as Crockford's alphabet reads them, so that what
+//! is misread from a key is still right; it is compared in constant time. After [`WRONG_ENTRIES`] wrong entries the
+//! node makes a new code, so that guessing one is no use.
 
 use crate::identity::same;
 use std::fmt;
