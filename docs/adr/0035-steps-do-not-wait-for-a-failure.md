@@ -1,6 +1,6 @@
 # 0035. Steps of a sequence do not wait for what fails later
 
-- Status: accepted (2026-12-04, by the project owner, as decision D129 of `plan-0.3.md`)
+- Status: accepted (2026-12-04, by the project owner, as decision D129 of [`plan-0.3.md`][plan-0.3])
 - Date: 2026-12-04
 - Requirements: F-ACT-4, F-ACT-5, F-ACT-15; ADR 0009
 
@@ -11,11 +11,11 @@ unless the step says `on-error: continue`." Milestone 0.2 built lists of steps w
 anything runs and whose effects are handed to their devices in order. No step there could fail later in a way the
 core would learn of before the next step had gone, so `on-error` was left unread.
 
-Scenes (row C1 of `plan-0.3.md`) bring the first step that does fail later: an HTTP request (row C2). The core asks
-the host to send it, and learns how it went only from the answer, in a later step of the core (`Input::RequestDone`).
-To stop the sequence on a failure, the core would have to hold the rest of it until the answer comes, with a time
-after which it gives up, and decide what a press in the meantime, a restart, or "oops" does to a sequence held
-half-run. The same would then be asked of a play that the speaker refuses after it accepted the command.
+Scenes (row C1 of [`plan-0.3.md`][plan-0.3]) bring the first step that does fail later: an HTTP request (row C2). The
+core asks the host to send it, and learns how it went only from the answer, in a later step of the core
+(`Input::RequestDone`). To stop the sequence on a failure, the core would have to hold the rest of it until the answer
+comes, with a time after which it gives up, and decide what a press in the meantime, a restart, or "oops" does to a
+sequence held half-run. The same would then be asked of a play that the speaker refuses after it accepted the command.
 
 A jukebox for a child also makes the default questionable: "good night" dims the light and plays lullabies, and a
 light gateway that is off would leave the child without the lullabies.
@@ -40,3 +40,5 @@ as a whole before anything runs, which covers what the core can know in advance.
   not kept.
 - Option 2 stays possible later, by a new ADR: it would add a held sequence to the core's state and `on-error` to
   the schema, without changing what a sequence that does not fail does.
+
+[plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md

@@ -2,7 +2,7 @@
 
 - Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-12-01
-- Requirements: F-OUT-0, F-OUT-4, F-OUT-5, F-SRC-3, NF-PLAT-1; decision D5 of `plan-0.1.md`
+- Requirements: F-OUT-0, F-OUT-4, F-OUT-5, F-SRC-3, NF-PLAT-1; decision D5 of [`plan-0.1.md`][plan-0.1]
 
 ## Context and problem statement
 
@@ -76,3 +76,5 @@ Option 1, as the owner decided for a library in the process.
 
 The plugin is one crate behind the output contract; the device, the decoders or the whole of it can be replaced
 without touching another crate.
+
+[plan-0.1]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.1.md

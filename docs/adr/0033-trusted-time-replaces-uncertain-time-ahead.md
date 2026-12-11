@@ -1,6 +1,6 @@
 # 0033. Trusted time replaces an uncertain time that is ahead of it
 
-- Status: accepted (2026-12-03, by the project owner, as decision D47 of `plan-0.3.md`)
+- Status: accepted (2026-12-03, by the project owner, as decision D47 of [`plan-0.3.md`][plan-0.3])
 - Date: 2026-12-03
 - Requirements: NF-OFF-4, NF-OFF-5, F-RULE-1, F-RULE-2, scenario S-27; ADR 0018
 
@@ -10,10 +10,10 @@ ADR 0018 gives the time service two rules that guard limits against a clock set 
 time earlier than one it has reported before, and the household date, which daily limits count by, only moves
 forward.
 
-The review of row A1 of `plan-0.3.md` found a trap in them. Take a board whose clock module is set years ahead, as
-after a flat battery or a wrong setting by hand. It starts with an empty state folder and no network, so the system's
-clock is not synchronised, and it has nothing better: it reports that future time, uncertain, and the household date
-is in the future. When the network comes and the clock is synchronised, the real time is earlier than the time
+The review of row A1 of [`plan-0.3.md`][plan-0.3] found a trap in them. Take a board whose clock module is set years
+ahead, as after a flat battery or a wrong setting by hand. It starts with an empty state folder and no network, so the
+system's clock is not synchronised, and it has nothing better: it reports that future time, uncertain, and the household
+date is in the future. When the network comes and the clock is synchronised, the real time is earlier than the time
 reported. The service may not report it, so its time stands still until the real time catches up, years later. The
 household date stays in the future, and daily limits never open a new day. Nothing but deleting the state folder
 gets the node out.
@@ -51,9 +51,11 @@ Option 1.
   so a child may get a day's allowance twice on the day the clock is corrected. This favours the bypass, against the
   rule of ADR 0018 that the worst case favours the restriction; it happens only after a time that was never
   trusted, and once.
-- A hardware clock that kept running (source 3 of ADR 0018) counts as trusted. Row D44 of `plan-0.3.md` leaves it
-  for later, and none is read now, so a clock module's time is uncertain today and this rule covers it. When source
-  3 is built, a hardware clock set ahead would be trusted and the trap would return. That row decides whether a
+- A hardware clock that kept running (source 3 of ADR 0018) counts as trusted. Row D44 of [`plan-0.3.md`][plan-0.3]
+  leaves it for later, and none is read now, so a clock module's time is uncertain today and this rule covers it. When
+  source 3 is built, a hardware clock set ahead would be trusted and the trap would return. That row decides whether a
   hardware clock is trusted before a time from source 1 or 2 has confirmed it once.
 - Row A1, built as ADR 0018 says, is changed to this rule before row B3 brings limits that count by the household
   date.
+
+[plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md

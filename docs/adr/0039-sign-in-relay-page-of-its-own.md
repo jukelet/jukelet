@@ -2,7 +2,7 @@
 
 - Status: proposed (the owner chose this in conversation on 2026-12-11; he accepts it by changing this line himself)
 - Date: 2026-12-11
-- Requirements: V-2, F-SRC-9, NF-SEC-1; Q-03; D240 to D242 of `plan-0.4.md`; changes ADR 0019
+- Requirements: V-2, F-SRC-9, NF-SEC-1; Q-03; D240 to D242 of [`plan-0.4.md`][plan-0.4]; changes ADR 0019
 
 ## Context and problem statement
 
@@ -95,3 +95,5 @@ Option 1.
 
 Moving the page later breaks every household's registered address, so the address is the costly part. The page's
 contents can change at any time, the format of `state` only together with the node.
+
+[plan-0.4]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.4.md

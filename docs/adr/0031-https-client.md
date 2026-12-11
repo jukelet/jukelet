@@ -2,7 +2,7 @@
 
 - Status: accepted (2026-12-01, by the project owner)
 - Date: 2026-12-01
-- Requirements: A-6, F-SRC-3, F-OUT-0, NF-PLAT-1; ADR 0015; decision D17 of `plan-0.1.md`
+- Requirements: A-6, F-SRC-3, F-OUT-0, NF-PLAT-1; ADR 0015; decision D17 of [`plan-0.1.md`][plan-0.1]
 
 ## Context and problem statement
 
@@ -71,3 +71,5 @@ not see.
 
 The client is used through a few functions of the host. Another TLS provider is a change of one line and a dependency;
 another client is a change of the proxy and of the sources that fetch.
+
+[plan-0.1]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.1.md

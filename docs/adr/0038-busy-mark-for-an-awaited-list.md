@@ -2,7 +2,7 @@
 
 - Status: proposed (the owner agreed in conversation on 2026-12-07; he accepts it by changing this line himself)
 - Date: 2026-12-08
-- Requirements: NF-PERF-1, F-EXP-9, F-SRC-9; ADR 0022, ADR 0003; D172, D176 and D224 of `plan-0.4.md`
+- Requirements: NF-PERF-1, F-EXP-9, F-SRC-9; ADR 0022, ADR 0003; D172, D176 and D224 of [`plan-0.4.md`][plan-0.4]
 
 ## Context and problem statement
 
@@ -64,3 +64,5 @@ opened yet.
 
 Local to the core's navigation (`awaited` of a shown surface), to the input the host steps when a list is awaited,
 and to the two places in the host that step it; taking it out leaves the tile as it was before the press.
+
+[plan-0.4]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.4.md
