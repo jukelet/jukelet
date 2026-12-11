@@ -4,10 +4,11 @@
 > [`roadmap.md`](roadmap.md), section 0.6; this document only orders the work, and is kept current as
 > [`plan-0.5.md`](plan-0.5.md) is.
 
-Two pieces of 0.6 do not wait for users, roles and tokens (ADR 0023) and are planned here: the MQTT plugin with
-Home Assistant's discovery (stage A) and content packs (stage B). The MCP adapter and the complete CLI get their
-stages once the users rows of [`plan-0.4.md`](plan-0.4.md) are merged, since every tool call needs a token and its
-scopes.
+Three pieces of 0.6 do not wait for users, roles and tokens (ADR 0023) and are planned here: the MQTT plugin with
+Home Assistant's discovery (stage A), content packs (stage B), and an MCP bridge for an assistant on the node's own
+machine (stage C, first row). The rest of the MCP adapter needs a token and its scopes for every call over the
+network; its rows are in stage C and wait for the users rows of [`plan-0.4.md`](plan-0.4.md). The complete CLI gets
+its stage once those are merged.
 
 The rules of [`plan-0.5.md`](plan-0.5.md), section 3, hold for these rows too: one row a pull request, the API's
 generated files changed by one pull request at a time, the contract's version given at the merge, no plan or
@@ -29,7 +30,7 @@ are those of that commit. Three things found then:
 
 Taken as recommended, as section 2 of [`plan-0.5.md`](plan-0.5.md) says (the owner, 2026-12-11): a row builds what
 is recommended and says so in its pull request, and the owner confirms or changes it afterwards. They are the
-numbered points under each stage's table, D298 to D310, and those rows added later.
+numbered points under each stage's table, D298 to D310 and D430 to D437, and those rows added later.
 
 ## 3. Stages
 
@@ -181,3 +182,113 @@ alongside A4–A6.
 - availability of Spotify items in other countries;
 - dead stations and feeds;
 - whether the reference speaker plays LibriVox or Archive.org addresses, which redirect.
+
+### C. MCP adapter (F-MCP-1 to F-MCP-7, NF-SEC-8; S-05, S-24)
+
+**Why now.** On 2026-12-11 the owner asked for a local MCP as soon as possible, to use it from an assistant on the
+machine where the node runs. So the stage is split. C1 needs no users. The rows after it wait for them.
+
+**What is fixed already:**
+- **ADR 0007.** One API serves the WebUI, the CLI and MCP. The MCP server is an adapter in the daemon with Streamable
+  HTTP, "plus a small stdio bridge binary for local agents". The adapter is the only place that knows the MCP
+  revision. A test lists every operation without an MCP mapping.
+- **ADR 0023.** The stdio bridge runs as the local user, with a token from its configuration. Privileged operations
+  wait for a confirmation outside the conversation (F-MCP-7). Tool descriptions mark destructive operations. The
+  privileged list starts wide.
+- **NF-SEC-8 and Q-09.** MCP serves the local network only, with tokens and no OAuth.
+
+**What the code offers** (`main` at `49b5a913`, 2026-12-11):
+- **The operations.** There are 31: 15 commands and 16 queries, each with a JSON Schema
+  (`jukelet_api::document::operations`). The users rows of `plan-0.4.md`, merged later that day, added
+  `setup.status`, `setup.show-code`, `setup.finish`, `user.list`, `user.create`, `user.remove`, `user.set-role` and
+  `user.set-password`.
+- **Who asks.** `server.rs`'s guard takes every request from the machine itself as `Caller::local()`, an
+  administrator without a user (`caller.rs`). The CLI asks the node that way. So until tokens exist, whatever asks
+  over loopback may do everything, and a bridge must limit what it offers by itself.
+- **What F-MCP-2 lacks.** The API cannot play an item, pause and resume, skip, or set the volume; A2 plans the
+  volume command. Today an assistant plays and pauses only by pressing a key.
+
+**MCP**, read on modelcontextprotocol.io on 2026-12-11:
+- **The current revision is 2026-07-28.** It has no `initialize`. Every request names its revision and the
+  client's capabilities in `_meta`, `server/discover` is required, and results carry `resultType` and caching hints.
+- **Earlier revisions** (2025-11-25, 2025-06-18) open with `initialize`. Clients built on an SDK of before
+  2026-07-28 still do; a client that speaks both asks `server/discover` first.
+- **A server may speak both.** Each request says which.
+
+```mermaid
+flowchart LR
+  A["Assistant on the node's machine"] -- "MCP on stdin and stdout" --> M["jukelet mcp"]
+  M -- "HTTP on 127.0.0.1: the local caller" --> N["jukeletd"]
+  L["Assistant on the LAN, C3"] -. "Streamable HTTP with a token" .-> N
+```
+
+| id | what is built | needs hardware | state |
+|---|---|---|---|
+| C1 | `jukelet mcp [--node <host:port>]`: the stdio bridge, as a subcommand of the CLI. JSON-RPC written by hand, both eras. A tool for each query and for each command D432 offers, generated from the API's operations and schemas; a test fails for a command that is neither offered nor refused with a reason. Each offered query is also a resource. What the node refuses comes back as the tool's error in the API's own words; a refused tool is refused without asking the node. The owner's page is `docs/install.md`, section 8. **Serves** F-MCP-2 and F-MCP-4 in part, F-MCP-6 (stdio). **Files** `crates/jukelet/src/mcp.rs`, `crates/jukelet/src/mcp/catalogue.rs`, `crates/jukelet/tests/mcp.rs`, `docs/install.md`. **Needs** – | no | not started |
+| C2 | The operations F-MCP-2 lacks: play an item on an output for a profile, pause and resume, next and previous; the volume comes with A2. Each goes through the checks a press goes through, and is then offered to the local assistant (D432). **Serves** F-MCP-2. **Files** `crates/jukelet-api/src/playback.rs`, `node/api.rs`, `server.rs`, `crates/jukelet/src/mcp/catalogue.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** –; serialise with every other row that changes the API | no | not started |
+| C3 | The adapter in `jukeletd`: Streamable HTTP at `/mcp` on the LAN, a bearer token on every request, `Origin` checked. C1's protocol moves to a crate both use, or the bridge relays (D430). **Serves** F-MCP-6, NF-SEC-8. **Needs** the users and tokens rows of `plan-0.4.md` | no | not started |
+| C4 | The bridge with a token from its configuration (ADR 0023) in place of the local caller. The tools are listed by the token's scopes, and D432's lists give way to them. **Serves** F-MCP-5. **Needs** the tokens rows | no | not started |
+| C5 | Confirmation outside the conversation: a privileged tool answers "confirmation pending", and a person confirms in the WebUI. Destructive tools are marked in their descriptions and with `destructiveHint`. **Serves** F-MCP-7, F-MCP-5, S-24. **Needs** C4 | no | not started |
+| C6 | Proposals with a preview: the assistant proposes a change of the configuration as a change set, which a person sees and applies, with undo and an entry in the audit log. **Serves** F-MCP-3, F-MCP-5, S-05. **Needs** C5 and change sets in the API | no | not started |
+| C7 | The resources of F-MCP-4 that no query gives yet (the configuration, its schema, profiles, statistics), and subscriptions to what plays, from the event stream. **Serves** F-MCP-4. **Needs** C3 | no | not started |
+| C8 | F-MCP-1's parity test: every operation is a tool under the scope that allows it, and every action of the panel is an operation. **Serves** F-MCP-1. **Needs** C4, C5 | no | not started |
+| C9 | S-05 and S-24 by hand, with a real assistant on the LAN and the published tool descriptions; recorded here | a real assistant | not started |
+
+**Can run in parallel:** C2 beside C1, serialised with the other rows that change the API. C7's queries beside C3.
+
+**Open decisions:**
+- **D430**, **Shape of the local bridge:** a subcommand, `jukelet mcp`, of the CLI that is already installed, not a
+  program of its own. ADR 0007 asks for "a small stdio bridge binary"; the CLI is that binary, with nothing more to
+  install, and it already asks the node as every command does. The protocol stays in one module, the only place
+  that knows the revision. When C3 brings the adapter into the daemon, the module moves to a crate both use, or the
+  bridge relays to the daemon's `/mcp`. For the owner: whether ADR 0007's "binary" means a program of its own.
+- **D431**, **Who the bridge is to the node:** the local caller, as every command of the CLI is, until tokens exist.
+  ADR 0023's token in the bridge's configuration comes with C4. Reason: nothing can sign a request today, and the
+  guard admits only the machine itself.
+- **D432**, **What a local assistant may call:** every query. Of the commands, `surface.press`, `playback.stop` and
+  `favourite.set`, which do what a key does and can be undone. The rest are refused, each with a reason the
+  assistant is told. A new query is offered as it lands. A new command is offered to no assistant until it is put on
+  one of the two lists, and a test fails until then. Reasons:
+  - as the local caller the bridge could do everything, and ADR 0023 says the privileged list starts wide;
+  - a press asks for a PIN on the device, and rules and limits refuse it as they refuse a key;
+  - `station.switch-profile` asks for no PIN, so the assistant presses the profile's key instead;
+  - a mode changes which rules bind, and `counters.reset` lifts a limit;
+  - `config.change` waits for C6, and sign-ins are a person's;
+  - setting the node up and managing users are privileged (ADR 0023), and the list of users is identity data
+    (F-CFG-10), so `setup.*` and `user.*` are refused, their queries too;
+  - editing progress and `series.restart` cannot be undone from the device.
+- **D433**, **Tool names:** the operation's name with `.` as `_` (`playback_now-playing`). Reason: MCP allows dots,
+  but the Claude API takes `^[a-zA-Z0-9_-]{1,128}$` (platform.claude.com, read 2026-12-11), and Claude Code replaces
+  other characters with `_`. No operation's name has an `_`, so the mapping goes both ways.
+- **D434**, **Revisions:**
+  - 2026-07-28, request by request;
+  - 2025-11-25 and 2025-06-18 after `initialize`, for the rest of the process. An `initialize` that names another
+    revision is answered with 2025-11-25;
+  - 2025-03-26 is left out, since it requires JSON-RPC batches.
+
+  Reason: clients on older SDKs still open with `initialize`, and F-MCP-6 asks for the current revision.
+- **D435**, **Library:** JSON-RPC written by hand with `serde_json`, no MCP crate. Reasons:
+  - rmcp 3.13.0 (Apache-2.0, released 2026-12-09) would add `futures`, `tracing`, `async-trait`, its macros and
+    `unicode-general-category`, and a tokio runtime to a CLI that is synchronous;
+  - the bridge needs seven methods.
+
+  What it adds to the build: nothing new; `schemars` and `serde_urlencoded` are in `Cargo.lock` already. Look again
+  with C3, where Streamable HTTP is more to write.
+- **D436**, **Schemas and answers:**
+  - a tool's input schema is the API's, whole: JSON Schema 2020-12, with no `$ref` unless a type contains itself;
+  - its description is the API's documentation of the operation;
+  - only `readOnlyHint` is given;
+  - an answer goes back as the API's JSON in a text content, without `outputSchema` or `structuredContent`.
+
+  Reason: there is one schema, the API's. Structured output waits for a client that uses it.
+- **D437**, **Resources:** a query that needs no field is a resource, `jukelet://queries/<name>`. One that takes
+  fields is a template, `jukelet://queries/<name>{?fields}`. Reading one asks the query. Reason: F-MCP-4 names the
+  state an assistant reads before it acts, and the resources are made as the tools are.
+
+**Not built in this stage's first row:** subscriptions, prompts, completions and logging; cancelling a call, since
+each call is answered before the next is read; `outputSchema`.
+
+**Cannot be verified without users or a real assistant:**
+- that a real assistant starts the bridge and calls its tools as the tests' made-up client does;
+- how a model uses the tool descriptions (S-05, S-24);
+- tokens, scopes and the confirmation, until users exist.
