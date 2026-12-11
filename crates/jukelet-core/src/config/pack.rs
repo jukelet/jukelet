@@ -732,8 +732,12 @@ struct Sampled {
 /// The section the rules of [`sample_templates`] are put in: a pack has no rules of its own.
 const SAMPLED: &str = "rules";
 
+/// The namespace of the keys of the rules of [`sample_templates`]. A pack writes its keys without one, so these
+/// take none of its own, as the key of a mode's rule, which shares the household's keys of rules.
+const SAMPLE: &str = "template";
+
 /// Puts into a pack's document a rule for each of its templates, made with a value in every hole, under `rules`,
-/// which a pack does not otherwise have, by the template's name. Validated with the rest of the pack, these rules
+/// which a pack does not otherwise have, by the template's name in the namespace [`SAMPLE`]. Validated with the rest of the pack, these rules
 /// show what each template itself refers to: within the pack only, as everything else of a pack. A default is the
 /// template's own value too. What a hole without a default stands for is the household's to give in the rule it
 /// makes from the template, and is checked there. [`placed`] takes a problem of such a rule back to its template.
@@ -754,7 +758,7 @@ fn sample_templates(document: &mut Map<String, Value>) -> Sampled {
         rule.insert("scope".into(), Value::from("household"));
         let mut rule = Value::Object(rule);
         harmless(&mut rule);
-        rules.insert(sampled.template.clone(), rule);
+        rules.insert(format!("{SAMPLE}/{}", sampled.template), rule);
         holes.insert(sampled.template, sampled.holes);
     }
     if !rules.is_empty() {
@@ -791,7 +795,9 @@ fn in_sampled<'a>(
     sampled: &'a Sampled,
     path: &'a str,
 ) -> Option<(&'a str, &'a str, &'a [templates::Hole])> {
-    let rest = path.strip_prefix(SAMPLED)?.strip_prefix('.')?;
+    let rest = (path.strip_prefix(SAMPLED)?.strip_prefix('.')?)
+        .strip_prefix(SAMPLE)?
+        .strip_prefix('/')?;
     let (template, inside) = rest.split_once('.').unwrap_or((rest, ""));
     let holes = sampled.holes.get(template)?;
     Some((template, inside, holes))

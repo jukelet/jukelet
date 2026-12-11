@@ -618,6 +618,29 @@ fn a_pack_that_cannot_be_read_whole_is_never_valid() {
 }
 
 #[test]
+fn a_template_and_a_rule_of_a_mode_may_share_a_name() {
+    let pack = json!({
+        "schema": 1,
+        "modes": {
+            "night": {
+                "name": "Night",
+                "rules": { "quiet": { "scope": "household", "template": "quiet", "with": { "from": "19:00" } } },
+            },
+        },
+        "rule-templates": {
+            "quiet": {
+                "parameters": { "from": { "type": "time" } },
+                "rule": {
+                    "if": { "time-between": ["$from", "07:00"] },
+                    "then": [{ "restrict": { "play": "deny" } }],
+                },
+            },
+        },
+    });
+    assert_eq!(validated(&[pack]), Vec::<String>::new());
+}
+
+#[test]
 fn a_default_of_a_template_of_a_pack_is_the_pack_s() {
     // A default is written in the pack: it names what the pack defines, as the rest of the template does.
     let pack = json!({
