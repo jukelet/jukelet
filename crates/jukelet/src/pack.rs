@@ -10,22 +10,13 @@ use std::path::Path;
 fn brings(checked: &Checked) -> String {
     let mut said = Vec::new();
     for (section, one) in PERMITTED {
-        let count = match (checked.document.get(section), section) {
-            (Some(Value::Object(speech)), "speech") => {
-                (speech.get("recorded").and_then(Value::as_array)).map_or(0, Vec::len)
-            }
-            (Some(Value::Object(entities)), _) => entities.len(),
+        let count = match checked.document.get(section) {
+            Some(Value::Object(entities)) => entities.len(),
             _ => 0,
-        };
-        let one = match section {
-            "items" => "item with behaviour values",
-            "speech" => "recording",
-            _ => one,
         };
         // Of the words for one, only "series" is its own plural.
         let many = match one {
             "series" => "series".to_string(),
-            "item with behaviour values" => "items with behaviour values".to_string(),
             one => format!("{one}s"),
         };
         match count {

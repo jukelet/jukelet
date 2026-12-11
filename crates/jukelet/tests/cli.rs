@@ -569,9 +569,6 @@ trees:
   tales:
     roots:
       - { key: grimm, name: Grimm, items: [itm_0000000000000000000000000a] }
-speech:
-  recorded:
-    - { language: pl, text: Dobranoc, file: dobranoc.ogg }
 ";
 
 /// A folder of a test with a pack in it, `classic-tales`, made of these files.
@@ -604,7 +601,7 @@ fn pack_check_says_whether_a_pack_may_be_imported() {
         jukelet(&folder, &["pack", "check", "classic-tales"]),
         (
             Some(0),
-            "The pack classic-tales 1.2.0 is valid: 2 screens, 1 collection, 1 tree, 1 recording.\n".into(),
+            "The pack classic-tales 1.2.0 is valid: 2 screens, 1 collection, 1 tree.\n".into(),
             String::new()
         )
     );

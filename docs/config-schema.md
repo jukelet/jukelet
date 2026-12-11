@@ -2409,9 +2409,9 @@ read: a pack is a folder.
   keys. A key the manifest does not know is refused. The plugins and the capabilities are read and not yet compared with
   what a node has, which is the import's.
 - A document of a pack is written as a household's is, and has only the sections `screens`, `templates`, `series`,
-  `collections`, `trees`, `modes`, `rule-templates`, `scenes`, `items` and `speech`. Every other section is refused,
-  with the reason: the household's `sources`, `outputs`, `stations`, `profiles`, `rules`, `http-requests`, `household`
-  and `behaviours`, and `plugins` and `packs`. Of `speech` a pack has `recorded` only.
+  `collections`, `trees`, `modes`, `rule-templates` and `scenes`. Every other section is refused, with the reason: the
+  household's `sources`, `outputs`, `stations`, `profiles`, `rules`, `http-requests`, `household` and `behaviours`,
+  `plugins` and `packs`, and for now `items` and `speech` (D314, below).
 - The keys of a pack's entities are written without a namespace (`stories`, not `classic-tales/stories`); a key with
   one is refused. The node is to put them in the pack's namespace when it reads the pack as a layer (D305), which is not
   built yet. Within a pack, as within a household's layer, an entity is in one document, and every document says
@@ -2441,10 +2441,19 @@ Where the draft of section 7 met the code:
   HTTP requests, while section 3 says what a profile in a pack may contain. Decision D306, put to the owner and built as
   recommended: profiles and `http-requests` are refused, and scenes are allowed; that an import lists them for review
   (threat model 4.6) comes with the import.
-- "Behaviours for its own entities": the values on the pack's screens, placements and collections, of its modes, and of
-  single items (`items`) are allowed; the section `behaviours`, the values for the whole household and for item types,
-  is refused.
-- "Speech recordings": `speech.recorded` only. A voice (`speech.voices`) runs a program, and a pack is data.
+- "Behaviours for its own entities": the values on the pack's screens, placements and collections and of its modes are
+  allowed; the section `behaviours`, the values for the whole household and for item types, is refused, and so, for
+  now, are the values on single items (`items`). An item is nobody's: its identifier comes from its source's kind and
+  the source's own identifier (ADR 0020), so the item a pack places is the one the household places too, and a value
+  on it holds wherever it is shown. `core.hidden` would hide the household's own, `core.favourite.to-account` and
+  `core.account.<source>` would reach a service account, and even a label would rename the household's tile. A pack
+  sets what it needs on its own screens and placements, where a placement has a label and an icon of its own. Decision
+  D314 of `plan-0.6.md`, put to the owner: refused until values can hold for the pack's own placements only.
+- "Speech recordings": refused for now, with `speech` as a whole. A recording is said in the place of its text, as the
+  node would say it (`speech.recorded`, "Speech as built"), whoever says the text, so a pack's recording of the text of
+  a PIN prompt would be said in its place; a pack's own messages cannot be told apart from the node's and the
+  household's before the layer puts the pack in its namespace (row B2). A voice (`speech.voices`) runs a program, and a
+  pack is data. Decision D314, as above.
 - `requires.schema` is not read: the manifest's `schema` and every document's say it already.
 - `attach-suggestion` is not read: the profile template that it names is nowhere in the schema. Which profiles a pack is
   attached to is the import's to say (row B4).
