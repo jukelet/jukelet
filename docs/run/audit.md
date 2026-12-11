@@ -1,0 +1,56 @@
+# The audit trail
+
+The node keeps a record of who changed what on it: its audit trail. Where the [log](log.md) follows what the node
+does, the trail says who asked for a change and what it changed.
+
+## What it records
+
+| An entry | When |
+|---|---|
+| The configuration was changed | Something was changed in the WebUI or through the API. The entry names each setting changed, not the value it was given. |
+| The change was not made after all | A change written to the trail could then not be put into effect; the configuration stayed as it was. |
+| An account was signed in or out | An account of a source, such as a music service, was signed in or signed out. |
+| The node was set up | Its first administrator was made with the setup code. |
+| A user was made, given a role, given a new password or taken away | Someone changed the node's users. |
+
+Each entry says when, and who asked: *this machine* while nobody signs in, as the node answers requests from the
+machine it runs on only, and the user once people sign in.
+
+It never holds a password, the setup code, a value of the configuration or anything a person brought back from a
+music service's sign-in. It does name settings by their keys, and a profile's key is often a child's name.
+
+It does not record what is done outside the node: an edit of the configuration's files, or the commands of `jukeletd`
+such as `jukeletd user password`.
+
+## Reading it
+
+Only an administrator may read it; while nobody signs in, that is whoever uses the machine the node runs on. There:
+
+```sh
+jukelet audit log
+```
+
+It prints every entry, oldest first, one a line: its number, the time, who, and what. A later entry may name an
+earlier one by its number.
+
+```text
+41  2027-03-02T18:04:11Z  this machine: changed the configuration: set screens.stories.name
+42  2027-03-02T18:06:40Z  this machine: made the user bob, a member
+```
+
+`(time uncertain)` after the time says that the node's clock was not synchronised then. `--node <address>:<port>`
+names the node when it does not answer at `127.0.0.1:7878`.
+
+## How long it is kept
+
+The node keeps every entry of the last 90 days, and older ones only while the trail has no more than a thousand.
+While the machine's clock is not set (it shows a year before 2020), the node keeps the newest thousand alone.
+
+The trail is in `state.db` in the state folder, so a [backup](backups.md) holds it. A node started without a state
+folder keeps it only while it runs.
+
+## When it cannot be written
+
+If the trail cannot be written, as when the state folder's disk is full, the log says why. A change of the
+configuration is then not made. A sign-in, a sign-out or a change of users has already happened by then: it stays,
+and the answer says that the trail lacks it.
