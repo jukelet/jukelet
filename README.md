@@ -31,7 +31,8 @@ What a node does today:
   key from its menu on a long press;
 - reads its configuration from YAML files and applies an edit while it runs.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to run a node with these devices.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to run a node with these devices, and
+[`docs/install.md`](docs/install.md) how to install one on a Raspberry Pi or another Linux machine, started at boot.
 
 ## Try it
 
