@@ -16,9 +16,10 @@
 //! an error for the client, so a plugin that hangs does not hang the server with it.
 //!
 //! **Who may call.** Nobody can sign in yet (ADR 0023), so the API serves the machine it runs on and nobody else: it
-//! listens on a loopback address only, and it refuses requests that a web page of another site makes a browser send
-//! (NF-SEC-3). Every request it lets through is asked as [`Caller::local`], whoever uses this machine; the node's
-//! operations decide from the caller what it may do. Serving the API to the local network (NF-SEC-8) waits for
+//! listens on a loopback address only, and it refuses requests from another address, requests a proxy passed on
+//! (ADR 0023) and requests that a web page of another site makes a browser send (NF-SEC-3). Every request it lets
+//! through is asked as [`Caller::local`], whoever uses this machine; the node's operations decide from the caller what
+//! it may do. Serving the API to the local network (NF-SEC-8) waits for
 //! sign-in; the one thing the server can serve there is media, as the next paragraph says.
 //!
 //! **Media on the local network** (decision D1 of `plan-0.1.md`): a network speaker cannot fetch from the machine's
@@ -325,8 +326,10 @@ impl Server {
                 let media_api = api.clone();
                 let hooks_api = api.clone();
                 let hooks_ended = ended.clone();
-                let api_serving = axum::serve(listener, router(api, address, pages))
-                    .with_graceful_shutdown(until(ended.clone()));
+                let api_service =
+                    router(api, address, pages).into_make_service_with_connect_info::<SocketAddr>();
+                let api_serving =
+                    axum::serve(listener, api_service).with_graceful_shutdown(until(ended.clone()));
                 // The same for the API's own `/media` and its streams to clients: a moment, then cut.
                 let grace = ended.clone();
                 let api_server = async move {
@@ -696,25 +699,67 @@ pub(crate) fn address_on_the_network() -> Option<std::net::IpAddr> {
     (is_local(address) && !address.is_loopback()).then_some(address)
 }
 
-/// Refuses what a page of another site makes a browser send (NF-SEC-3), and says who asks for what it lets through:
-/// whoever uses this machine, [`Caller::local`], as the server listens on a loopback address only. Whether the caller
-/// may do what it asks is decided by the node's operation, not here.
+/// Lets through what this machine asks, and says who asks: whoever uses this machine, [`Caller::local`]. Whether the
+/// caller may do what it asks is decided by the node's operation, not here. A request that is not this machine's is
+/// refused, as there is no caller it could be asked as:
 ///
-/// A browser may be tricked into calling this server in two ways. A page of another site can address
-/// `localhost` directly; the browser then names that site in `Origin`. Or the site's own name can be made to
-/// resolve to this machine (DNS rebinding); the browser then names the site in `Host`. So `Host` must be this
-/// server, and `Origin`, where a browser sends one, must be this server too.
+/// - **From another machine.** The server listens on a loopback address, so a sender elsewhere cannot connect; the
+///   sender's address is checked all the same, so that the local caller never rests on the listener alone.
+/// - **Passed on by a proxy** (ADR 0023): a proxy on this machine connects from a loopback address, and the person it
+///   passes on may be anywhere. A request with a forwarding header (`Forwarded`, `X-Forwarded-For` and the like) is
+///   refused, as no proxy can be configured yet. A proxy that sends none of these cannot be told from a program of
+///   this machine (threat model 4.10).
+/// - **Made by a page of another site** (NF-SEC-3). A browser may be tricked into calling this server in two ways. A
+///   page of another site can address `localhost` directly; the browser then names that site in `Origin`. Or the
+///   site's own name can be made to resolve to this machine (DNS rebinding); the browser then names the site in
+///   `Host`. So `Host` must be this server, and `Origin`, where a browser sends one, must be this server too.
 async fn guard(port: u16, mut request: Request, next: Next) -> Response {
-    if from_this_machine(port, request.headers()) {
-        request.extensions_mut().insert(Caller::local());
-        next.run(request).await
-    } else {
-        failure(
+    let from = (request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<SocketAddr>>())
+    .map(|axum::extract::ConnectInfo(from)| from.ip());
+    if !from.is_some_and(|from| from.to_canonical().is_loopback()) {
+        return failure(
+            ErrorKind::Permission,
+            "not-local",
+            "this API answers requests from this machine only",
+        );
+    }
+    if forwarded(request.headers()) {
+        return failure(
+            ErrorKind::Permission,
+            "forwarded",
+            "this API answers no request that a proxy passed on",
+        );
+    }
+    if !from_this_machine(port, request.headers()) {
+        return failure(
             ErrorKind::Permission,
             "foreign-origin",
             "this API answers requests made to and from this machine only",
-        )
+        );
     }
+    request.extensions_mut().insert(Caller::local());
+    next.run(request).await
+}
+
+/// Whether a request carries a header that a proxy adds to say whom it passes a request on for.
+fn forwarded(headers: &HeaderMap) -> bool {
+    headers.keys().any(|name| {
+        let name = name.as_str();
+        name.starts_with("x-forwarded-")
+            || [
+                "forwarded",
+                "via",
+                "x-real-ip",
+                "x-client-ip",
+                "client-ip",
+                "true-client-ip",
+                "x-cluster-client-ip",
+                "cf-connecting-ip",
+            ]
+            .contains(&name)
+    })
 }
 
 fn from_this_machine(port: u16, headers: &HeaderMap) -> bool {
@@ -1587,6 +1632,7 @@ mod callers {
     use super::{Api, Ask, Call, Message, Pages, router};
     use crate::caller::Caller;
     use axum::body::Body;
+    use axum::extract::ConnectInfo;
     use axum::http::Request;
     use std::net::SocketAddr;
     use std::time::Duration;
@@ -1595,6 +1641,11 @@ mod callers {
     /// Sends a request through the API's router to a node that takes what it is asked and answers nothing, and says
     /// as whom the request reached the node; none if it did not reach it.
     fn asked_as(request: Request<Body>) -> Option<Caller> {
+        answered(request).1
+    }
+
+    /// The status of the answer to a request sent as [`asked_as`] sends it, and as whom it reached the node.
+    fn answered(request: Request<Body>) -> (u16, Option<Caller>) {
         let (node, inbox) = std::sync::mpsc::channel();
         let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
         let address: SocketAddr = "127.0.0.1:4000".parse().unwrap();
@@ -1608,11 +1659,23 @@ mod callers {
             .enable_all()
             .build()
             .unwrap();
-        runtime.block_on(router.oneshot(request)).unwrap();
-        taker.join().unwrap()
+        let response = runtime.block_on(router.oneshot(request)).unwrap();
+        (response.status().as_u16(), taker.join().unwrap())
     }
 
+    /// A request to the server at 127.0.0.1:4000, from a program of this machine.
     fn request(method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Request<Body> {
+        sent_from("127.0.0.1:50000", method, path, headers, body)
+    }
+
+    /// A request to the server at 127.0.0.1:4000, from a sender at `from`.
+    fn sent_from(
+        from: &str,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Request<Body> {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
@@ -1620,7 +1683,10 @@ mod callers {
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
-        request.body(Body::from(body.to_owned())).unwrap()
+        let mut request = request.body(Body::from(body.to_owned())).unwrap();
+        let from: SocketAddr = from.parse().unwrap();
+        request.extensions_mut().insert(ConnectInfo(from));
+        request
     }
 
     #[test]
@@ -1655,13 +1721,53 @@ mod callers {
     }
 
     #[test]
+    fn a_request_from_another_machine_or_passed_on_by_a_proxy_reaches_the_node_as_nobody() {
+        let press = |from, headers: &[(&str, &str)]| {
+            let body = r#"{"surface": "deck", "key": 1}"#;
+            answered(sent_from(
+                from,
+                "POST",
+                "/api/v1/commands/surface.press",
+                headers,
+                body,
+            ))
+        };
+        // A sender on the local network, or anywhere else, with the headers a program of this machine sends.
+        assert_eq!(press("192.168.1.20:50000", &[]), (403, None));
+        assert_eq!(press("[fd00::20]:50000", &[]), (403, None));
+        assert_eq!(press("203.0.113.9:50000", &[]), (403, None));
+        // A loopback address of either family is this machine. This node answers nothing, hence 503.
+        assert_eq!(press("[::1]:50000", &[]), (503, Some(Caller::local())));
+        assert_eq!(press("127.0.0.1:50000", &[]), (503, Some(Caller::local())));
+        // A proxy on this machine connects from a loopback address and says whom it passes the request on for.
+        for header in [
+            ("x-forwarded-for", "192.168.1.20"),
+            ("forwarded", "for=192.168.1.20"),
+            ("x-forwarded-host", "jukelet.example"),
+            ("x-real-ip", "192.168.1.20"),
+            ("via", "1.1 proxy"),
+        ] {
+            assert_eq!(
+                press("127.0.0.1:50000", &[header]),
+                (403, None),
+                "{header:?}"
+            );
+        }
+        // A request whose sender is not known is not this machine's either.
+        let mut unknown = request("GET", "/api/v1/queries/node.overview", &[], "");
+        unknown.extensions_mut().remove::<ConnectInfo<SocketAddr>>();
+        assert_eq!(answered(unknown), (403, None));
+    }
+
+    #[test]
     fn a_subscriber_of_the_stream_is_asked_as_the_local_caller() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let (node, inbox) = std::sync::mpsc::channel();
         let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
-        let router = router(Api { node, changes }, address, Pages::None);
+        let router = router(Api { node, changes }, address, Pages::None)
+            .into_make_service_with_connect_info::<SocketAddr>();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
