@@ -618,6 +618,44 @@ fn a_pack_that_cannot_be_read_whole_is_never_valid() {
 }
 
 #[test]
+fn a_default_of_a_template_of_a_pack_is_the_pack_s() {
+    // A default is written in the pack: it names what the pack defines, as the rest of the template does.
+    let pack = json!({
+        "schema": 1,
+        "scenes": { "lights-down": { "steps": [{ "do": "playback.stop" }] } },
+        "rule-templates": {
+            "evening": {
+                "parameters": {
+                    "at": { "type": "time" },
+                    "s": { "type": "key", "default": "good-night" },
+                    "m": { "type": "key", "default": "household-mode" },
+                    "own": { "type": "key", "default": "lights-down" },
+                    "any": { "type": "key" },
+                },
+                "rule": {
+                    "when": { "time": "$at" },
+                    "then": [
+                        { "do": "scene.run", "with": { "scene": "$s" } },
+                        { "do": "mode.start", "with": { "mode": "$m" } },
+                        { "do": "scene.run", "with": { "scene": "$own" } },
+                        { "do": "scene.run", "with": { "scene": "$any" } },
+                    ],
+                },
+            },
+        },
+    });
+    assert_eq!(
+        validated(&[pack]),
+        [
+            "rule-templates.evening.parameters.s.default: there is no scene 'good-night' (where the default is put, at \
+             rule.then.0.with.scene)",
+            "rule-templates.evening.parameters.m.default: there is no mode 'household-mode' in modes (where the \
+             default is put, at rule.then.1.with.mode)",
+        ]
+    );
+}
+
+#[test]
 fn what_a_pack_provides_is_in_it() {
     let pack = gathered(&the_pack());
     let mut written = the_manifest();
