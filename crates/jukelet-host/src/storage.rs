@@ -238,3 +238,68 @@ impl Store for SqliteStore {
         Ok(positions)
     }
 }
+
+/// Writes a copy of the database at `database` into the file `into`, which must not be there or be empty, while
+/// other connections, the node's among them, go on reading and writing the database.
+///
+/// The copy is SQLite's `VACUUM INTO`. It reads the database in one read transaction, which in write-ahead mode
+/// keeps the writers going, so the copy holds every batch committed before it began and none committed after. It
+/// leaves out what deleted rows left behind in free pages. With synchronous commits, which this connection asks
+/// for, SQLite syncs the copy to the disk before it returns; a copy cut off half-way may be incomplete, which is why
+/// it is written under a name of its own and then renamed. The database is opened only to be read, so one that is
+/// not there is an error and not made.
+pub fn copy(database: &Path, into: &Path) -> Result<(), StoreError> {
+    let connection = read_only(database)?;
+    connection
+        .pragma_update(None, "synchronous", "FULL")
+        .map_err(failed)?;
+    // An absolute path, so that a name starting with `file:` is not read as a URI.
+    let into = std::path::absolute(into).map_err(|error| StoreError::Failed(error.to_string()))?;
+    let into = into
+        .to_str()
+        .ok_or_else(|| StoreError::Failed(format!("'{}' is not Unicode text", into.display())))?;
+    connection
+        .execute("VACUUM INTO ?1", params![into])
+        .map_err(failed)?;
+    Ok(())
+}
+
+/// Checks that the file at `path` is a whole state database that this program can open: SQLite's integrity check
+/// passes, and its tables are of a schema this program reads, or of an older one that it migrates when it opens
+/// them. The file is opened only to be read.
+pub fn check(path: &Path) -> Result<(), StoreError> {
+    let connection = read_only(path)?;
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(failed)?;
+    if version == 0 {
+        return Err(StoreError::Failed(
+            "it is not a state database: it has no schema of Jukelet's".into(),
+        ));
+    }
+    if version > SCHEMA {
+        return Err(StoreError::Failed(format!(
+            "it has schema {version} and this program knows schema {SCHEMA}; it was written by a newer version"
+        )));
+    }
+    // The first problem the check finds, or "ok".
+    let checked: String = connection
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(failed)?;
+    if checked != "ok" {
+        return Err(StoreError::Failed(format!(
+            "SQLite's integrity check says: {checked}"
+        )));
+    }
+    Ok(())
+}
+
+/// A connection that only reads the database at `path`, which must be there.
+fn read_only(path: &Path) -> Result<Connection, StoreError> {
+    let path = std::path::absolute(path).map_err(|error| StoreError::Failed(error.to_string()))?;
+    Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(failed)
+}
