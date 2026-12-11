@@ -6,7 +6,10 @@
 
 use crate::settings::{Password, Settings};
 use crate::{Event, Link, Refused};
-use rumqttc::{ConnectReturnCode, ConnectionError, LastWill, MqttOptions, Outgoing, Packet, QoS};
+use rumqttc::{
+    ConnectReturnCode, ConnectionError, LastWill, MqttOptions, Outgoing, Packet, Publish, QoS,
+    Request, Subscribe,
+};
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -311,7 +314,8 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(self, requests: rumqttc::Client, mut connection: rumqttc::Connection) {
+    /// Drives the connection until the client ends. `_requests` keeps the channel of requests open meanwhile.
+    fn run(self, _requests: rumqttc::Client, mut connection: rumqttc::Connection) {
         let mut pause = self.timing.first_retry;
         let mut since: Option<Instant> = None;
         loop {
@@ -319,7 +323,7 @@ impl Worker {
             let ending = self.shared.ending.load(Ordering::SeqCst);
             let parting = self.shared.parting.load(Ordering::SeqCst);
             match polled {
-                // The thread holds a sender of requests itself, so the channel does not close; kept for safety.
+                // The channel of requests stays open while the thread runs; kept for safety.
                 Err(_) => return,
                 Ok(Err(error)) => {
                     self.lost();
@@ -352,10 +356,16 @@ impl Worker {
                 Ok(Ok(_)) if ending && !parting => return,
                 Ok(Ok(rumqttc::Event::Incoming(Packet::ConnAck(_)))) => {
                     since = Some(Instant::now());
+                    // First on the connection, ahead of what the channel of requests still holds from before it:
+                    // what rumqttc has pending goes out before that, and a clean session began with none.
                     let filters = self.shared.filters();
-                    let _ = requests.try_publish(&self.status, QoS::AtMostOnce, true, ONLINE);
+                    let pending = &mut connection.eventloop.pending;
+                    let mut online = Publish::new(&self.status, QoS::AtMostOnce, ONLINE);
+                    online.retain = true;
+                    pending.push_back(Request::Publish(online));
                     for filter in filters.iter() {
-                        let _ = requests.try_subscribe(filter.as_str(), QoS::AtMostOnce);
+                        let subscribe = Subscribe::new(filter.as_str(), QoS::AtMostOnce);
+                        pending.push_back(Request::Subscribe(subscribe));
                     }
                     self.shared.connected.store(true, Ordering::SeqCst);
                     drop(filters);
