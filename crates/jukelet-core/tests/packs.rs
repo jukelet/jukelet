@@ -725,6 +725,52 @@ fn a_pack_names_no_timer() {
 }
 
 #[test]
+fn a_pack_sets_no_behaviour_that_reaches_an_account() {
+    // A mode's values are the whole household's while it is on: its favourites would reach the service accounts, and
+    // its items would be heard with an account the pack chose.
+    let pack = gathered(&[json!({
+        "schema": 1,
+        "modes": {
+            "night": {
+                "name": "Night",
+                "behaviours": {
+                    "core.next": "none",
+                    "core.favourite.to-account": true,
+                    "core.account.music": "parent",
+                    "album": { "core.on-enter": "play", "core.favourite.to-account": true },
+                },
+            },
+        },
+        "collections": {
+            "ours": {
+                "name": "Ours",
+                "static": ["itm_0000000000000000000000000a"],
+                "behaviours": { "core.label": "Ours", "core.account.music": "parent" },
+            },
+        },
+        "screens": {
+            "stories": {
+                "name": "Stories",
+                "behaviours": { "core.sort": "title", "profiles": { "kids": { "player.quality": "high" } } },
+            },
+        },
+    })]);
+    let why = "a pack sets only the behaviours core.on-enter, core.sort, core.next, core.resume, core.series.mode, \
+               core.gesture.long-press, core.letters.groups, core.label, core.icon, core.hidden, which spend and \
+               publish nothing of the household's";
+    assert_eq!(
+        refused(&pack),
+        [
+            format!("0: collections.ours.behaviours.core.account.music: {why}"),
+            format!("0: modes.night.behaviours.album.core.favourite.to-account: {why}"),
+            format!("0: modes.night.behaviours.core.account.music: {why}"),
+            format!("0: modes.night.behaviours.core.favourite.to-account: {why}"),
+            format!("0: screens.stories.behaviours.profiles.kids.player.quality: {why}"),
+        ]
+    );
+}
+
+#[test]
 fn what_a_pack_provides_is_in_it() {
     let pack = gathered(&the_pack());
     let mut written = the_manifest();

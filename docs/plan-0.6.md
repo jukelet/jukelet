@@ -167,6 +167,15 @@ alongside A4–A6.
   screens and placements meanwhile. The other choice is an allowlist of behaviours on items the pack's entities place,
   which still renames or reorders the household's tiles of the same items. Reason: threat model 4.6, a pack cannot
   modify entities outside its namespace. A question put to the owner; built as recommended in B1.
+- **D317**, **Behaviours a pack sets:** a mode's values are those of the whole household while it is on, so a pack's
+  mode could send the household's favourites to its service accounts (`core.favourite.to-account`) or have its items
+  heard with another account (`core.account.<source>`); a pack's collection could do the latter for its items. A pack
+  sets, wherever it sets behaviours, only those of a list that spend and publish nothing of the household's:
+  `core.on-enter`, `core.sort`, `core.next`, `core.resume`, `core.series.mode`, `core.gesture.long-press`,
+  `core.letters.groups`, and on its collections `core.label`, `core.icon` and `core.hidden`; a plugin's behaviour is
+  refused, as it may do anything the plugin does. The other choice is to refuse only the two of accounts, which lets a
+  plugin's behaviour through. Reason: as D314, threat model 4.6. A question put to the owner; built as recommended in
+  B1.
 
 **Cannot be verified without real services:**
 - availability of Spotify items in other countries;
