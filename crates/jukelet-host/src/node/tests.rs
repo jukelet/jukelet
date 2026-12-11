@@ -486,6 +486,9 @@ impl Store for Broken {
     fn last(&self, _: &str) -> Result<u64, StoreError> {
         Err(StoreError::Failed("the card is gone".into()))
     }
+    fn purge(&mut self) -> Result<jukelet_core::storage::Purge, StoreError> {
+        Err(StoreError::Failed("the card is gone".into()))
+    }
     fn apply(&mut self, _: Vec<jukelet_core::storage::Write>) -> Result<Vec<u64>, StoreError> {
         Err(StoreError::Failed("the card is gone".into()))
     }

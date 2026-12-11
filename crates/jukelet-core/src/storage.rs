@@ -7,6 +7,10 @@
 //! out (F-STAT-5). A **batch** applies several writes together or not at all, which is how the core keeps, say,
 //! a history entry and the counter it changes in step when the power is cut (NF-REL-2).
 //!
+//! A store may keep copies of what was deleted on its medium, as a database keeps them in free space and in its log.
+//! A **purge** removes them as far as the store can reach; it is for a deletion a person asked for, not for each
+//! write.
+//!
 //! The port is narrow on purpose: no query language, so that a database file on a Raspberry Pi and a flash
 //! store on an ESP32 can both implement it. Hosts execute the core's storage effects with a [`Store`];
 //! [`MemoryStore`] is the implementation for tests and demo mode. The contract suite in [`contract`] runs
@@ -41,15 +45,21 @@ pub enum Write {
     Truncate { journal: String, before: u64 },
     /// Drops the entries of the journal at or after `from` and before `before`, wherever they are in it; nothing
     /// happens if `from` is not before `before`. Positions are not reused.
-    ///
-    /// Erasure carries out a person's deletion (F-STAT-5, NF-PRIV-1), so a store leaves no copy of what a batch
-    /// with an erasure removed where its medium lets it: not in free space and not in a log of earlier writes.
-    /// Truncation, which keeps a journal within its retention, does not promise that.
     Erase {
         journal: String,
         from: u64,
         before: u64,
     },
+}
+
+/// What came of a [`Store::purge`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purge {
+    /// The store removed what it can reach of what was deleted before.
+    Done,
+    /// Another user of the medium, such as a reader taking a backup, kept the purge from finishing. Nothing is lost;
+    /// purge again later.
+    Held,
 }
 
 /// A record as a scan returns it.
@@ -109,6 +119,12 @@ pub trait Store {
     /// Applies all the writes, in order, or none of them. Returns the position of each appended entry, in the
     /// order of the appends. When this returns, the writes survive a loss of power.
     fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError>;
+
+    /// Removes from the medium the copies of what earlier batches deleted, truncated or erased, as far as the store
+    /// can reach them; what the store holds stays as it was. It may write the whole store again, so it is for a
+    /// deletion a person asked for (F-STAT-5, NF-PRIV-1), not for each batch. A store keeps nothing about a purge
+    /// it did not finish: the caller keeps that it owes one, in the batch of the deletion, and purges again.
+    fn purge(&mut self) -> Result<Purge, StoreError>;
 }
 
 /// Checks the names of a batch, so that an implementation can refuse it before it changes anything.

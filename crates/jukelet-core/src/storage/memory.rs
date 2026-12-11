@@ -1,4 +1,4 @@
-use super::{Entry, Record, Store, StoreError, Write, validate};
+use super::{Entry, Purge, Record, Store, StoreError, Write, validate};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -117,5 +117,10 @@ impl Store for MemoryStore {
             }
         }
         Ok(positions)
+    }
+
+    /// What the store dropped is freed memory, which the store cannot reach again.
+    fn purge(&mut self) -> Result<Purge, StoreError> {
+        Ok(Purge::Done)
     }
 }

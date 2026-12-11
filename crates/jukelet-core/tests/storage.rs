@@ -25,7 +25,7 @@ fn a_clone_of_a_memory_store_is_a_snapshot() {
 
 // --- The suite refuses stores that break the contract -------------------------------------------------------
 
-use jukelet_core::storage::{Entry, Record, StoreError, Write};
+use jukelet_core::storage::{Entry, Purge, Record, StoreError, Write};
 
 /// What a broken store gets wrong.
 #[derive(Clone, Copy, PartialEq)]
@@ -38,6 +38,8 @@ enum Fault {
     ErasesThroughBefore,
     /// Answers the position of the last entry still in the journal, not of the last one appended.
     LastOfTheEntriesLeft,
+    /// Loses everything it holds when it purges.
+    PurgeEmpties,
 }
 
 struct Broken {
@@ -87,6 +89,13 @@ impl Store for Broken {
         }
         Ok(positions)
     }
+
+    fn purge(&mut self) -> Result<Purge, StoreError> {
+        if self.fault == Fault::PurgeEmpties {
+            self.inner = MemoryStore::new();
+        }
+        self.inner.purge()
+    }
 }
 
 fn broken(fault: Fault) -> Box<dyn Store> {
@@ -118,4 +127,10 @@ fn a_store_that_erases_the_entry_at_before() {
 #[should_panic(expected = "erasing the last entry keeps its position")]
 fn a_store_that_forgets_the_position_of_an_erased_last_entry() {
     contract::check(&mut || broken(Fault::LastOfTheEntriesLeft));
+}
+
+#[test]
+#[should_panic(expected = "a purge changes nothing that the store holds")]
+fn a_store_that_loses_what_it_holds_when_it_purges() {
+    contract::check(&mut || broken(Fault::PurgeEmpties));
 }

@@ -3,12 +3,14 @@
 //! The database runs in write-ahead mode with synchronous commits, so a batch that `apply` has returned for
 //! survives a loss of power, and one that was cut off half-way is not there at all (NF-REL-2).
 //!
-//! What is deleted is overwritten with zeros (`secure_delete`), so that it cannot be read back from the database
-//! file. The write-ahead log still holds copies of the pages as they were before, until a checkpoint truncates it
-//! or later writes overwrite them; so after a batch with an erasure the store also checkpoints the log and
-//! truncates it (NF-PRIV-1).
+//! The free space that a deletion leaves is overwritten with zeros (`secure_delete`). That is not all of what was
+//! deleted: when SQLite splits a page, it may leave a second copy of a row in the unused space of a page that is in
+//! use, and the write-ahead log keeps copies of pages as they were until it is truncated. So a deletion that a
+//! person asked for is followed by a purge (F-STAT-5, NF-PRIV-1), which writes the whole database again
+//! (`VACUUM`) and truncates the log. Neither reaches what the file system or the storage medium keeps of blocks
+//! the database once used.
 
-use jukelet_core::storage::{Entry, Record, StoreError, Write, validate};
+use jukelet_core::storage::{Entry, Purge, Record, StoreError, Write, validate};
 /// The port and the store of tests and of a node that keeps nothing, for programs that start a node.
 pub use jukelet_core::storage::{MemoryStore, Store};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -50,9 +52,6 @@ const BUSY: Duration = Duration::from_secs(5);
 /// truncation or erasure does not start counting again.
 pub struct SqliteStore {
     connection: Connection,
-    /// The write-ahead log may still hold copies of erased entries: a reader kept it from being truncated after
-    /// the erasure. Every later batch tries again.
-    erased_in_log: bool,
 }
 
 impl SqliteStore {
@@ -72,9 +71,13 @@ impl SqliteStore {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(failed)?;
-        // Like `synchronous`, these are settings of the connection, not of the file.
+        // Like `synchronous`, these are settings of the connection, not of the file. Temporary files, among them
+        // the copy of the database that a purge builds, are kept in memory, not written to the medium.
         connection
             .pragma_update(None, "secure_delete", true)
+            .map_err(failed)?;
+        connection
+            .pragma_update(None, "temp_store", "MEMORY")
             .map_err(failed)?;
         connection.busy_timeout(BUSY).map_err(failed)?;
 
@@ -100,37 +103,43 @@ impl SqliteStore {
                 )));
             }
         }
-        Ok(Self {
-            connection,
-            erased_in_log: false,
-        })
+        Ok(Self { connection })
     }
 
-    /// Copies the write-ahead log into the database and truncates it, so that the copies of pages it held from
-    /// before an erasure are gone; the database's own pages were already overwritten with zeros. Answers whether
-    /// that was done.
-    ///
-    /// It does not wait: a reader that still reads from the log, such as a backup being taken, keeps it from
-    /// being truncated, and then every later batch tries again until it is. A failure here does not fail the
-    /// batch, which is already kept, and is tried again the same way. Closing the last connection to the file
-    /// also empties the log.
-    fn truncate_log(&mut self) -> bool {
-        let truncated = (self.connection.busy_timeout(Duration::ZERO))
-            .and_then(|()| {
-                self.connection
-                    .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
-                        row.get::<_, i64>(0)
-                    })
-            })
-            .is_ok_and(|busy| busy == 0);
-        // The statements of later batches wait for locks again.
-        let waits = self.connection.busy_timeout(BUSY).is_ok();
-        truncated && waits
+    /// Writes the database again from what it holds (`VACUUM`), then copies the write-ahead log into it and
+    /// truncates the log. Neither step waits for another connection to the file. A reader that keeps the log from
+    /// being truncated is found before the database is written again, which would then be for nothing.
+    fn rewrite(&self) -> Result<Purge, StoreError> {
+        if self.truncate_log()? == Purge::Held {
+            return Ok(Purge::Held);
+        }
+        match self.connection.execute_batch("VACUUM") {
+            Err(error) if busy(&error) => return Ok(Purge::Held),
+            done => done.map_err(failed)?,
+        }
+        self.truncate_log()
+    }
+
+    /// Copies the write-ahead log into the database and truncates it, unless a reader still reads from it.
+    fn truncate_log(&self) -> Result<Purge, StoreError> {
+        let held: i64 = self
+            .connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+            .map_err(failed)?;
+        Ok(if held == 0 { Purge::Done } else { Purge::Held })
     }
 }
 
 fn failed(error: rusqlite::Error) -> StoreError {
     StoreError::Failed(error.to_string())
+}
+
+/// Whether another connection to the file held a lock that the statement needed.
+fn busy(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+    )
 }
 
 fn named(name: &str) -> Result<(), StoreError> {
@@ -312,11 +321,23 @@ impl Store for SqliteStore {
             }
         }
         transaction.commit().map_err(failed)?;
-        self.erased_in_log |= (batch.iter()).any(|write| matches!(write, Write::Erase { .. }));
-        if self.erased_in_log {
-            self.erased_in_log = !self.truncate_log();
-        }
         Ok(positions)
+    }
+
+    /// Writes the whole database again, so that what was deleted is in none of its pages, and truncates the
+    /// write-ahead log; the copy it builds is kept in memory. It needs free space on the medium for a second copy of
+    /// the database, in the log, and takes time in proportion to the database's size.
+    ///
+    /// It does not wait: a reader that is still reading, such as a backup being taken, keeps the log from being
+    /// truncated, and another writer keeps the database from being written again; either is [`Purge::Held`].
+    fn purge(&mut self) -> Result<Purge, StoreError> {
+        self.connection
+            .busy_timeout(Duration::ZERO)
+            .map_err(failed)?;
+        let purged = self.rewrite();
+        // The statements of later batches wait for locks again.
+        self.connection.busy_timeout(BUSY).map_err(failed)?;
+        purged
     }
 }
 

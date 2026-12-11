@@ -3,7 +3,7 @@
 //! Every implementation runs it: the store in memory, the database of the hosts, later the flash store of the
 //! firmware. The functions panic, as tests do, at the first rule a store breaks.
 
-use super::{Entry, Record, Store, StoreError, Write};
+use super::{Entry, Purge, Record, Store, StoreError, Write};
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
@@ -54,7 +54,8 @@ fn positions(entries: &[Entry]) -> Vec<u64> {
     entries.iter().map(|entry| entry.position).collect()
 }
 
-/// Takes a store through the contract. `new` returns a store with nothing in it, every time it is called.
+/// Takes a store through the contract. `new` returns a store with nothing in it, every time it is called, and that
+/// nothing else uses, so that a purge is never held.
 pub fn check(new: &mut dyn FnMut() -> Box<dyn Store>) {
     records(&mut *new());
     scans(&mut *new());
@@ -63,6 +64,7 @@ pub fn check(new: &mut dyn FnMut() -> Box<dyn Store>) {
     names(&mut *new());
     erasures(&mut *new());
     last_positions(&mut *new());
+    purges(&mut *new());
 }
 
 fn records(store: &mut dyn Store) {
@@ -416,6 +418,44 @@ fn last_positions(store: &mut dyn Store) {
     );
 }
 
+fn purges(store: &mut dyn Store) {
+    assert_eq!(store.purge(), Ok(Purge::Done), "an empty store purges");
+    let writes = (1..=6).map(|number| append("history", &[number])).chain([
+        put("progress", "mia/sam", b"episode 3"),
+        put("progress", "mia/gone", b"x"),
+        append("audit", b"other"),
+    ]);
+    store.apply(writes.collect()).unwrap();
+    let deletions = vec![
+        erase("history", 3, 5),
+        truncate("history", 2),
+        delete("progress", "mia/gone"),
+    ];
+    store.apply(deletions).unwrap();
+    let held = |store: &dyn Store| {
+        (
+            store.read("history", 0, 10),
+            store.read("audit", 0, 10),
+            store.scan("progress", "", 10),
+            store.last("history"),
+        )
+    };
+    let before = held(store);
+
+    assert_eq!(store.purge(), Ok(Purge::Done));
+    assert_eq!(
+        held(store),
+        before,
+        "a purge changes nothing that the store holds"
+    );
+    assert_eq!(
+        store.apply(vec![append("history", b"seven")]),
+        Ok(vec![7]),
+        "positions go on after a purge"
+    );
+    assert_eq!(store.purge(), Ok(Purge::Done), "a purge may come again");
+}
+
 fn batches(store: &mut dyn Store) {
     // The writes of a batch apply in order.
     let batch = vec![
@@ -520,6 +560,7 @@ pub fn check_durable(open: &mut dyn FnMut() -> Box<dyn Store>) {
             erase("audit", 2, 4),
         ];
         store.apply(deletions).unwrap();
+        assert_eq!(store.purge(), Ok(Purge::Done));
     }
     {
         let mut store = open();
