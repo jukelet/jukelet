@@ -1,6 +1,7 @@
 //! The contract suites refuse plugins that break the contract. Each test wraps a simulator, breaks one rule and
 //! expects the suite to say which.
 
+use jukelet_plugin_api::api::Kind;
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
     AcceptedForms, Device as OutputDevice, Foreign, NowPlaying, Output, PlayRequest, Position,
@@ -1305,4 +1306,163 @@ fn an_output_that_does_not_say_that_what_someone_else_plays_paused() {
 )]
 fn a_source_that_lists_a_container_whatever_account_a_call_names() {
     source::check_account_of_a_call(&mut broken_source(SourceFault::ListsForAnyAccount));
+}
+
+// --- Integrations ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq)]
+enum IntegrationFault {
+    AsksWhatTheApiDoesNotHave,
+    AsksACommandAsAQuery,
+    AsksAQueryWithAList,
+    FailsAtAnEventItDoesNotKnow,
+    FailsAtAnAnswerItDidNotAsk,
+    AsksWithoutEnd,
+    KeepsWhatItsServiceAsks,
+}
+
+/// The simulated integration with a fault.
+struct BrokenIntegration {
+    inner: jukelet_plugin_simulators::SimulatedIntegration,
+    host: jukelet_sdk::integration::Asking,
+    fault: IntegrationFault,
+    /// Whether it has asked anything yet.
+    started: bool,
+}
+
+fn broken_integration(fault: IntegrationFault) -> BrokenIntegration {
+    let host = jukelet_sdk::integration::Asking::new();
+    BrokenIntegration {
+        inner: jukelet_plugin_simulators::SimulatedIntegration::new(Box::new(host.clone())),
+        host,
+        fault,
+        started: false,
+    }
+}
+
+impl jukelet_plugin_api::integration::Integration for BrokenIntegration {
+    fn changed(&mut self, event: String) {
+        // It reads every event as one it knows.
+        if self.fault == IntegrationFault::FailsAtAnEventItDoesNotKnow {
+            assert!(
+                !event.contains("something-new"),
+                "an event it does not know"
+            );
+        }
+        self.inner.changed(event);
+    }
+
+    fn answered(&mut self, request: u64, answer: Result<String, String>) {
+        // It takes every answer for one of its own, which it finds by its number among the few it asks.
+        if self.fault == IntegrationFault::FailsAtAnAnswerItDidNotAsk {
+            (request.checked_sub(1))
+                .filter(|slot| *slot < 64)
+                .expect("an answer it did not ask");
+        }
+        // It asks again whenever it is answered.
+        if self.fault == IntegrationFault::AsksWithoutEnd {
+            self.inner.send(Kind::Query, "node.overview", "{}");
+        }
+        self.inner.answered(request, answer);
+    }
+
+    fn poll(&mut self) {
+        if !self.started {
+            self.started = true;
+            let wrong = match self.fault {
+                IntegrationFault::AsksWhatTheApiDoesNotHave => {
+                    Some((Kind::Command, "playback.volume", "{}"))
+                }
+                IntegrationFault::AsksACommandAsAQuery => {
+                    Some((Kind::Query, "playback.stop", "{}"))
+                }
+                IntegrationFault::AsksAQueryWithAList => Some((Kind::Query, "node.overview", "[]")),
+                _ => None,
+            };
+            if let Some((kind, name, input)) = wrong {
+                self.inner.send(kind, name, input);
+            }
+        }
+        self.inner.poll();
+    }
+}
+
+impl jukelet_sdk::integration::Harness for BrokenIntegration {
+    fn integration(&mut self) -> &mut dyn jukelet_plugin_api::integration::Integration {
+        self
+    }
+
+    fn asked(&mut self) -> Vec<jukelet_sdk::integration::Asked> {
+        self.host.take()
+    }
+
+    fn settle(&mut self) {
+        jukelet_plugin_api::integration::Integration::poll(self);
+    }
+
+    fn provoke(&mut self) -> bool {
+        // Its service asks, and it passes nothing on.
+        if self.fault != IntegrationFault::KeepsWhatItsServiceAsks {
+            (self.inner).send(Kind::Query, "node.overview", "{}");
+        }
+        true
+    }
+}
+
+#[test]
+#[should_panic(
+    expected = "request 1 asks the command 'playback.volume', which the API does not have"
+)]
+fn an_integration_that_asks_what_the_api_does_not_have() {
+    jukelet_sdk::integration::check(&mut broken_integration(
+        IntegrationFault::AsksWhatTheApiDoesNotHave,
+    ));
+}
+
+#[test]
+#[should_panic(expected = "request 1 asks the query 'playback.stop', which the API does not have")]
+fn an_integration_that_asks_a_command_as_a_query() {
+    jukelet_sdk::integration::check(&mut broken_integration(
+        IntegrationFault::AsksACommandAsAQuery,
+    ));
+}
+
+#[test]
+#[should_panic(
+    expected = "request 1 ('node.overview') gives a query's fields as something other than a JSON object"
+)]
+fn an_integration_that_asks_a_query_with_a_list() {
+    jukelet_sdk::integration::check(&mut broken_integration(
+        IntegrationFault::AsksAQueryWithAList,
+    ));
+}
+
+#[test]
+#[should_panic(expected = "an event it does not know")]
+fn an_integration_that_fails_at_an_event_it_does_not_know() {
+    jukelet_sdk::integration::check(&mut broken_integration(
+        IntegrationFault::FailsAtAnEventItDoesNotKnow,
+    ));
+}
+
+#[test]
+#[should_panic(expected = "an answer it did not ask")]
+fn an_integration_that_fails_at_an_answer_it_did_not_ask() {
+    jukelet_sdk::integration::check(&mut broken_integration(
+        IntegrationFault::FailsAtAnAnswerItDidNotAsk,
+    ));
+}
+
+#[test]
+#[should_panic(expected = "the integration asks again whenever it is answered, 8 rounds on")]
+fn an_integration_that_asks_without_end() {
+    jukelet_sdk::integration::check(&mut broken_integration(IntegrationFault::AsksWithoutEnd));
+}
+
+#[test]
+#[should_panic(expected = "the integration asks the node for what its service asked")]
+fn an_integration_that_keeps_what_its_service_asks() {
+    jukelet_sdk::integration::check(&mut broken_integration(
+        IntegrationFault::KeepsWhatItsServiceAsks,
+    ));
 }

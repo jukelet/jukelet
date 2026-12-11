@@ -1,6 +1,6 @@
 [package]
 name = "jukelet-plugin-simulators"
-description = "Jukelet simulators: a source, an output and a control surface without devices"
+description = "Jukelet simulators: a source, an output, a control surface and an integration without devices"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
