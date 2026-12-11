@@ -29,6 +29,8 @@ Read in this order:
 | 9 | [`plan-0.2.md`](plan-0.2.md) | The working plan of milestone 0.2: stages, pull requests, open decisions |
 | 9 | [`plan-0.3.md`](plan-0.3.md) | The working plan of milestone 0.3: stages, pull requests, open decisions |
 | 9 | [`plan-0.4.md`](plan-0.4.md) | The working plan of milestone 0.4: stages, pull requests, open decisions |
+| 9 | [`plan-0.5.md`](plan-0.5.md) | The working plan of milestone 0.5: people and sessions, history, backups, debts of M0 |
+| 9 | [`plan-0.6.md`](plan-0.6.md) | The working plan of milestone 0.6, begun with the MQTT plugin and content packs |
 | 9 | [`plan-browser-demo.md`](plan-browser-demo.md) | The working plan of the demo in the browser (ADR 0037), beside the milestones |
 
 ## Requirement identifiers introduced by this set

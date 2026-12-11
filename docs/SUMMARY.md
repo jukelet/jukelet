@@ -15,6 +15,8 @@
   - [Plan of milestone 0.2](plan-0.2.md)
   - [Plan of milestone 0.3](plan-0.3.md)
   - [Plan of milestone 0.4](plan-0.4.md)
+  - [Plan of milestone 0.5](plan-0.5.md)
+  - [Plan of milestone 0.6](plan-0.6.md)
   - [Plan of the demo in the browser](plan-browser-demo.md)
 - [Risks](risks.md)
 - [Open questions and decisions](open-questions.md)
