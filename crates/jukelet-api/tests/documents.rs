@@ -53,6 +53,7 @@ fn every_operation_has_its_path_and_its_method() {
             "account.sign-in.begin",
             "account.sign-in.finish",
             "account.sign-out",
+            "audit.log",
             "behaviour.explain",
             "config.change",
             "config.overrides",

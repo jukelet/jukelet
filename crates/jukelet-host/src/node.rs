@@ -41,7 +41,9 @@ struct Said {
 #[cfg(test)]
 mod tests;
 
+use crate::audit;
 use crate::cache::{Cache, Entry as Listed};
+use crate::caller::Caller;
 use crate::clock::{Clock, Zone};
 use crate::connectivity::{Host, Probe};
 use crate::http;
@@ -49,6 +51,7 @@ use crate::identity::Identity;
 use crate::messages::Messages;
 use crate::pictures::{self as named, Origin as Had, Pictures};
 use crate::speech::{Job, Made, Speech};
+use jukelet_api::audit::Audited;
 use jukelet_api::playback::Now;
 use jukelet_api::station::Blocking;
 use jukelet_api::stream;
@@ -5861,6 +5864,57 @@ impl Node {
         }
     }
 
+    /// Writes to the audit trail what `caller` did (ADR 0023): who, and what to what, never the content, with the time
+    /// service's time and its confidence. The trail is kept as the journal of blocked interactions is: every entry of
+    /// the last [`KEPT_DAYS`] days, and older ones only while it has no more than [`KEPT_ENTRIES`] entries in all. An
+    /// entry the store does not take is lost: it is said in the log and told to the core, as every state not kept is.
+    pub(crate) fn audit(&mut self, caller: &Caller, what: Audited) {
+        let (at, confidence) = self.stamp();
+        self.audit_stamped(caller, what, at, confidence);
+    }
+
+    /// [`Node::audit`] at the time `at`, in milliseconds since 1970 in UTC, with no confidence.
+    #[cfg(test)]
+    fn audit_at(&mut self, caller: &Caller, what: Audited, at: u64) {
+        self.audit_stamped(caller, what, at, None);
+    }
+
+    /// [`Node::audit`] at the time `at` with its confidence.
+    fn audit_stamped(
+        &mut self,
+        caller: &Caller,
+        what: Audited,
+        at: u64,
+        confidence: Option<Confidence>,
+    ) {
+        let journaled = audit::Journaled {
+            at,
+            confidence,
+            who: audit::who(caller),
+            what,
+        };
+        let entry = serde_json::to_vec(&journaled).expect("an entry is written as JSON");
+        let appended = self.store.apply(vec![jukelet_core::storage::Write::Append {
+            journal: audit::JOURNAL.into(),
+            entry,
+        }]);
+        match appended {
+            Ok(positions) => {
+                if let Some(&position) = positions.first() {
+                    self.trim(audit::JOURNAL, position, at);
+                }
+            }
+            Err(error) => {
+                self.log.push(format!(
+                    "an entry of the audit trail was not written: {error}; it is lost"
+                ));
+                self.step(Input::StoreFailed {
+                    reason: error.to_string(),
+                });
+            }
+        }
+    }
+
     /// Keeps a journal that the node keeps as D83 of the plan of 0.2 says, after an entry at `position` was written at
     /// `at`: every entry of the last [`KEPT_DAYS`] days, and older ones only while the journal has no more than
     /// [`KEPT_ENTRIES`] entries in all. Entries that could not be dropped are said in the log; nothing is lost.
@@ -5889,6 +5943,7 @@ impl Node {
         if let Err(error) = dropped {
             let what = match journal {
                 BLOCKED => "blocked interactions",
+                audit::JOURNAL => "entries of the audit trail",
                 _ => "entries of the rule log",
             };
             self.log.push(format!(
@@ -7020,10 +7075,10 @@ pub const IDENTIFIER: &str = "identifier";
 /// seconds since 1970 in UTC, as `spotify 1796753454`. A node that restarts within a wait does not ask the source
 /// until it ends.
 pub const SERVICE_WAITS: &str = "service-waits";
-/// How many entries of [`BLOCKED`] and of the rule log are kept in all, unless more are of the last [`KEPT_DAYS`] days
-/// (D83 of the plan of 0.2, D104).
+/// How many entries of [`BLOCKED`], of the rule log and of the audit trail are kept in all, unless more are of the
+/// last [`KEPT_DAYS`] days.
 const KEPT_ENTRIES: u64 = 1000;
-/// How many days of entries of [`BLOCKED`] and of the rule log are kept, however many they are (D83, D104).
+/// How many days of entries of [`BLOCKED`], of the rule log and of the audit trail are kept, however many they are.
 const KEPT_DAYS: u64 = 90;
 /// 2020-01-01 in milliseconds since 1970: a clock before it has not been set.
 const CLOCK_SET: u64 = 1_577_836_800_000;

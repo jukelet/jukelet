@@ -378,6 +378,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/audit.log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and out */
+        get: operations["audit.log"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/behaviour.explain": {
         parameters: {
             query?: never;
@@ -719,6 +736,35 @@ export interface components {
             until?: string | null;
         };
         /**
+         * @description `audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and
+         *     out. Each entry says what was done and to what, never the content: no value of the configuration, nothing a person
+         *     brought back from a sign-in, not who the service knows an account as. The node journals each entry with the time
+         *     service's time and its confidence. A node keeps every entry of the last 90 days and older ones only while
+         *     it has no more than a thousand in all, and keeps them only with a state folder. Only a caller that may administer
+         *     the node reads it. `after` gives only those after a position an earlier answer gave; at most a hundred come in
+         *     one answer.
+         */
+        AuditLog: {
+            /** Format: uint64 */
+            after?: number | null;
+        };
+        /** @description What was done, and to what. */
+        Audited: {
+            edits: components["schemas"]["Edited"][];
+            /** @constant */
+            kind: "config-changed";
+        } | {
+            account: string;
+            /** @constant */
+            kind: "signed-in";
+            source: string;
+        } | {
+            account: string;
+            /** @constant */
+            kind: "signed-out";
+            source: string;
+        };
+        /**
          * @description `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before
          *     for it. Refused with `validation` for a source or an account the configuration does not have (`unknown-source`,
          *     `unknown-account`), and with `unavailable` for a source that has no sign-in (`not-supported`) or cannot begin one.
@@ -911,6 +957,16 @@ export interface components {
                 path: string[];
             };
         };
+        /** @description One edit of a change of the managed layer, by its path alone. */
+        Edited: {
+            set: {
+                path: string[];
+            };
+        } | {
+            drop: {
+                path: string[];
+            };
+        };
         /** @description What an override does to the layers below. */
         Effect: ("changes" | "removes") | "adds" | "changes-nothing" | "removes-nothing";
         /**
@@ -922,8 +978,21 @@ export interface components {
             profile?: string | null;
             series: string;
         };
-        /** @description An entry of a series. */
+        /**
+         * @description An entry of the audit trail: its position in the journal; when, as the time service had it, in UTC as RFC 3339
+         *     writes it, with the confidence of that time, which is missing for the system's time before the node read a
+         *     clock; who; and what, to what.
+         */
         Entry: {
+            at: string;
+            confidence?: components["schemas"]["Confidence"] | null;
+            /** Format: uint64 */
+            position: number;
+            what: components["schemas"]["Audited"];
+            who: components["schemas"]["Who"];
+        };
+        /** @description An entry of a series. */
+        Entry2: {
             item: string;
             /** @description Its source no longer lists it; it is kept so that its place and progress stay (ADR 0012). */
             lost?: boolean;
@@ -1651,7 +1720,7 @@ export interface components {
         SearchState: "pending" | "found";
         /** @description A series as the household sees it. */
         Series: {
-            entries: components["schemas"]["Entry"][];
+            entries: components["schemas"]["Entry2"][];
             name: string;
             /**
              * Format: int64
@@ -1909,6 +1978,16 @@ export interface components {
             /** @constant */
             topic: "station";
         };
+        /** @description Entries of the audit trail. */
+        Trail: {
+            entries: components["schemas"]["Entry"][];
+            /**
+             * Format: uint64
+             * @description The position to ask `after` to read on from, when the trail may have more than this answer gave. A further
+             *     answer may then be empty. Missing when the answer read the trail to its end.
+             */
+            "more-after"?: number | null;
+        };
         /** @description Items of a source that an output does not play for one reason. */
         Unplayable: {
             because: components["schemas"]["NotPlayableBecause"];
@@ -1948,6 +2027,15 @@ export interface components {
          */
         Users: {
             screen: string;
+        };
+        /** @description Who did what an entry says. */
+        Who: {
+            /** @constant */
+            kind: "local";
+        } | {
+            /** @constant */
+            kind: "user";
+            name: string;
         };
     };
     responses: never;
@@ -2667,6 +2755,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Noticed"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "audit.log": {
+        parameters: {
+            query?: {
+                after?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trail"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

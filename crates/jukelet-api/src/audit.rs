@@ -1,0 +1,97 @@
+//! The audit trail (ADR 0017, ADR 0023): what callers of the API did on the node that an administrator would want
+//! traced, who did it and to what, never with the content.
+
+use crate::rules::Confidence;
+use crate::{Kind, Operation};
+use alloc::string::String;
+use alloc::vec::Vec;
+use jukelet_domain::id::ConfigKey;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// `audit.log`: the audit trail, oldest first: who changed the configuration and who signed accounts of sources in and
+/// out. Each entry says what was done and to what, never the content: no value of the configuration, nothing a person
+/// brought back from a sign-in, not who the service knows an account as. The node journals each entry with the time
+/// service's time and its confidence. A node keeps every entry of the last 90 days and older ones only while
+/// it has no more than a thousand in all, and keeps them only with a state folder. Only a caller that may administer
+/// the node reads it. `after` gives only those after a position an earlier answer gave; at most a hundred come in
+/// one answer.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "AuditLog")]
+pub struct Log {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+}
+
+impl Operation for Log {
+    const NAME: &'static str = "audit.log";
+    const KIND: Kind = Kind::Query;
+    type Output = Trail;
+}
+
+/// Entries of the audit trail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Trail {
+    pub entries: Vec<Entry>,
+    /// The position to ask `after` to read on from, when the trail may have more than this answer gave. A further
+    /// answer may then be empty. Missing when the answer read the trail to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_after: Option<u64>,
+}
+
+/// An entry of the audit trail: its position in the journal; when, as the time service had it, in UTC as RFC 3339
+/// writes it, with the confidence of that time, which is missing for the system's time before the node read a
+/// clock; who; and what, to what.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Entry {
+    pub position: u64,
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    pub who: Who,
+    pub what: Audited,
+}
+
+/// Who did what an entry says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Who {
+    /// Whoever used the API on the node's own machine, without a user.
+    Local,
+    /// A user, by name.
+    User { name: String },
+}
+
+/// What was done, and to what.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Audited {
+    /// The managed layer of the configuration was changed (`config.change`): its edits, in their order, by the path
+    /// each set or dropped, without the values set.
+    ConfigChanged { edits: Vec<Edited> },
+    /// An account of a source was signed in, by the account's name in the configuration.
+    SignedIn {
+        #[schemars(with = "String")]
+        source: ConfigKey,
+        account: String,
+    },
+    /// An account of a source was signed out.
+    SignedOut {
+        #[schemars(with = "String")]
+        source: ConfigKey,
+        account: String,
+    },
+}
+
+/// One edit of a change of the managed layer, by its path alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub enum Edited {
+    /// A value was put at the path.
+    Set { path: Vec<String> },
+    /// What the managed layer had at the path was taken out of it.
+    Drop { path: Vec<String> },
+}

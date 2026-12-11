@@ -709,6 +709,122 @@ fn a_blocked_interaction_not_journaled_is_said_and_told() {
     );
 }
 
+/// The audit trail keeps every entry of the last 90 days, and older ones only while it has no more than a thousand,
+/// as the journal of blocked interactions does; `audit.log` reads it a hundred at a time.
+#[test]
+fn the_audit_trail_is_kept_as_the_journal_of_blocked_interactions_and_read_in_pages() {
+    use jukelet_api::audit::{Audited, Log, Who};
+    const DAY: u64 = 24 * 60 * 60 * 1000;
+    let now = 1_800_000_000_000;
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let signed_in = |number: u64| Audited::SignedIn {
+        source: "streaming".parse().unwrap(),
+        account: format!("account-{number}"),
+    };
+    let read = |node: &mut Node, after: Option<u64>| {
+        node.audit_log(&Caller::local(), &Log { after }).unwrap()
+    };
+
+    // A thousand old entries, then two now: past a thousand, the oldest go.
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for number in 1..=1002 {
+        let at = match number {
+            1..=1000 => now - 200 * DAY + number,
+            _ => now,
+        };
+        node.audit_at(&Caller::local(), signed_in(number), at);
+    }
+    let first = read(&mut node, None);
+    assert_eq!(first.entries.len(), 100);
+    assert_eq!(first.entries[0].position, 3);
+    assert_eq!(first.entries[0].who, Who::Local);
+    assert_eq!(first.entries[0].what, signed_in(3));
+    assert_eq!(first.entries[0].at, "2026-06-29T08:00:00Z");
+    assert_eq!(first.entries[0].confidence, None);
+    assert_eq!(first.more_after, Some(102));
+    // Page after page to the end: the last full page may have more after it, and the next says there is none.
+    let mut positions: Vec<u64> = first.entries.iter().map(|entry| entry.position).collect();
+    let mut after = first.more_after;
+    while let Some(from) = after {
+        let page = read(&mut node, Some(from));
+        positions.extend(page.entries.iter().map(|entry| entry.position));
+        after = page.more_after;
+    }
+    assert_eq!(positions, (3..=1002).collect::<Vec<_>>());
+    assert!(read(&mut node, Some(1002)).entries.is_empty());
+
+    // Entries of the last 90 days all stay, however many.
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    for number in 1..=1002 {
+        node.audit_at(&Caller::local(), signed_in(number), now - 10 * DAY + number);
+    }
+    assert_eq!(read(&mut node, None).entries[0].position, 1);
+    let log = node.take_log();
+    assert!(log.is_empty(), "{log:?}");
+}
+
+/// An entry of the audit trail that cannot be read is passed over and said; the others are given.
+#[test]
+fn an_entry_of_the_audit_trail_that_cannot_be_read_is_passed_over() {
+    use jukelet_api::audit::{Audited, Log};
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let signed_out = Audited::SignedOut {
+        source: "streaming".parse().unwrap(),
+        account: "family".into(),
+    };
+    node.audit(&Caller::local(), signed_out.clone());
+    node.store
+        .apply(vec![jukelet_core::storage::Write::Append {
+            journal: crate::audit::JOURNAL.into(),
+            entry: b"{\"at\":1}".to_vec(),
+        }])
+        .unwrap();
+    node.audit(&Caller::local(), signed_out.clone());
+    node.take_log();
+    let trail = node.audit_log(&Caller::local(), &Log::default()).unwrap();
+    let read: Vec<(u64, &Audited)> = (trail.entries.iter())
+        .map(|entry| (entry.position, &entry.what))
+        .collect();
+    assert_eq!(read, [(1, &signed_out), (3, &signed_out)]);
+    assert_eq!(trail.more_after, None);
+    let log = node.take_log();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(
+        log[0].starts_with("the entry 2 of the audit trail cannot be read"),
+        "{log:?}"
+    );
+}
+
+/// An entry of the audit trail the store does not take is said, and the core is told, as every state not kept is.
+#[test]
+fn an_entry_of_the_audit_trail_not_written_is_said_and_told() {
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let folder = std::env::temp_dir();
+    let mut node = Node::start_keeping(&folder, Box::new(Broken), &config, &plugins, None).unwrap();
+    node.take_log();
+    node.take_events();
+    node.audit(
+        &Caller::local(),
+        jukelet_api::audit::Audited::SignedOut {
+            source: "streaming".parse().unwrap(),
+            account: "family".into(),
+        },
+    );
+    let log = node.take_log();
+    assert!(
+        log.iter().any(|line| line
+            == "an entry of the audit trail was not written: the store failed: the card is gone; it is lost"),
+        "{log:?}"
+    );
+    assert!(node.take_events().contains(&Event::StateNotKept {
+        reason: "the store failed: the card is gone".into()
+    }));
+}
+
 /// The node runs every station of its configuration: the overview names them, and the queries of each answer for it
 /// (row A5 of the plan of 0.2).
 #[test]

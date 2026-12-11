@@ -9,6 +9,7 @@
 //! step.
 
 use crate::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
+use crate::audit;
 use crate::behaviour::Explain;
 use crate::config::{Change, Overrides};
 use crate::error::Error;
@@ -60,6 +61,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<FinishSignIn>(schemas),
         describe::<SignOut>(schemas),
         describe::<Notices>(schemas),
+        describe::<audit::Log>(schemas),
         describe::<Explain>(schemas),
         describe::<Change>(schemas),
         describe::<Overrides>(schemas),

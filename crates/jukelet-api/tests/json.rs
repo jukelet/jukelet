@@ -940,3 +940,70 @@ fn a_search_of_a_source() {
         json!({ "state": "pending", "source": "spotify", "station": "demo", "profile": "mia", "items": [] }),
     );
 }
+
+#[test]
+fn the_audit_trail() {
+    use jukelet_api::audit::{Audited, Edited, Entry, Log, Trail, Who};
+    use jukelet_api::rules::Confidence;
+    assert_eq!(Log::NAME, "audit.log");
+    assert_eq!(Log::KIND, Kind::Query);
+    is_written_as(&Log { after: Some(7) }, json!({ "after": 7 }));
+    is_written_as(&Log::default(), json!({}));
+    is_written_as(
+        &Trail {
+            entries: vec![
+                Entry {
+                    position: 8,
+                    at: "2026-12-11T19:00:00Z".into(),
+                    confidence: Some(Confidence::Trusted),
+                    who: Who::Local,
+                    what: Audited::ConfigChanged {
+                        edits: vec![
+                            Edited::Set {
+                                path: vec!["screens".into(), "stories".into(), "name".into()],
+                            },
+                            Edited::Drop {
+                                path: vec!["profiles".into(), "leo".into()],
+                            },
+                        ],
+                    },
+                },
+                Entry {
+                    position: 9,
+                    at: "2026-12-11T19:00:01Z".into(),
+                    confidence: None,
+                    who: Who::User { name: "mum".into() },
+                    what: Audited::SignedIn {
+                        source: "spotify".parse().unwrap(),
+                        account: "family".into(),
+                    },
+                },
+                Entry {
+                    position: 10,
+                    at: "2026-12-11T19:00:02Z".into(),
+                    confidence: Some(Confidence::Uncertain),
+                    who: Who::Local,
+                    what: Audited::SignedOut {
+                        source: "spotify".parse().unwrap(),
+                        account: "family".into(),
+                    },
+                },
+            ],
+            more_after: Some(10),
+        },
+        json!({
+            "entries": [
+                { "position": 8, "at": "2026-12-11T19:00:00Z", "confidence": "trusted", "who": { "kind": "local" },
+                  "what": { "kind": "config-changed", "edits": [
+                      { "set": { "path": ["screens", "stories", "name"] } },
+                      { "drop": { "path": ["profiles", "leo"] } },
+                  ] } },
+                { "position": 9, "at": "2026-12-11T19:00:01Z", "who": { "kind": "user", "name": "mum" },
+                  "what": { "kind": "signed-in", "source": "spotify", "account": "family" } },
+                { "position": 10, "at": "2026-12-11T19:00:02Z", "confidence": "uncertain", "who": { "kind": "local" },
+                  "what": { "kind": "signed-out", "source": "spotify", "account": "family" } },
+            ],
+            "more-after": 10,
+        }),
+    );
+}
