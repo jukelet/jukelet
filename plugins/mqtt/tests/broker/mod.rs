@@ -22,6 +22,7 @@ pub struct Will {
     pub topic: String,
     pub payload: Vec<u8>,
     pub retain: bool,
+    pub qos: u8,
 }
 
 /// What the broker saw.
@@ -43,6 +44,7 @@ pub enum Seen {
         topic: String,
         payload: Vec<u8>,
         retain: bool,
+        qos: u8,
     },
     Subscribed {
         client: String,
@@ -257,6 +259,7 @@ fn serve(shared: &Shared, mut stream: TcpStream) {
                     topic: will.topic,
                     payload: will.message.to_vec(),
                     retain: will.retain,
+                    qos: will.qos as u8,
                 });
                 let login = connect.login;
                 state.record(Seen::Connected {
@@ -284,6 +287,7 @@ fn serve(shared: &Shared, mut stream: TcpStream) {
                     topic: publish.topic.clone(),
                     payload: publish.payload.to_vec(),
                     retain: publish.retain,
+                    qos: publish.qos as u8,
                 });
                 if publish.qos == QoS::AtLeastOnce {
                     write(&mut stream, &Packet::PubAck(PubAck::new(publish.pkid)));
