@@ -34,11 +34,20 @@ pub(super) struct IntegrationInstance {
     started: bool,
 }
 
-/// The requests of an instance: the number of the last one, and those not performed yet.
+/// How many requests of an instance wait at most to be performed. One asked while as many wait is refused.
+pub(super) const WAITING_AT_MOST: usize = 64;
+
+/// How many requests of an instance the node performs at most at one step; the others wait for the next steps, so
+/// that an instance that asks much holds the node no longer than one that asks a little.
+pub(super) const PERFORMED_A_STEP: usize = 16;
+
+/// The requests of an instance: the number of the last one, those not performed yet, and those refused because too
+/// many waited.
 #[derive(Default)]
 struct Asked {
     last: u64,
     waiting: VecDeque<Request>,
+    refused: Vec<u64>,
 }
 
 /// A request of an integration.
@@ -57,12 +66,15 @@ impl Requests {
         let mut asked = self.0.borrow_mut();
         asked.last += 1;
         let number = asked.last;
-        asked.waiting.push_back(Request {
-            number,
-            kind,
-            name,
-            input,
-        });
+        match asked.waiting.len() < WAITING_AT_MOST {
+            true => asked.waiting.push_back(Request {
+                number,
+                kind,
+                name,
+                input,
+            }),
+            false => asked.refused.push(number),
+        }
         number
     }
 }
@@ -244,24 +256,53 @@ impl Node {
         }
         let keys: Vec<ConfigKey> = self.integrations.keys().cloned().collect();
         for key in keys {
-            let waiting = match self.integrations.get(&key) {
+            let (now, refused) = match self.integrations.get(&key) {
                 // What an instance that failed asked is dropped with it: nobody is left to answer.
                 Some(made) if made.plugin.failed() => {
-                    made.asked.borrow_mut().waiting.clear();
+                    let mut asked = made.asked.borrow_mut();
+                    asked.waiting.clear();
+                    asked.refused.clear();
                     continue;
                 }
-                Some(made) => std::mem::take(&mut made.asked.borrow_mut().waiting),
+                Some(made) => {
+                    let mut asked = made.asked.borrow_mut();
+                    let now = asked.waiting.len().min(PERFORMED_A_STEP);
+                    let now: Vec<Request> = asked.waiting.drain(..now).collect();
+                    (now, std::mem::take(&mut asked.refused))
+                }
                 None => continue,
             };
-            for request in waiting {
-                let answer =
-                    self.operate_for_integration(request.kind, &request.name, &request.input);
+            let too_many = jukelet_api::error::Error {
+                kind: jukelet_api::error::ErrorKind::Unavailable,
+                message: format!(
+                    "the integration asked while {WAITING_AT_MOST} of its requests waited to be performed"
+                ),
+                reason: Some("too-many-requests".into()),
+            };
+            let answers = (now.into_iter())
+                .map(|request| {
+                    let answer = self.operate_for_integration(
+                        &key,
+                        request.kind,
+                        &request.name,
+                        &request.input,
+                    );
+                    (request.number, answer)
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .chain(
+                    refused
+                        .into_iter()
+                        .map(|number| (number, Err(too_many.clone()))),
+                );
+            for (number, answer) in answers {
                 let answer = match answer {
                     Ok(output) => Ok(output.to_string()),
                     Err(error) => Err(serde_json::to_string(&error).unwrap_or_default()),
                 };
                 if let Some(made) = self.integrations.get_mut(&key) {
-                    made.plugin.answered(request.number, answer);
+                    made.plugin.answered(number, answer);
                 }
             }
         }

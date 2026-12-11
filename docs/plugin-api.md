@@ -826,18 +826,31 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   number at once. The node performs the request at its next step and hands the answer to `answered`: the output as
   JSON (`null` for a command that returns nothing) or the API's error as JSON. Each request is answered once, at a
   later call than the one that asked; an answer to a number it does not know is passed over.
-- **As whom.** A request is performed as the household's profile with the grant to control playback only: it may not
-  make a private profile active, lift a restriction or view history (ADR 0013). The operations of `config`,
-  `account`, `user` and `setup` are refused with `permission`, a name the API does not have or of the other kind with `validation` and
-  `no-such-operation`, an input that is not the operation's with `validation` and `malformed` (D421). ADR 0023's
-  principal of a plugin, with the commands granted to it, replaces this (D303).
+- **What it may ask.** Whoever reaches the integration's service reaches what it asks, as anyone with access to a
+  home automation system's broker. The node therefore allows an integration only `surface.press`, `playback.stop`,
+  `station.switch-profile` to a profile that is neither private nor asks for a PIN, and the queries `node.overview`,
+  `station.mode`, `station.profile` and `playback.now-playing`; it performs them as the household's profile, which
+  may not make a private profile active, lift a restriction or view history (ADR 0013). `station.profile` and
+  `playback.now-playing` are refused while a private profile is active on the station, or on a station of the
+  output, and `station.profile` leaves private profiles out of those a station offers. Every other operation, also
+  one the API adds later, is refused with `permission` and the reason `not-for-integrations` until it is allowed
+  here (D421); a name the API does not have, or of the other kind, with `validation` and `no-such-operation`; an
+  input that is not the operation's with `validation` and `malformed`. ADR 0023's principal of a plugin, with the
+  commands granted to it, replaces this list (D303). The audit trail names an integration by its key.
+- **What it is not kept from.** The events it is handed are not filtered: a private profile that becomes active,
+  and what plays while it is, reach every integration as they reach a client of the stream. An integration that
+  passes the node's state on, as the MQTT plugin does to a broker, leaves out what names a private profile
+  (NF-PRIV-1) until the host does.
+- **How much it may ask.** The node performs at most 16 of an instance's requests at a step and keeps at most 64
+  waiting; one asked while 64 wait is answered `unavailable` with the reason `too-many-requests`.
 - **Its turn.** `poll` is called at every step of the node, many times a second, after what changed was handed and
   before what it asked is performed. A plugin that waits for its service (a socket, a broker) looks there without
   blocking and asks what it found (D420). An instance is not given another turn while what it asked is performed.
 - **Its settings** are the instance's under `integrations.<key>` (`config-schema.md`, "Integrations as built"), with
   each `{ secret: <name> }` replaced by the secret before the instance is made (D423).
-- **A panic** in any call is contained as for the other kinds: the instance is let go, what it asked and was not
-  performed is dropped, and the log says so until the configuration changes.
+- **A panic** in any call is contained as for the other kinds: the log says so once, the instance is let go and
+  not called again until the node starts again or the configuration changes the instance, and what it asked and
+  was not performed is dropped.
 
 The suite `jukelet_sdk::integration::check` hands an integration the events of each kind and one of an unknown
 kind, gives it its turn, checks that everything it asks names an operation of the API with JSON as its input,

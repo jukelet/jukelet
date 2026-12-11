@@ -7,10 +7,10 @@
 //!
 //! A plugin implements the traits of the extension points it provides: [`source::Source`],
 //! [`output::Output`], [`surface::Surface`]; a source that offers a category tree also
-//! [`tree_provider::TreeProvider`], which it hands over with [`source::Source::tree`]. It reports what happens on its devices through
-//! [`host_events::HostEvents`], which the host hands to a linked plugin when it creates it. An integration implements
-//! [`integration::Integration`] and asks the node through [`host_api::HostApi`], which the host hands it likewise
-//! (contract 0.17).
+//! [`tree_provider::TreeProvider`], which it hands over with [`source::Source::tree`]. It reports what happens on its
+//! devices through [`host_events::HostEvents`], which the host hands to a linked plugin when it creates it. An
+//! integration implements [`integration::Integration`] and asks the node through [`host_api::HostApi`], which the
+//! host hands it likewise (contract 0.17).
 //!
 //! Calls into a plugin are short: they start work and return, and progress comes back as events, because the
 //! core never waits for a plugin (ADR 0003).
