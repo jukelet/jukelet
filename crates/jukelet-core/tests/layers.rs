@@ -125,6 +125,48 @@ fn layers_are_taken_from_the_lowest_whatever_the_order_given() {
 }
 
 #[test]
+fn the_packs_are_above_the_defaults_and_below_the_household_s_files() {
+    let pack = (
+        Layer::Packs,
+        "packs/classic-tales/stories.yaml",
+        json!({
+            "schema": 1,
+            "screens": { "classic-tales/stories": { "name": "Stories", "placements": { "a": { "order": 1 } } } },
+        }),
+    );
+    let other = (
+        Layer::Packs,
+        "packs/radio/stations.yaml",
+        json!({ "schema": 1, "screens": { "radio/stations": { "name": "Radio" } } }),
+    );
+    let files = (
+        Layer::Files,
+        "home.yaml",
+        json!({ "schema": 1, "screens": { "classic-tales/stories": { "name": "Bajki" } } }),
+    );
+    let defaults = (
+        Layer::Defaults,
+        "d",
+        json!({ "schema": 1, "screens": { "classic-tales/stories": { "name": "Default" } } }),
+    );
+    let result = merged(&[files, pack, defaults, other]);
+    assert_eq!(problems(&result), Vec::<String>::new());
+    assert_eq!(
+        result.document["screens"],
+        json!({
+            "classic-tales/stories": { "name": "Bajki", "placements": { "a": { "order": 1 } } },
+            "radio/stations": { "name": "Radio" },
+        })
+    );
+    assert_eq!(result.origin("screens.classic-tales/stories.name"), Some(0));
+    assert_eq!(
+        result.origin("screens.classic-tales/stories.placements.a"),
+        Some(1)
+    );
+    assert_eq!(Layer::Packs.name(), "packs");
+}
+
+#[test]
 fn a_marker_removes_what_lower_layers_say() {
     let lower = json!({
         "schema": 1,
