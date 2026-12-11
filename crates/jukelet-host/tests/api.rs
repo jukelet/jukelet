@@ -9,6 +9,8 @@ use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Live, Press, Screen, Shown};
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::{Access, Caller, Grants, Role};
+use std::collections::BTreeSet;
 
 fn key(text: &str) -> ConfigKey {
     text.parse().unwrap()
@@ -334,4 +336,146 @@ fn a_client_learns_what_the_node_has() {
     let other = household(&HOUSEHOLD.replacen("output: browser/tab", "output: browser/kitchen", 1));
     assert_eq!(other.node.overview().default_output, key("browser/kitchen"));
     assert_eq!(other.node.overview().outputs, [key("browser/tab")]);
+}
+
+fn profiles(keys: &[&str]) -> BTreeSet<ConfigKey> {
+    keys.iter().map(|text| key(text)).collect()
+}
+
+#[test]
+fn whoever_uses_this_machine_is_the_administrator_without_a_user_and_may_do_everything() {
+    let local = Caller::local();
+    assert_eq!(local.user_name(), None);
+    assert_eq!(local.role(), Role::Administrator);
+    // What it plays belongs to the household's profile.
+    assert_eq!(local.acting_profile(), None);
+    assert_eq!(local.grants(), &Grants::every());
+    // Every profile, also one that is not configured yet.
+    for profile in ["family", "dad", "not-configured-yet"] {
+        assert!(local.grants().see_profiles.allows(&key(profile)));
+        assert!(local.grants().activate_private.allows(&key(profile)));
+    }
+}
+
+#[test]
+fn a_role_grants_what_the_table_of_adr_0013_says() {
+    let own = Access::Only(profiles(&["own-private"]));
+    let permitted = Access::Only(profiles(&["mia", "leo"]));
+
+    assert_eq!(
+        Grants::of(Role::Administrator, &own, &permitted),
+        Grants {
+            control_playback: true,
+            // Its own private profiles and those it is permitted.
+            activate_private: Access::Only(profiles(&["own-private", "mia", "leo"])),
+            override_restrictions: true,
+            see_profiles: Access::Every,
+        }
+    );
+    let member = Grants::of(Role::Member, &own, &permitted);
+    assert_eq!(
+        member,
+        Grants {
+            control_playback: true,
+            // Its own private profiles only.
+            activate_private: Access::Only(profiles(&["own-private"])),
+            override_restrictions: true,
+            see_profiles: Access::Only(profiles(&["own-private", "mia", "leo"])),
+        }
+    );
+    // S-10: the member sees Mia's and Leo's history, and not Dad's profile.
+    assert!(member.see_profiles.allows(&key("mia")) && member.see_profiles.allows(&key("leo")));
+    assert!(!member.see_profiles.allows(&key("dad")));
+    // A guest plays within the limits of a party, and there are no parties.
+    assert_eq!(Grants::of(Role::Guest, &own, &permitted), Grants::none());
+    assert_eq!(
+        Grants::of(Role::Guest, &Access::Every, &Access::Every),
+        Grants::none()
+    );
+}
+
+#[test]
+fn a_signed_in_user_is_a_caller_with_the_grants_of_its_role() {
+    let mum = Caller::user(
+        "mum",
+        Role::Member,
+        Some(key("mum")),
+        profiles(&["mum-private"]),
+        profiles(&["mia", "leo"]),
+    );
+    assert_eq!(
+        (mum.user_name(), mum.role(), mum.acting_profile()),
+        (Some("mum"), Role::Member, Some(&key("mum")))
+    );
+    assert_eq!(
+        mum.grants(),
+        &Grants::of(
+            Role::Member,
+            &Access::Only(profiles(&["mum-private"])),
+            &Access::Only(profiles(&["mia", "leo"]))
+        )
+    );
+    // Without an acting profile, what the user plays belongs to the household's profile.
+    let dad = Caller::user(
+        "dad",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    );
+    assert_eq!(dad.acting_profile(), None);
+    assert!(dad.grants().see_profiles.allows(&key("mia")));
+    assert!(!dad.grants().activate_private.allows(&key("mia")));
+}
+
+#[test]
+fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
+    let mum = Caller::user(
+        "mum",
+        Role::Member,
+        Some(key("mum")),
+        profiles(&["mum-private"]),
+        profiles(&["mia", "leo"]),
+    );
+    // As a token that may control playback and see Mia and Dad, and nothing else.
+    let token = mum.clone().within(&Grants {
+        control_playback: true,
+        see_profiles: Access::Only(profiles(&["mia", "dad"])),
+        ..Grants::none()
+    });
+    assert_eq!(
+        token.grants(),
+        &Grants {
+            control_playback: true,
+            activate_private: Access::none(),
+            override_restrictions: false,
+            // Dad's profile was never the member's to see.
+            see_profiles: Access::Only(profiles(&["mia"])),
+        }
+    );
+    assert!(!token.grants().see_profiles.allows(&key("leo")));
+    // Who asks stays the same.
+    assert_eq!(
+        (token.user_name(), token.role(), token.acting_profile()),
+        (Some("mum"), Role::Member, Some(&key("mum")))
+    );
+
+    // A limit that takes nothing away adds nothing either.
+    assert_eq!(mum.clone().within(&Grants::every()), mum);
+    let guest = Caller::user("guest", Role::Guest, None, BTreeSet::new(), BTreeSet::new());
+    assert_eq!(guest.within(&Grants::every()).grants(), &Grants::none());
+
+    // Whoever uses this machine can be narrowed as any caller.
+    let local = Caller::local().within(&Grants {
+        override_restrictions: false,
+        ..Grants::every()
+    });
+    assert_eq!(
+        local.grants(),
+        &Grants {
+            override_restrictions: false,
+            ..Grants::every()
+        }
+    );
+    assert_eq!(local.role(), Role::Administrator);
 }
