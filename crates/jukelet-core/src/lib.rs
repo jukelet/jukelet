@@ -78,17 +78,18 @@ use volume::Volumes;
 ///
 /// The default is a household with nothing set up: no station, screen, item, transformer, series, collection, tree,
 /// mode, rule or account of an output, no behaviour known, and the times of the keys and the rule of when an item is
-/// finished that a household has when it sets none. A core made from it starts, refuses every surface, as it has no
-/// station, and plays nothing. A configuration always has a station, so none is read into the default as it is; a
-/// setup made in code names the fields it needs and takes the rest from the default, so that a field added here
-/// changes only the setups that set it. The host names every field, so that a new one is read from the configuration.
+/// finished that a household has when it sets none. A core made from it starts and refuses every surface, as it has
+/// no station. A configuration always has a station, so none is read into the default as it is; a setup made in code
+/// names the fields it needs and takes the rest from the default, so that a field added here changes only the setups
+/// that set it. The host names every field, so that a new one is read from the configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Setup {
     /// The library screens, by key. Every screen that a placement opens is among them, and so is `home`; the
     /// configuration's validation sees to it. A reference to a screen that is not there leads nowhere.
     pub screens: BTreeMap<ConfigKey, Screen>,
-    /// The stations of the node (ADR 0013), each with a key and an output of its own (D84); a surface is attached to
-    /// one of them ([`Input::SurfaceAttached`]). A configuration has at least one; its validation sees to it.
+    /// The stations of the node (ADR 0013), each with a key and an output of its own, so that one station's profile,
+    /// volume ceiling and presses act on its output alone; a surface is attached to one of them
+    /// ([`Input::SurfaceAttached`]). A configuration has at least one; its validation sees to it.
     pub stations: Vec<StationSetup>,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
