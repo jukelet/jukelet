@@ -7,6 +7,7 @@
 mod common;
 
 use common::*;
+use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish};
 use jukelet_api::station::{Blocked, Blocking};
 use jukelet_api::surface::{Gesture, Press, Screen};
@@ -498,7 +499,7 @@ fn s_31_a_limit_refuses_the_press_as_a_whole() {
 /// S-28, "Unlock mode holds on every path", without its card criterion (D38): the series is in unlock mode for Mia,
 /// and episode 5 is the first she has not finished. The series' screen shows episodes 1 to 5; episode 9 reached
 /// through the album it belongs to, through the source's tree or through a search of it is shown locked, and a press
-/// on it plays nothing.
+/// on it plays nothing. Found by a search of the source through the API, it is marked locked for her and not for Leo.
 #[test]
 fn s_28_unlock_mode_holds_on_every_path() {
     let document = HOUSEHOLD.replace(
@@ -576,4 +577,36 @@ fn s_28_unlock_mode_holds_on_every_path() {
             room.press("↩");
         }
     }
+
+    // Through the API's search of the source, for Mia and for Leo on her station.
+    let mut found = |profile: &str, query: &str| {
+        let page = (room.node)
+            .search(&Search {
+                source: key("catalogue"),
+                query: query.into(),
+                types: None,
+                station: Some(key("mia-room")),
+                profile: Some(key(profile)),
+                cursor: None,
+                limit: None,
+            })
+            .expect("the search is answered");
+        (page.items.iter())
+            .map(|item| {
+                (
+                    item.title.clone(),
+                    item.denied_by.as_ref().map(ToString::to_string),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let locked = |title: &str| vec![(title.to_owned(), Some("sam-in-order".to_owned()))];
+    let open = |title: &str| vec![(title.to_owned(), None)];
+    assert_eq!(found("mia", "Odcinek 9"), locked("Odcinek 9"));
+    // "5" starts 50 to 59 too, which are locked as well.
+    assert_eq!(
+        found("mia", "Odcinek 5")[..2],
+        [open("Odcinek 5"), locked("Odcinek 50")].concat()
+    );
+    assert_eq!(found("leo", "Odcinek 9"), open("Odcinek 9"));
 }
