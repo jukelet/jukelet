@@ -3507,6 +3507,7 @@ impl Node {
         });
         if !shows || self.holding.is_some() || self.core.items_in_sight() == self.sight {
             self.carry_out(outputs, true);
+            self.settle_refusals();
             return;
         }
         self.holding = Some(BTreeMap::new());
@@ -3516,6 +3517,43 @@ impl Node {
             self.show_tiles(surface, screen, page, pages, tiles);
         }
         self.look();
+        self.settle_refusals();
+    }
+
+    /// Gives each key that the API says a surface shows the reason the core keeps now for its refused play, and tells
+    /// the clients of the API of a surface whose keys changed so. A press refused again on a key that showed a refusal
+    /// already, for another reason or after a refusal of something else, changes no tile, so no tiles are sent for it.
+    fn settle_refusals(&mut self) {
+        let mut changed = Vec::new();
+        for (surface, shown) in &mut self.screens {
+            let refusal = self.core.refusal(*surface);
+            let mut differs = false;
+            for (index, key) in shown.keys.iter_mut().enumerate() {
+                let why = (refusal.filter(|(at, _)| *at == index))
+                    .filter(|_| key.live == jukelet_api::surface::Live::Refused)
+                    .map(|(_, why)| api::key_refusal(why));
+                if key.refused != why {
+                    key.refused = why;
+                    differs = true;
+                }
+            }
+            if differs {
+                changed.push(*surface);
+            }
+        }
+        for surface in changed {
+            let device = self.surfaces.values().find_map(|instance| {
+                let device = instance.devices.iter().find(|(_, (id, _))| *id == surface);
+                device.map(|(device, _)| device.clone())
+            });
+            let named = device.and_then(|device| device.parse().ok());
+            if let (Some(shown), Some(named)) = (self.screens.get(&surface), named) {
+                self.changes.push(stream::Event::SurfaceChanged {
+                    surface: named,
+                    screen: shown.clone(),
+                });
+            }
+        }
     }
 
     /// Takes what the sources answered about signing in since this was last done (F-SRC-9). After a call that was
