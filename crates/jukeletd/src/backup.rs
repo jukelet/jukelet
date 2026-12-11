@@ -20,11 +20,14 @@
 //! The state database holds the node's identifier (F-NODE-3) and how far the record identifiers the node made may have
 //! gone (ADR 0020), so a restore puts back the node the copy was taken of, with its identifier. That node may have made
 //! record identifiers after the copy was taken, which the copy does not know of: the restore marks the copy, and the
-//! first record identifier the node makes after its clock is read begins a minute past that time, as a node's
-//! identifiers are at most a minute ahead of its clock while its clock does not go back. A copy put back on a second
-//! machine while the node it was taken of still runs gives two nodes one identifier, which F-NODE-3 does not allow:
-//! records of both may then have the same identifier. Neither the restore nor the node can tell; giving a restored node
-//! a new identifier is not built.
+//! first record identifier the node makes after its clock is read begins a minute past that time. That is past what the
+//! node made after the copy while its identifiers were at most a minute ahead of its clock, as they are while its clock
+//! runs on. After a restart they begin past the time kept before, so after a power cut with a clock that no network
+//! set, which resumes where it stopped, they can be about two minutes ahead, and more where the clock came back further
+//! behind; identifiers made so close before a restore, and those of a node whose clock was ahead of this machine's, may
+//! be made again. A copy put back on a second machine while the node it was taken of still runs gives two nodes one
+//! identifier, which F-NODE-3 does not allow: records of both may then have the same identifier. Neither the restore
+//! nor the node can tell; giving a restored node a new identifier is not built.
 //!
 //! A backup takes no lock, so it may run while a restore does. The restore first moves every commit of the old
 //! database's log into its file ([`storage::checkpoint`]), which waits for a copy that reads the log, so a backup
