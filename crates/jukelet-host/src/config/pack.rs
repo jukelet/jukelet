@@ -11,9 +11,9 @@
 
 use super::{Diagnostic, Place, data, keys, places, shown};
 use crate::pictures::open_below;
-use jukelet_core::config::Document;
 use jukelet_core::config::pack::{self, ManifestDocument, Written};
 use jukelet_core::config::templates;
+use jukelet_core::config::{Document, Problem};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -212,8 +212,9 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
     }
 
     // What the documents define, as a configuration is checked: with the rules that the pack's templates make in
-    // place, read into the model and validated.
+    // place, and a rule of each template with its holes filled, read into the model and validated.
     let as_written = gathered.document.clone();
+    let sampled = pack::sample_templates(&mut gathered.document);
     let expanded = templates::expand(&mut gathered.document);
     let mut problems: Vec<(String, String)> = (expanded.problems.into_iter())
         .map(|problem| (problem.path, problem.message))
@@ -225,7 +226,10 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
         ),
         Err(error) => problems.push((keys(error.path()), error.inner().to_string())),
     }
-    for (path, message) in problems {
+    let problems = (problems.into_iter())
+        .map(|(path, message)| Problem { path, message })
+        .filter_map(|problem| pack::placed(&sampled, problem));
+    for Problem { path, message } in problems {
         let diagnostic = match gathered.document_of(&path) {
             Some(number) => files[contents[number].0].diagnostic(path, message),
             None => Diagnostic {
