@@ -37,18 +37,19 @@ Option 1.
 - The repository holds the page, its tests in a browser, the headers it is served with, and the workflow that
   deploys it and then checks the live page. Its licences are the project's (ADR 0026).
 - **What the page is given.** The service's answer, `code` or `error`, and `state`. A sign-in begun in the WebUI has
-  `state` of the form `<check>.<return>`. `<check>` is the random value the node compares the answer with.
-  `<return>` is the address of the WebUI's page that finishes a sign-in, base64url without padding. A sign-in begun
-  on the command line has `<check>` alone.
-- **Where it sends the browser.** It sends the browser to the return address with the service's whole query,
-  replacing itself in the history, and only when that address meets all of these:
-  - it is `http` or `https`, without a name or password before its host and without a query or fragment;
-  - its host is one of:
-    - an IP address of a loopback, private or link-local range (IPv4 RFC 1918, IPv6 unique local);
-    - a name that public DNS does not give out: one label, or one ending in `.local`, `.lan`, `.home`, `.home.arpa`,
-      `.internal` or `.localhost`.
+  `state` of the form `<check>.<origin>`. `<check>` is the random value the node compares the answer with.
+  `<origin>` is the origin the browser reached the WebUI at, written as the URL standard writes an origin (ASCII, no
+  path, no slash at its end), base64url without padding. A sign-in begun on the command line has `<check>` alone.
+- **Where it sends the browser.** To `<origin>/accounts/finish`, the WebUI's page that finishes a sign-in, with
+  `code` or `error`, and `state`, and nothing else of the address, replacing itself in the history. It does so only
+  when the origin is `http` or `https` and its host is one of:
+  - an IP address of a loopback, private or link-local range (IPv4 RFC 1918, IPv6 unique local);
+  - a name that public DNS does not give out: one label, or one ending in `.local`, `.lan`, `.home`, `.home.arpa`,
+    `.internal` or `.localhost`.
 
-  In every other case it shows the whole address with a button to copy it, which is the command line's way.
+  Because only an origin is taken and the path and the words are fixed, the page cannot be used to send a browser to
+  another page of a device on the network with words of someone else's choosing. In every other case it shows the
+  whole address with a button to copy it, which is the command line's way.
 - **What it never does.** It keeps nothing: no storage, no cookie, no service worker. It loads nothing from elsewhere
   and makes no request. Its policy allows its own inline script and style by their hashes. It is served with
   `no-referrer`, `frame-ancestors 'none'` and `no-store`.
