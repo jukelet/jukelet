@@ -496,7 +496,8 @@ impl Node {
     }
 
     /// The devices of an output that failed detach: a press that would play on them is refused, as on a device that
-    /// is gone. What they play is not stopped, as nothing is left to stop it.
+    /// is gone, and the core ends what played there. What a device was playing is not stopped, as nothing is left to
+    /// stop it: a stream may go on until the output is made anew, which the log says.
     fn output_failed(&mut self, number: usize, Failure { call, said }: Failure) {
         let Some(output) = self.outputs.get_mut(&number) else {
             return;
@@ -505,7 +506,7 @@ impl Node {
         output.declared.clear();
         self.log.push(format!(
             "output '{}' (plugin '{}') panicked in {call}: {said}. {UNTIL}: its devices count as gone, and what they \
-             play goes on until it ends",
+             were playing may go on, as nothing stops it until the output is made anew",
             output.key, output.instance.plugin
         ));
         for (_, device) in devices {

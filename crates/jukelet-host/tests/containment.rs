@@ -242,7 +242,8 @@ fn repeated(log: &[String]) -> Vec<&String> {
 
 const OUTPUT_FAILED: &str = "output 'browser' (plugin 'simulated-output') panicked in output.play: made to panic in \
                              output.play. It is asked nothing more until the node starts again or the configuration \
-                             changes it: its devices count as gone, and what they play goes on until it ends";
+                             changes it: its devices count as gone, and what they were playing may go on, as nothing \
+                             stops it until the output is made anew";
 
 #[test]
 fn a_surface_that_panics_is_let_go_and_the_other_surface_still_answers() {
@@ -357,6 +358,44 @@ fn an_output_that_panics_detaches_and_presses_on_it_are_refused() {
     );
     assert_eq!(text(&node, "hall", 1), "Radio");
     assert_eq!(node.take_log(), Vec::<String>::new());
+}
+
+/// What a device of an output that failed was playing is not stopped, as nothing is left to stop it: the node takes
+/// the device for gone, and the log says that it may still play.
+#[test]
+fn an_output_that_fails_while_it_plays_is_said_to_leave_its_device_playing() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    let events = press(&mut node, "deck", 1);
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
+    assert_eq!(text(&node, "deck", 1), "Radio, starting");
+    node.take_log();
+    plugins.faults("browser").arm("output.play", Fault::Panic);
+
+    let events = press(&mut node, "deck", 0);
+    assert!(
+        events.contains(&Event::OutputDetached {
+            output: key("browser/tab")
+        }),
+        "{events:?}"
+    );
+    assert_eq!(node.take_log(), [OUTPUT_FAILED]);
+    // The node shows nothing playing, while the device goes on with the radio.
+    assert_eq!(text(&node, "deck", 1), "Radio");
+    let device = plugins
+        .plugins
+        .output
+        .borrow()
+        .clone()
+        .expect("the output was made");
+    let playing = device
+        .borrow()
+        .taken("tab")
+        .map(|request| request.title.clone());
+    assert_eq!(playing.as_deref(), Some("Trójka"));
 }
 
 /// An instance that fails in a call as the configuration lets it go is said, though the node does not have it after.
