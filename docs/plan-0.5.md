@@ -109,7 +109,7 @@ were, and a row says in its pull request which ones it built; the owner confirms
 that would have to go against a recommendation or an accepted ADR still stops and asks.
 
 A decision number names one decision in the whole project. D235 to D252 belong to rows of
-[`plan-0.4.md`](plan-0.4.md) that were open on 2026-12-11. This plan has D253 to D297;
+[`plan-0.4.md`](plan-0.4.md) that were open on 2026-12-11. This plan has D253 to D297, D311 to D313 and D315;
 [`plan-0.6.md`](plan-0.6.md) has D298 to D310. A new one takes the number after the highest in all of
 `docs/plan-*.md`.
 
@@ -360,8 +360,8 @@ There is one false positive: "D5" in a melody at `crates/jukelet-web/tests/deck.
 
 | id | what is built | needs hardware | state |
 |---|---|---|---|
-| M1 | `catch_unwind` in `Watched` and new output and surface wrappers; a failed instance gets unavailable tiles and a notice. Fault injection: plugins in `sdk/simulators` that panic or hang on a chosen call; a test that another surface still answers. **Serves** F-PLG-4. **Files** `node.rs`, `sdk/simulators/src/faulty.rs`, `crates/jukelet-host/tests/containment.rs`. **Shared** –. **Needs** – | no | built (2026-12-11): every call of a source, an output and a surface, and making and dropping one, runs under `catch_unwind` (`node/contain.rs`); an instance that panicked is dropped, said once in the log, its items unavailable and its devices detached; `Faulty` in `sdk/simulators` panics or stalls on a chosen call. The notice is the log line; `node.overview` shows nothing until M2. Not contained: the node in a web browser (`wasm32-unknown-unknown` aborts on a panic) and a panic in `jukeletd`'s ticker, which polls decks and speakers outside the node (M4's file). Not verified: a real plugin that panics |
-| M2 | Restart with back-off, then disable; shown in `node.overview`. **Shared** `schemas` if the overview changes. **Needs** M1 | no | not started |
+| M1 | `catch_unwind` in `Watched` and new output and surface wrappers; a failed instance gets unavailable tiles and a notice. Fault injection: plugins in `sdk/simulators` that panic or hang on a chosen call; a test that another surface still answers. **Serves** F-PLG-4. **Files** `node.rs`, `sdk/simulators/src/faulty.rs`, `crates/jukelet-host/tests/containment.rs`. **Shared** –. **Needs** – | no | built (2026-12-11): every call of a source, an output and a surface, making and dropping one, and the calls `jukeletd` makes itself as it polls decks, speakers and outputs (through the instance's `Fuse`) run under `catch_unwind` (`node/contain.rs`); an instance that panicked is dropped and said once in the log, its placed items are unavailable and its devices detached. Entries of its lists keep their tiles: they play from what their list gave. `Faulty` in `sdk/simulators` panics or stalls on a chosen call. The notice is the log line; `node.overview` shows nothing until M2. Not done: what a failed output's devices were playing is not stopped and may go on, a stream until the output is made anew (M2); a panic while an instance is made still stops the start (D315). Not contained: the node in a web browser (`wasm32-unknown-unknown` aborts on a panic). Not verified: a real plugin that panics |
+| M2 | Restart with back-off, then disable; shown in `node.overview`. First of all, an output that failed is made anew and stops what its devices were left playing: until then a stream plays on while the node, its tiles, limits and sleep timers take the speaker for silent (M1's test `an_output_that_fails_while_it_plays_is_said_to_leave_its_device_playing`). **Shared** `schemas` if the overview changes. **Needs** M1 | no | not started |
 | M3 | A watchdog names the plugin call that stalls the loop; test: the API still answers within `PATIENCE`. **Files** `server.rs`, `node.rs`. **Needs** M1 | no | not started |
 | M4 | Sources and outputs each on their own thread, called with deadlines; a hung instance is abandoned and made again; the press-feedback benchmark is run again. **Files** `node.rs`, `crates/jukeletd/src/plugins.rs`. **Needs** M3 and your choice | no | not started |
 | M5 | `schemas.yml`, run only when `schemas/**` changes; both CLIs pinned; a `redocly.yaml` that turns off `security-defined` and the 4XX rule until sign-in exists. **Needs** – | no | not started |
@@ -384,6 +384,12 @@ There is one false positive: "D5" in a melody at `crates/jukelet-web/tests/deck.
 - **D296**, **Open work named in comments:** write it as a plain "not done: …" sentence; open an issue only where you
   want it tracked.
 - **D297**, **The M7 grep:** match only `(D<n>`, `, D<n>`, `D<n> of`, `row X<n>` and `plan-*.md`.
+- **D315**, **A plugin that panics while it is made:** M1 takes the panic for the reason the plugin is not available,
+  as an error the program gives: the node does not start, and a change of the configuration is refused. F-PLG-4 asks
+  that a failing plugin not stop the core. Recommended: from M2 on, treat a panic while an instance is made as a
+  failure of the instance, which starts without it and is made again with the back-off of D294; an error the
+  program gives (an unknown plugin, settings it refuses) still stops the start, as it is a mistake in the
+  configuration. Reason: a panic is the plugin's fault, which the household cannot correct in its configuration.
 
 **Cannot be verified without real devices:**
 - a real Stream Deck or Sonos call that hangs;
