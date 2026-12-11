@@ -29,3 +29,4 @@ pub mod server;
 pub mod speech;
 #[cfg(feature = "native")]
 pub mod storage;
+pub mod users;

@@ -33,6 +33,7 @@ pub mod series;
 pub mod station;
 pub mod stream;
 pub mod surface;
+pub mod user;
 
 use schemars::JsonSchema;
 use serde::Serialize;

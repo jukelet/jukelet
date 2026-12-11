@@ -11,11 +11,14 @@
 //! made with [`Caller::within`], which can only take grants away.
 
 use jukelet_domain::id::ConfigKey;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fmt;
 
-/// The role of a user (ADR 0013; ADR 0036 names the role Member).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The role of a user (ADR 0013; ADR 0036 names the role Member). The identity data keep it by the name of its
+/// variant in lower case, as the API names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Role {
     /// Manages the node: everything a member may, and users, tokens, plugins, sources, secrets and updates.
     Administrator,
