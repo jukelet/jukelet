@@ -508,6 +508,7 @@ fn setup_of(config: &Config) -> Setup {
         )],
         profiles: config.profiles.clone(),
         household_profile: config.household_profile.clone(),
+        history: config.history,
         screens: config.screens.clone(),
         ..Default::default()
     }
@@ -539,6 +540,30 @@ fn the_core_knows_every_profile_and_makes_the_household_s() {
     let core = Core::new(setup(vec![family(), mia()]));
     assert_eq!(core.profile(&key("mia")), Some(&mia()));
     assert_eq!(core.household_profile().key, key("household"));
+}
+
+/// The household's profile that the core makes keeps what the household keeps (F-SES-9, ADR 0017), as a profile that
+/// says nothing of history does; a change of the configuration changes it.
+#[test]
+fn the_household_s_own_profile_keeps_what_the_household_keeps() {
+    let made = Core::new(setup_of(&validated(household(json!({})))))
+        .household_profile()
+        .clone();
+    assert_eq!((made.history, made.statistics), (false, false));
+    for statistics in [false, true] {
+        let config = validated(household(
+            json!({ "history": true, "statistics": statistics }),
+        ));
+        let made = Core::new(setup_of(&config)).household_profile().clone();
+        assert_eq!((made.history, made.statistics), (true, statistics));
+
+        let mut core = Core::new(setup_of(&validated(household(json!({})))));
+        core.step(Input::SetupChanged {
+            setup: Box::new(setup_of(&config)),
+        });
+        let made = core.household_profile();
+        assert_eq!((made.history, made.statistics), (true, statistics));
+    }
 }
 
 /// `household.profile` makes one of the household's profiles the household's, also one that no station offers, and
