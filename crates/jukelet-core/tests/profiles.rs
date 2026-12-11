@@ -613,7 +613,11 @@ fn keeps(config: &Config, key_of: &str) -> (bool, bool) {
 #[test]
 fn history_is_off_until_the_household_switches_it_on() {
     for written in [json!({}), json!({ "history": false, "statistics": true })] {
-        let config = validated(household(written));
+        // A profile that switches its history on does not switch on the household's.
+        let mut document = household(written);
+        document["profiles"]["mia"]["history"] = json!(true);
+        document["profiles"]["mia"]["statistics"] = json!(true);
+        let config = validated(document);
         assert_eq!(config.history, HistorySettings::default());
         assert!(!config.history.history && !config.history.statistics);
         for profile in ["mia", "dad", "guest"] {
