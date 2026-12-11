@@ -30,6 +30,9 @@ pub fn run(
     (media, hooks): (Option<SocketAddr>, Option<SocketAddr>),
     untrusted_clock: bool,
 ) -> Result<(), Vec<String>> {
+    // No other node and no restore uses the state folder while this node runs, which ends when this function does.
+    let _held =
+        (state.map(crate::backup::hold_for_a_node).transpose()).map_err(|reason| vec![reason])?;
     let ending = crate::listen_for_the_end();
     let server = start(files, state, managed, port, (media, hooks), untrusted_clock)?;
     ending.serving();
