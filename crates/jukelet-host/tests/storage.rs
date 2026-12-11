@@ -1,6 +1,6 @@
 //! The SQLite store passes the contract suite of the storage port (ADR 0006) and keeps what it took.
 
-use jukelet_core::storage::{Store, StoreError, Write, contract};
+use jukelet_core::storage::{Purge, Store, StoreError, Write, contract};
 use jukelet_host::storage::SqliteStore;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -216,14 +216,18 @@ fn deleted_records_and_truncated_entries_are_overwritten_in_the_database_file() 
 }
 
 #[test]
-fn erased_entries_leave_no_copy_in_the_database_file_or_its_log() {
+fn a_purge_leaves_no_copy_of_erased_entries_in_the_database_file_or_its_log() {
     let database = folder("erased").join("state.db");
     let log = database.with_extension("db-wal");
     let mut store = SqliteStore::open(&database).unwrap();
     twenty_listenings(&mut store, &database);
-    assert!(holds(&database, "erased listening 05") && holds(&log, "erased listening 05"));
-
     store.apply(vec![erase(5, 10)]).unwrap();
+    assert!(
+        holds(&log, "erased listening 05"),
+        "an erasure alone leaves copies in the log"
+    );
+
+    assert_eq!(store.purge(), Ok(Purge::Done));
 
     // While the store is open, as the node keeps it.
     for number in 5..10 {
@@ -239,10 +243,98 @@ fn erased_entries_leave_no_copy_in_the_database_file_or_its_log() {
         kept,
         [1, 2, 3, 4, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
     );
+    assert_eq!(store.last("history/mia"), Ok(20));
+}
+
+/// How many times the file holds the text.
+fn copies(file: &Path, text: &str) -> usize {
+    let bytes = fs::read(file).unwrap_or_default();
+    (bytes.windows(text.len()))
+        .filter(|window| *window == text.as_bytes())
+        .count()
+}
+
+/// Copies the write-ahead log into the database and truncates it, from a connection of its own.
+fn checkpoint(database: &Path) {
+    let busy: i64 = rusqlite::Connection::open(database)
+        .unwrap()
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(busy, 0, "nothing reads the database");
 }
 
 #[test]
-fn a_log_that_a_reader_keeps_is_truncated_by_a_later_batch() {
+fn a_purge_leaves_no_copy_of_entries_that_split_pages_copied() {
+    // Five journals that grow side by side in batches, as the history of several profiles, the audit trail and the
+    // rule log do: SQLite splits their pages, and a split may leave a second copy of an entry in the unused space
+    // of a page in use, which `secure_delete` does not reach when the entry is deleted.
+    let database = folder("interleaved").join("state.db");
+    let log = database.with_extension("db-wal");
+    let mut store = SqliteStore::open(&database).unwrap();
+    let journals = [
+        "audit",
+        "history/ada",
+        "history/leo",
+        "history/mia",
+        "rules",
+    ];
+    let leo = |number: usize| format!("history/leo listening {number:04}");
+    for number in 1..=300 {
+        let batch = (journals.iter()).map(|journal| Write::Append {
+            journal: (*journal).into(),
+            entry: format!(
+                "{journal} listening {number:04} {}",
+                "z".repeat(300 + number % 80)
+            )
+            .into_bytes(),
+        });
+        store.apply(batch.collect()).unwrap();
+    }
+    checkpoint(&database);
+    let copied: Vec<usize> = (1..=300)
+        .filter(|number| copies(&database, &leo(*number)) > 1)
+        .collect();
+    assert!(
+        !copied.is_empty(),
+        "the layout leaves second copies of some entries"
+    );
+
+    let erased: Vec<usize> = (100..200).chain(copied.iter().copied()).collect();
+    let erasures = (erased.iter()).map(|number| Write::Erase {
+        journal: "history/leo".into(),
+        from: *number as u64,
+        before: *number as u64 + 1,
+    });
+    store.apply(erasures.collect()).unwrap();
+    checkpoint(&database);
+    assert!(
+        (erased.iter()).any(|number| holds(&database, &leo(*number))),
+        "an erasure and a truncated log leave some copies in the database"
+    );
+
+    assert_eq!(store.purge(), Ok(Purge::Done));
+
+    for number in &erased {
+        assert!(
+            !holds(&database, &leo(*number)),
+            "{} in the database",
+            leo(*number)
+        );
+        assert!(!holds(&log, &leo(*number)), "{} in the log", leo(*number));
+    }
+    let kept = store.read("history/leo", 0, 1000).unwrap();
+    let left = (1..=300).filter(|number| !erased.contains(number)).count();
+    assert_eq!(kept.len(), left);
+    assert!(
+        (1..=300)
+            .filter(|number| !erased.contains(number))
+            .all(|number| holds(&database, &leo(number)))
+    );
+    assert_eq!(store.read("rules", 0, 1000).unwrap().len(), 300);
+}
+
+#[test]
+fn a_purge_that_a_reader_holds_is_done_when_asked_again() {
     let database = folder("reader").join("state.db");
     let log = database.with_extension("db-wal");
     let mut store = SqliteStore::open(&database).unwrap();
@@ -256,22 +348,73 @@ fn a_log_that_a_reader_keeps_is_truncated_by_a_later_batch() {
         .unwrap();
     assert_eq!(seen, 20);
 
-    let started = Instant::now();
     store.apply(vec![erase(5, 10)]).unwrap();
+    let logged = fs::metadata(&log).unwrap().len();
+    let started = Instant::now();
+    assert_eq!(store.purge(), Ok(Purge::Held));
     assert!(
         started.elapsed() < Duration::from_secs(2),
         "the store does not wait for the reader"
+    );
+    assert_eq!(
+        fs::metadata(&log).unwrap().len(),
+        logged,
+        "a held purge does not write the database again"
     );
     assert!(
         holds(&log, "erased listening 05"),
         "the reader keeps the log from being truncated"
     );
+    assert_eq!(store.read("history/mia", 0, 100).unwrap().len(), 15);
 
     reader.execute_batch("COMMIT").unwrap();
-    store.apply(vec![put("mia/sam", b"episode 3")]).unwrap();
-    assert!(
-        !holds(&log, "erased listening 05"),
-        "the next batch truncates it"
-    );
+    assert_eq!(store.purge(), Ok(Purge::Done));
+    assert!(!holds(&log, "erased listening 05"));
     assert!(!holds(&database, "erased listening 05"));
+}
+
+#[test]
+fn a_purge_that_another_writer_holds_says_so_at_once() {
+    let database = folder("writer").join("state.db");
+    let mut store = SqliteStore::open(&database).unwrap();
+    twenty_listenings(&mut store, &database);
+    store.apply(vec![erase(5, 10)]).unwrap();
+
+    let writer = rusqlite::Connection::open(&database).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let started = Instant::now();
+    assert_eq!(store.purge(), Ok(Purge::Held));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the store does not wait for the writer"
+    );
+    writer.execute_batch("COMMIT").unwrap();
+
+    assert_eq!(store.purge(), Ok(Purge::Done));
+    assert!(!holds(&database, "erased listening 05"));
+    assert_eq!(
+        store.apply(vec![put("mia/sam", b"episode 3")]),
+        Ok(vec![]),
+        "batches wait for locks again"
+    );
+}
+
+#[test]
+fn a_purge_after_a_power_cut_leaves_no_copy_of_what_was_erased_before() {
+    let database = folder("power-cut").join("state.db");
+    let log = database.with_extension("db-wal");
+    let mut store = SqliteStore::open(&database).unwrap();
+    twenty_listenings(&mut store, &database);
+    store.apply(vec![erase(5, 10)]).unwrap();
+    // The node stops before it purges and without closing the database, as when the power is cut.
+    std::mem::forget(store);
+    assert!(holds(&log, "erased listening 05"));
+
+    let mut store = SqliteStore::open(&database).unwrap();
+    store.apply(vec![put("mia/sam", b"episode 3")]).unwrap();
+    assert_eq!(store.purge(), Ok(Purge::Done));
+
+    assert!(!holds(&log, "erased listening 05"));
+    assert!(!holds(&database, "erased listening 05"));
+    assert_eq!(store.read("history/mia", 0, 100).unwrap().len(), 15);
 }
