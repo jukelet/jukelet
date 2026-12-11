@@ -87,7 +87,7 @@ pub enum Trigger {
     /// `profile: switched`: the active profile of a station changed, to `to` if it is given.
     ProfileSwitched { to: Option<ConfigKey> },
     /// `timer`: a timer of this name that a rule started ran out on a station (D102).
-    Timer(Slug),
+    Timer(ConfigKey),
     /// `webhook`: the incoming webhook of this name was called (F-ACT-4, D45).
     Webhook(Slug),
 }

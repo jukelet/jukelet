@@ -1061,19 +1061,19 @@ pub enum Event {
     /// time (D102).
     TimerStarted {
         station: ConfigKey,
-        timer: Slug,
+        timer: ConfigKey,
         deadline_ms: u64,
     },
     /// A rule could not start the station's timer: the node has not read a clock yet, and a timer runs in the time
     /// service's time (D102).
     TimerNotStarted {
         station: ConfigKey,
-        timer: Slug,
+        timer: ConfigKey,
     },
     /// The station's timer ran out.
     TimerRanOut {
         station: ConfigKey,
-        timer: Slug,
+        timer: ConfigKey,
     },
     /// A mode became the station's active one, in place of `from` if another was active, or was started again; it
     /// ends by itself at `until_ms`, in the time service's time, if it has an end (D157, D158).
@@ -1098,7 +1098,7 @@ pub enum Event {
     /// A rule cancelled the station's timer before it ran out.
     TimerCancelled {
         station: ConfigKey,
-        timer: Slug,
+        timer: ConfigKey,
     },
     /// The output's volume begins to fade out over `fade_ms`; it then stops and gets its volume back (D133).
     FadeStarted {
@@ -1158,7 +1158,7 @@ enum Occurrence {
     /// An item started, ended or stopped on an output.
     Lived(playback::Lived),
     /// The station's timer ran out.
-    TimedOut { s: usize, timer: Slug },
+    TimedOut { s: usize, timer: ConfigKey },
     /// The incoming webhook of this name was called.
     Called(Slug),
 }
@@ -7708,7 +7708,11 @@ impl Core {
                     let unread = match collection.as_str() {
                         schedule::COLLECTION => self.schedules.restore(records),
                         timer::OVERRUNS => self.timers.restore_overruns(records),
-                        _ => self.timers.restore(records),
+                        _ => {
+                            let (unread, writes) = self.timers.restore(records);
+                            self.pending.extend(writes);
+                            unread
+                        }
                     };
                     (unread.into_iter())
                         .map(|key| {
@@ -9023,7 +9027,7 @@ impl Core {
         let output = self.stations[s].output.clone();
         let station = self.stations[s].key.clone();
         let start = |core: &mut Core,
-                     timer: &Slug,
+                     timer: &ConfigKey,
                      after_ms: u32,
                      stop: Option<timer::Stopping>| match core.clock.now() {
             Some(now) => {

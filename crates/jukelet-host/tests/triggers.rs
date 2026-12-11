@@ -89,7 +89,7 @@ fn a_timer_a_press_started_runs_out_after_a_restart_and_stops_playback() {
         events.iter().any(|event| matches!(
             event,
             Event::TimerStarted { timer, deadline_ms, .. }
-                if timer.as_str() == "sleep" && *deadline_ms >= NOON + 20 * MINUTE
+                if timer.to_string() == "sleep" && *deadline_ms >= NOON + 20 * MINUTE
         )),
         "{events:?}"
     );
@@ -102,7 +102,7 @@ fn a_timer_a_press_started_runs_out_after_a_restart_and_stops_playback() {
     assert!(
         events.iter().any(|event| matches!(
             event,
-            Event::TimerRanOut { timer, .. } if timer.as_str() == "sleep"
+            Event::TimerRanOut { timer, .. } if timer.to_string() == "sleep"
         )),
         "{events:?}"
     );

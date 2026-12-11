@@ -120,15 +120,15 @@ pub enum Command {
     /// and stops it when it runs out, whatever plays then (D127). With `fade_ms` above 0 what plays fades out over that
     /// long first (D133); with `from_press`, every press on the station starts the timer again (D134).
     Stop {
-        after: Option<(Slug, u32)>,
+        after: Option<(ConfigKey, u32)>,
         fade_ms: u32,
         from_press: bool,
     },
     /// `timer.start`: the station's timer of this name runs out after this many milliseconds, starting again if it
     /// runs (D102).
-    StartTimer { timer: Slug, after_ms: u32 },
+    StartTimer { timer: ConfigKey, after_ms: u32 },
     /// `timer.cancel`: the station's timer of this name stops without running out.
-    CancelTimer(Slug),
+    CancelTimer(ConfigKey),
     /// `http.request`: the configuration's HTTP request of this name is sent (F-ACT-4).
     Request(ConfigKey),
     /// `say.left`: "how many are left today?", what is left of a limit's count for the station's active profile, said
