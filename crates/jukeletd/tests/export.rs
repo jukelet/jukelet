@@ -4,6 +4,7 @@
 
 use jukelet_core::rule_log;
 use jukelet_core::storage::{Store, StoreError, Write};
+use jukelet_host::node;
 use jukelet_host::storage::{Snapshot, SqliteStore};
 use jukelet_plugin_api::log;
 use serde_json::Value;
@@ -333,6 +334,19 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
     }
     assert!(collections["service-waits"][0]["text"] == "radio 1796753454");
     assert!(collections["made-up-bytes"][0]["bytes"] == "00ff80");
+
+    // The node's identifier, which the node made at its first start, is there: it names the node and grants nothing,
+    // and an import needs it.
+    let identifier =
+        (store.get(node::NODE, node::IDENTIFIER).unwrap()).expect("the node keeps its identifier");
+    let given = (collections[node::NODE].as_array().unwrap().iter())
+        .find(|record| record["key"] == node::IDENTIFIER)
+        .expect("the export gives the node's identifier");
+    gives(&text, given, &identifier);
+    assert!(
+        given["json"].as_str().unwrap().starts_with("nod_"),
+        "{given}"
+    );
 
     // Every journal with its last position and its entries.
     let journals = whole["journals"].as_object().unwrap();
