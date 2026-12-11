@@ -5,6 +5,7 @@
 use jukelet_core::rule_log;
 use jukelet_core::storage::{Store, Write};
 use jukelet_host::storage::SqliteStore;
+use jukelet_plugin_api::log;
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Write as _};
 use std::path::{Path, PathBuf};
@@ -225,8 +226,14 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
 
     let _node = start(&file, &state);
     // Written beside the node, as the node writes: values of every form, a journal whose first entries were dropped,
-    // and an HTTP request of a rule that failed at an address with a name, a password and a key in it.
+    // and an HTTP request of a rule that failed at an address with a name, a password and a key in it, as this
+    // version and another write it.
     let mut store = SqliteStore::open(state.join("state.db")).unwrap();
+    let address = format!("http://made-up:{PLANTED_PASSWORD}@lamp.example/hook?key={PLANTED_KEY}");
+    let other_version = format!(
+        r#"{{"at": 1796753455000, "confidence": "made-up", "what": {{"kind": "made-up-kind", "tried": "{address}"}}}}"#
+    );
+    let not_json = format!("failed: {address}");
     let failed = rule_log::Entry {
         at: Some(1_796_753_454_000),
         confidence: None,
@@ -263,6 +270,8 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
                 before: 3,
             },
             append(rule_log::JOURNAL, &serde_json::to_vec(&failed).unwrap()),
+            append(rule_log::JOURNAL, other_version.as_bytes()),
+            append(rule_log::JOURNAL, not_json.as_bytes()),
         ])
         .unwrap();
 
@@ -270,7 +279,9 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
     let exported = export(&state, &to);
     assert!(exported.status.success(), "{}", said(&exported));
     assert!(
-        said(&exported).contains("no identity data"),
+        said(&exported).contains("no identity data")
+            && said(&exported).contains("given as \"left-out\"")
+            && said(&exported).contains(": 1 of them."),
         "{}",
         said(&exported)
     );
@@ -323,9 +334,26 @@ fn an_export_holds_every_collection_and_journal_and_no_secret() {
     assert_eq!(blocked.len(), 1);
     assert_eq!(blocked[0]["position"], 3);
     gives(&text, &blocked[0], br#"{"at":3}"#);
+    // The rule log's entries with every address cut, and every other part as it is stored; one that is not JSON is
+    // left out.
     let rules = journals[rule_log::JOURNAL]["entries"].as_array().unwrap();
-    let logged: rule_log::Entry =
-        serde_json::from_value(rules.last().unwrap()["json"].clone()).unwrap();
+    let [.., written, other, left_out] = &rules[..] else {
+        panic!("{rules:?}");
+    };
+    assert_eq!(
+        other["json"],
+        serde_json::from_str::<Value>(&other_version.replace(&address, &log::text(&address)))
+            .unwrap()
+    );
+    assert!(
+        left_out.get("json").is_none() && left_out.get("text").is_none(),
+        "{left_out}"
+    );
+    assert!(
+        left_out["left-out"].as_str().unwrap().contains("not JSON"),
+        "{left_out}"
+    );
+    let logged: rule_log::Entry = serde_json::from_value(written["json"].clone()).unwrap();
     let rule_log::What::RequestDone {
         outcome: jukelet_core::RequestOutcome::Failed { reason },
         ..
