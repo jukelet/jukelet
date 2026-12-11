@@ -82,6 +82,7 @@ fn connects_with_its_identifier_credentials_and_last_will() {
                 topic: "home/jukelet/status".into(),
                 payload: b"offline".to_vec(),
                 retain: true,
+                qos: 1,
             }),
             keep_alive: 30,
             clean: true,
@@ -117,18 +118,21 @@ fn publishes_retained_and_plain_messages() {
         seen.iter()
             .any(|seen| published(seen, "jukelet/event", b"pressed"))
     });
-    let sent: Vec<(&str, bool)> = (seen.iter())
+    let sent: Vec<(&str, bool, u8)> = (seen.iter())
         .filter_map(|seen| match seen {
-            Seen::Published { topic, retain, .. } => Some((topic.as_str(), *retain)),
+            Seen::Published {
+                topic, retain, qos, ..
+            } => Some((topic.as_str(), *retain, *qos)),
             _ => None,
         })
         .collect();
+    // At most once, QoS 0.
     assert_eq!(
         sent,
         [
-            ("jukelet/status", true),
-            ("jukelet/output/den/state", true),
-            ("jukelet/event", false)
+            ("jukelet/status", true, 0),
+            ("jukelet/output/den/state", true, 0),
+            ("jukelet/event", false, 0)
         ]
     );
     assert_eq!(
@@ -372,13 +376,16 @@ fn a_client_dropped_while_it_waits_to_connect_again_ends_at_once() {
 }
 
 #[test]
-fn says_when_the_broker_cannot_be_reached() {
-    // A port of the loopback that nothing listens on any more.
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+fn says_when_the_connection_to_the_broker_fails() {
+    // Something on the loopback that takes a connection and closes it at once, kept for the whole test so that no
+    // broker of another test takes its port.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            drop(stream);
+        }
+    });
     let settings = Settings::new(Address::parse(&format!("mqtt://127.0.0.1:{port}")).unwrap());
     let mut client = start(&settings);
     let said = until(&mut client, disconnected);
