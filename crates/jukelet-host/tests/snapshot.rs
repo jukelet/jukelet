@@ -1,7 +1,7 @@
 //! A state database read as it was at one moment (`Snapshot`, ADR 0006): everything in order, nothing committed after
 //! the moment, also while another connection commits, and nothing of a schema this program does not know.
 
-use jukelet_core::storage::{Store, StoreError, Write};
+use jukelet_core::storage::{Purge, Store, StoreError, Write};
 use jukelet_host::storage::{Snapshot, SqliteStore};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -180,4 +180,39 @@ fn a_snapshot_read_while_the_database_is_written_is_of_one_moment() {
     assert_eq!(last, Some(first), "both records of one round");
     assert_eq!(entries, first, "the entries of the same moment");
     assert_eq!(journals, vec![("rounds".to_owned(), first)]);
+}
+
+/// A snapshot is a reader that is reading for as long as it is kept, as a backup being taken is: a purge meanwhile
+/// is held, and done once the snapshot is dropped.
+#[test]
+fn a_purge_while_a_snapshot_is_kept_is_held() {
+    let database = folder("purge").join("state.db");
+    let mut store = SqliteStore::open(&database).unwrap();
+    store
+        .apply(
+            (1..=20)
+                .map(|number| append("history/made-up", format!("{number}").as_bytes()))
+                .collect(),
+        )
+        .unwrap();
+    let snapshot = Snapshot::open(&database).unwrap();
+    store
+        .apply(vec![Write::Erase {
+            journal: "history/made-up".into(),
+            from: 5,
+            before: 10,
+        }])
+        .unwrap();
+    assert_eq!(store.purge(), Ok(Purge::Held));
+    // The snapshot still gives what was erased after it began.
+    let mut positions = Vec::new();
+    snapshot
+        .entries::<StoreError>("history/made-up", |position, _| {
+            positions.push(position);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(positions, (1..=20).collect::<Vec<_>>());
+    drop(snapshot);
+    assert_eq!(store.purge(), Ok(Purge::Done));
 }
