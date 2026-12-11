@@ -36,8 +36,10 @@ pub const LARGEST: usize = 256 * 1024;
 /// connection; reading any packet MQTT allows, up to 256 MiB, would hold that much memory on a small node.
 pub const READ: usize = 1024 * 1024;
 
-/// How many events wait at most for [`Link::events`], and how many bytes of messages among them. Past either, the
-/// oldest message is dropped, or the oldest event where no message waits, and that is said ([`Event::Overflow`]).
+/// How many messages wait at most for [`Link::events`], messages too large counted with them, and how many bytes of
+/// messages. Past either, the oldest of them is dropped, and that is said ([`Event::Overflow`]). [`Event::Connected`]
+/// and [`Event::Disconnected`] are never dropped, as the node publishes its state again on a connection; they come at
+/// most once each per attempt to connect, which the pauses between attempts pace.
 pub const KEPT_EVENTS: usize = 1024;
 pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
 
@@ -101,7 +103,8 @@ impl Shared {
 #[derive(Default)]
 struct Said {
     events: VecDeque<Event>,
-    /// The bytes of the messages among them.
+    /// How many of them may be dropped, and the bytes of the messages among them.
+    droppable: usize,
     bytes: usize,
     /// How many were dropped since the last call.
     dropped: usize,
@@ -109,18 +112,25 @@ struct Said {
 
 impl Said {
     fn push(&mut self, event: Event) {
+        self.droppable += usize::from(droppable(&event));
         self.bytes += payload(&event);
         self.events.push_back(event);
-        while self.events.len() > KEPT_EVENTS || self.bytes > KEPT_BYTES {
-            let oldest = (self.events.iter())
-                .position(|event| matches!(event, Event::Message { .. }))
-                .unwrap_or(0);
+        while self.droppable > KEPT_EVENTS || self.bytes > KEPT_BYTES {
+            let Some(oldest) = self.events.iter().position(droppable) else {
+                break;
+            };
             let Some(dropped) = self.events.remove(oldest) else {
                 break;
             };
+            self.droppable -= 1;
             self.bytes -= payload(&dropped);
             self.dropped += 1;
         }
+    }
+
+    /// How many events came since the last call, those dropped included.
+    fn came(&self) -> usize {
+        self.events.len() + self.dropped
     }
 
     fn take(&mut self) -> Vec<Event> {
@@ -128,9 +138,15 @@ impl Said {
             dropped: self.dropped,
         });
         self.dropped = 0;
+        self.droppable = 0;
         self.bytes = 0;
         overflow.into_iter().chain(self.events.drain(..)).collect()
     }
+}
+
+/// Whether an event may be dropped when too many wait: a message, or one too large.
+fn droppable(event: &Event) -> bool {
+    matches!(event, Event::Message { .. } | Event::TooLarge { .. })
 }
 
 /// The bytes of a message's payload; none for another event.
@@ -217,6 +233,11 @@ impl Client {
     /// Whether the broker has taken the connection and it has not broken since.
     pub fn connected(&self) -> bool {
         self.shared.connected.load(Ordering::SeqCst)
+    }
+
+    /// How many events came since [`Link::events`] was last called, those dropped to keep within bounds included.
+    pub fn waiting(&self) -> usize {
+        self.shared.said().came()
     }
 
     fn send(&self, topic: &str, payload: &[u8], retain: bool) -> Result<(), Refused> {
@@ -357,7 +378,9 @@ impl Worker {
                 Ok(Ok(rumqttc::Event::Incoming(Packet::ConnAck(_)))) => {
                     since = Some(Instant::now());
                     // First on the connection, ahead of what the channel of requests still holds from before it:
-                    // what rumqttc has pending goes out before that, and a clean session began with none.
+                    // what rumqttc has pending goes out before that, and a clean session began with none. This rests
+                    // on how rumqttc's event loop works inside (`EventLoop::pending`, checked in rumqttc 0.25.1), not
+                    // on a promise of its interface: check it again on every upgrade of rumqttc.
                     let filters = self.shared.filters();
                     let pending = &mut connection.eventloop.pending;
                     let mut online = Publish::new(&self.status, QoS::AtMostOnce, ONLINE);
@@ -476,6 +499,33 @@ pub fn check_filter(filter: &str) -> Result<(), Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connections_are_never_dropped_and_messages_too_large_are() {
+        let mut said = Said::default();
+        said.push(Event::Connected);
+        let too_large = Event::TooLarge {
+            topic: "jukelet/command/big".into(),
+            bytes: LARGEST + 1,
+        };
+        for _ in 0..KEPT_EVENTS + 10 {
+            said.push(too_large.clone());
+        }
+        let disconnected = Event::Disconnected {
+            reason: "the broker closed the connection".into(),
+            again_in: Duration::from_secs(1),
+        };
+        said.push(disconnected.clone());
+        assert_eq!(said.came(), KEPT_EVENTS + 12);
+        let events = said.take();
+        assert_eq!(
+            events[..2],
+            [Event::Overflow { dropped: 10 }, Event::Connected]
+        );
+        assert_eq!(events.len(), KEPT_EVENTS + 3);
+        assert_eq!(events.last(), Some(&disconnected));
+        assert_eq!(said.came(), 0);
+    }
 
     #[test]
     fn topics_and_filters_are_checked() {
