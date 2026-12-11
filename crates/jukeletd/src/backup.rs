@@ -95,16 +95,40 @@ pub fn back_up(
 ) -> Result<Vec<String>, String> {
     let database = state.join(STATE_DATABASE);
     let identity_data = state.join(IDENTITY);
-    if to.is_some() && to == identity {
-        return Err(
-            "the state database and the identity data are copied into two files, not one".into(),
-        );
+    if let (Some(to), Some(identity)) = (to, identity) {
+        // Each copy is written under its name and under that name with `.partial` after, so the four must differ.
+        // Names are compared as the system finds their folders, and without case, as some file systems compare them.
+        let names = |path: &Path| -> Result<[String; 2], String> {
+            let resolved = resolved(path)?;
+            Ok([&resolved, &beside(&resolved, PARTIAL)]
+                .map(|name| name.to_string_lossy().to_lowercase()))
+        };
+        let (database_names, identity_names) = (names(to)?, names(identity)?);
+        if database_names
+            .iter()
+            .any(|name| identity_names.contains(name))
+        {
+            return Err(format!(
+                "'{}' and '{}' name one file, or the file the other is written to first; the state database and the \
+                 identity data are copied into two files",
+                to.display(),
+                identity.display()
+            ));
+        }
     }
     for target in to.iter().chain(identity.iter()) {
         if std::fs::symlink_metadata(target).is_ok() {
             return Err(format!(
                 "'{}' is there already; a backup is written to a file that is not there yet",
                 target.display()
+            ));
+        }
+        let partial = beside(target, PARTIAL);
+        if std::fs::symlink_metadata(&partial).is_ok() {
+            return Err(format!(
+                "'{}' is there, where a backup writes first, and a backup that stopped may have left it; take it \
+                 away and back up again",
+                partial.display()
             ));
         }
     }
@@ -245,30 +269,56 @@ fn put_back_database(state: &Path, from: &Path) -> Result<(), String> {
     replaced.map_err(cannot)
 }
 
-/// Writes the new file `to` with `write`: beside it first, under a name of its own, readable by its owner only and made
-/// durable, and then renamed into place, so that a file of that name is whole.
+/// Writes the new file `to` with `write`: beside it first, under its name with [`PARTIAL`] after, readable by its owner
+/// only and made durable, and then renamed into place, so that a file of that name is whole. A file that is there under
+/// either name is left as it is.
 fn write_new(to: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    let partial = beside(to, ".partial");
+    let partial = beside(to, PARTIAL);
+    let cannot = |reason: String| format!("'{}' cannot be written: {reason}", to.display());
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    drop(
+        (options.open(&partial))
+            .map_err(|error| cannot(format!("'{}': {error}", partial.display())))?,
+    );
     let written = (|| {
-        // One left behind by a copy that stopped is taken away, so that the new one is made with the mode below.
-        remove(&partial).map_err(|error| error.to_string())?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-        drop(options.open(&partial).map_err(|error| error.to_string())?);
         write(&partial)?;
         // Windows makes durable only a file that is open to be written.
         (OpenOptions::new().write(true).open(&partial))
             .and_then(|file| file.sync_all())
             .map_err(|error| error.to_string())?;
+        if std::fs::symlink_metadata(to).is_ok() {
+            return Err("a file of that name was made meanwhile".to_owned());
+        }
         std::fs::rename(&partial, to).map_err(|error| error.to_string())?;
         sync_folder(to).map_err(|error| error.to_string())
     })();
     if written.is_err() {
         let _ = std::fs::remove_file(&partial);
     }
-    written.map_err(|reason| format!("'{}' cannot be written: {reason}", to.display()))
+    written.map_err(cannot)
+}
+
+/// What is put after the name of a copy while it is written.
+const PARTIAL: &str = ".partial";
+
+/// The path `path` names, with its folder as the system finds it, following links: two paths that name one file in one
+/// folder become the same. The folder must be there.
+fn resolved(path: &Path) -> Result<PathBuf, String> {
+    let name = (path.file_name()).ok_or_else(|| format!("'{}' names no file", path.display()))?;
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    let folder = std::fs::canonicalize(folder).map_err(|error| {
+        format!(
+            "the folder of '{}' cannot be found: {error}",
+            path.display()
+        )
+    })?;
+    Ok(folder.join(name))
 }
 
 /// The path of a file beside `path`, named as it is with `suffix` after.

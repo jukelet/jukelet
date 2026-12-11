@@ -321,15 +321,44 @@ fn the_identity_data_are_copied_apart_readable_by_their_owner_only() {
         "{}",
         said(&neither)
     );
+    // Two names of one file, written otherwise, or one the other is first written to, are refused before anything is
+    // written. The database is there now, so that only the names refuse.
+    let mut store = SqliteStore::open(state.join("state.db")).unwrap();
+    (store.apply(vec![put("backup-test", "marker", b"there")])).unwrap();
+    drop(store);
     let one = folder.join("one-file");
-    let both = backup(&[
-        "--to".as_ref(),
-        one.as_os_str(),
-        "--identity".as_ref(),
-        one.as_os_str(),
-    ]);
-    assert_eq!(both.status.code(), Some(1));
-    assert!(said(&both).contains("into two files"), "{}", said(&both));
+    let partial = folder.join("one-file.partial");
+    let upper = folder.join("ONE-FILE");
+    let through = folder.join("empty").join("..").join("one-file");
+    std::fs::create_dir_all(folder.join("empty")).unwrap();
+    for (database, identity) in [
+        (&one, &one),
+        (&one, &through),
+        (&partial, &one),
+        (&one, &partial),
+        (&upper, &one),
+    ] {
+        let both = backup(&[
+            "--to".as_ref(),
+            database.as_os_str(),
+            "--identity".as_ref(),
+            identity.as_os_str(),
+        ]);
+        assert_eq!(both.status.code(), Some(1), "{}", said(&both));
+        assert!(said(&both).contains("into two files"), "{}", said(&both));
+        assert!(!one.exists() && !partial.exists() && !upper.exists());
+    }
+
+    // A file left where a copy is written first is not taken away.
+    std::fs::write(&partial, "left by a backup that stopped").unwrap();
+    let left = backup(&["--to".as_ref(), one.as_os_str()]);
+    assert_eq!(left.status.code(), Some(1), "{}", said(&left));
+    assert!(said(&left).contains("may have left it"), "{}", said(&left));
+    assert_eq!(
+        std::fs::read_to_string(&partial).unwrap(),
+        "left by a backup that stopped"
+    );
+    assert!(!one.exists());
 }
 
 /// What a store keeps under the marker of these tests.
