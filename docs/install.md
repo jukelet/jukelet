@@ -204,6 +204,9 @@ Until the WebUI signs an account in, a Spotify account is signed in with `jukele
 prints, and is sent back to an address that does not load; copy that address from the browser's address bar into
 the terminal ("Accounts as built" in section 10 of [the configuration schema](config-schema.md)).
 
+An AI assistant on the machine, or on a computer with the tunnel open, can use the node too:
+[An AI assistant](run/assistant.md) says how.
+
 ## Updating
 
 Build and copy the new programs as in step 1. On the machine, keep the old programs and a copy of the state, which

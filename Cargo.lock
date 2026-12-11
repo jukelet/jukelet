@@ -1050,8 +1050,10 @@ dependencies = [
  "jukelet-plugin-api",
  "jukelet-plugin-simulators",
  "jukelet-plugin-spotify",
+ "schemars",
  "serde",
  "serde_json",
+ "serde_urlencoded",
 ]
 
 [[package]]

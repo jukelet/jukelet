@@ -1,0 +1,85 @@
+<!-- Generated from the code: JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools -->
+
+# MCP tools
+
+What `jukelet mcp` offers an AI assistant; [An AI assistant](../run/assistant.md) says how to connect one. Each tool
+is an operation of the node's API, named as the operation with its dots as underscores, and takes the operation's
+fields. A tool that reads asks a query of the node; one that changes something sends a command.
+
+## Tools
+
+| Tool | Kind | What it does | Fields |
+|---|---|---|---|
+| `account_notices` | reads | What the node has to say about the accounts of its sources, for a person to act on. | – |
+| `behaviour_explain` | reads | The value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one. | `behaviour`; optional: `item`, `item-type`, `placement`, `profile`, `screen`, `station` |
+| `config_overrides` | reads | What the managed layer overrides in the layers below it, value by value. | – |
+| `favourite_set` | changes | Mark an item as a favourite of a profile, or take the mark away. | `favourite`, `item`, `profile` |
+| `node_compatibility` | reads | Which of the items the node knows of its sources each attached output plays. | – |
+| `node_overview` | reads | The surfaces and outputs of the node, for a client that does not know their names yet. | – |
+| `playback_now-playing` | reads | What Jukelet is playing on an output. | `output` |
+| `playback_stop` | changes | Stop what Jukelet plays on an output. | `output` |
+| `profile_favourites` | reads | The favourites of a profile, the one it marked last first. | `profile` |
+| `rules_explain` | reads | What the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule. | optional: `item`, `profile`, `station` |
+| `rules_log` | reads | What the household's rules did, oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted. | optional: `after`, `rule`, `station` |
+| `screen_users` | reads | The profiles that use a screen of the library: those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library. | `screen` |
+| `series_entries` | reads | A series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry. | `series`; optional: `profile` |
+| `source_search` | reads | What the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station. | `query`, `source`; optional: `cursor`, `limit`, `profile`, `station`, `types` |
+| `station_blocked` | reads | The interactions a station blocked: wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence. | `station`; optional: `after` |
+| `station_mode` | reads | The mode active on a station, if one is, and the modes of the configuration, which can be started there. | `station` |
+| `station_profile` | reads | Which profile is active on a station, and which can be chosen there. | `station` |
+| `surface_press` | changes | A key of a surface was pressed. | `key`, `surface`; optional: `gesture` |
+| `surface_screen` | reads | What a surface shows now. | `surface` |
+
+## Resources
+
+A query that needs no field is also a resource:
+
+- `jukelet://queries/account.notices`
+- `jukelet://queries/config.overrides`
+- `jukelet://queries/node.compatibility`
+- `jukelet://queries/node.overview`
+- `jukelet://queries/rules.explain`
+- `jukelet://queries/rules.log`
+
+A query that takes fields is also a resource template, its fields after `?`:
+
+- `jukelet://queries/behaviour.explain{?behaviour,item,item-type,placement,profile,screen,station}`
+- `jukelet://queries/playback.now-playing{?output}`
+- `jukelet://queries/profile.favourites{?profile}`
+- `jukelet://queries/rules.explain{?item,profile,station}`
+- `jukelet://queries/rules.log{?after,rule,station}`
+- `jukelet://queries/screen.users{?screen}`
+- `jukelet://queries/series.entries{?profile,series}`
+- `jukelet://queries/source.search{?cursor,limit,profile,query,source,station,types}`
+- `jukelet://queries/station.blocked{?after,station}`
+- `jukelet://queries/station.mode{?station}`
+- `jukelet://queries/station.profile{?station}`
+- `jukelet://queries/surface.screen{?surface}`
+
+## Not offered
+
+An assistant that asks for one of these is told why, and the node is not asked.
+
+| Tool | Why |
+|---|---|
+| `account_sign-in_begin` | A person signs an account in, with `jukelet accounts sign-in`. |
+| `account_sign-in_finish` | A person signs an account in, with `jukelet accounts sign-in`. |
+| `account_sign-out` | A person signs an account out, with `jukelet accounts sign-out`. |
+| `audit_log` | The audit trail says who changed what on the node, for an administrator to read. |
+| `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
+| `counters_reset` | Resetting a count lifts a limit, which waits for a confirmation outside the conversation. |
+| `progress_finish` | A profile's progress is edited by a person; no key on the device does it. |
+| `series_refresh` | No key on the device does it; a series is listed again every hour. |
+| `series_restart` | Starting a series again cannot be undone, and no key on the device does it. |
+| `series_step-back` | A profile's progress is edited by a person; no key on the device does it. |
+| `setup_finish` | It makes the node's first administrator, which waits for a confirmation outside the conversation. |
+| `setup_show-code` | A person sets the node up, at the device, with the code it shows. |
+| `setup_status` | A person sets the node up, at the device, with the code it shows. |
+| `station_start-mode` | A mode changes which rules bind a station, and no key on the device starts one. |
+| `station_stop-mode` | Ending a mode can lift its rules, and no key on the device stops one. |
+| `station_switch-profile` | The command does not ask for the PIN a profile may have; press the profile's key with `surface_press`, which asks for it on the device. |
+| `user_create` | Managing users waits for a confirmation outside the conversation. |
+| `user_list` | The household's users are identity data, for an administrator to read. |
+| `user_remove` | Managing users waits for a confirmation outside the conversation. |
+| `user_set-password` | Managing users waits for a confirmation outside the conversation. |
+| `user_set-role` | Managing users and their roles waits for a confirmation outside the conversation. |

@@ -18,9 +18,15 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 /// One query of the application API; the answer as data, or why there is none.
 fn query(node: &str, name: &str, argument: &str) -> Result<Value, String> {
+    query_or_reason(node, name, argument).map_err(|problem| problem.said)
+}
+
+/// As [`query`], with the node's refusal as the API words it. `argument` is the query's part of the address, from
+/// its `?`, already encoded, or nothing.
+pub(crate) fn query_or_reason(node: &str, name: &str, argument: &str) -> Result<Value, Problem> {
     let path = format!("/api/v1/queries/{name}{argument}");
     let request = format!("GET {path} HTTP/1.1\r\nHost: {node}\r\nConnection: close\r\n\r\n");
-    exchange(node, name, &request).map_err(|problem| problem.said)
+    exchange(node, name, &request)
 }
 
 /// One command of the application API, with its body; the answer as data, or why the node refused it.
@@ -43,6 +49,8 @@ pub(crate) fn command_or_reason(node: &str, name: &str, body: &Value) -> Result<
 /// Why an operation has no answer.
 #[derive(Debug)]
 pub(crate) struct Problem {
+    /// The kind of error the node named with its refusal (ADR 0007); none when the node did not answer.
+    pub kind: Option<String>,
     /// The reason the node gave with its refusal; none when the node did not answer.
     pub reason: Option<String>,
     /// The node's own words when it refused.
@@ -54,6 +62,7 @@ pub(crate) struct Problem {
 impl From<String> for Problem {
     fn from(said: String) -> Self {
         Self {
+            kind: None,
             reason: None,
             message: None,
             said,
@@ -103,6 +112,7 @@ fn exchange(node: &str, name: &str, request: &str) -> Result<Value, Problem> {
         // An error of the API says what is wrong in `message`.
         let message = body["message"].as_str().map(str::to_owned);
         Err(Problem {
+            kind: body["kind"].as_str().map(str::to_owned),
             reason: body["reason"].as_str().map(str::to_owned),
             said: format!(
                 "the node refused {name}: {}",

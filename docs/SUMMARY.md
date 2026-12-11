@@ -38,6 +38,7 @@
 - [Backups](run/backups.md)
 - [Updates]()
 - [The log](run/log.md)
+- [An AI assistant](run/assistant.md)
 - [Network, security and privacy]()
 
 # Extend
@@ -51,7 +52,7 @@
 - [Command line]()
 - [Configuration schema](config-schema.md)
 - [Application API]()
-- [MCP tools]()
+- [MCP tools](reference/mcp-tools.md)
 - [Plugin API](plugin-api.md)
 - [Glossary]()
 

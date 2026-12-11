@@ -8,13 +8,15 @@
 //! did (D104). `jukelet accounts` lists what the node has to say about the accounts of its sources, signs one in,
 //! and walks through the registration of a household's Spotify app. `jukelet pack check` reads a content pack in a
 //! folder and says whether it may be imported (F-COL-2).
-//! `jukelet audit log` prints who changed what on the node (ADR 0023).
+//! `jukelet audit log` prints who changed what on the node (ADR 0023). `jukelet mcp` serves the node's API to an AI
+//! assistant on the same machine over the Model Context Protocol (F-MCP-6).
 
 mod accounts;
 mod audit;
 mod config;
 mod counters;
 mod matrix;
+mod mcp;
 mod pack;
 mod rules;
 mod status;
@@ -37,6 +39,7 @@ Usage: jukelet config check <configuration> [--managed <file>]
        jukelet accounts sign-in <source> <account> [--node <host:port>]
        jukelet accounts sign-out <source> <account> [--node <host:port>]
        jukelet accounts spotify-app [--source <source>] [--node <host:port>]
+       jukelet mcp [--node <host:port>]
        jukelet --version
 
   config check   Read a configuration and say whether a node would apply it, or what is wrong with it,
@@ -69,6 +72,10 @@ Usage: jukelet config check <configuration> [--managed <file>]
   accounts spotify-app
                  Walk through the registration of the household's app at Spotify, with the values to paste,
                  and check that the node runs the source (default key: spotify) with it.
+  mcp            Serve a running node to an AI assistant on this machine over the Model Context Protocol,
+                 on standard input and output: the assistant starts this command and reads what the node
+                 has and does, presses keys, stops playback and marks favourites. It may change nothing
+                 else.
 
   <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
   <folder>          A pack's folder: pack.yaml at the top, and every other *.yaml and *.yml file in and below it.
@@ -132,6 +139,9 @@ enum Command {
         source: String,
         node: String,
     },
+    Mcp {
+        node: String,
+    },
     Version,
     Help,
 }
@@ -167,6 +177,16 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             Ok(Command::Status { node })
+        }
+        Some("mcp") => {
+            let mut node = "127.0.0.1:7878".to_string();
+            while let Some(argument) = arguments.next() {
+                match argument {
+                    "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+                    other => return Err(format!("mcp has no argument '{other}'")),
+                }
+            }
+            Ok(Command::Mcp { node })
         }
         Some("matrix") => {
             let mut node = "127.0.0.1:7878".to_string();
@@ -441,6 +461,12 @@ fn main() -> ExitCode {
             &mut std::io::stdin().lock(),
             &mut std::io::stdout(),
         ),
+        // Nothing but the protocol's messages goes to standard output; what is wrong goes to standard error below.
+        Ok(Command::Mcp { node }) => mcp::serve(
+            &node,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout().lock(),
+        ),
         Err(problem) => {
             let _ = write!(std::io::stderr(), "jukelet: {problem}\n\n{USAGE}");
             return ExitCode::from(2);
@@ -668,6 +694,22 @@ mod tests {
         assert_eq!(
             command("audit clear"),
             Err("there is no command 'audit clear'".into())
+        );
+        assert_eq!(
+            command("mcp"),
+            Ok(Command::Mcp {
+                node: "127.0.0.1:7878".into()
+            })
+        );
+        assert_eq!(
+            command("mcp --node 127.0.0.1:9000"),
+            Ok(Command::Mcp {
+                node: "127.0.0.1:9000".into()
+            })
+        );
+        assert_eq!(
+            command("mcp stdio"),
+            Err("mcp has no argument 'stdio'".into())
         );
         assert_eq!(command("serve"), Err("there is no command 'serve'".into()));
     }

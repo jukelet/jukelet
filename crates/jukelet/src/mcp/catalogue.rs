@@ -1,0 +1,688 @@
+//! What an assistant is offered: a tool for each operation of the API it may call, and each query once more as a
+//! resource. Both are made from the API's own list of operations ([`jukelet_api::document::operations`]) and their
+//! schemas, so that a query added to the API is offered without a change here, and a command is offered or refused
+//! by one line in [`OFFERED_COMMANDS`] or [`REFUSED`] (F-MCP-1, ADR 0007).
+//!
+//! Until tokens with scopes and a confirmation outside the conversation exist (ADR 0023, F-MCP-7), the program that
+//! asks the node is the machine's local caller, which may do everything. So this module, not the node, decides what
+//! an assistant may ask: every query, and of the commands those that do what a key on the device does and can be
+//! undone, a press going through every check a key goes through.
+
+use jukelet_api::Kind;
+use schemars::generate::SchemaSettings;
+use serde_json::{Map, Value, json};
+
+/// The commands an assistant may call, each with why it may. A command that is neither here nor in [`REFUSED`] is
+/// not offered, and a test fails until it is put in one of the two.
+pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
+    (
+        "surface.press",
+        "a press goes through every check a key on the device goes through: a PIN is asked for on the device, and \
+         rules and limits refuse it as they refuse a key",
+    ),
+    (
+        "playback.stop",
+        "it silences an output, as the play and pause key does, and a press starts it again",
+    ),
+    (
+        "favourite.set",
+        "the heart key on the device marks a favourite and takes the mark away, and a mark is undone by another",
+    ),
+];
+
+/// The operations an assistant is not offered, each with the reason it is told when it asks for one.
+pub const REFUSED: &[(&str, &str)] = &[
+    (
+        "account.sign-in.begin",
+        "a person signs an account in, with `jukelet accounts sign-in`",
+    ),
+    (
+        "account.sign-in.finish",
+        "a person signs an account in, with `jukelet accounts sign-in`",
+    ),
+    (
+        "account.sign-out",
+        "a person signs an account out, with `jukelet accounts sign-out`",
+    ),
+    (
+        "audit.log",
+        "the audit trail says who changed what on the node, for an administrator to read",
+    ),
+    (
+        "config.change",
+        "a change of the configuration waits for proposals with a preview and a confirmation outside the \
+         conversation",
+    ),
+    (
+        "counters.reset",
+        "resetting a count lifts a limit, which waits for a confirmation outside the conversation",
+    ),
+    (
+        "progress.finish",
+        "a profile's progress is edited by a person; no key on the device does it",
+    ),
+    (
+        "series.refresh",
+        "no key on the device does it; a series is listed again every hour",
+    ),
+    (
+        "series.restart",
+        "starting a series again cannot be undone, and no key on the device does it",
+    ),
+    (
+        "series.step-back",
+        "a profile's progress is edited by a person; no key on the device does it",
+    ),
+    (
+        "station.start-mode",
+        "a mode changes which rules bind a station, and no key on the device starts one",
+    ),
+    (
+        "station.stop-mode",
+        "ending a mode can lift its rules, and no key on the device stops one",
+    ),
+    (
+        "station.switch-profile",
+        "the command does not ask for the PIN a profile may have; press the profile's key with `surface_press`, \
+         which asks for it on the device",
+    ),
+    (
+        "setup.status",
+        "a person sets the node up, at the device, with the code it shows",
+    ),
+    (
+        "setup.show-code",
+        "a person sets the node up, at the device, with the code it shows",
+    ),
+    (
+        "setup.finish",
+        "it makes the node's first administrator, which waits for a confirmation outside the conversation",
+    ),
+    (
+        "user.list",
+        "the household's users are identity data, for an administrator to read",
+    ),
+    (
+        "user.create",
+        "managing users waits for a confirmation outside the conversation",
+    ),
+    (
+        "user.remove",
+        "managing users waits for a confirmation outside the conversation",
+    ),
+    (
+        "user.set-role",
+        "managing users and their roles waits for a confirmation outside the conversation",
+    ),
+    (
+        "user.set-password",
+        "managing users waits for a confirmation outside the conversation",
+    ),
+];
+
+/// An operation of the API as an assistant sees it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tool {
+    /// The operation's name in the API, `playback.now-playing`.
+    pub operation: &'static str,
+    pub kind: Kind,
+    /// The name the assistant calls it by: [`tool_name`] of the operation's.
+    pub name: String,
+    /// What the API's documentation says of the operation.
+    pub description: String,
+    /// The JSON Schema of its input, whole: it refers to nothing outside itself.
+    pub input: Value,
+}
+
+impl Tool {
+    /// The tool as `tools/list` describes it.
+    pub fn listed(&self) -> Value {
+        json!({
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": self.input,
+            // A query reads; a command changes something on the node.
+            "annotations": { "readOnlyHint": self.kind == Kind::Query },
+        })
+    }
+
+    /// The names of the fields of its input, and whether any is required.
+    fn fields(&self) -> (Vec<&str>, bool) {
+        let names = (self.input.get("properties").and_then(Value::as_object))
+            .map(|properties| properties.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let required = (self.input.get("required").and_then(Value::as_array))
+            .is_some_and(|required| !required.is_empty());
+        (names, required)
+    }
+}
+
+/// The name an assistant calls an operation by: the operation's, with its dots as underscores (`playback_now-playing`).
+/// The names of tools that language models take are letters, digits, `_` and `-` only, while an operation's name has
+/// dots and never an underscore, so the one is always found from the other.
+pub fn tool_name(operation: &str) -> String {
+    operation.replace('.', "_")
+}
+
+/// Whether an assistant is offered an operation: a query unless it is refused, a command only when it is offered.
+pub fn offered(operation: &str, kind: Kind) -> bool {
+    match kind {
+        Kind::Query => !REFUSED.iter().any(|(name, _)| *name == operation),
+        Kind::Command => OFFERED_COMMANDS.iter().any(|(name, _)| *name == operation),
+    }
+}
+
+/// Why an operation is not offered, if it is refused.
+pub fn refusal(operation: &str) -> Option<&'static str> {
+    (REFUSED.iter())
+        .find(|(name, _)| *name == operation)
+        .map(|(_, reason)| *reason)
+}
+
+/// Every operation of the API as a tool, offered or not, in the order of their names.
+pub fn every_operation() -> Vec<Tool> {
+    // Every schema whole, so that a client resolves no reference: an assistant passes the schema on to its model,
+    // and not every client resolves `$ref`. Only a type that contains itself would still be referred to, and its
+    // definitions then go with each schema that names them.
+    let mut settings = SchemaSettings::draft2020_12();
+    settings.inline_subschemas = true;
+    let mut generator = settings.into_generator();
+    let operations = jukelet_api::document::operations(&mut generator);
+    let definitions = generator.take_definitions(true);
+    operations
+        .into_iter()
+        .map(|operation| {
+            let mut input = operation.input;
+            let description = match input.as_object_mut() {
+                Some(schema) => schema.remove("description"),
+                None => None,
+            };
+            if refers(&input) && !definitions.is_empty() {
+                input["$defs"] = Value::Object(definitions.clone());
+            }
+            Tool {
+                operation: operation.name,
+                kind: operation.kind,
+                name: tool_name(operation.name),
+                description: (description.as_ref().and_then(Value::as_str))
+                    .unwrap_or(operation.name)
+                    .to_owned(),
+                input,
+            }
+        })
+        .collect()
+}
+
+/// Whether a schema refers to a definition anywhere inside it.
+fn refers(schema: &Value) -> bool {
+    match schema {
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(key, value)| key == "$ref" || refers(value)),
+        Value::Array(values) => values.iter().any(refers),
+        _ => false,
+    }
+}
+
+/// The tools an assistant is offered, in the order of their names.
+pub fn tools() -> Vec<Tool> {
+    (every_operation().into_iter())
+        .filter(|tool| offered(tool.operation, tool.kind))
+        .collect()
+}
+
+/// Where the resources of the queries are: `jukelet://queries/<operation>`, with the query's fields after `?`.
+pub const RESOURCES: &str = "jukelet://queries/";
+
+/// The queries an assistant is offered that need no field, as `resources/list` describes them.
+pub fn resources(tools: &[Tool]) -> Vec<Value> {
+    (tools.iter())
+        .filter(|tool| tool.kind == Kind::Query && !tool.fields().1)
+        .map(|tool| {
+            json!({
+                "uri": format!("{RESOURCES}{}", tool.operation),
+                "name": tool.operation,
+                "description": tool.description,
+                "mimeType": "application/json",
+            })
+        })
+        .collect()
+}
+
+/// The queries an assistant is offered that take fields, as `resources/templates/list` describes them: the fields
+/// go after `?` as RFC 6570's form-style expansion writes them.
+pub fn resource_templates(tools: &[Tool]) -> Vec<Value> {
+    (tools.iter())
+        .filter(|tool| tool.kind == Kind::Query)
+        .filter_map(|tool| {
+            let (fields, _) = tool.fields();
+            (!fields.is_empty()).then(|| {
+                json!({
+                    "uriTemplate": format!("{RESOURCES}{}{{?{}}}", tool.operation, fields.join(",")),
+                    "name": tool.operation,
+                    "description": tool.description,
+                    "mimeType": "application/json",
+                })
+            })
+        })
+        .collect()
+}
+
+/// The arguments of a query as the query's part of its address, from `?`; nothing for none. A field is a text, a
+/// number or a yes or no, as a query's fields are; anything else is said back.
+pub fn query_string(arguments: &Map<String, Value>) -> Result<String, String> {
+    let mut pairs = Vec::new();
+    for (field, value) in arguments {
+        let value = match value {
+            Value::Null => continue,
+            Value::String(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            Value::Bool(yes) => yes.to_string(),
+            Value::Array(_) | Value::Object(_) => {
+                return Err(format!(
+                    "the field '{field}' is not a text, a number or true or false, which are all a query takes"
+                ));
+            }
+        };
+        pairs.push((field.as_str(), value));
+    }
+    if pairs.is_empty() {
+        return Ok(String::new());
+    }
+    serde_urlencoded::to_string(&pairs)
+        .map(|encoded| format!("?{encoded}"))
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// F-MCP-1, ADR 0007: an operation of the API is a tool, or there is a stated reason why it is not. A command
+    /// added to the API is offered to no assistant until someone decides whether it may be.
+    #[test]
+    fn every_operation_is_a_tool_or_refused_for_a_reason() {
+        let every = every_operation();
+        for tool in &every {
+            let offered_command = OFFERED_COMMANDS
+                .iter()
+                .any(|(name, _)| *name == tool.operation);
+            let refused = refusal(tool.operation).is_some();
+            assert!(
+                !(offered_command && refused),
+                "{} is both offered and refused",
+                tool.operation
+            );
+            if tool.kind == Kind::Command {
+                assert!(
+                    offered_command || refused,
+                    "the command {} is neither offered to an assistant nor refused with a reason: add it to \
+                     OFFERED_COMMANDS or to REFUSED",
+                    tool.operation
+                );
+            }
+            assert_eq!(
+                offered(tool.operation, tool.kind),
+                !refused,
+                "{}",
+                tool.operation
+            );
+        }
+        // Every operation the lists name is one of the API's, and each is named once.
+        let named: Vec<&str> = (OFFERED_COMMANDS.iter().chain(REFUSED))
+            .map(|(name, _)| *name)
+            .collect();
+        for name in &named {
+            assert!(
+                every.iter().any(|tool| tool.operation == *name),
+                "{name} is not an operation of the API"
+            );
+            assert_eq!(
+                named.iter().filter(|other| *other == name).count(),
+                1,
+                "{name}"
+            );
+        }
+        for (name, _) in OFFERED_COMMANDS {
+            let tool = every.iter().find(|tool| tool.operation == *name).unwrap();
+            assert_eq!(tool.kind, Kind::Command, "{name} is not a command");
+        }
+        for (name, reason) in OFFERED_COMMANDS.iter().chain(REFUSED) {
+            assert!(!reason.is_empty(), "{name} has no reason");
+        }
+    }
+
+    /// The operations ADR 0023 and F-MCP-7 name as privileged, or that change the configuration, are not offered,
+    /// nor a switch of profile that skips the PIN a key asks for.
+    #[test]
+    fn what_needs_a_confirmation_or_skips_a_check_is_not_offered() {
+        let tools = tools();
+        for name in [
+            "config.change",
+            "counters.reset",
+            "account.sign-in.begin",
+            "account.sign-in.finish",
+            "account.sign-out",
+            "station.switch-profile",
+            "station.start-mode",
+            "station.stop-mode",
+            "series.restart",
+            "setup.finish",
+            "user.list",
+            "user.create",
+            "audit.log",
+            "user.set-role",
+        ] {
+            assert!(
+                !tools.iter().any(|tool| tool.operation == name),
+                "{name} is offered"
+            );
+        }
+        let commands: Vec<&str> = (tools.iter())
+            .filter(|tool| tool.kind == Kind::Command)
+            .map(|tool| tool.operation)
+            .collect();
+        assert_eq!(
+            commands,
+            ["favourite.set", "playback.stop", "surface.press"]
+        );
+        assert!(tools.iter().filter(|tool| tool.kind == Kind::Query).count() >= 16);
+    }
+
+    /// A tool's name is one a language model takes, and leads back to one operation.
+    #[test]
+    fn a_tool_is_named_as_models_take_names() {
+        let every = every_operation();
+        for tool in &every {
+            assert!(
+                (1..=64).contains(&tool.name.len())
+                    && (tool.name.chars())
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+                "{}",
+                tool.name
+            );
+            assert!(!tool.operation.contains('_'), "{}", tool.operation);
+            assert_eq!(
+                every.iter().filter(|other| other.name == tool.name).count(),
+                1
+            );
+        }
+        assert_eq!(tool_name("playback.now-playing"), "playback_now-playing");
+    }
+
+    /// MCP: an input schema is an object at its root, refers to nothing outside itself, and describes the operation
+    /// as the API's documentation does.
+    #[test]
+    fn a_tool_takes_an_object_described_whole() {
+        for tool in every_operation() {
+            assert_eq!(tool.input["type"], "object", "{}", tool.operation);
+            if refers(&tool.input) {
+                assert!(tool.input.get("$defs").is_some(), "{}", tool.operation);
+            }
+            assert!(
+                tool.description
+                    .starts_with(&format!("`{}`", tool.operation)),
+                "{}: {}",
+                tool.operation,
+                tool.description
+            );
+        }
+        let press = (tools().into_iter())
+            .find(|tool| tool.operation == "surface.press")
+            .unwrap();
+        assert_eq!(press.input["required"], json!(["surface", "key"]));
+        // The gesture's kinds are in the schema itself.
+        assert!(
+            press.input.to_string().contains("long-press"),
+            "{}",
+            press.input
+        );
+        assert_eq!(press.listed()["annotations"]["readOnlyHint"], false);
+    }
+
+    #[test]
+    fn queries_are_resources_by_their_fields() {
+        let tools = tools();
+        let resources = resources(&tools);
+        let uris: Vec<&str> = (resources.iter())
+            .filter_map(|resource| resource["uri"].as_str())
+            .collect();
+        assert!(
+            uris.contains(&"jukelet://queries/node.overview"),
+            "{uris:?}"
+        );
+        assert!(!uris.contains(&"jukelet://queries/playback.now-playing"));
+        let templates = resource_templates(&tools);
+        let templates: Vec<&str> = (templates.iter())
+            .filter_map(|template| template["uriTemplate"].as_str())
+            .collect();
+        assert!(
+            templates.contains(&"jukelet://queries/playback.now-playing{?output}"),
+            "{templates:?}"
+        );
+        assert!(
+            !templates
+                .iter()
+                .any(|template| template.contains("surface.press"))
+        );
+    }
+
+    #[test]
+    fn a_query_takes_texts_numbers_and_yes_or_no() {
+        let arguments = |value: Value| value.as_object().unwrap().clone();
+        assert_eq!(
+            query_string(&arguments(json!({
+                "source": "radio", "query": "jazz & blues", "limit": 5, "station": null
+            }))),
+            Ok("?limit=5&query=jazz+%26+blues&source=radio".into())
+        );
+        assert_eq!(
+            query_string(&arguments(json!({ "output": "speaker/kitchen" }))),
+            Ok("?output=speaker%2Fkitchen".into())
+        );
+        assert_eq!(query_string(&Map::new()), Ok(String::new()));
+        assert!(query_string(&arguments(json!({ "source": ["radio"] }))).is_err());
+    }
+
+    /// The reference page of the tools, `docs/reference/mcp-tools.md`, is what this module offers. After a change to
+    /// the API or to what is offered, write it again and commit it with the change:
+    ///
+    /// ```sh
+    /// JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools
+    /// ```
+    #[test]
+    fn the_page_of_the_tools_is_what_is_offered() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/reference/mcp-tools.md");
+        let generated = page();
+        if std::env::var_os("JUKELET_UPDATE_MCP_TOOLS").is_some() {
+            std::fs::write(&path, &generated).unwrap();
+            return;
+        }
+        let stored = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            stored == generated,
+            "{} is not what the code generates. If the change is intended, regenerate it with\n  \
+             JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools\nand commit it.",
+            path.display()
+        );
+    }
+
+    #[test]
+    fn a_summary_leaves_out_the_identifiers_in_parentheses() {
+        let tool = |operation: &'static str, description: &str| Tool {
+            operation,
+            kind: Kind::Query,
+            name: tool_name(operation),
+            description: description.into(),
+            input: json!({ "type": "object" }),
+        };
+        assert_eq!(
+            summary(&tool(
+                "station.blocked",
+                "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5, D0 of a made-up plan): \
+                 wrong PINs. More follows."
+            )),
+            "The interactions a station blocked: wrong PINs."
+        );
+        assert_eq!(
+            summary(&tool(
+                "station.mode",
+                "`station.mode`: the mode, if one is (a mode of\nthe configuration)."
+            )),
+            "The mode, if one is (a mode of the configuration)."
+        );
+    }
+
+    /// The reference page of what an assistant is offered, in Markdown.
+    fn page() -> String {
+        let every = every_operation();
+        let tools = tools();
+        let mut page = String::from(
+            "<!-- Generated from the code: JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet \
+             page_of_the_tools -->\n\n\
+             # MCP tools\n\n\
+             What `jukelet mcp` offers an AI assistant; [An AI assistant](../run/assistant.md) says how to connect \
+             one. Each tool\n\
+             is an operation of the node's API, named as the operation with its dots as underscores, and takes the \
+             operation's\n\
+             fields. A tool that reads asks a query of the node; one that changes something sends a command.\n\n\
+             ## Tools\n\n\
+             | Tool | Kind | What it does | Fields |\n\
+             |---|---|---|---|\n",
+        );
+        for tool in &tools {
+            let kind = match tool.kind {
+                Kind::Query => "reads",
+                Kind::Command => "changes",
+            };
+            page.push_str(&row(&[
+                &format!("`{}`", tool.name),
+                kind,
+                &summary(tool),
+                &fields(tool),
+            ]));
+        }
+        page.push_str(
+            "\n## Resources\n\n\
+             A query that needs no field is also a resource:\n\n",
+        );
+        for resource in resources(&tools) {
+            page.push_str(&format!("- `{}`\n", resource["uri"].as_str().unwrap()));
+        }
+        page.push_str(
+            "\nA query that takes fields is also a resource template, its fields after `?`:\n\n",
+        );
+        for template in resource_templates(&tools) {
+            page.push_str(&format!(
+                "- `{}`\n",
+                template["uriTemplate"].as_str().unwrap()
+            ));
+        }
+        page.push_str(
+            "\n## Not offered\n\n\
+             An assistant that asks for one of these is told why, and the node is not asked.\n\n\
+             | Tool | Why |\n\
+             |---|---|\n",
+        );
+        for tool in every
+            .iter()
+            .filter(|tool| !offered(tool.operation, tool.kind))
+        {
+            let reason = refusal(tool.operation).unwrap_or("it is not offered");
+            page.push_str(&row(&[&format!("`{}`", tool.name), &sentence(reason)]));
+        }
+        page
+    }
+
+    fn row(cells: &[&str]) -> String {
+        for cell in cells {
+            assert!(!cell.contains('|') && !cell.contains('\n'), "{cell}");
+        }
+        format!("| {} |\n", cells.join(" | "))
+    }
+
+    /// The fields of a tool's input, those it needs first.
+    fn fields(tool: &Tool) -> String {
+        let (names, _) = tool.fields();
+        let required: Vec<&str> = (tool.input.get("required").and_then(Value::as_array))
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let quoted = |names: Vec<&str>| {
+            (names.iter())
+                .map(|name| format!("`{name}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let needed: Vec<&str> = (names.iter())
+            .copied()
+            .filter(|name| required.contains(name))
+            .collect();
+        let optional: Vec<&str> = (names.iter())
+            .copied()
+            .filter(|name| !required.contains(name))
+            .collect();
+        match (needed.is_empty(), optional.is_empty()) {
+            (true, true) => "–".into(),
+            (false, true) => quoted(needed),
+            (true, false) => format!("optional: {}", quoted(optional)),
+            (false, false) => format!("{}; optional: {}", quoted(needed), quoted(optional)),
+        }
+    }
+
+    /// The first sentence of what the API says of an operation, without the operation's name in front of it and
+    /// without the identifiers of requirements and decisions in parentheses, which a reader of the page does not need.
+    fn summary(tool: &Tool) -> String {
+        let text = tool.description.replace('\n', " ");
+        let text = (text.strip_prefix(&format!("`{}`: ", tool.operation))).unwrap_or(&text);
+        let mut rest = match text.find(". ") {
+            Some(end) => &text[..=end],
+            None => text,
+        };
+        let mut summary = String::new();
+        while let Some(open) = rest.find(" (") {
+            let Some(length) = rest[open..].find(')') else {
+                break;
+            };
+            let inside = &rest[open + 2..open + length];
+            summary.push_str(&rest[..open]);
+            if !inside.split(", ").all(identifier) {
+                summary.push_str(&rest[open..=open + length]);
+            }
+            rest = &rest[open + length + 1..];
+        }
+        summary.push_str(rest);
+        sentence(&summary)
+    }
+
+    /// Whether a part of a parenthesis names a requirement, a scenario, an ADR or a decision: `F-RULE-5`, `S-09`,
+    /// `ADR 0015`, or a `D` and its number, alone or with the words that follow it.
+    fn identifier(part: &str) -> bool {
+        let digits = |text: &str| !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+        let decision = (part.strip_prefix('D'))
+            .is_some_and(|rest| digits(rest.split(' ').next().unwrap_or_default()));
+        let record = part.strip_prefix("ADR ").is_some_and(digits);
+        let requirement = part.rsplit_once('-').is_some_and(|(prefix, number)| {
+            digits(number)
+                && !prefix.is_empty()
+                && prefix.chars().all(|c| c.is_ascii_uppercase() || c == '-')
+        });
+        decision || record || requirement
+    }
+
+    /// A text with a capital at its start and a full stop at its end.
+    fn sentence(text: &str) -> String {
+        let text = text.trim();
+        let mut chars = text.chars();
+        let mut sentence: String = match chars.next() {
+            Some(first) => first.to_uppercase().chain(chars).collect(),
+            None => String::new(),
+        };
+        if !sentence.ends_with('.') {
+            sentence.push('.');
+        }
+        sentence
+    }
+}

@@ -1,0 +1,963 @@
+//! `jukelet mcp`: the node's API for an AI assistant on the same machine, as a server of the Model Context Protocol on
+//! standard input and output (F-MCP-2, F-MCP-4, F-MCP-6; ADR 0007).
+//!
+//! The assistant starts the program and writes one JSON-RPC message a line to its standard input; the program
+//! answers each request with one line on its standard output, and writes nothing else there. It asks the node over
+//! HTTP at an address of this machine, as every command of this program does, so the node takes it for its local
+//! caller, who may do everything until users can sign in (ADR 0023, `Caller::local` of `jukelet-host`). What the
+//! assistant may ask is therefore decided here, in [`catalogue`].
+//!
+//! Two eras of the protocol are spoken, as its revision 2026-07-28 allows a server to:
+//!
+//! - **2026-07-28**: every request names its revision and the client's capabilities in `_meta`, and is answered on its
+//!   own, with nothing kept between requests. `server/discover` says what the server speaks.
+//! - **2025-11-25 and 2025-06-18**: the client opens with `initialize`, and the revision it agrees to holds for the
+//!   rest of the process, for the requests that do not name one.
+//!
+//! This module is the only place that knows the protocol: the operations, their schemas and the node's answers are
+//! the API's.
+
+mod catalogue;
+
+use crate::Said;
+use crate::status::{Problem, command_or_reason, query_or_reason};
+use catalogue::Tool;
+use jukelet_api::Kind;
+use serde_json::{Map, Value, json};
+use std::io::{BufRead, Write};
+use std::time::{Duration, Instant};
+
+/// The revision that is spoken request by request.
+pub const MODERN: &str = "2026-07-28";
+
+/// The revisions that are spoken after `initialize`, the newest first.
+pub const LEGACY: [&str; 2] = ["2025-11-25", "2025-06-18"];
+
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+const INTERNAL_ERROR: i64 = -32603;
+/// A resource that is not there, as the revisions before 2026-07-28 say it; that one says it as invalid parameters.
+const LEGACY_RESOURCE_NOT_FOUND: i64 = -32002;
+const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
+
+/// The keys of `_meta` that name a request's revision and the client's capabilities.
+const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+const SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
+
+/// How long a list of tools or resources may be kept by a client: they change only with this program.
+const LISTS_KEPT_MS: u64 = 3_600_000;
+
+/// A source that asks its service answers `pending` first, and the API asks a client to send the same query again
+/// a moment later (`source.search`). The assistant is given the answer that follows, if it comes in this time.
+const PENDING_PATIENCE: Duration = Duration::from_secs(10);
+const PENDING_PAUSE: Duration = Duration::from_millis(250);
+
+const INSTRUCTIONS: &str = "\
+Jukelet is a home jukebox. A surface (a Stream Deck, or the virtual one in the WebUI) shows tiles on its keys; a \
+press on a key plays what it shows on its station's output, opens a screen or does what the key is for, as a press \
+on the device does. node_overview names the surfaces, the outputs and the stations; surface_screen says what a \
+surface shows, key by key; surface_press presses a key; playback_now-playing says what an output plays; \
+source_search searches the catalogue of a source. Changes of the configuration, users, sign-ins, modes, switching \
+profiles without their PIN and lifting limits are not offered here: a person does them.";
+
+/// What a tool or a resource asks of the node.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Asked {
+    /// A query by its name, with its part of the address from `?`, or nothing.
+    Query(String, String),
+    /// A command by its name, with its body.
+    Command(String, Value),
+}
+
+/// Asks the node; [`node`] asks a node at an address of this machine.
+pub type Ask = Box<dyn FnMut(&Asked) -> Result<Value, Problem>>;
+
+/// What asks the node at `address`, over HTTP as every command of this program does.
+pub fn node(address: &str) -> Ask {
+    let address = address.to_owned();
+    Box::new(move |asked| match asked {
+        Asked::Query(name, argument) => query_or_reason(&address, name, argument),
+        Asked::Command(name, body) => command_or_reason(&address, name, body),
+    })
+}
+
+/// The revision a request is served by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Era {
+    Modern,
+    Legacy(&'static str),
+}
+
+/// The server of one process: what it offers, the revision `initialize` agreed to, if one did, and the node.
+pub struct Server {
+    tools: Vec<Tool>,
+    legacy: Option<&'static str>,
+    ask: Ask,
+}
+
+impl Server {
+    pub fn new(ask: Ask) -> Self {
+        Self {
+            tools: catalogue::tools(),
+            legacy: None,
+            ask,
+        }
+    }
+
+    /// The answer to one line from the client, if it needs one: a request gets one, a notification and a response do
+    /// not.
+    pub fn answer(&mut self, line: &str) -> Option<Value> {
+        let message: Value = match serde_json::from_str(line) {
+            Ok(message) => message,
+            Err(error) => {
+                return Some(failure(
+                    &Value::Null,
+                    PARSE_ERROR,
+                    &format!("not JSON: {error}"),
+                    None,
+                ));
+            }
+        };
+        let Value::Object(message) = message else {
+            return Some(failure(
+                &Value::Null,
+                INVALID_REQUEST,
+                "a message is one JSON-RPC object; batches are not taken",
+                None,
+            ));
+        };
+        let id = message.get("id");
+        let Some(method) = message.get("method") else {
+            // A response of the client's: this server asks nothing, so there is nothing to answer.
+            if message.contains_key("result") || message.contains_key("error") {
+                return None;
+            }
+            return Some(failure(
+                id.unwrap_or(&Value::Null),
+                INVALID_REQUEST,
+                "a request names its method",
+                None,
+            ));
+        };
+        let Some(id) = id else {
+            // A notification: that the client is initialised, or that it no longer waits for an answer. Every request
+            // is answered before the next is read, so there is nothing to stop.
+            return None;
+        };
+        if !(id.is_string() || id.is_i64() || id.is_u64()) {
+            return Some(failure(
+                &Value::Null,
+                INVALID_REQUEST,
+                "the id of a request is a text or a whole number",
+                None,
+            ));
+        }
+        let (Some("2.0"), Some(method)) = (
+            message.get("jsonrpc").and_then(Value::as_str),
+            method.as_str(),
+        ) else {
+            return Some(failure(
+                id,
+                INVALID_REQUEST,
+                "a request is JSON-RPC 2.0, with its method as a text",
+                None,
+            ));
+        };
+        let empty = Map::new();
+        let params = match message.get("params") {
+            None => &empty,
+            Some(Value::Object(params)) => params,
+            Some(_) => {
+                return Some(failure(
+                    id,
+                    INVALID_PARAMS,
+                    "the parameters of a request are an object",
+                    None,
+                ));
+            }
+        };
+        Some(self.request(id, method, params))
+    }
+
+    fn request(&mut self, id: &Value, method: &str, params: &Map<String, Value>) -> Value {
+        if method == "initialize" {
+            return self.initialize(id, params);
+        }
+        let meta = params.get("_meta").and_then(Value::as_object);
+        let era = match meta.and_then(|meta| meta.get(PROTOCOL_VERSION)) {
+            Some(Value::String(version)) if version == MODERN => {
+                if !meta
+                    .is_some_and(|meta| meta.get(CLIENT_CAPABILITIES).is_some_and(Value::is_object))
+                {
+                    return failure(
+                        id,
+                        INVALID_PARAMS,
+                        &format!(
+                            "a request names the client's capabilities in `_meta`, as `{CLIENT_CAPABILITIES}`"
+                        ),
+                        None,
+                    );
+                }
+                Era::Modern
+            }
+            Some(Value::String(version)) => {
+                let mut supported = vec![MODERN];
+                supported.extend(LEGACY);
+                return failure(
+                    id,
+                    UNSUPPORTED_PROTOCOL_VERSION,
+                    "Unsupported protocol version",
+                    Some(json!({ "supported": supported, "requested": version })),
+                );
+            }
+            Some(_) => {
+                return failure(
+                    id,
+                    INVALID_PARAMS,
+                    &format!("`{PROTOCOL_VERSION}` in `_meta` is a text"),
+                    None,
+                );
+            }
+            None => match self.legacy {
+                Some(version) => Era::Legacy(version),
+                None => {
+                    return failure(
+                        id,
+                        INVALID_PARAMS,
+                        &format!(
+                            "the request does not name its revision in `_meta`, as `{PROTOCOL_VERSION}`: this server \
+                             speaks {MODERN} on every request, and {} after `initialize`",
+                            LEGACY.join(" and ")
+                        ),
+                        None,
+                    );
+                }
+            },
+        };
+        match method {
+            "ping" => answered(id, era, Map::new()),
+            "server/discover" if era == Era::Modern => {
+                let mut result = Map::new();
+                result.insert("supportedVersions".into(), json!([MODERN]));
+                result.insert("capabilities".into(), capabilities());
+                result.insert("instructions".into(), json!(INSTRUCTIONS));
+                cacheable(&mut result, "public", LISTS_KEPT_MS);
+                answered(id, era, result)
+            }
+            "tools/list" => {
+                let mut result = Map::new();
+                let tools: Vec<Value> = self.tools.iter().map(Tool::listed).collect();
+                result.insert("tools".into(), Value::Array(tools));
+                if era == Era::Modern {
+                    cacheable(&mut result, "public", LISTS_KEPT_MS);
+                }
+                answered(id, era, result)
+            }
+            "tools/call" => self.call(id, era, params),
+            "resources/list" => {
+                let mut result = Map::new();
+                let resources = catalogue::resources(&self.tools);
+                result.insert("resources".into(), Value::Array(resources));
+                if era == Era::Modern {
+                    cacheable(&mut result, "public", LISTS_KEPT_MS);
+                }
+                answered(id, era, result)
+            }
+            "resources/templates/list" => {
+                let mut result = Map::new();
+                let templates = catalogue::resource_templates(&self.tools);
+                result.insert("resourceTemplates".into(), Value::Array(templates));
+                if era == Era::Modern {
+                    cacheable(&mut result, "public", LISTS_KEPT_MS);
+                }
+                answered(id, era, result)
+            }
+            "resources/read" => self.read(id, era, params),
+            _ => failure(
+                id,
+                METHOD_NOT_FOUND,
+                &format!("there is no method '{method}' here"),
+                None,
+            ),
+        }
+    }
+
+    /// `initialize` of the revisions before 2026-07-28: the client's revision if it is one of [`LEGACY`], the newest
+    /// of them otherwise, for the rest of the process.
+    fn initialize(&mut self, id: &Value, params: &Map<String, Value>) -> Value {
+        let Some(asked) = params.get("protocolVersion").and_then(Value::as_str) else {
+            return failure(
+                id,
+                INVALID_PARAMS,
+                "`initialize` names the revision the client speaks, as `protocolVersion`",
+                None,
+            );
+        };
+        let version = (LEGACY.iter())
+            .find(|version| **version == asked)
+            .copied()
+            .unwrap_or(LEGACY[0]);
+        self.legacy = Some(version);
+        let mut result = Map::new();
+        result.insert("protocolVersion".into(), json!(version));
+        result.insert("capabilities".into(), capabilities());
+        result.insert("serverInfo".into(), implementation());
+        result.insert("instructions".into(), json!(INSTRUCTIONS));
+        answered(id, Era::Legacy(version), result)
+    }
+
+    /// `tools/call`: the operation of the tool, asked of the node. What the node refuses, and a node that does not
+    /// answer, is the tool's error, in the words of the API or of this program, for the assistant to act on; a tool
+    /// that is not offered is an error of the request.
+    fn call(&mut self, id: &Value, era: Era, params: &Map<String, Value>) -> Value {
+        let Some(name) = params.get("name").and_then(Value::as_str) else {
+            return failure(
+                id,
+                INVALID_PARAMS,
+                "`tools/call` names the tool, as `name`",
+                None,
+            );
+        };
+        let empty = Map::new();
+        let arguments = match params.get("arguments") {
+            None | Some(Value::Null) => &empty,
+            Some(Value::Object(arguments)) => arguments,
+            Some(_) => {
+                return failure(
+                    id,
+                    INVALID_PARAMS,
+                    "the arguments of a tool are an object",
+                    None,
+                );
+            }
+        };
+        let Some(tool) = self.tools.iter().find(|tool| tool.name == name) else {
+            let refused = (catalogue::every_operation().into_iter())
+                .find(|tool| tool.name == name)
+                .map(|tool| catalogue::refusal(tool.operation).unwrap_or("it is not offered"));
+            let message = match refused {
+                Some(reason) => format!("Tool not offered: {name}: {reason}"),
+                None => format!("Unknown tool: {name}"),
+            };
+            return failure(id, INVALID_PARAMS, &message, None);
+        };
+        let asked = match tool.kind {
+            Kind::Command => {
+                Asked::Command(tool.operation.into(), Value::Object(arguments.clone()))
+            }
+            Kind::Query => match catalogue::query_string(arguments) {
+                Ok(argument) => Asked::Query(tool.operation.into(), argument),
+                Err(problem) => return answered(id, era, tool_result(&problem, true)),
+            },
+        };
+        let result = match self.ask_patiently(&asked) {
+            Ok(Value::Null) => tool_result("done", false),
+            Ok(answer) => tool_result(&answer.to_string(), false),
+            Err(problem) => tool_result(&refusal(&problem), true),
+        };
+        answered(id, era, result)
+    }
+
+    /// `resources/read`: a query of the API by its address, `jukelet://queries/<name>?<fields>`.
+    fn read(&mut self, id: &Value, era: Era, params: &Map<String, Value>) -> Value {
+        let Some(uri) = params.get("uri").and_then(Value::as_str) else {
+            return failure(
+                id,
+                INVALID_PARAMS,
+                "`resources/read` names the resource, as `uri`",
+                None,
+            );
+        };
+        let not_found = || {
+            let code = match era {
+                Era::Modern => INVALID_PARAMS,
+                Era::Legacy(_) => LEGACY_RESOURCE_NOT_FOUND,
+            };
+            failure(id, code, "Resource not found", Some(json!({ "uri": uri })))
+        };
+        let Some(address) = uri.strip_prefix(catalogue::RESOURCES) else {
+            return not_found();
+        };
+        let (name, fields) = address.split_once('?').unwrap_or((address, ""));
+        let Some(tool) =
+            (self.tools.iter()).find(|tool| tool.kind == Kind::Query && tool.operation == name)
+        else {
+            return not_found();
+        };
+        // The fields are read and written again, so that what goes to the node is encoded as the node reads it.
+        let argument = serde_urlencoded::from_str::<Vec<(String, String)>>(fields)
+            .map_err(|error| error.to_string())
+            .and_then(|pairs| {
+                let fields: Map<String, Value> = (pairs.into_iter())
+                    .map(|(field, value)| (field, Value::String(value)))
+                    .collect();
+                catalogue::query_string(&fields)
+            });
+        let argument = match argument {
+            Ok(argument) => argument,
+            Err(problem) => {
+                return failure(id, INVALID_PARAMS, &problem, Some(json!({ "uri": uri })));
+            }
+        };
+        match self.ask_patiently(&Asked::Query(tool.operation.into(), argument)) {
+            Ok(answer) => {
+                let mut result = Map::new();
+                result.insert(
+                    "contents".into(),
+                    json!([{ "uri": uri, "mimeType": "application/json", "text": answer.to_string() }]),
+                );
+                if era == Era::Modern {
+                    // What the node answers is the household's and changes at any time.
+                    cacheable(&mut result, "private", 0);
+                }
+                answered(id, era, result)
+            }
+            Err(problem) => {
+                let code = match problem.kind.as_deref() {
+                    Some("validation") => INVALID_PARAMS,
+                    _ => INTERNAL_ERROR,
+                };
+                failure(id, code, &refusal(&problem), Some(json!({ "uri": uri })))
+            }
+        }
+    }
+
+    /// Asks the node, and asks a query again while its answer says that it is `pending`, for a while.
+    fn ask_patiently(&mut self, asked: &Asked) -> Result<Value, Problem> {
+        let until = Instant::now() + PENDING_PATIENCE;
+        loop {
+            let answer = (self.ask)(asked)?;
+            let pending = matches!(asked, Asked::Query(..)) && answer["state"] == "pending";
+            if !pending || Instant::now() + PENDING_PAUSE > until {
+                return Ok(answer);
+            }
+            std::thread::sleep(PENDING_PAUSE);
+        }
+    }
+}
+
+/// What the server offers: tools and resources, whose lists change only with this program.
+fn capabilities() -> Value {
+    json!({ "tools": {}, "resources": {} })
+}
+
+fn implementation() -> Value {
+    json!({ "name": "jukelet", "title": "Jukelet", "version": env!("CARGO_PKG_VERSION") })
+}
+
+/// How long a client may keep a result, and whether it may share it with other callers.
+fn cacheable(result: &mut Map<String, Value>, scope: &str, kept_ms: u64) {
+    result.insert("ttlMs".into(), json!(kept_ms));
+    result.insert("cacheScope".into(), json!(scope));
+}
+
+fn answered(id: &Value, era: Era, mut result: Map<String, Value>) -> Value {
+    if era == Era::Modern {
+        result.insert("resultType".into(), json!("complete"));
+        result.insert("_meta".into(), json!({ SERVER_INFO: implementation() }));
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn failure(id: &Value, code: i64, message: &str, data: Option<Value>) -> Value {
+    let mut error = json!({ "code": code, "message": message });
+    if let Some(data) = data {
+        error["data"] = data;
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "error": error })
+}
+
+fn tool_result(text: &str, failed: bool) -> Map<String, Value> {
+    let mut result = Map::new();
+    result.insert("content".into(), json!([{ "type": "text", "text": text }]));
+    result.insert("isError".into(), json!(failed));
+    result
+}
+
+/// Why the node did not do what was asked: the API's error as it answered it, or, where the node did not answer,
+/// what this program says of that.
+fn refusal(problem: &Problem) -> String {
+    match &problem.message {
+        Some(message) => {
+            let mut error = json!({ "message": message });
+            if let Some(kind) = &problem.kind {
+                error["kind"] = json!(kind);
+            }
+            if let Some(reason) = &problem.reason {
+                error["reason"] = json!(reason);
+            }
+            error.to_string()
+        }
+        None => problem.said.clone(),
+    }
+}
+
+/// Serves the node at `node` to the client on `input` and `output` until the client closes `input`.
+pub fn serve(node_address: &str, input: &mut impl BufRead, output: &mut impl Write) -> Said {
+    let mut server = Server::new(node(node_address));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match input.read_until(b'\n', &mut line) {
+            Ok(0) => return Said::default(),
+            Ok(_) => {}
+            Err(error) => {
+                return Said {
+                    problems: format!("jukelet: standard input cannot be read: {error}\n"),
+                    ..Said::default()
+                };
+            }
+        }
+        let answer = match std::str::from_utf8(&line) {
+            Ok(text) if text.trim().is_empty() => continue,
+            Ok(text) => server.answer(text),
+            Err(_) => Some(failure(
+                &Value::Null,
+                PARSE_ERROR,
+                "a message is UTF-8 text",
+                None,
+            )),
+        };
+        let Some(answer) = answer else { continue };
+        // One message a line: JSON as `to_string` writes it has no line end inside.
+        let mut text = answer.to_string();
+        text.push('\n');
+        if let Err(error) = output
+            .write_all(text.as_bytes())
+            .and_then(|()| output.flush())
+        {
+            return Said {
+                problems: format!("jukelet: standard output cannot be written: {error}\n"),
+                ..Said::default()
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    /// A server whose node answers with `answer` and keeps what it was asked.
+    fn serving(
+        answer: impl FnMut(&Asked) -> Result<Value, Problem> + 'static,
+    ) -> (Server, Rc<RefCell<Vec<Asked>>>) {
+        let asked = Rc::new(RefCell::new(Vec::new()));
+        let kept = asked.clone();
+        let mut answer = answer;
+        let ask: Ask = Box::new(move |question: &Asked| {
+            kept.borrow_mut().push(question.clone());
+            answer(question)
+        });
+        (Server::new(ask), asked)
+    }
+
+    fn modern(id: u32, method: &str, mut params: Value) -> String {
+        params["_meta"] = json!({
+            PROTOCOL_VERSION: MODERN,
+            CLIENT_CAPABILITIES: {},
+            "io.modelcontextprotocol/clientInfo": { "name": "made-up-client", "version": "1.0.0" },
+        });
+        json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+    }
+
+    fn plain(id: u32, method: &str, params: Value) -> String {
+        json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string()
+    }
+
+    fn refused(kind: &str, reason: &str, message: &str) -> Problem {
+        Problem {
+            kind: Some(kind.into()),
+            reason: Some(reason.into()),
+            message: Some(message.into()),
+            said: format!("the node refused: {message}"),
+        }
+    }
+
+    #[test]
+    fn a_modern_client_discovers_the_server_and_names_its_revision_on_each_request() {
+        let (mut server, asked) = serving(|_| Ok(Value::Null));
+        let discovered = server
+            .answer(&modern(1, "server/discover", json!({})))
+            .unwrap();
+        let result = &discovered["result"];
+        assert_eq!(result["resultType"], "complete");
+        assert_eq!(result["supportedVersions"], json!([MODERN]));
+        assert_eq!(
+            result["capabilities"],
+            json!({ "tools": {}, "resources": {} })
+        );
+        assert_eq!(result["_meta"][SERVER_INFO]["name"], "jukelet");
+        assert_eq!(result["cacheScope"], "public");
+        assert!(result["ttlMs"].is_u64());
+
+        // Without its revision a request is malformed, and the answer names what is spoken.
+        let bare = server.answer(&plain(2, "tools/list", json!({}))).unwrap();
+        assert_eq!(bare["error"]["code"], INVALID_PARAMS);
+        let said = bare["error"]["message"].as_str().unwrap();
+        assert!(
+            said.contains(MODERN) && said.contains("2025-11-25"),
+            "{said}"
+        );
+        // A revision that is not spoken is refused with those that are.
+        let mut old = modern(3, "tools/list", json!({}));
+        old = old.replace(MODERN, "1900-01-01");
+        let old = server.answer(&old).unwrap();
+        assert_eq!(old["error"]["code"], UNSUPPORTED_PROTOCOL_VERSION);
+        assert_eq!(old["error"]["data"]["requested"], "1900-01-01");
+        assert_eq!(
+            old["error"]["data"]["supported"],
+            json!([MODERN, "2025-11-25", "2025-06-18"])
+        );
+        // The capabilities are required.
+        let mut uncapable: Value =
+            serde_json::from_str(&modern(4, "tools/list", json!({}))).unwrap();
+        uncapable["params"]["_meta"]
+            .as_object_mut()
+            .unwrap()
+            .remove(CLIENT_CAPABILITIES);
+        let uncapable = server.answer(&uncapable.to_string()).unwrap();
+        assert_eq!(uncapable["error"]["code"], INVALID_PARAMS);
+        assert!(asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_legacy_client_initialises_and_is_served_by_the_revision_agreed() {
+        let (mut server, _) = serving(|_| Ok(json!({ "surfaces": [] })));
+        let initialize = |version: &str| {
+            plain(
+                1,
+                "initialize",
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": {},
+                    "clientInfo": { "name": "made-up-client", "version": "1.0.0" },
+                }),
+            )
+        };
+        let agreed = server.answer(&initialize("2025-06-18")).unwrap();
+        assert_eq!(agreed["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(agreed["result"]["serverInfo"]["name"], "jukelet");
+        assert!(
+            agreed["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("surface_press")
+        );
+        assert!(agreed["result"].get("resultType").is_none());
+        // A revision this server does not speak is answered with its newest of the handshake's era.
+        let newest = server.answer(&initialize("2024-11-05")).unwrap();
+        assert_eq!(newest["result"]["protocolVersion"], "2025-11-25");
+        assert_eq!(
+            server.answer(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#),
+            None
+        );
+        let tools = server.answer(&plain(2, "tools/list", json!({}))).unwrap();
+        assert!(tools["result"]["tools"].as_array().unwrap().len() > 10);
+        assert!(tools["result"].get("ttlMs").is_none());
+        let called = server
+            .answer(&plain(3, "tools/call", json!({ "name": "node_overview" })))
+            .unwrap();
+        assert_eq!(called["result"]["isError"], false);
+        assert_eq!(called["result"]["content"][0]["text"], r#"{"surfaces":[]}"#);
+        // A request that names the newer revision is still served by it, in the same process.
+        let modern = server.answer(&modern(4, "tools/list", json!({}))).unwrap();
+        assert_eq!(modern["result"]["resultType"], "complete");
+    }
+
+    #[test]
+    fn a_reading_tool_asks_the_query_with_its_fields_in_the_address() {
+        let (mut server, asked) = serving(|_| {
+            Ok(
+                json!({ "output": "speaker/kitchen", "now": { "title": "Kind of Blue", "state": "playing" } }),
+            )
+        });
+        let called = server
+            .answer(&modern(
+                1,
+                "tools/call",
+                json!({ "name": "playback_now-playing", "arguments": { "output": "speaker/kitchen" } }),
+            ))
+            .unwrap();
+        assert_eq!(called["result"]["isError"], false);
+        let text: Value =
+            serde_json::from_str(called["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text["now"]["title"], "Kind of Blue");
+        assert_eq!(
+            asked.borrow()[..],
+            [Asked::Query(
+                "playback.now-playing".into(),
+                "?output=speaker%2Fkitchen".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_command_is_sent_with_its_arguments_as_its_body() {
+        let (mut server, asked) = serving(|_| Ok(Value::Null));
+        let arguments = json!({ "surface": "deck", "key": 3, "gesture": "long-press" });
+        let called = server
+            .answer(&modern(
+                1,
+                "tools/call",
+                json!({ "name": "surface_press", "arguments": arguments }),
+            ))
+            .unwrap();
+        assert_eq!(called["result"]["isError"], false);
+        assert_eq!(called["result"]["content"][0]["text"], "done");
+        assert_eq!(
+            asked.borrow()[..],
+            [Asked::Command("surface.press".into(), arguments)]
+        );
+    }
+
+    #[test]
+    fn a_refused_or_unknown_tool_is_an_error_of_the_request_and_the_node_is_not_asked() {
+        let (mut server, asked) = serving(|_| Ok(Value::Null));
+        let listed = server.answer(&modern(1, "tools/list", json!({}))).unwrap();
+        let names: Vec<&str> = (listed["result"]["tools"].as_array().unwrap().iter())
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert!(names.contains(&"surface_press") && !names.contains(&"config_change"));
+
+        let change = json!({ "name": "config_change", "arguments": { "edits": [] } });
+        let refused = server.answer(&modern(2, "tools/call", change)).unwrap();
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS);
+        let said = refused["error"]["message"].as_str().unwrap();
+        assert!(
+            said.starts_with("Tool not offered: config_change: a change of the configuration"),
+            "{said}"
+        );
+        let reset = json!({ "name": "counters_reset", "arguments": { "counter": "stories", "profile": "mia" } });
+        let refused = server.answer(&modern(3, "tools/call", reset)).unwrap();
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("lifts a limit")
+        );
+        let unknown = server
+            .answer(&modern(4, "tools/call", json!({ "name": "users_create" })))
+            .unwrap();
+        assert_eq!(unknown["error"]["code"], INVALID_PARAMS);
+        assert_eq!(unknown["error"]["message"], "Unknown tool: users_create");
+        // A tool is named by its name, not by the operation's.
+        let dotted = server
+            .answer(&modern(5, "tools/call", json!({ "name": "node.overview" })))
+            .unwrap();
+        assert_eq!(dotted["error"]["message"], "Unknown tool: node.overview");
+        assert!(asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn what_the_node_refuses_is_the_tools_error_in_the_apis_words() {
+        let (mut server, _) = serving(|_| {
+            Err(refused(
+                "validation",
+                "no-such-surface",
+                "there is no surface 'hall'",
+            ))
+        });
+        let called = server
+            .answer(&modern(
+                1,
+                "tools/call",
+                json!({ "name": "surface_press", "arguments": { "surface": "hall", "key": 0 } }),
+            ))
+            .unwrap();
+        assert_eq!(called["result"]["isError"], true);
+        let error: Value =
+            serde_json::from_str(called["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            error,
+            json!({ "kind": "validation", "reason": "no-such-surface", "message": "there is no surface 'hall'" })
+        );
+        // A node that does not answer is said in this program's words.
+        let (mut server, _) = serving(|_| {
+            Err(Problem::from(
+                "no node answers at 127.0.0.1:7878: Connection refused".to_owned(),
+            ))
+        });
+        let called = server
+            .answer(&modern(2, "tools/call", json!({ "name": "node_overview" })))
+            .unwrap();
+        assert_eq!(called["result"]["isError"], true);
+        assert_eq!(
+            called["result"]["content"][0]["text"],
+            "no node answers at 127.0.0.1:7878: Connection refused"
+        );
+        // Arguments a query cannot carry are the tool's error, and the node is not asked.
+        let (mut server, asked) = serving(|_| Ok(Value::Null));
+        let called = server
+            .answer(&modern(
+                3,
+                "tools/call",
+                json!({ "name": "surface_screen", "arguments": { "surface": ["deck"] } }),
+            ))
+            .unwrap();
+        assert_eq!(called["result"]["isError"], true);
+        assert!(asked.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_pending_answer_is_asked_again() {
+        let mut answers = vec![
+            json!({ "state": "found", "items": [{ "title": "Kind of Blue" }] }),
+            json!({ "state": "pending", "items": [] }),
+        ];
+        let (mut server, asked) = serving(move |_| Ok(answers.pop().unwrap()));
+        let called = server
+            .answer(&modern(
+                1,
+                "tools/call",
+                json!({ "name": "source_search", "arguments": { "source": "music", "query": "blue" } }),
+            ))
+            .unwrap();
+        assert!(
+            called["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Kind of Blue")
+        );
+        assert_eq!(asked.borrow().len(), 2);
+    }
+
+    #[test]
+    fn queries_are_read_as_resources() {
+        let (mut server, asked) = serving(|asked| match asked {
+            Asked::Query(name, _) if name == "node.overview" => Ok(json!({ "surfaces": ["deck"] })),
+            _ => Err(refused(
+                "validation",
+                "no-such-output",
+                "there is no output 'x'",
+            )),
+        });
+        let listed = server
+            .answer(&modern(1, "resources/list", json!({})))
+            .unwrap();
+        assert!(
+            listed["result"]["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|resource| resource["uri"] == "jukelet://queries/node.overview")
+        );
+        let templates = server
+            .answer(&modern(2, "resources/templates/list", json!({})))
+            .unwrap();
+        assert!(
+            templates["result"]["resourceTemplates"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|template| template["uriTemplate"]
+                    == "jukelet://queries/playback.now-playing{?output}")
+        );
+        let read = server
+            .answer(&modern(
+                3,
+                "resources/read",
+                json!({ "uri": "jukelet://queries/node.overview" }),
+            ))
+            .unwrap();
+        assert_eq!(
+            read["result"]["contents"],
+            json!([{ "uri": "jukelet://queries/node.overview", "mimeType": "application/json", "text": r#"{"surfaces":["deck"]}"# }])
+        );
+        assert_eq!(read["result"]["cacheScope"], "private");
+        assert_eq!(read["result"]["ttlMs"], 0);
+        let uri = "jukelet://queries/playback.now-playing?output=speaker%2Fx";
+        let refused = server
+            .answer(&modern(4, "resources/read", json!({ "uri": uri })))
+            .unwrap();
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS);
+        assert_eq!(refused["error"]["data"]["uri"], uri);
+        for missing in [
+            "jukelet://queries/config.change",
+            "jukelet://queries/nothing",
+            "file:///etc/passwd",
+        ] {
+            let answer = server
+                .answer(&modern(5, "resources/read", json!({ "uri": missing })))
+                .unwrap();
+            assert_eq!(answer["error"]["code"], INVALID_PARAMS, "{missing}");
+            assert_eq!(answer["error"]["message"], "Resource not found");
+        }
+        assert_eq!(
+            asked.borrow()[..],
+            [
+                Asked::Query("node.overview".into(), String::new()),
+                Asked::Query("playback.now-playing".into(), "?output=speaker%2Fx".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn what_is_not_a_request_is_answered_as_json_rpc_says() {
+        let (mut server, _) = serving(|_| Ok(Value::Null));
+        let unreadable = server.answer("{not json").unwrap();
+        assert_eq!(
+            (&unreadable["id"], &unreadable["error"]["code"]),
+            (&Value::Null, &json!(PARSE_ERROR))
+        );
+        let batch = server.answer("[]").unwrap();
+        assert_eq!(batch["error"]["code"], INVALID_REQUEST);
+        let no_method = server.answer(r#"{"jsonrpc":"2.0","id":7}"#).unwrap();
+        assert_eq!(
+            (&no_method["id"], &no_method["error"]["code"]),
+            (&json!(7), &json!(INVALID_REQUEST))
+        );
+        let null_id = server
+            .answer(r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#)
+            .unwrap();
+        assert_eq!(null_id["error"]["code"], INVALID_REQUEST);
+        let old = server
+            .answer(r#"{"jsonrpc":"1.0","id":8,"method":"ping"}"#)
+            .unwrap();
+        assert_eq!(old["error"]["code"], INVALID_REQUEST);
+        let unknown = server
+            .answer(&modern(9, "prompts/list", json!({})))
+            .unwrap();
+        assert_eq!(unknown["error"]["code"], METHOD_NOT_FOUND);
+        // Notifications and responses are not answered.
+        assert_eq!(
+            server.answer(
+                r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#
+            ),
+            None
+        );
+        assert_eq!(
+            server.answer(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+            None
+        );
+        let ping = server.answer(&modern(10, "ping", json!({}))).unwrap();
+        assert_eq!(ping["result"]["resultType"], "complete");
+    }
+
+    #[test]
+    fn serving_writes_one_line_for_each_request_and_ends_with_its_input() {
+        let input = [
+            modern(1, "ping", json!({})),
+            String::new(),
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#.into(),
+            "{broken".into(),
+        ]
+        .join("\n");
+        let mut output = Vec::new();
+        // Nothing listens at port 1 of this machine; a ping does not ask the node.
+        let said = serve("127.0.0.1:1", &mut input.as_bytes(), &mut output);
+        assert_eq!(said, Said::default());
+        let output = String::from_utf8(output).unwrap();
+        let lines: Vec<&str> = output.lines().collect();
+        assert_eq!(lines.len(), 2, "{output}");
+        for line in lines {
+            let message: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(message["jsonrpc"], "2.0");
+        }
+    }
+}

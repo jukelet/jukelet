@@ -50,6 +50,13 @@ JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-api --test documents
 (cd webui && npm run api)
 ```
 
+The reference page of the MCP tools, `docs/reference/mcp-tools.md`, is generated from the API's operations and from
+what `jukelet mcp` offers. After a change to either, write it again and commit it with the change:
+
+```sh
+JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools
+```
+
 `cargo test -p jukeletd --test power_cut` kills a running node with SIGKILL at random moments during playback and
 checks that its state database opens and lost at most one interval of progress (NF-REL-2); it prints its seed,
 which `JUKELET_POWER_CUT_SEED` sets again. On Linux CI runs it a second time with the state on
