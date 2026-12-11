@@ -8135,11 +8135,27 @@ fn artist_albums(
     let Some(albums) = albums? else {
         return Ok(None);
     };
+    // An album that cannot be listed is said and left out: the others still play. An answer on its way is waited
+    // for, and with no album listed the artist was not.
     let mut listed = Vec::new();
+    let (mut any, mut failed) = (false, None);
     for album in albums {
-        listed.extend(children(instance, &album, account, said, false, true)?);
+        match children(instance, &album, account, said, false, true) {
+            Ok(entries) => {
+                any = true;
+                listed.extend(entries);
+            }
+            Err(Listing::Wait) => return Err(Listing::Wait),
+            Err(Listing::Failed(why)) => {
+                said.push(format!("container '{album}' was left out: {why}"));
+                failed.get_or_insert(why);
+            }
+        }
     }
-    Ok(Some(listed))
+    match failed {
+        Some(why) if !any => Err(Listing::Failed(why)),
+        _ => Ok(Some(listed)),
+    }
 }
 
 /// The identifiers of the first albums of the artist of the item `external`, as [`artist_albums`] finds them.
