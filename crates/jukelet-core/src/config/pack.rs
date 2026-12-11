@@ -229,7 +229,9 @@ pub fn manifest(written: &ManifestDocument) -> Result<Manifest, Vec<Problem>> {
     let mut plugins: Vec<PluginRequirement> = Vec::new();
     for (number, required) in written.requires.plugins.iter().enumerate() {
         let at = format!("requires.plugins.{number}");
-        if (plugins.iter()).any(|plugin| plugin.plugin == required.id) {
+        // Also when the entry before was wrong and left out.
+        let before = &written.requires.plugins[..number];
+        if before.iter().any(|plugin| plugin.id == required.id) {
             let id = &required.id;
             problem(
                 format!("{at}.id"),
@@ -353,9 +355,13 @@ impl Gathered {
     #[must_use]
     pub fn document_of(&self, path: &str) -> Option<usize> {
         let mut keys = path.splitn(3, '.');
-        let entities = self.said.get(keys.next()?)?;
+        // A key may be followed by the index of an element of a list, as `recorded[0]`.
+        fn key(written: &str) -> &str {
+            written.split_once('[').map_or(written, |(key, _)| key)
+        }
+        let entities = self.said.get(key(keys.next()?))?;
         match keys.next() {
-            Some(key) => entities.get(key).copied(),
+            Some(written) => entities.get(key(written)).copied(),
             None => entities.values().min().copied(),
         }
     }

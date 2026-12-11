@@ -6,8 +6,8 @@
 //! `jukelet matrix` which of the items it knows of its sources each of its outputs plays (F-OUT-5),
 //! `jukelet counters reset` sets a count of a limit to 0 there (D108), and `jukelet rules log` prints what its rules
 //! did (D104). `jukelet accounts` lists what the node has to say about the accounts of its sources, signs one in,
-//! and walks through the registration of a household's Spotify app (D87 of `plan-0.4.md`). `jukelet pack check` reads
-//! a content pack in a folder and says whether it may be imported (F-COL-2).
+//! and walks through the registration of a household's Spotify app. `jukelet pack check` reads a content pack in a
+//! folder and says whether it may be imported (F-COL-2).
 
 mod accounts;
 mod config;
