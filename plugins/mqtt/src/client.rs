@@ -218,7 +218,8 @@ impl Link for Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        self.shared.ending.store(true, Ordering::SeqCst);
+        // Parting is said before ending, so that the thread, which ends at the first event after the end unless the
+        // client parts, never sees the one without the other.
         if self.connected() {
             let offline = self
                 .requests
@@ -227,6 +228,7 @@ impl Drop for Client {
                 self.shared.parting.store(true, Ordering::SeqCst);
             }
         }
+        self.shared.ending.store(true, Ordering::SeqCst);
         let _ = self.wake.send(());
         let until = Instant::now() + ENDING;
         if let Some(working) = self.working.take() {
