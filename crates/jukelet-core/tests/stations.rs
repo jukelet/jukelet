@@ -4,8 +4,8 @@
 use jukelet_core::profile::{Profile, Profiles};
 use jukelet_core::storage::{Record, Write};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, SessionInfo, SessionState, Setup, StationSetup, SurfaceId,
-    Switch, SwitchRefusal,
+    Core, Effect, Event, Input, Output, SessionInfo, SessionOrigin, SessionState, Setup,
+    StationSetup, SurfaceId, Switch, SwitchRefusal,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
@@ -219,6 +219,11 @@ fn a_press_plays_on_its_station_s_output_for_its_station_s_profile() {
             item: story(),
             state: SessionState::Starting,
             surface: Some(STUDY_DECK),
+            origin: SessionOrigin::Station {
+                station: key("study"),
+                surface: STUDY_DECK,
+            },
+            accounts: BTreeMap::new(),
         })
     );
     // The kitchen's switch to Mia owns nothing on the study's speaker; the kitchen's own speaker plays nothing.

@@ -982,8 +982,13 @@ profiles:
   instead. The account is the one of the session's owner, whoever pressed: a queue that goes on by itself, "next",
   "oops" and the key of play and pause, for an item played again or a paused session that goes on, are refused in the
   same way, and a queue ends at such an entry as it does at one that is offline. The account is read in the station's
-  active mode, whose values are above the others. The node asks its sources every 15 s, and at once when a source
-  answers any call that it needs a sign-in, so the badge comes and goes within that time, without a restart.
+  active mode, whose values are above the others, when the session starts: since milestone 0.5 (row P3) a session keeps
+  the account of each source that its first request for an item of the source named, and its queue, "next", "previous",
+  "oops" and going on with what was paused name that account and wait for its sign-in, whatever a mode that starts or
+  ends or the profile's values say by then (ADR 0014). A press on a tile, a series or the key of play and pause that
+  plays an item again starts a new session, which reads the account anew. The node asks its sources every 15 s, and at
+  once when a source answers any call that it needs a sign-in, so the badge comes and goes within that time, without a
+  restart.
 - The node knows the source of the items the screens name, of what a source listed while it ran, of the entries a series
   keeps (the source of its recipe) and of a favourite marked since this was built (its record names the source).
   Something else that plays after a restart before its source lists it again waits for no sign-in until then.
@@ -1127,13 +1132,13 @@ profiles:
 - One account of a service streams in one place at a time (F-OUT-6). A start of a source's item on an output is refused
   while another output plays an item of the same source, by the service, with the same account in a session of Jukelet's
   that is starting, playing or interrupted; a paused session does not hold the account, and going on with it passes the
-  same check. The account of a session is the one whoever listens hears the item with, where the device plays with the
-  request's account, and the output's, as above, where it holds its own. The refusal is `account-busy`, with the source,
-  the account and the output that plays: the key is marked as refused, and `surface.screen` says why on the key, as
-  `refused` (`because`, with `source`, `account` and `output`), while the mark stays; the node's log says it as well,
-  and the rule log of a rule's action (D245). Every play that is refused says why on its key the same way. What someone
-  else plays on a device, and a stream of the account outside Jukelet, are not known: the service may still stop one
-  stream for another.
+  same check. The account of a session is the one whoever listens hears the item with, which the session keeps as the
+  bullets above say, where the device plays with the request's account, and the output's, as above, where it holds its
+  own. The refusal is `account-busy`, with the source, the account and the output that plays: the key is marked as
+  refused, and `surface.screen` says why on the key, as `refused` (`because`, with `source`, `account` and `output`),
+  while the mark stays; the node's log says it as well, and the rule log of a rule's action (D245). Every play that is
+  refused says why on its key the same way. What someone else plays on a device, and a stream of the account outside
+  Jukelet, are not known: the service may still stop one stream for another.
 
 ### Progress as built
 

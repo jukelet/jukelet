@@ -9,8 +9,8 @@ use jukelet_core::schedule::Skipped;
 use jukelet_core::storage::{Record, Write};
 use jukelet_core::time::Reading;
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, Refusal, Setup, StationSetup, SurfaceId, Switch,
-    Transport,
+    Core, Effect, Event, Input, Output, PlayId, Refusal, SessionOrigin, Setup, StationSetup,
+    SurfaceId, Switch, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
@@ -969,6 +969,34 @@ fn what_played_before_a_stop_does_not_count_towards_what_plays_next() {
     transport(&mut core, play, Transport::Playing);
     assert_eq!(fired(&pass(&mut core, 6)), Vec::<String>::new());
     assert_eq!(fired(&pass(&mut core, 14)), ["sleep"]);
+}
+
+/// What a rule plays is a session that the rule started, with no surface (ADR 0014). It still belongs to the profile
+/// active on the station.
+#[test]
+fn a_rule_s_play_is_a_session_the_rule_started() {
+    let config = config(json!({
+        "song-at-one": {
+            "scope": "household",
+            "when": { "time": "13:00" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        }
+    }));
+    let mut core = start(&config);
+    clock(&mut core, at(12, 59), true);
+    let outputs = clock(&mut core, at(13, 0) + 1_000, true);
+    assert_eq!(fired(&outputs), ["song-at-one"]);
+    let session = core.session(&output()).expect("the rule plays");
+    assert_eq!(
+        (session.origin, session.surface, session.owner),
+        (
+            SessionOrigin::Rule {
+                rule: key("song-at-one")
+            },
+            None,
+            key("mia")
+        )
+    );
 }
 
 #[test]

@@ -3,7 +3,8 @@
 
 use jukelet_core::config::{Config, validate};
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
+    Core, Effect, Event, Input, Output, PlayId, SessionOrigin, Setup, StationSetup, SurfaceId,
+    Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
@@ -345,6 +346,49 @@ fn next_and_previous_move_through_the_queue_and_are_refused_at_its_ends() {
         surface: DECK,
         output: key("speaker"),
     }));
+}
+
+/// The queue's entries play in the session that the press on an entry started (ADR 0014): it keeps the station and the
+/// surface it came from when another surface of the station presses next and when the queue goes on by itself, while
+/// the surface of the latest request is the one that asked for it.
+#[test]
+fn a_queue_goes_on_in_the_session_its_first_press_started() {
+    let mut core = start(&with_keys(json!({})));
+    let remote = SurfaceId(2);
+    let shown = core.step(Input::SurfaceAttached {
+        surface: remote,
+        grid: Grid::new(3, 5).unwrap(),
+        name: "remote".into(),
+        station: "home".parse().unwrap(),
+    });
+    let (play, _) = play_entry(&mut core, "Zebra");
+    let pressed = SessionOrigin::Station {
+        station: key("home"),
+        surface: DECK,
+    };
+    let session = core.session(&key("speaker")).expect("the entry plays");
+    assert_eq!(
+        (session.origin, session.surface),
+        (pressed.clone(), Some(DECK))
+    );
+
+    report(&mut core, play, Transport::Playing);
+    let next = core.step(Input::KeyPressed {
+        surface: remote,
+        key: key_of(&shown, "⏭"),
+    });
+    let (play, item, _) = asked(&next).expect("next plays the entry after");
+    assert_eq!(item, id(APPLE));
+    let session = core.session(&key("speaker")).unwrap();
+    assert_eq!(
+        (session.origin, session.surface),
+        (pressed.clone(), Some(remote))
+    );
+
+    report(&mut core, play, Transport::Playing);
+    let (_, item, _) = asked(&ends(&mut core, play)).expect("the queue goes on");
+    assert_eq!(item, id(MANGO));
+    assert_eq!(core.session(&key("speaker")).unwrap().origin, pressed);
 }
 
 #[test]

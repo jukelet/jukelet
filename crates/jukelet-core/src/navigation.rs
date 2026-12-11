@@ -1327,7 +1327,7 @@ fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
         return None;
     }
     let session = playback.session()?;
-    let profile = lead.profiles.get(&session.owner)?;
+    let profile = lead.profiles.get(&session.whose.owner)?;
     let mark = match &profile.icon {
         Some(Icon::Emoji(emoji))
         | Some(Icon::Picture {

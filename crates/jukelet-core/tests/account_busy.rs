@@ -544,6 +544,70 @@ fn a_queue_ends_at_an_entry_whose_account_streams_elsewhere() {
     assert!(home.core.session(&kids).is_none(), "the queue ended");
 }
 
+/// A queue goes on with the account its session started with (ADR 0014): a mode that names another account once the
+/// session plays does not make its next entry busy on that account, which streams elsewhere.
+#[test]
+fn a_queue_checks_the_account_its_session_started_with() {
+    let mut written = document("connect", "connect");
+    written["modes"] = json!({ "together": {
+        "name": "Together",
+        "behaviours": { "core.account.spotify": "family" }
+    } });
+    let mut home = start(written);
+    let (kids, living) = (home.kids.clone(), home.living.clone());
+    // Mia's folder: a stream, then a song of the service; her session takes her account.
+    home.press(KIDS, FOLDER_KEY);
+    let list = home.core.step(Input::EntriesListed {
+        surface: KIDS,
+        item: id(FOLDER),
+        entries: vec![
+            item(ONE, "One", ItemType::Track, vec![stream("one", false)]),
+            item(
+                TWO,
+                "Two",
+                ItemType::Track,
+                vec![service("spotify:track:madeUpTwo")],
+            ),
+        ],
+        released: Default::default(),
+    });
+    let one = (tiles(&list, KIDS).iter())
+        .position(|tile| tile.label == "One")
+        .expect("the folder shows its entries");
+    let one = home.plays(KIDS, one);
+    // The mode starts in her room, and Dad streams the family's account in his.
+    home.core.step(Input::StartMode {
+        station: key("kids"),
+        mode: key("together"),
+        end: jukelet_core::rules::ModeEnd::Never,
+    });
+    home.plays(LIVING, SONG_KEY);
+
+    home.core.step(Input::PositionChanged {
+        output: kids.clone(),
+        play: one,
+        elapsed_ms: 59_000,
+        duration_ms: Some(60_000),
+    });
+    let ended = home.report(&kids, one, Transport::Stopped);
+    assert_eq!(refused(&ended), None, "{ended:?}");
+    assert_eq!(
+        asked(&ended).map(|(output, _)| output),
+        Some(kids.clone()),
+        "{ended:?}"
+    );
+    assert!(!touched(&ended, &living), "{ended:?}");
+    // A press in the mode starts a session of its own, with the account the mode names, which streams elsewhere. The
+    // list's first key leads back home first.
+    home.press(KIDS, 0);
+    let pressed = home.press(KIDS, ALBUM_KEY);
+    assert_eq!(
+        refused(&pressed),
+        Some(&busy("family", &living)),
+        "{pressed:?}"
+    );
+}
+
 /// A rule's play on an account that streams elsewhere is refused, and the rule log says why.
 #[test]
 fn a_rule_s_play_on_a_busy_account_is_in_the_rule_log() {
