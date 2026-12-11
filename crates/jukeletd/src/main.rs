@@ -6,6 +6,7 @@
 
 mod backup;
 mod demo;
+mod export;
 mod log;
 mod plugins;
 mod query;
@@ -27,6 +28,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd user password <name> --state <folder>
        jukeletd backup --state <folder> [--to <file>] [--identity <file>]
        jukeletd restore --state <folder> [--from <file>] [--identity <file>]
+       jukeletd export --state <folder> --to <file>
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
        Every command also takes --log-time <on|off> and --detailed-log.
@@ -96,6 +98,11 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  when it crashes. Refused too where the folder cannot be locked, as on NFS without
                  its lock manager; a node runs there without the lock. Run it as the user the node
                  runs as, who must own what it puts back.
+  export         Write the state of a node's state folder into a new file as JSON, also while the node
+                 runs: every record and every journal of the state database as they were at one
+                 moment, with the versions of its schema and of the format, readable only by the user
+                 who runs it. It holds what the household did, as progress, favourites and the rule
+                 log, and no identity data and no secret.
   query          Ask a running node's API one of its queries, with its parameters as key=value, and
                  print the answer as JSON: `jukeletd query station.blocked station=living-room`.
                  The queries are those of schemas/openapi.json.
@@ -193,6 +200,11 @@ enum Command {
         state: PathBuf,
         from: Option<PathBuf>,
         identity: Option<PathBuf>,
+    },
+    /// The state database as JSON (F-CFG-7).
+    Export {
+        state: PathBuf,
+        to: PathBuf,
     },
 }
 
@@ -340,6 +352,31 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     from: database,
                     identity,
                 },
+            })
+        }
+        Some("export") => {
+            let (mut state, mut to) = (None, None);
+            while let Some(option) = arguments.next() {
+                let mut value = || {
+                    (arguments.next().map(PathBuf::from)).ok_or(format!("{option} needs a value"))
+                };
+                match option {
+                    "--state" => state = Some(value()?),
+                    "--to" => to = Some(value()?),
+                    other if other.starts_with('-') => {
+                        return Err(format!("export has no option '{other}'"));
+                    }
+                    other => {
+                        return Err(format!(
+                            "export names its folder and file with options, as --state <folder>; '{other}' follows \
+                             none"
+                        ));
+                    }
+                }
+            }
+            Ok(Command::Export {
+                state: state.ok_or("export needs --state: the node's state folder")?,
+                to: to.ok_or("export needs --to <file>: the new file it writes")?,
             })
         }
         Some("query") => {
@@ -604,6 +641,11 @@ fn main() -> ExitCode {
         }) => {
             let done = backup::restore(&state, from.as_deref(), identity.as_deref());
             if !told(done) {
+                return ExitCode::FAILURE;
+            }
+        }
+        Ok(Command::Export { state, to }) => {
+            if !told(export::export(&state, &to)) {
                 return ExitCode::FAILURE;
             }
         }
@@ -1028,6 +1070,36 @@ mod tests {
         assert_eq!(hooks, Some("0.0.0.0:7880".parse().unwrap()));
         assert!(command("run home.yaml --hooks 7880 --state s").is_err());
         assert!(command("run home.yaml --hooks 0.0.0.0:7880").is_err());
+    }
+
+    #[test]
+    fn an_export_names_the_state_folder_and_its_file() {
+        assert_eq!(
+            command("export --to state.json --state s"),
+            Ok(Command::Export {
+                state: "s".into(),
+                to: "state.json".into(),
+            })
+        );
+        assert_eq!(
+            command("export --state s"),
+            Err("export needs --to <file>: the new file it writes".into())
+        );
+        assert_eq!(
+            command("export --to state.json"),
+            Err("export needs --state: the node's state folder".into())
+        );
+        assert_eq!(
+            command("export --state s --identity i.json"),
+            Err("export has no option '--identity'".into())
+        );
+        assert_eq!(
+            command("export s --to state.json"),
+            Err(
+                "export names its folder and file with options, as --state <folder>; 's' follows none"
+                    .into()
+            )
+        );
     }
 
     #[test]
