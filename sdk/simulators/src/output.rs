@@ -346,8 +346,8 @@ impl SimulatedOutput {
         self.ungroup(device)
     }
 
-    /// Outside the host, the coordinator leaves its group and its member `to` takes the group over and plays on, as a
-    /// speaker's own app has it (contract 0.16). After the change is reported, `to` reports at once the state of the
+    /// Outside the host, the coordinator leaves its group and its member `to` takes the group over and plays on, as
+    /// contract 0.16 allows for. After the change is reported, `to` reports at once the state of the
     /// request and of the clip over it, which it reports from then on, and begins what someone else played, which the
     /// coordinator reports over; the coordinator plays nothing. `not-supported` if `to` is not a member of the group
     /// that `coordinator` coordinates.
