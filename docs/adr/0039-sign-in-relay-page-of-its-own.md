@@ -20,7 +20,7 @@ node, which finishes the sign-in in the WebUI.
 
 - Anyone can read the page that every household's sign-in passes through and check what it does with the code.
 - The address does not move: every household's app has it registered.
-- The page gives a code to the node and cannot be made to give it to a server on the internet.
+- The page gives a code only to an address that by its form is on a local network, and it says no more than that.
 - The page changes rarely, and a change of the website does not deploy it.
 
 ## Considered options
@@ -53,8 +53,20 @@ Option 1.
 - **What it never does.** It keeps nothing: no storage, no cookie, no service worker. It loads nothing from elsewhere
   and makes no request. Its policy allows its own inline script and style by their hashes. It is served with
   `no-referrer`, `frame-ancestors 'none'` and `no-store`.
-- The node checks `state` against the sign-in it began, as it does for a pasted address. The page's checks keep the
-  code on the local network; the node's checks keep a stranger's answer out.
+- The node checks `state` against the sign-in it began, as it does for a pasted address; its checks keep a
+  stranger's answer out.
+- **What the page's checks guarantee.** The page judges an address by how it is written. It never sends a code to a
+  public IP address or to a name that public DNS gives out. It cannot see where a name leads: the browser asks the
+  DNS of the network it is on at that moment. A name that the household's DNS does not know may be given the
+  network's search domain, and some providers answer every unknown name with a server of their own. A phone that has
+  moved to mobile data or to another network's Wi-Fi asks that network. A one-label name equal to a top-level domain
+  that has an address leads there. Each of these can take a code away from the node.
+
+  A code alone is of no use: exchanging it needs the verifier, which only the node that began the sign-in holds. A
+  code that goes astray in this way is a sign-in that fails. Using a code needs a sign-in begun by someone else with
+  a verifier of their own, from a link the household's member opens, and control of the network that member's
+  browser is on. An IP address does not protect against that either: on someone else's network, a private address
+  can be someone else's device. So the page takes names as well as IP addresses, and promises only what is above.
 - The rest of ADR 0019 stands.
 
 ### Consequences
@@ -65,6 +77,8 @@ Option 1.
   household.
 - `.lan` and `.home` are common in home routers but reserved by no standard. Should public DNS give out either, the
   page drops it.
+- A household member who signs in on a network they do not trust can lose the sign-in to whoever runs it. The node's
+  WebUI says to sign in at home.
 - ADR 0019's row for `jukelet/jukelet.org` no longer includes the relay page. A row `jukelet/auth.jukelet.org` is
   added: the relay page, deployed by itself under a name of its own, from 0.4.
 - There is one more repository to keep, with its own CI, licence files and deploy secrets.
