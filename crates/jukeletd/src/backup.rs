@@ -1,0 +1,302 @@
+//! `jukeletd backup` and `jukeletd restore`: copies of what a node keeps in its state folder (ADR 0028), taken while
+//! it runs and put back while none does (F-CFG-7, F-CFG-10, ADR 0006).
+//!
+//! The state database is copied by SQLite in one read transaction ([`storage::copy`]), so the copy is whole whatever
+//! the node writes meanwhile. The identity data are copied apart from it, into a file readable by its owner only; the
+//! state database never holds them (F-CFG-6).
+//!
+//! A node holds the lock of its state folder, the file [`STATE_LOCK`], for as long as it runs, and a restore holds it
+//! while it puts files back: a restore is refused while a node runs, and a node does not start while a restore or
+//! another node holds the folder. The lock is the system's lock of an open file (`flock` on Linux and macOS,
+//! `LockFileEx` on Windows). The system lets go of it when the file is closed, and closes every file of a program that
+//! ends, also one that crashed or was killed: on Linux and macOS at once, on Windows once the system has got to it.
+//! The file itself stays and means nothing on its own.
+
+use crate::run::STATE_DATABASE;
+use jukelet_host::identity::{IDENTITY, Identity};
+use jukelet_host::storage;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::path::{Path, PathBuf};
+
+/// The name of the file in the node's state folder that a node, and a restore, lock while they use the folder.
+pub const STATE_LOCK: &str = "state.lock";
+
+/// The state folder, held by this program until this is dropped, or until the program ends in any way.
+pub struct Held {
+    _locked: File,
+}
+
+/// Why the state folder is not held.
+pub enum NotHeld {
+    /// Another program holds it: a node that runs on it, or a restore.
+    Taken,
+    /// The system cannot lock files.
+    Unsupported,
+    /// The lock cannot be made or taken.
+    Failed(String),
+}
+
+/// Takes the lock of the state folder `folder`, without waiting, and makes the folder and the file if they are not
+/// there.
+pub fn hold(folder: &Path) -> Result<Held, NotHeld> {
+    let failed = |error: std::io::Error| {
+        NotHeld::Failed(format!(
+            "the lock of the state folder '{}' cannot be taken: {error}",
+            folder.display()
+        ))
+    };
+    std::fs::create_dir_all(folder).map_err(failed)?;
+    let mut options = OpenOptions::new();
+    // Windows locks only a file that is open to be read or written.
+    options.write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(folder.join(STATE_LOCK)).map_err(failed)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Held { _locked: file }),
+        Err(TryLockError::WouldBlock) => Err(NotHeld::Taken),
+        Err(TryLockError::Error(error)) if error.kind() == std::io::ErrorKind::Unsupported => {
+            Err(NotHeld::Unsupported)
+        }
+        Err(TryLockError::Error(error)) => Err(failed(error)),
+    }
+}
+
+/// Holds the state folder `folder` for a node, for as long as it runs. Another node on the folder, or a restore of it,
+/// keeps the node from starting, since two programs would write one database. Where the system cannot lock files the
+/// node runs without the lock, as before there was one, and says so.
+pub fn hold_for_a_node(folder: &Path) -> Result<Option<Held>, String> {
+    match hold(folder) {
+        Ok(held) => Ok(Some(held)),
+        Err(NotHeld::Taken) => Err(format!(
+            "the state folder '{}' is held by another program: a node that runs on it, or a restore of it; a node \
+             keeps its state folder to itself while it runs",
+            folder.display()
+        )),
+        Err(NotHeld::Unsupported) => {
+            crate::say(&format!(
+                "this system cannot lock the state folder '{}'; nothing keeps another node or a restore from it \
+                 while this node runs",
+                folder.display()
+            ));
+            Ok(None)
+        }
+        Err(NotHeld::Failed(reason)) => Err(reason),
+    }
+}
+
+/// Copies what the state folder `state` keeps: its state database into the new file `to`, its identity data into the
+/// new file `identity`, either or both. A file that is there is never replaced, and what both copies need is looked at
+/// before either is written. Returns what to tell the person who asked.
+pub fn back_up(
+    state: &Path,
+    to: Option<&Path>,
+    identity: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    let database = state.join(STATE_DATABASE);
+    let identity_data = state.join(IDENTITY);
+    if to.is_some() && to == identity {
+        return Err(
+            "the state database and the identity data are copied into two files, not one".into(),
+        );
+    }
+    for target in to.iter().chain(identity.iter()) {
+        if std::fs::symlink_metadata(target).is_ok() {
+            return Err(format!(
+                "'{}' is there already; a backup is written to a file that is not there yet",
+                target.display()
+            ));
+        }
+    }
+    if to.is_some() && !database.is_file() {
+        return Err(format!(
+            "there is no state database '{}': a node keeps its state there when it runs with --state",
+            database.display()
+        ));
+    }
+    let kept = match identity {
+        Some(_) => Some(std::fs::read(&identity_data).map_err(|error| {
+            match error.kind() {
+                std::io::ErrorKind::NotFound => format!(
+                    "there are no identity data '{}' to copy: no PIN, secret, webhook or sign-in was kept there",
+                    identity_data.display()
+                ),
+                _ => format!(
+                    "the identity data '{}' cannot be read: {error}",
+                    identity_data.display()
+                ),
+            }
+        })?),
+        None => None,
+    };
+
+    let mut said = Vec::new();
+    if let Some(to) = to {
+        write_new(to, |partial| {
+            storage::copy(&database, partial).map_err(|error| error.to_string())
+        })?;
+        said.push(format!(
+            "The state database of '{}' is copied to '{}'.",
+            state.display(),
+            to.display()
+        ));
+    }
+    if let (Some(identity), Some(kept)) = (identity, kept) {
+        write_new(identity, |partial| {
+            std::fs::write(partial, &kept).map_err(|error| error.to_string())
+        })?;
+        said.push(format!(
+            "The identity data of '{}' are copied to '{}', readable only by the user who ran this. Keep the file as \
+             a password: it holds the hashes of the PINs, the secrets, the tokens of the webhooks and the sign-ins \
+             of the accounts.",
+            state.display(),
+            identity.display()
+        ));
+    }
+    Ok(said)
+}
+
+/// Puts back into the state folder `state` what [`back_up`] copied: the state database from the file `from`, the
+/// identity data from the file `identity`, either or both, each replacing what the folder has. Refused while a node
+/// runs on the folder; both copies are checked before anything is replaced. Returns what to tell the person who asked.
+pub fn restore(
+    state: &Path,
+    from: Option<&Path>,
+    identity: Option<&Path>,
+) -> Result<Vec<String>, String> {
+    // Held until the end, so that no node starts on what is being put back.
+    let _held = match hold(state) {
+        Ok(held) => held,
+        Err(NotHeld::Taken) => {
+            return Err(format!(
+                "the state folder '{}' is held by another program: a node that runs on it, or a restore of it; \
+                 stop the node first, as nothing is put back while it runs",
+                state.display()
+            ));
+        }
+        Err(NotHeld::Unsupported) => {
+            return Err(format!(
+                "this system cannot lock the state folder '{}', so whether a node runs on it cannot be told; \
+                 nothing is put back",
+                state.display()
+            ));
+        }
+        Err(NotHeld::Failed(reason)) => return Err(reason),
+    };
+    if let Some(from) = from {
+        storage::check(from)
+            .map_err(|error| format!("'{}' cannot be restored: {error}", from.display()))?;
+    }
+    let copy = identity
+        .map(|identity| {
+            Identity::read_copy(identity)
+                .map_err(|reason| format!("'{}' cannot be restored: {reason}", identity.display()))
+        })
+        .transpose()?;
+
+    let mut said = Vec::new();
+    if let Some(from) = from {
+        put_back_database(state, from)?;
+        said.push(format!(
+            "The state database of '{}' is now that of '{}'.",
+            state.display(),
+            from.display()
+        ));
+    }
+    if let (Some(identity), Some(copy)) = (identity, copy) {
+        Identity::put_back(state, copy)
+            .map_err(|reason| format!("the identity data cannot be put back: {reason}"))?;
+        said.push(format!(
+            "The identity data of '{}' are now those of '{}'.",
+            state.display(),
+            identity.display()
+        ));
+    }
+    Ok(said)
+}
+
+/// Replaces the state database of the folder `state` with a copy of the database `from`, while no node runs on it.
+///
+/// The copy is written beside the database and made durable first. Then the write-ahead log and the other files SQLite
+/// keeps beside the database are taken away, since SQLite would play a log left there into the copy, which is
+/// another database, and then the copy is renamed into place. A power cut leaves the old database or the copy, the old
+/// one maybe without what its log still held, which the restore was to replace anyway.
+fn put_back_database(state: &Path, from: &Path) -> Result<(), String> {
+    let database = state.join(STATE_DATABASE);
+    let cannot = |reason: String| {
+        format!(
+            "the state database '{}' cannot be put back: {reason}",
+            database.display()
+        )
+    };
+    let copy = beside(&database, ".restored");
+    remove(&copy).map_err(|error| cannot(error.to_string()))?;
+    let replaced = (|| {
+        storage::copy(from, &copy).map_err(|error| error.to_string())?;
+        for kept_beside in ["-wal", "-shm", "-journal"] {
+            remove(&beside(&database, kept_beside)).map_err(|error| error.to_string())?;
+        }
+        std::fs::rename(&copy, &database).map_err(|error| error.to_string())?;
+        sync_folder(&database).map_err(|error| error.to_string())
+    })();
+    if replaced.is_err() {
+        let _ = std::fs::remove_file(&copy);
+    }
+    replaced.map_err(cannot)
+}
+
+/// Writes the new file `to` with `write`: beside it first, under a name of its own, readable by its owner only and made
+/// durable, and then renamed into place, so that a file of that name is whole.
+fn write_new(to: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
+    let partial = beside(to, ".partial");
+    let written = (|| {
+        // One left behind by a copy that stopped is taken away, so that the new one is made with the mode below.
+        remove(&partial).map_err(|error| error.to_string())?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        drop(options.open(&partial).map_err(|error| error.to_string())?);
+        write(&partial)?;
+        // Windows makes durable only a file that is open to be written.
+        (OpenOptions::new().write(true).open(&partial))
+            .and_then(|file| file.sync_all())
+            .map_err(|error| error.to_string())?;
+        std::fs::rename(&partial, to).map_err(|error| error.to_string())?;
+        sync_folder(to).map_err(|error| error.to_string())
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written.map_err(|reason| format!("'{}' cannot be written: {reason}", to.display()))
+}
+
+/// The path of a file beside `path`, named as it is with `suffix` after.
+fn beside(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Takes away the file at `path`, if it is there.
+fn remove(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    }
+}
+
+/// Makes durable that the folder of `path` now names it, where the system does that by syncing the folder.
+fn sync_folder(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let folder = match path.parent() {
+            Some(folder) if !folder.as_os_str().is_empty() => folder,
+            _ => Path::new("."),
+        };
+        File::open(folder)?.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}

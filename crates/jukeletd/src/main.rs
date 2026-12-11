@@ -4,6 +4,7 @@
 //! it without any hardware (NF-DEV-1). `jukeletd run` is a node with a configuration file and the devices that
 //! are attached to this machine.
 
+mod backup;
 mod demo;
 mod log;
 mod plugins;
@@ -23,6 +24,8 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd pin <profile> --state <folder> [--clear]
        jukeletd secret <name> --state <folder> [--clear]
        jukeletd hook <name> --state <folder> [--clear]
+       jukeletd backup --state <folder> [--to <file>] [--identity <file>]
+       jukeletd restore --state <folder> [--from <file>] [--identity <file>]
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
        Every command also takes --log-time <on|off> and --detailed-log.
@@ -71,6 +74,17 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  keep it in identity.json in the node's state folder, and print the path to call:
                  /hooks/<token>, at the address of --hooks. With --clear, take the webhook away.
                  A node reads the tokens when it starts.
+  backup         Copy what a node keeps in its state folder, also while the node runs, each into a
+                 new file: with --to, the state database, whole as it was at one moment; with
+                 --identity, the identity data (identity.json: the PINs, secrets, tokens of webhooks
+                 and sign-ins of accounts), readable only by the user who runs it. Keep that one as a
+                 password. The copy of the state never holds the identity data, and a node restored
+                 without them has no PIN, secret, webhook or sign-in.
+  restore        Put back what backup copied: the state database from the file of --from, the
+                 identity data from the file of --identity. Each is checked first and replaces what
+                 the folder has. Refused while a node runs on the folder: a node holds the folder's
+                 lock, state.lock, while it runs, and the system lets it go when the node ends, also
+                 when it crashes. Run it as the user the node runs as, who must own what it puts back.
   query          Ask a running node's API one of its queries, with its parameters as key=value, and
                  print the answer as JSON: `jukeletd query station.blocked station=living-room`.
                  The queries are those of schemas/openapi.json.
@@ -133,6 +147,18 @@ enum Command {
         name: String,
         parameters: Vec<String>,
         node: String,
+    },
+    /// Copies of the state database and of the identity data, either or both (F-CFG-7, F-CFG-10).
+    Backup {
+        state: PathBuf,
+        to: Option<PathBuf>,
+        identity: Option<PathBuf>,
+    },
+    /// What `Backup` copied, put back.
+    Restore {
+        state: PathBuf,
+        from: Option<PathBuf>,
+        identity: Option<PathBuf>,
     },
 }
 
@@ -202,6 +228,51 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 state: state
                     .ok_or("pin needs --state: the node's state folder, where PINs are kept")?,
                 clear,
+            })
+        }
+        Some(command @ ("backup" | "restore")) => {
+            let copy = if command == "backup" {
+                "--to"
+            } else {
+                "--from"
+            };
+            let (mut state, mut database, mut identity) = (None, None, None);
+            while let Some(option) = arguments.next() {
+                let mut value = || {
+                    (arguments.next().map(PathBuf::from)).ok_or(format!("{option} needs a value"))
+                };
+                match option {
+                    "--state" => state = Some(value()?),
+                    "--identity" => identity = Some(value()?),
+                    named if named == copy => database = Some(value()?),
+                    other if other.starts_with('-') => {
+                        return Err(format!("{command} has no option '{other}'"));
+                    }
+                    other => {
+                        return Err(format!(
+                            "{command} names its folder and files with options, as --state <folder>; '{other}' \
+                             follows none"
+                        ));
+                    }
+                }
+            }
+            let state = state.ok_or(format!("{command} needs --state: the node's state folder"))?;
+            if database.is_none() && identity.is_none() {
+                return Err(format!(
+                    "{command} needs {copy} <file>, --identity <file> or both"
+                ));
+            }
+            Ok(match command {
+                "backup" => Command::Backup {
+                    state,
+                    to: database,
+                    identity,
+                },
+                _ => Command::Restore {
+                    state,
+                    from: database,
+                    identity,
+                },
             })
         }
         Some("query") => {
@@ -443,6 +514,26 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
+        Ok(Command::Backup {
+            state,
+            to,
+            identity,
+        }) => {
+            let done = backup::back_up(&state, to.as_deref(), identity.as_deref());
+            if !told(done) {
+                return ExitCode::FAILURE;
+            }
+        }
+        Ok(Command::Restore {
+            state,
+            from,
+            identity,
+        }) => {
+            let done = backup::restore(&state, from.as_deref(), identity.as_deref());
+            if !told(done) {
+                return ExitCode::FAILURE;
+            }
+        }
         Ok(Command::Query {
             name,
             parameters,
@@ -460,6 +551,22 @@ fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Tells the terminal what a command run by hand did, or why it did not; says whether it did.
+fn told(done: Result<Vec<String>, String>) -> bool {
+    match done {
+        Ok(said) => {
+            for line in said {
+                println!("{line}");
+            }
+            true
+        }
+        Err(problem) => {
+            eprintln!("jukeletd: {}", shown(&problem));
+            false
+        }
+    }
 }
 
 /// Sets or clears the PIN of a profile in the identity data of the state folder `state`; the PIN is the first line
@@ -776,6 +883,61 @@ mod tests {
         assert_eq!(hooks, Some("0.0.0.0:7880".parse().unwrap()));
         assert!(command("run home.yaml --hooks 7880 --state s").is_err());
         assert!(command("run home.yaml --hooks 0.0.0.0:7880").is_err());
+    }
+
+    #[test]
+    fn a_backup_and_a_restore_name_the_state_folder_and_their_files() {
+        assert_eq!(
+            command("backup --state s --to state.db --identity identity.json"),
+            Ok(Command::Backup {
+                state: "s".into(),
+                to: Some("state.db".into()),
+                identity: Some("identity.json".into()),
+            })
+        );
+        assert_eq!(
+            command("backup --identity i.json --state s"),
+            Ok(Command::Backup {
+                state: "s".into(),
+                to: None,
+                identity: Some("i.json".into()),
+            })
+        );
+        assert_eq!(
+            command("restore --state s --from state.db"),
+            Ok(Command::Restore {
+                state: "s".into(),
+                from: Some("state.db".into()),
+                identity: None,
+            })
+        );
+        assert_eq!(
+            command("backup --to state.db"),
+            Err("backup needs --state: the node's state folder".into())
+        );
+        assert_eq!(
+            command("restore --state s"),
+            Err("restore needs --from <file>, --identity <file> or both".into())
+        );
+        assert_eq!(
+            command("restore --state s --to state.db"),
+            Err("restore has no option '--to'".into())
+        );
+        assert_eq!(
+            command("backup --state s --from state.db"),
+            Err("backup has no option '--from'".into())
+        );
+        assert_eq!(
+            command("backup --state s --to"),
+            Err("--to needs a value".into())
+        );
+        assert_eq!(
+            command("backup s --to state.db"),
+            Err(
+                "backup names its folder and files with options, as --state <folder>; 's' follows none"
+                    .into()
+            )
+        );
     }
 
     #[test]

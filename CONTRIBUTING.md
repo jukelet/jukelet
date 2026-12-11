@@ -77,6 +77,10 @@ files value by value and never rewrite them (the layers of ADR 0005; `docs/confi
 keeps its state in memory. `jukeletd pin <profile> --state <folder>` reads a PIN of four digits from standard input,
 without showing it when that is a terminal, and keeps its Argon2id hash in `identity.json` in that folder, readable by
 its owner only, for a profile whose configuration says `switch: { pin: required }`; `--clear` takes it away.
+`jukeletd backup --state <folder> --to <file>` copies `state.db`, also while a node runs on the folder, whole as it was
+at one moment, and `--identity <file>` copies `identity.json` into a file readable by its owner only.
+`jukeletd restore --state <folder> --from <file>` (and `--identity <file>`) checks the copies and puts them back; it is
+refused while a node runs on the folder, which the node holds through the lock of `state.lock`.
 `jukeletd query <name> [<key>=<value> …] [--node <address>:<port>]` asks a running node's API one of its queries and
 prints the answer as JSON, as `jukeletd query station.blocked station=living-room` or
 `jukeletd query screen.users screen=stories`. While the node runs, an edit to
