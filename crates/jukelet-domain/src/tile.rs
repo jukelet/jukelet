@@ -141,6 +141,9 @@ pub enum Icon {
         instead: Option<String>,
         as_given: bool,
     },
+    /// One letter or digit drawn as large as an icon, in the font of labels: a character of a code that a person reads
+    /// off the keys, one a key, such as the setup code of a node without users.
+    Character(char),
 }
 
 /// Where a picture comes from. The core and the renderer carry the reference; the host reads what it names.

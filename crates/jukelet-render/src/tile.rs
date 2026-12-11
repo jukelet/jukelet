@@ -236,16 +236,23 @@ fn draw(
         icon_bottom = label.top;
     }
 
-    // The icon: centred in what the label leaves free, an emoji by its ink and not by its advance.
+    // The icon: centred in what the label leaves free, an emoji by its ink and not by its advance. A character is drawn
+    // so too, in the font of labels, which has the letters and digits the emoji font lacks.
     let size = if has_label {
         ICON_SIZE_WITH_LABEL
     } else {
         ICON_SIZE_ALONE
     };
     let centre_y = (margin + icon_bottom) / 2.0;
+    let mut character = [0; 4];
     let glyph = match (&tile.icon, picture) {
         (None, _) => None,
-        (Some(Icon::Emoji(emoji)), _) => Some((emoji.as_str(), theme.foreground)),
+        (Some(Icon::Emoji(emoji)), _) => Some((emoji.as_str(), theme.foreground, &fonts.emoji)),
+        (Some(Icon::Character(drawn)), _) => Some((
+            &*drawn.encode_utf8(&mut character),
+            theme.foreground,
+            &fonts.text,
+        )),
         (Some(Icon::Picture { as_given: true, .. }), Some(_)) => None,
         (Some(Icon::Picture { .. }), Some(picture)) => {
             let box_side = round(side * size);
@@ -261,13 +268,17 @@ fn draw(
             None
         }
         (Some(Icon::Picture { instead, .. }), None) => Some(match instead {
-            Some(emoji) => (emoji.as_str(), theme.foreground),
-            None => (PLACEHOLDER, between(theme.foreground, theme.background)),
+            Some(emoji) => (emoji.as_str(), theme.foreground, &fonts.emoji),
+            None => (
+                PLACEHOLDER,
+                between(theme.foreground, theme.background),
+                &fonts.emoji,
+            ),
         }),
     };
-    if let Some((emoji, colour)) = glyph {
-        let face = Face::new(&fonts.emoji, round(side * size));
-        let line = face.shape(emoji)?;
+    if let Some((text, colour, font)) = glyph {
+        let face = Face::new(font, round(side * size));
+        let line = face.shape(text)?;
         if let Some(ink) = face.ink(&line) {
             let x = round(side / 2.0 - (ink.left + ink.right) / 2.0);
             let baseline = round(centre_y + (ink.bottom + ink.top) / 2.0);

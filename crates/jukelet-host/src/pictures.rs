@@ -105,7 +105,7 @@ pub fn in_config(config: &Config) -> BTreeSet<ImageRef> {
         .chain(config.behaviours.icons())
         .filter_map(|icon| match icon {
             Icon::Picture { image, .. } => Some(image.clone()),
-            Icon::Emoji(_) => None,
+            Icon::Emoji(_) | Icon::Character(_) => None,
         })
         .collect()
 }

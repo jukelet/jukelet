@@ -1766,6 +1766,7 @@ pub(super) fn key(tile: &Tile, hash: String, given: bool, refused: Option<KeyRef
     let name = match (&tile.label, &tile.icon) {
         (label, _) if !label.is_empty() => label.clone(),
         (_, Some(Icon::Emoji(emoji))) => emoji.clone(),
+        (_, Some(Icon::Character(character))) => character.to_string(),
         (_, Some(Icon::Picture { instead, .. })) => instead.clone().unwrap_or_default(),
         _ => String::new(),
     };
