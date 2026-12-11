@@ -3,8 +3,8 @@
 
 use jukelet_core::config::Document;
 use jukelet_core::config::pack::{
-    self, Gathered, Manifest, ManifestDocument, Misfit, PluginRequirement, Written, gather,
-    provided,
+    self, Gathered, Manifest, ManifestDocument, Misfit, Namespacing, PluginRequirement, Written,
+    gather, provided,
 };
 use serde_json::{Map, Value, json};
 
@@ -708,9 +708,9 @@ fn a_default_of_a_template_of_a_pack_is_the_pack_s() {
 }
 
 #[test]
-fn a_pack_names_no_timer() {
-    // A timer is named by one word for the household and every pack alike: a pack's `sleep` is the household's.
-    let pack = gathered(&[json!({
+fn a_pack_names_timers_of_its_own() {
+    // In the layer, a pack's timers take its namespace, so its `sleep` is not the household's.
+    let pack = json!({
         "schema": 1,
         "scenes": {
             "night": {
@@ -725,54 +725,234 @@ fn a_pack_names_no_timer() {
         "modes": {
             "quiet": {
                 "name": "Quiet",
-                "rules": { "woken": { "when": { "timer": "sleep" }, "then": [{ "do": "playback.stop" }] } },
+                "rules": {
+                    "woken": {
+                        "scope": "household",
+                        "when": { "timer": "sleep" },
+                        "then": [{ "do": "playback.stop" }],
+                    },
+                },
             },
         },
-        "rule-templates": {
-            // Where the household names the timer, in the rule it makes, the timer is the household's.
-            "later": {
-                "parameters": { "t": { "type": "key" }, "at": { "type": "time" } },
-                "rule": {
-                    "when": { "time": "$at" },
-                    "then": [
-                        { "do": "timer.start", "with": { "timer": "$t", "after": "1m" } },
-                        { "do": "playback.stop", "with": { "after": "5m", "timer": "$t" } },
+    });
+    assert_eq!(validated(std::slice::from_ref(&pack)), Vec::<String>::new());
+    let mut document = pack.as_object().unwrap().clone();
+    Namespacing::new("classic-tales".parse().unwrap(), &document.clone()).apply(&mut document);
+    assert_eq!(
+        Value::Object(document),
+        json!({
+            "schema": 1,
+            "scenes": {
+                "classic-tales/night": {
+                    "steps": [
+                        { "do": "timer.cancel", "with": { "timer": "classic-tales/sleep" } },
+                        { "do": "timer.start", "with": { "timer": "classic-tales/bedtime", "after": "20m" } },
+                        { "do": "playback.stop", "with": { "after": "20m", "timer": "classic-tales/sleep" } },
+                        { "do": "playback.stop" },
                     ],
                 },
             },
-            // A default is the pack's own name.
-            "after": {
-                "parameters": { "t": { "type": "key", "default": "sleep" }, "for": { "type": "duration" } },
-                "rule": {
-                    "when": { "timer": "$t" },
-                    "then": [{ "do": "playback.stop", "with": { "after": "$for" } }],
+            "modes": {
+                "classic-tales/quiet": {
+                    "name": "Quiet",
+                    "rules": {
+                        "classic-tales/woken": {
+                            "scope": "household",
+                            "when": { "timer": "classic-tales/sleep" },
+                            "then": [{ "do": "playback.stop" }],
+                        },
+                    },
                 },
             },
-        },
-    })]);
-    let timers = "a timer is named by one word, the same for the household and every pack, so a pack's timer would \
-                  be the household's, which the household's rules start, cancel and listen to; a pack names none until \
-                  its timers can be kept in its namespace";
+        })
+    );
+}
+
+#[test]
+fn a_pack_is_put_in_its_namespace_with_what_it_names_of_its_own() {
+    let documents = [
+        json!({
+            "schema": 1,
+            "screens": {
+                "stories": {
+                    "name": "Stories",
+                    "template": "tales",
+                    "placements": {
+                        "more": { "order": 10, "screen": "more" },
+                        "grimm": { "order": 20, "series": "grimm", "label": "Grimm" },
+                        "first": { "order": 30, "series-entries": "grimm" },
+                        "ours": { "order": 40, "collection": "ours" },
+                        "tree": { "order": 50, "explore": "tales/grimm" },
+                        "item": { "order": 60, "item": "itm_0000000000000000000000000a" },
+                        "calm": {
+                            "order": 70,
+                            "gestures": {
+                                "press": { "action": "scene.run", "with": { "scene": "calm" } },
+                                "long-press": [{ "action": "say.left", "with": { "rule": "late" } }],
+                            },
+                        },
+                    },
+                },
+                "more": { "name": "More", "template": false, "placements": {} },
+            },
+            "templates": {
+                "tales": {
+                    "slots": {
+                        "back": {
+                            "anchor": "bottom-left",
+                            "action": "nav.back",
+                            "gestures": { "long-press": { "action": "scene.run", "with": { "scene": "calm" } } },
+                        },
+                    },
+                },
+            },
+        }),
+        json!({
+            "schema": 1,
+            "modes": {
+                "bedtime": {
+                    "name": "Bedtime",
+                    "screens": ["stories"],
+                    "rules": {
+                        "late": {
+                            "scope": "household",
+                            "template": "after",
+                            "with": { "from": "19:00", "then": "calm" },
+                        },
+                        "rest": {
+                            "scope": "household",
+                            "if": { "any": [{ "mode": "bedtime" }, { "not": { "mode": "bedtime" } }] },
+                            "then": [{ "restrict": { "play": "deny", "unlock": ["grimm"], "nodes": ["tales/grimm"] } }],
+                        },
+                    },
+                },
+            },
+            "rule-templates": {
+                "after": {
+                    "parameters": {
+                        "from": { "type": "time" },
+                        "then": { "type": "key", "default": "calm" },
+                        "other": { "type": "key" },
+                    },
+                    "rule": {
+                        "when": { "time": "$from" },
+                        "then": [
+                            { "do": "scene.run", "with": { "scene": "$then" } },
+                            { "do": "mode.start", "with": { "mode": "bedtime" } },
+                        ],
+                    },
+                },
+            },
+            "scenes": { "calm": { "steps": [{ "do": "mode.stop", "with": { "mode": "bedtime" } }] } },
+        }),
+    ];
+    let pack = gathered(&documents);
+    let namespacing = Namespacing::new("classic-tales".parse().unwrap(), &pack.document);
+    let namespaced: Vec<Value> = (documents.iter())
+        .map(|document| {
+            let mut document = document.as_object().unwrap().clone();
+            namespacing.apply(&mut document);
+            Value::Object(document)
+        })
+        .collect();
     assert_eq!(
-        refused(&pack),
-        [
-            format!(
-                "0: modes.quiet.rules.woken.when.timer: a pack's rule listens to no timer: {timers}"
-            ),
-            format!(
-                "0: rule-templates.after.rule.when.timer: a pack's rule listens to no timer: {timers}"
-            ),
-            format!(
-                "0: rule-templates.after.rule.then.0.do: a pack stops nothing `after` a time: that runs a timer, \
-                     `sleep` unless it names another; {timers}"
-            ),
-            format!("0: scenes.night.steps.0.do: a pack starts and cancels no timer: {timers}"),
-            format!("0: scenes.night.steps.1.do: a pack starts and cancels no timer: {timers}"),
-            format!(
-                "0: scenes.night.steps.2.do: a pack stops nothing `after` a time: that runs a timer, `sleep` \
-                     unless it names another; {timers}"
-            ),
-        ]
+        namespaced[0],
+        json!({
+            "schema": 1,
+            "screens": {
+                "classic-tales/stories": {
+                    "name": "Stories",
+                    "template": "classic-tales/tales",
+                    "placements": {
+                        "more": { "order": 10, "screen": "classic-tales/more" },
+                        "grimm": { "order": 20, "series": "classic-tales/grimm", "label": "Grimm" },
+                        "first": { "order": 30, "series-entries": "classic-tales/grimm" },
+                        "ours": { "order": 40, "collection": "classic-tales/ours" },
+                        "tree": { "order": 50, "explore": "classic-tales/tales/grimm" },
+                        "item": { "order": 60, "item": "itm_0000000000000000000000000a" },
+                        "calm": {
+                            "order": 70,
+                            "gestures": {
+                                "press": { "action": "scene.run", "with": { "scene": "classic-tales/calm" } },
+                                "long-press": [
+                                    { "action": "say.left", "with": { "rule": "classic-tales/late" } },
+                                ],
+                            },
+                        },
+                    },
+                },
+                "classic-tales/more": { "name": "More", "template": false, "placements": {} },
+            },
+            "templates": {
+                "classic-tales/tales": {
+                    "slots": {
+                        "back": {
+                            "anchor": "bottom-left",
+                            "action": "nav.back",
+                            "gestures": {
+                                "long-press": { "action": "scene.run", "with": { "scene": "classic-tales/calm" } },
+                            },
+                        },
+                    },
+                },
+            },
+        })
+    );
+    assert_eq!(
+        namespaced[1],
+        json!({
+            "schema": 1,
+            "modes": {
+                "classic-tales/bedtime": {
+                    "name": "Bedtime",
+                    "screens": ["classic-tales/stories"],
+                    "rules": {
+                        "classic-tales/late": {
+                            "scope": "household",
+                            "template": "classic-tales/after",
+                            "with": { "from": "19:00", "then": "classic-tales/calm" },
+                        },
+                        "classic-tales/rest": {
+                            "scope": "household",
+                            "if": {
+                                "any": [
+                                    { "mode": "classic-tales/bedtime" },
+                                    { "not": { "mode": "classic-tales/bedtime" } },
+                                ],
+                            },
+                            "then": [{
+                                "restrict": {
+                                    "play": "deny",
+                                    "unlock": ["classic-tales/grimm"],
+                                    "nodes": ["classic-tales/tales/grimm"],
+                                },
+                            }],
+                        },
+                    },
+                },
+            },
+            "rule-templates": {
+                "classic-tales/after": {
+                    "parameters": {
+                        "from": { "type": "time" },
+                        "then": { "type": "key", "default": "classic-tales/calm" },
+                        "other": { "type": "key" },
+                    },
+                    "rule": {
+                        "when": { "time": "$from" },
+                        "then": [
+                            { "do": "scene.run", "with": { "scene": "$then" } },
+                            { "do": "mode.start", "with": { "mode": "classic-tales/bedtime" } },
+                        ],
+                    },
+                },
+            },
+            "scenes": {
+                "classic-tales/calm": {
+                    "steps": [{ "do": "mode.stop", "with": { "mode": "classic-tales/bedtime" } }],
+                },
+            },
+        })
     );
 }
 
