@@ -1,6 +1,6 @@
 //! A made-up MQTT broker for the tests: MQTT 3.1.1 over TCP on the loopback, with retained messages, wildcards and
 //! last wills, and everything it saw kept for the tests to look at. It knows QoS 0 and 1, keeps no sessions, and can
-//! be told to refuse connections or to drop every one it has.
+//! be told to refuse connections, to drop every one it has, or to answer none.
 
 use bytes::BytesMut;
 use rumqttc::{
@@ -72,6 +72,8 @@ struct State {
     retained: BTreeMap<String, Vec<u8>>,
     sessions: Vec<Session>,
     refuse: Option<ConnectReturnCode>,
+    /// Whether a connection is answered at all.
+    mute: bool,
     numbered: u64,
 }
 
@@ -147,6 +149,11 @@ impl Broker {
     /// Refuses every connection from now on with this code, or takes them again with none.
     pub fn refuse(&self, code: Option<ConnectReturnCode>) {
         self.state().refuse = code;
+    }
+
+    /// Answers no connection from now on, as a broker that hangs does, or answers them again.
+    pub fn mute(&self, mute: bool) {
+        self.state().mute = mute;
     }
 
     /// Drops every connection, as a broker that restarts does.
@@ -246,6 +253,7 @@ fn serve(shared: &Shared, mut stream: TcpStream) {
                 .unwrap_or_default()
         };
         match packet {
+            Packet::Connect(_) if state.mute => {}
             Packet::Connect(connect) => {
                 if let Some(code) = state.refuse {
                     state.record(Seen::Refused {

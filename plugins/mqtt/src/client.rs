@@ -29,11 +29,12 @@ pub const WAITING: usize = 256;
 /// less than any broker's own limit.
 pub const LARGEST: usize = 256 * 1024;
 
-/// How long a client that is dropped waits for its thread to say `offline` and disconnect.
-const ENDING: Duration = Duration::from_secs(2);
+/// How long a client that is dropped waits at most for its thread to say `offline` and disconnect, well within the
+/// time a press may take: the thread finishes on its own after it.
+const ENDING: Duration = Duration::from_millis(50);
 
 /// How often a client that is dropped looks whether its thread has ended.
-const LOOK: Duration = Duration::from_millis(10);
+const LOOK: Duration = Duration::from_millis(2);
 
 /// The times of a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +231,8 @@ impl Drop for Client {
         }
         self.shared.ending.store(true, Ordering::SeqCst);
         let _ = self.wake.send(());
+        // A drop takes the node's thread for [`ENDING`] at most. A thread that has not ended by then, as one in the
+        // middle of an attempt to connect, ends on its own when the attempt does, and is left to it.
         let until = Instant::now() + ENDING;
         if let Some(working) = self.working.take() {
             while !working.is_finished() && Instant::now() < until {
