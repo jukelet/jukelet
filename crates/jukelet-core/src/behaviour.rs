@@ -309,9 +309,10 @@ pub const ICON: &str = "core.icon";
 pub const HIDDEN: &str = "core.hidden";
 
 /// `core.on-enter`: what a press on a container does (F-BEH-2): `list` shows its entries on a screen of their own,
-/// `play` plays it as a whole where its source offers it so, and its entries one after another otherwise (D74). A
-/// container is an item with entries; the item types it is set by are [`CONTAINERS`]. What plays after an entry is
-/// [`NEXT`].
+/// `play` plays it as a whole where its source offers it so, and its entries one after another otherwise (D74), and
+/// `play-and-list` plays it as `play` does and shows its entries as `list` does. A container is an item with
+/// entries; the item types it is set by are [`CONTAINERS`]. An artist's entries are albums, so an artist plays the
+/// tracks of the first albums its source lists for it. What plays after an entry is [`NEXT`].
 pub const ON_ENTER: &str = "core.on-enter";
 /// `core.sort`: the order of a container's entries on its list: `source`, as the source lists them, or `title`, by
 /// their names as shown (F-BEH-2).
@@ -319,6 +320,7 @@ pub const SORT: &str = "core.sort";
 /// The values of [`ON_ENTER`].
 pub const LIST: &str = "list";
 pub const PLAY: &str = "play";
+pub const PLAY_AND_LIST: &str = "play-and-list";
 /// The values of [`SORT`].
 pub const AS_THE_SOURCE: &str = "source";
 pub const BY_TITLE: &str = "title";
@@ -409,8 +411,9 @@ pub(crate) const NEXTS: [&str; 6] = [CONTAINER, NONE, SHUFFLE, SERIES, ARTIST, G
 /// How many entries `group` plays after the one pressed at most, as the proof of concept did.
 pub const GROUPED: usize = 10;
 /// The item types whose rungs set [`ON_ENTER`], [`SORT`] and [`NEXT`]: the kinds of items that hold entries, a
-/// collection among them (F-COL-1).
-pub const CONTAINERS: [ItemType; 5] = [
+/// collection among them (F-COL-1), and an artist, whose entries are albums.
+pub const CONTAINERS: [ItemType; 6] = [
+    ItemType::Artist,
     ItemType::Album,
     ItemType::Folder,
     ItemType::Playlist,
@@ -451,7 +454,7 @@ impl Definitions {
             .with(definition(LABEL, Kind::Text, Value::Text(String::new())))
             .with(definition(ICON, Kind::Icon, Value::Icon(None)))
             .with(definition(HIDDEN, Kind::Boolean, Value::Boolean(false)))
-            .with(containers(ON_ENTER, &[LIST, PLAY]))
+            .with(containers(ON_ENTER, &[LIST, PLAY, PLAY_AND_LIST]))
             .with(containers(SORT, &[AS_THE_SOURCE, BY_TITLE]))
             .with(Definition {
                 kind: Kind::OneOf(NEXTS.map(String::from).to_vec()),

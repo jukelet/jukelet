@@ -1,0 +1,204 @@
+//! What a press on an artist does where `core.on-enter` says `play` or `play-and-list` (F-BEH-2): the tracks of the
+//! artist's first albums play one after another, without its albums being listed first, and with `play-and-list` the
+//! list of its albums is shown as well. An album with `play-and-list` plays and shows its tracks.
+
+mod common;
+
+use common::*;
+use jukelet_core::Event;
+use jukelet_domain::id::ItemId;
+use jukelet_domain::screen::ScreenId;
+use jukelet_host::config::parse;
+use jukelet_host::node::Node;
+use jukelet_plugin_api::types::ItemKind;
+use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
+
+/// A catalogue with an artist of two albums and an artist whose only album holds nothing. Every identifier is made up.
+fn with_artists() -> SimulatedSource {
+    let track = |id: &str| Entry::track(id, id, stream(&format!("https://files.example/{id}")));
+    SimulatedSource::new(vec![
+        Entry::folder(
+            "band",
+            "The Band",
+            vec![
+                Entry::folder(
+                    "band/one",
+                    "One",
+                    vec![track("band/one/1"), track("band/one/2")],
+                ),
+                Entry::folder("band/two", "Two", vec![track("band/two/1")]),
+            ],
+        )
+        .with_kind(Some(ItemKind::Artist)),
+        Entry::folder(
+            "quiet",
+            "The Quiet",
+            vec![Entry::folder("quiet/none", "None", vec![])],
+        )
+        .with_kind(Some(ItemKind::Artist)),
+    ])
+}
+
+/// A library screen with the artist, an album of it and the artist with nothing to play, each with `behaviours` on
+/// its placement, and the key of `playback.next` last; `household` is written into the household's own behaviours.
+fn document(behaviours: &str, household: &str) -> String {
+    format!(
+        r#"
+schema: 1
+sources:
+  music: {{ plugin: simulated-source }}
+outputs:
+  browser: {{ plugin: simulated-output }}
+stations:
+  demo:
+    surfaces:
+      - {{ plugin: virtual-surface, settings: {{ rows: 2, columns: 3, size: 72 }} }}
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: {{ name: Rodzina, home: music }}
+{household}
+screens:
+  music:
+    name: Music
+    placements:
+      artist: {{ order: 10, item: {{ source: music, path: band }}{behaviours} }}
+      album: {{ order: 20, item: {{ source: music, path: band/one }}{behaviours} }}
+      quiet: {{ order: 30, item: {{ source: music, path: quiet }}{behaviours} }}
+      next: {{ order: 40, action: playback.next }}
+"#
+    )
+}
+
+fn start(behaviours: &str, household: &str) -> (Node, Simulators) {
+    let plugins = Simulators::default();
+    plugins.changed.set(Some(with_artists));
+    let config = parse(&document(behaviours, household), "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.take_events();
+    (node, plugins)
+}
+
+fn press(node: &mut Node, plugins: &Simulators, column: u8) -> Vec<Event> {
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, column).unwrap();
+    node.pump();
+    node.take_events()
+}
+
+fn played(events: &[Event]) -> Vec<ItemId> {
+    (events.iter())
+        .filter_map(|event| match event {
+            Event::PlayRequested { item, .. } => Some(*item),
+            _ => None,
+        })
+        .collect()
+}
+
+fn opened(events: &[Event]) -> Option<ScreenId> {
+    (events.iter()).find_map(|event| match event {
+        Event::ScreenShown { screen, .. } => Some(screen.clone()),
+        _ => None,
+    })
+}
+
+/// What a press on the key of `playback.next` plays, if anything.
+fn next(node: &mut Node, plugins: &Simulators) -> Option<ItemId> {
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 1, 0).unwrap();
+    node.pump();
+    played(&node.take_events()).first().copied()
+}
+
+/// What the next item is when the item that plays ends by itself on the simulated output, if anything: the queue goes
+/// on whatever screen the surface shows.
+fn after_the_end(node: &mut Node, plugins: &Simulators) -> Option<ItemId> {
+    let output = plugins.output.borrow().clone().unwrap();
+    for _ in 0..2 {
+        output.borrow_mut().tick();
+        node.pump();
+    }
+    output
+        .borrow_mut()
+        .report_position("tab", 59_000, Some(60_000));
+    node.pump();
+    output.borrow_mut().finish("tab").unwrap();
+    node.pump();
+    played(&node.take_events()).first().copied()
+}
+
+const PLAY: &str = ", behaviours: { core.on-enter: play }";
+const PLAY_AND_LIST: &str = ", behaviours: { core.on-enter: play-and-list }";
+
+#[test]
+fn an_artist_entered_to_play_plays_the_tracks_of_its_albums() {
+    let (mut node, plugins) = start(PLAY, "");
+    let events = press(&mut node, &plugins, 0);
+    assert_eq!(played(&events), [item("band/one/1")], "{events:?}");
+    assert_eq!(opened(&events), None, "the screen stays: {events:?}");
+    // The albums in the order the source lists them, each by its tracks.
+    assert_eq!(next(&mut node, &plugins), Some(item("band/one/2")));
+    assert_eq!(next(&mut node, &plugins), Some(item("band/two/1")));
+    assert_eq!(next(&mut node, &plugins), None, "the last");
+}
+
+#[test]
+fn an_artist_plays_where_the_households_behaviours_say_so_for_the_type() {
+    let (mut node, plugins) = start("", "behaviours: { artist: { core.on-enter: play } }");
+    let events = press(&mut node, &plugins, 0);
+    assert_eq!(played(&events), [item("band/one/1")], "{events:?}");
+    // An album keeps its own value, the default: its tracks are listed.
+    let events = press(&mut node, &plugins, 1);
+    assert_eq!(played(&events), [], "{events:?}");
+    assert_eq!(opened(&events), Some(ScreenId::Children(item("band/one"))));
+}
+
+#[test]
+fn an_artist_entered_to_play_and_list_plays_and_shows_its_albums() {
+    let (mut node, plugins) = start(PLAY_AND_LIST, "");
+    let events = press(&mut node, &plugins, 0);
+    assert_eq!(played(&events), [item("band/one/1")], "{events:?}");
+    assert_eq!(
+        opened(&events),
+        Some(ScreenId::Children(item("band"))),
+        "{events:?}"
+    );
+    // The list is the artist's albums: the first opens its tracks, and what plays goes on behind it.
+    let events = press(&mut node, &plugins, 1);
+    assert_eq!(played(&events), [], "{events:?}");
+    assert_eq!(opened(&events), Some(ScreenId::Children(item("band/one"))));
+    assert_eq!(after_the_end(&mut node, &plugins), Some(item("band/one/2")));
+    assert_eq!(after_the_end(&mut node, &plugins), Some(item("band/two/1")));
+    assert_eq!(after_the_end(&mut node, &plugins), None, "the last");
+}
+
+#[test]
+fn an_album_entered_to_play_and_list_plays_and_shows_its_tracks() {
+    let (mut node, plugins) = start(PLAY_AND_LIST, "");
+    let events = press(&mut node, &plugins, 1);
+    assert_eq!(played(&events), [item("band/one/1")], "{events:?}");
+    assert_eq!(
+        opened(&events),
+        Some(ScreenId::Children(item("band/one"))),
+        "{events:?}"
+    );
+    assert_eq!(after_the_end(&mut node, &plugins), Some(item("band/one/2")));
+    assert_eq!(after_the_end(&mut node, &plugins), None, "the album's end");
+}
+
+#[test]
+fn an_artist_with_nothing_to_play_refuses_the_press() {
+    for behaviours in [PLAY, PLAY_AND_LIST] {
+        let (mut node, plugins) = start(behaviours, "");
+        let events = press(&mut node, &plugins, 2);
+        assert_eq!(played(&events), [], "{events:?}");
+        assert_eq!(opened(&events), None, "{events:?}");
+        assert!(
+            (events.iter()).any(
+                |event| matches!(event, Event::EntriesNotListed { item: of, .. }
+                if *of == item("quiet"))
+            ),
+            "{events:?}"
+        );
+    }
+}

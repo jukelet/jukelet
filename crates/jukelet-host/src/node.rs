@@ -4767,7 +4767,15 @@ impl Node {
         let counted = self.core.awaits_entries_to_show(surface, item);
         // The library is that of who pressed (contract 0.11).
         let account = self.account_for(&source, Some(surface), Some(item));
+        // An artist entered to play is listed by the tracks of its first albums, and is waited for as long as what
+        // follows an item of an artist is.
+        let tracks = self.core.awaits_tracks_of_artist(surface, item);
+        let wait = if tracks { ARTIST_WAIT } else { LISTING_WAIT };
         let listed = match self.sources.get_mut(&source) {
+            Some(instance) if tracks => {
+                artist_albums(instance, &external, account.as_deref(), &mut said)
+                    .map(Option::unwrap_or_default)
+            }
             Some(instance) => children(
                 instance,
                 &external,
@@ -4781,7 +4789,7 @@ impl Node {
             ))),
         };
         let listed = match listed {
-            Err(Listing::Wait) if waited < LISTING_WAIT => {
+            Err(Listing::Wait) if waited < wait => {
                 self.listing.insert(surface, (item, waited));
                 // Not there at once: the core marks the key busy while it is waited for (ADR 0038).
                 if waited.is_zero() {
@@ -4789,10 +4797,7 @@ impl Node {
                 }
                 return;
             }
-            Err(Listing::Wait) => Err(format!(
-                "it did not answer within {} s",
-                LISTING_WAIT.as_secs()
-            )),
+            Err(Listing::Wait) => Err(format!("it did not answer within {} s", wait.as_secs())),
             Err(Listing::Failed(reason)) => Err(reason),
             Ok(listed) => Ok(listed),
         };
@@ -8112,8 +8117,9 @@ fn children(
     listed
 }
 
-/// The tracks of the albums of the artist of the item `external` at its source (`core.next: artist`): the artist is the
-/// first of the item's ancestors that the source describes as one, its albums the first [`ARTIST_ALBUMS`] of its
+/// The tracks of the albums of the artist of the item `external` at its source (`core.next: artist`, and an artist
+/// entered to play): the artist is the item itself where the source describes it as one, and else the first of its
+/// ancestors that the source describes so; its albums the first [`ARTIST_ALBUMS`] of its
 /// entries that hold entries, as the source lists them, and their entries are listed as a press to play lists a
 /// container's. None if no ancestor is an artist.
 fn artist_albums(
@@ -8145,8 +8151,9 @@ fn albums_of_the_artist(
     let whom = || account.map(str::to_owned);
     let source = &mut instance.plugin;
     let described = source.get(external.to_owned(), whom()).map_err(failed)?;
-    let mut artist = None;
-    for ancestor in described.ancestors {
+    let is_artist = described.kind == Some(jukelet_plugin_api::types::ItemKind::Artist);
+    let mut artist = is_artist.then(|| described.external.clone());
+    for ancestor in (described.ancestors.into_iter()).filter(|_| !is_artist) {
         let ancestor = source.get(ancestor, whom()).map_err(failed)?;
         if ancestor.kind == Some(jukelet_plugin_api::types::ItemKind::Artist) {
             artist = Some(ancestor.external);

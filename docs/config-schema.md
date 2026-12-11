@@ -533,8 +533,9 @@ What this section said before the program was written, and what changed (2026-12
 - "Artists and `items` become placements and nested screens": collections do; artists wait with the other items of
   Spotify, as the table above says.
 - "`continue` becomes `core.next` at the matching rung": only `none` has a value today.
-- "The artist settings become `core.on-enter` and related behaviours": they wait, since `core.on-enter` does not
-  apply to an artist; only the playlist setting is written.
+- "The artist settings become `core.on-enter` and related behaviours": `core.on-enter` applies to an artist since
+  2026-12-11, and the migration does not write it for one yet; only the playlist setting is written. What an
+  artist's screen shows besides its albums (top tracks, a search) waits.
 - "`track_icons` and episode labels become item overrides": they will, once the migration derives the identifiers
   that the source says since row C1 (2026-12-07).
 - "`daily_limit` becomes a rule from the daily-count template": it does. The number and the grace period are not in
@@ -851,15 +852,23 @@ read at these places:
   entries take the values of their own places. Rung 10 is a mode's, as "Modes as built" says.
 - A container is an item with entries: an album, a folder, a playlist, a podcast, as its source describes it, or a
   collection (row G2). Two behaviours say what a press on one does (row C3, 2026-12-01). They are set in every place:
-  in the household and a profile, by item type for `album`, `folder`, `playlist`, `podcast` and `collection` (the
-  types they apply to), and on screens, placements and items; for any other type they keep their default.
-  - `core.on-enter`: `list` (the default) or `play`. `list` shows the container's entries on a screen of their own, as
+  in the household and a profile, by item type for `artist`, `album`, `folder`, `playlist`, `podcast` and `collection`
+  (the types they apply to), and on screens, placements and items; for any other type they keep their default.
+  - `core.on-enter`: `list` (the default), `play` or `play-and-list`. `list` shows the container's entries on a screen
+    of their own, as
     its source lists them; `play` plays the container as a whole, where its source offers it in a form that the
     station's output plays (an album in a service's or a playlist's form), and otherwise plays its entries one after
     another, from the first in the list's order, or from one drawn at the press where `core.next` says `shuffle`, with
     the queue of row D3 (D74, decided by the owner on 2026-12-03): the files of a folder, the items of a collection.
     Playback is so the same whatever the source. A press lists the entries instead while the station's output is away,
-    or when none of them plays on it, so that it leads somewhere.
+    or when none of them plays on it, so that it leads somewhere. `play-and-list` plays as `play` does and then shows
+    the entries as `list` does, so that a listener hears the container at once and may still choose from it; where
+    the press was refused nothing is shown. An artist's entries are its albums, so an artist that plays is asked for
+    the tracks of the first 10 albums its source lists for it, as `core.next: artist` asks, and not for all its
+    albums: they play in that order, or from one drawn at the press where `core.next` says `shuffle` for the artist,
+    and the key is busy for as long as 30 seconds while the source answers. With `play-and-list` the artist's albums
+    are listed once a track was asked to play. An artist none of whose tracks plays on the station's output marks the
+    key as refused.
   - `core.sort`: `source` (the default), the entries in the order their source lists them, or `title`, by the names
     they are shown with (their `core.label`, or else their title), ignoring case.
   - `core.next` (row D3, 2026-12-01): what plays after an entry pressed in the container's list comes to its end.

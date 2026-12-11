@@ -56,8 +56,8 @@ use alloc::vec;
 use alloc::vec::Vec;
 use behaviour::{
     ARTIST, BY_TITLE, Behaviours, CONTAINER, Context, FAVOURITE_TO_ACCOUNT, GROUP, GROUPED, HIDDEN,
-    LABEL, LETTER_GROUPS, LONG_PRESS, NARROW, NEXT, NEXTS, NONE, ON_ENTER, PLAY, Place, RESUME,
-    RESUMES, SERIES, SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME, Value,
+    LABEL, LETTER_GROUPS, LONG_PRESS, NARROW, NEXT, NEXTS, NONE, ON_ENTER, PLAY, PLAY_AND_LIST,
+    Place, RESUME, RESUMES, SERIES, SERIES_MODE, SHUFFLE, SORT, SPEAK_NAME, Value,
 };
 use gesture::{Formed, Keys};
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
@@ -1732,6 +1732,9 @@ struct Entering {
     from: Option<Origin>,
     /// What comes of the entries: a list, or the first of them playing ([`Enter::List`], [`Enter::Entries`]).
     then: Enter,
+    /// Whether the entries are shown on a list as well once the first of them plays (`core.on-enter:
+    /// play-and-list`).
+    and_list: bool,
     /// The collection whose rule takes the entries of the container listed (F-COL-1); none for a container entered
     /// itself.
     collection: Option<ItemId>,
@@ -3885,9 +3888,10 @@ impl Core {
                 vec![Output::Effect(Effect::DescribeItem { surface, item })]
             }
             Pressed::Item { item, origin } => {
-                let enter = (self.playback.item(item))
+                let (enter, and_list) = (self.playback.item(item))
                     .filter(|known| known.has_children)
-                    .map(|known| self.enter(s, known, origin.as_ref()));
+                    .map(|known| self.enter(s, known, origin.as_ref()))
+                    .map_or((None, false), |(enter, and_list)| (Some(enter), and_list));
                 // A container or a collection that a limit closes is not entered (D145): what it lists is all denied.
                 if let Some(Enter::List | Enter::Entries) = enter
                     && let Some(denial) = self.closed_item(s, item)
@@ -3904,7 +3908,8 @@ impl Core {
                 }
                 if let Some(then @ (Enter::List | Enter::Entries)) = enter {
                     if self.collections.contains_key(&item) {
-                        return self.enter_collection(s, surface, key, item, origin, then);
+                        return self
+                            .enter_collection(s, surface, key, item, origin, then, and_list);
                     }
                     // A source lists a container for the account the listener hears it with (F-SRC-10): while that
                     // account is not signed in there is nothing to ask for, and the press is refused as one that
@@ -3925,6 +3930,7 @@ impl Core {
                             at,
                             from,
                             then,
+                            and_list,
                             collection: None,
                             before: None,
                         },
@@ -3932,7 +3938,28 @@ impl Core {
                     return vec![Output::Effect(Effect::ListEntries { surface, item })];
                 }
                 let queue = self.queue(s, item, origin.as_ref());
-                self.start(s, surface, key, item, origin, queue)
+                let from = origin.clone();
+                let mut outputs = self.start(s, surface, key, item, origin, queue);
+                // A container that plays as a whole and shows its entries too has them listed once it was asked to
+                // play; one that was refused leads nowhere.
+                if and_list && asked_to_play(&outputs, item) {
+                    let at = self.stations[s].navigation.at(surface);
+                    self.entering.insert(
+                        surface,
+                        Entering {
+                            item,
+                            key,
+                            at,
+                            from,
+                            then: Enter::List,
+                            and_list: false,
+                            collection: None,
+                            before: None,
+                        },
+                    );
+                    outputs.push(Output::Effect(Effect::ListEntries { surface, item }));
+                }
+                outputs
             }
             // A series with no entries yet, as before it is first listed, is refused as "continue series" is.
             Pressed::SeriesEntries { series } => {
@@ -4212,8 +4239,9 @@ impl Core {
     /// What a press on a container on the station `s` does (F-BEH-2, D74). Where `core.on-enter` says `play` for it,
     /// it plays as a whole if its source offers it in a form that the station's output plays, and its entries play one
     /// after another otherwise, as a folder's files do. Its entries are listed where `core.on-enter` says `list`, and
-    /// while the station's output is away, so that the press leads somewhere.
-    fn enter(&self, s: usize, container: &Item, from: Option<&Origin>) -> Enter {
+    /// while the station's output is away, so that the press leads somewhere. With `play-and-list` it plays so and its
+    /// entries are listed too: the second value says so.
+    fn enter(&self, s: usize, container: &Item, from: Option<&Origin>) -> (Enter, bool) {
         let station = &self.stations[s];
         let context = context(
             self.modes.active(&station.key),
@@ -4221,11 +4249,15 @@ impl Core {
             container,
             from,
         );
-        let play = matches!(self.behaviours.value(ON_ENTER, &context), Some(Value::Text(word)) if word == PLAY);
+        let (play, and_list) = match self.behaviours.value(ON_ENTER, &context) {
+            Some(Value::Text(word)) if word == PLAY => (true, false),
+            Some(Value::Text(word)) if word == PLAY_AND_LIST => (true, true),
+            _ => (false, false),
+        };
         match play {
-            true if self.playback.playable(&station.output, container) => Enter::Whole,
-            true if self.playback.attached(&station.output) => Enter::Entries,
-            _ => Enter::List,
+            true if self.playback.playable(&station.output, container) => (Enter::Whole, and_list),
+            true if self.playback.attached(&station.output) => (Enter::Entries, and_list),
+            _ => (Enter::List, false),
         }
     }
 
@@ -4263,10 +4295,7 @@ impl Core {
             self.stations[s].navigation.refuse(surface, key);
         }
         // The artist's albums are listed only for an item that was asked to play.
-        let requested = (outputs.iter()).any(|output| {
-            matches!(output, Output::Event(Event::PlayRequested { item: asked, .. }) if *asked == item)
-        });
-        if artist && requested {
+        if artist && asked_to_play(&outputs, item) {
             let mode = self.modes.active(&self.stations[s].key).cloned();
             outputs.push(Output::Effect(Effect::ListArtist {
                 output,
@@ -6244,10 +6273,11 @@ impl Core {
             key,
             from,
             then,
+            and_list,
             before,
             ..
         } = entering;
-        let outputs = self.entries_in(s, surface, key, container, from, then, entries);
+        let outputs = self.entries_in(s, surface, key, container, from, then, and_list, entries);
         if let Some(before) = before {
             self.keep_before(s, before, &outputs, false);
         }
@@ -6255,7 +6285,7 @@ impl Core {
     }
 
     /// The entries of `container`, entered with `key` on `surface` of the station `s`, are listed, or the first of
-    /// them plays (D74). A collection with nothing in it marks the key.
+    /// them plays (D74), or both where `and_list` says so. A collection with nothing in it marks the key.
     #[allow(clippy::too_many_arguments)]
     fn entries_in(
         &mut self,
@@ -6265,8 +6295,15 @@ impl Core {
         container: ItemId,
         from: Option<Origin>,
         then: Enter,
+        and_list: bool,
         entries: Vec<Item>,
     ) -> Vec<Output> {
+        // An artist entered to play was listed by its tracks, not by its albums, which are its list.
+        let artist = (self.playback.item(container))
+            .is_some_and(|known| known.item_type == Some(ItemType::Artist));
+        if then == Enter::Entries && artist {
+            return self.play_artist(s, surface, key, container, from, and_list, entries);
+        }
         if entries.is_empty()
             && let Some(collection) = self.collections.get(&container)
         {
@@ -6287,17 +6324,21 @@ impl Core {
         );
         // A container entered to play its entries plays the first; if none plays on the station's output, its list
         // shows what is there, so that the press leads somewhere.
+        let mut outputs = Vec::new();
         if then == Enter::Entries
             && let Some(first) = self.first_entry(s, container)
         {
             let queue = self.queue_in(s, container, first);
-            let outputs = self.start(s, surface, key, first, from, queue);
-            self.forget_lists();
-            return outputs;
+            outputs = self.start(s, surface, key, first, from, queue);
+            // The list is shown as well only behind an entry that was asked to play: a refused press leads nowhere.
+            if !(and_list && asked_to_play(&outputs, first)) {
+                self.forget_lists();
+                return outputs;
+            }
         }
         let screen = self.list_screen(s, container);
         let navigation = &mut self.stations[s].navigation;
-        let outputs = match screen {
+        let opened = match screen {
             Some(screen) => navigation.open(surface, ScreenId::Children(container), screen),
             // The container left the configuration while its source answered: the press led nowhere, as if the
             // source had not listed it.
@@ -6309,13 +6350,79 @@ impl Core {
                 })]
             }
         };
+        outputs.extend(opened);
         self.forget_lists();
+        outputs
+    }
+
+    /// The tracks of the artist `artist`, entered to play with `key` on `surface` of the station `s`, were listed:
+    /// the first that the station's output plays starts, or one drawn now where `core.next` says `shuffle` for the
+    /// artist, and the others follow as `core.next` says. The artist's list of albums is not touched; where `and_list`
+    /// says so it is asked for once a track was asked to play. An artist none of whose tracks plays marks the key.
+    #[allow(clippy::too_many_arguments)]
+    fn play_artist(
+        &mut self,
+        s: usize,
+        surface: SurfaceId,
+        key: usize,
+        artist: ItemId,
+        from: Option<Origin>,
+        and_list: bool,
+        entries: Vec<Item>,
+    ) -> Vec<Output> {
+        self.playback.learn(&entries);
+        let station = &self.stations[s];
+        let tracks: Vec<ItemId> = (entries.iter())
+            .filter(|entry| !entry.has_children && self.playback.playable(&station.output, entry))
+            .map(|entry| entry.id)
+            .collect();
+        let next = next_word((self.playback.item(artist)).and_then(|known| {
+            let mode = self.modes.active(&station.key);
+            (self.behaviours).value(NEXT, &context(mode, &station.active, known, from.as_ref()))
+        }));
+        let first = match next {
+            SHUFFLE if !tracks.is_empty() => Some(tracks[self.draw(tracks.len())]),
+            _ => tracks.first().copied(),
+        };
+        let Some(first) = first else {
+            self.stations[s].navigation.refuse(surface, key);
+            return vec![Output::Event(Event::EntriesNotListed {
+                surface,
+                item: artist,
+            })];
+        };
+        let active = self.stations[s].active.clone();
+        let resumes = self.resumes_in(s, &active, artist);
+        let queue =
+            (self.queue_among(s, first, next, tracks)).map(|queue| Queue { resumes, ..queue });
+        let mut outputs = self.start(s, surface, key, first, from.clone(), queue);
+        if and_list && asked_to_play(&outputs, first) {
+            let at = self.stations[s].navigation.at(surface);
+            self.entering.insert(
+                surface,
+                Entering {
+                    item: artist,
+                    key,
+                    at,
+                    from,
+                    then: Enter::List,
+                    and_list: false,
+                    collection: None,
+                    before: None,
+                },
+            );
+            outputs.push(Output::Effect(Effect::ListEntries {
+                surface,
+                item: artist,
+            }));
+        }
         outputs
     }
 
     /// A press with `key` on `surface` of the station `s` entered the collection `item` (F-COL-1). A static
     /// collection and one of favourites have their entries at once; one made of a container's entries asks its source
     /// to list them.
+    #[allow(clippy::too_many_arguments)]
     fn enter_collection(
         &mut self,
         s: usize,
@@ -6324,6 +6431,7 @@ impl Core {
         item: ItemId,
         origin: Option<Origin>,
         then: Enter,
+        and_list: bool,
     ) -> Vec<Output> {
         let Some(setup) = self.collections.get(&item) else {
             return Vec::new();
@@ -6357,6 +6465,7 @@ impl Core {
                         at,
                         from: origin,
                         then,
+                        and_list,
                         collection: Some(item),
                         before: None,
                     },
@@ -6364,7 +6473,7 @@ impl Core {
                 return vec![Output::Effect(Effect::ListEntries { surface, item: of })];
             }
         };
-        self.entries_in(s, surface, key, item, origin, then, entries)
+        self.entries_in(s, surface, key, item, origin, then, and_list, entries)
     }
 
     /// What the rule of the collection `collection` takes of the entries its container's source listed: the latest,
@@ -6416,6 +6525,17 @@ impl Core {
         (self.entering.get(&surface)).is_some_and(|entering| {
             entering.item == item && entering.then == Enter::List && entering.collection.is_none()
         })
+    }
+
+    /// Whether a press on `surface` waits for the entries of the artist `item` to play them: the host then lists the
+    /// tracks of the artist's first albums, and not the albums, which are the artist's list.
+    pub fn awaits_tracks_of_artist(&self, surface: SurfaceId, item: ItemId) -> bool {
+        (self.entering.get(&surface)).is_some_and(|entering| {
+            entering.item == item
+                && entering.then == Enter::Entries
+                && entering.collection.is_none()
+        }) && (self.playback.item(item))
+            .is_some_and(|known| known.item_type == Some(ItemType::Artist))
     }
 
     /// Marks busy the key whose list a surface waits for, while the surface shows what it showed at the press
@@ -8987,6 +9107,14 @@ enum PinShown {
 }
 
 /// What `core.next` says, as one of its words; `container` for a value that is none of them.
+/// Whether `outputs` ask an output to play `item`: a press that was refused, or that only went on with what was paused,
+/// does not.
+fn asked_to_play(outputs: &[Output], item: ItemId) -> bool {
+    (outputs.iter()).any(|output| {
+        matches!(output, Output::Event(Event::PlayRequested { item: asked, .. }) if *asked == item)
+    })
+}
+
 fn next_word(value: Option<&Value>) -> &'static str {
     match value {
         Some(Value::Text(word)) => (NEXTS.into_iter())
