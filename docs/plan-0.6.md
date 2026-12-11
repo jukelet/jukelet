@@ -129,7 +129,7 @@ alongside A4–A6.
 
 | id | what is built | needs hardware | state |
 |---|---|---|---|
-| B1 | `pack.yaml` read and checked (`docs/config-schema.md:361-394`): only permitted kinds, entities only in the pack's namespace; `jukelet pack check`. **Serves** F-COL-2. **Files** `crates/jukelet-core/src/config/pack.rs`, `crates/jukelet/src/pack.rs`. **Shared** `config-schema.md`. **Needs** – | no | not started |
+| B1 | `pack.yaml` read and checked (`docs/config-schema.md:361-394`): only permitted kinds, entities only in the pack's namespace; `jukelet pack check`. **Serves** F-COL-2. **Files** `crates/jukelet-core/src/config/pack.rs`, `crates/jukelet/src/pack.rs`. **Shared** `config-schema.md`. **Needs** – | no | built: the manifest (namespace, name, version, plugins with Cargo-style requirements, capabilities, `provides`) and the documents checked in the core, `semver` added; only the permitted sections; keys without a namespace; `$remove` and `speech.voices` refused; references outside the pack refused by validating the pack on its own; `jukelet pack check`; "Packs as built" in `config-schema.md` with the draft's corrections. Not built: the namespace prefix (B2), sources (B3). Not verified: the Xtensa build with `semver` (CI does it); a pack's pictures and recordings are not looked for. For B2: `explore` ends the tree's key at the first `/`, so a namespaced tree needs a written form |
 | B2 | The pack layer read from the state folder, merged, watched and shown in `--origins`. **Files** `layers.rs`, `crates/jukelet-host/src/config.rs`, `config/watch.rs`. **Shared** `config-schema.md`. **Needs** B1 | no | not started |
 | B3 | Source binding: a pack names a plugin, and the import binds it to one of the household's instances. **Needs** B2 | no | not started |
 | B4 | `jukelet pack import`: missing plugins, capabilities, review flags (threat model 4.6), attachment to profiles through `config.change`, terminal confirmation. **Serves** F-COL-3, S-13. **Needs** B3 | no | not started |
@@ -146,9 +146,11 @@ alongside A4–A6.
 - **D304**, **Binding sources:** bind by plugin at import, automatically where the household has one instance. Reason:
   source keys are the household's own.
 - **D305**, **Namespacing:** authors write plain keys and the loader prefixes them; references to household entities are
-  refused. Reason: matches threat model 4.6.
+  refused. Reason: matches threat model 4.6. Put to the owner, built as recommended in B1 for the check; the prefix
+  comes with B2.
 - **D306**, **Permitted kinds:** §7 omits profiles, while §3 allows them (`docs/config-schema.md:160`). Allow scenes
-  with a review flag; refuse `http-requests` and profiles in the first version. Reason: S-13 needs neither.
+  with a review flag; refuse `http-requests` and profiles in the first version. Reason: S-13 needs neither. Put to the
+  owner, built as recommended in B1; the review flag comes with B4.
 - **D307**, **Where packs live:** `<state>/packs/<ns>/`, keeping the previous version for rollback. Reason: like
   `managed`, it is written by the program.
 - **D308**, **Archive format:** tar.gz. Reason: `tar` 0.4.46 is MIT OR Apache-2.0 and `flate2` is already in
