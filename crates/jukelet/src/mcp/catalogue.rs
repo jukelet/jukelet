@@ -58,8 +58,8 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
 pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
     (
         "surface.press",
-        "a press goes through every check a key on the device goes through: a PIN is asked for on the device, and \
-         rules and limits refuse it as they refuse a key",
+        "rules and limits refuse a press as they refuse a key on the device, and no key of a screen that asks for a \
+         PIN is pressed for an assistant",
     ),
     (
         "playback.stop",
@@ -129,8 +129,9 @@ pub const REFUSED: &[(&str, &str)] = &[
     ),
     (
         "station.switch-profile",
-        "the command does not ask for the PIN a profile may have; press the profile's key with `surface_press`, \
-         which asks for it on the device",
+        "the command does not ask for the PIN a profile may have; pressing the profile's key with `surface_press` \
+         switches to a profile without a PIN, and opens the PIN screen on the device for one with a PIN, where a \
+         person enters it",
     ),
     (
         "setup.status",

@@ -281,6 +281,11 @@ fn an_assistant_reads_and_presses_and_is_refused_what_is_not_offered() {
         heard,
         [
             ("GET /api/v1/queries/node.overview".into(), String::new()),
+            // What the surface shows is asked before a press.
+            (
+                "GET /api/v1/queries/surface.screen?surface=deck".into(),
+                String::new()
+            ),
             (
                 "POST /api/v1/commands/surface.press".into(),
                 r#"{"key":0,"surface":"deck"}"#.into()
@@ -480,4 +485,77 @@ fn an_assistant_presses_a_key_of_a_running_node_and_stops_what_plays() {
         json!({ "kind": "unavailable", "reason": "no-such-surface", "message": "there is no surface 'hall'" })
     );
     server.stop();
+}
+
+/// ADR 0023: a PIN that the caller enters itself confirms nothing. An assistant that presses the key of a profile
+/// with a PIN opens the screen of its digits on the device, and its next press is not made.
+#[test]
+fn an_assistant_presses_no_digit_of_a_pin() {
+    let household = HOUSEHOLD
+        .replacen(
+            "  family: { name: Family, home: stories }\n",
+            "  family: { name: Family, home: stories }\n  \
+               mia: { name: Mia, home: stories, switch: { pin: required } }\n",
+            1,
+        )
+        .replacen(
+            "    default-profile: family\n",
+            "    default-profile: family\n    selectable-profiles: [family, mia]\n",
+            1,
+        )
+        .replacen(
+            "Radio }\n",
+            "Radio }\n      to-mia: { order: 20, action: profile.switch, with: { profile: mia } }\n",
+            1,
+        );
+    let folder = std::env::temp_dir().join(format!("jukelet-mcp-pin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let kept = folder.clone();
+    let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), move |_| {
+        let config = jukelet_host::config::parse(&household, "home.yaml").expect("valid");
+        let mut node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
+        let mut identity = jukelet_host::identity::Identity::open(&kept).unwrap();
+        identity.set_pin("mia", "2468").unwrap();
+        node.use_identity(identity);
+        Ok((
+            node,
+            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
+        ))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let call = |id: u64, name: &str, arguments: Value| {
+        modern(
+            id,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    let spoken = speak(
+        &node,
+        &[
+            call(1, "surface_press", json!({ "surface": "deck", "key": 1 })),
+            call(2, "surface_screen", json!({ "surface": "deck" })),
+            call(3, "surface_press", json!({ "surface": "deck", "key": 0 })),
+            call(4, "station_profile", json!({ "station": "demo" })),
+        ],
+    );
+    server.stop();
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!((spoken.code, spoken.said.as_str()), (Some(0), ""));
+    assert_eq!(spoken.tool(1), ("done".into(), false));
+    let (screen, failed) = spoken.tool(2);
+    assert!(!failed);
+    assert_eq!(
+        serde_json::from_str::<Value>(&screen).unwrap()["screen"],
+        "@pin/mia"
+    );
+    let (said, failed) = spoken.tool(3);
+    assert!(failed);
+    assert!(said.contains("asks for the PIN"), "{said}");
+    let (profile, _) = spoken.tool(4);
+    assert_eq!(
+        serde_json::from_str::<Value>(&profile).unwrap()["active"]["key"],
+        "family"
+    );
 }
