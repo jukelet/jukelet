@@ -485,7 +485,11 @@ fn keeps_what_waits_within_bounds_and_says_what_it_dropped() {
     for number in 0..sent {
         broker.publish("jukelet/command/n", number.to_string().as_bytes(), false);
     }
-    std::thread::sleep(Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while client.waiting() < sent {
+        assert!(Instant::now() < deadline, "{} came", client.waiting());
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let last = (sent - 1).to_string();
     let said = until(
         &mut client,
