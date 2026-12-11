@@ -307,6 +307,34 @@ pub fn check(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Moves every commit kept in the write-ahead log of the database at `path` into the database file and empties the
+/// log, so that the file alone holds the database and the files beside it can be taken away without losing anything.
+/// A hot rollback journal is rolled back first, as SQLite does when it reads. The database must be there; while
+/// another connection reads from the log, SQLite waits for it up to its busy timeout and then this is an error.
+pub fn checkpoint(path: &Path) -> Result<(), StoreError> {
+    let path = std::path::absolute(path).map_err(|error| StoreError::Failed(error.to_string()))?;
+    let connection = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(failed)?;
+    connection
+        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(failed)?;
+    // One row: whether the checkpoint was kept from finishing, the frames of the log, and those moved.
+    let busy: i64 = connection
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .map_err(failed)?;
+    if busy != 0 {
+        return Err(StoreError::Failed(
+            "another program reads it, and its log cannot be moved into it meanwhile".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// A connection that only reads the database at `path`, which must be there.
 fn read_only(path: &Path) -> Result<Connection, StoreError> {
     let path = std::path::absolute(path).map_err(|error| StoreError::Failed(error.to_string()))?;
