@@ -2824,7 +2824,7 @@ impl Core {
     }
 
     /// [`Core::unauthorised`], then [`Core::busy`]: the refusal of a play for an account that is not signed in, or
-    /// that streams elsewhere. An item that is offline is neither: the play refuses it for that.
+    /// that streams elsewhere. An item that is offline is neither: the play ([`Playback::play`]) refuses it for that.
     fn not_now(
         &self,
         output: &ConfigKey,
@@ -3529,6 +3529,13 @@ impl Core {
                     let paused = (self.playback.session(&output))
                         .filter(|session| session.item() == item)
                         .map(|session| &session.owner);
+                    // Going on with the paused session asks the output to go on, not to play the item again, so
+                    // that an item that is offline is not refused for it: it would stream with the account again.
+                    if let Some(owner) = paused
+                        && self.playback.offline(&output, item)
+                    {
+                        return self.busy(&output, Some(surface), item, owner);
+                    }
                     let owner = (paused.or_else(|| self.playback.left_owner(&output, item)))
                         .unwrap_or(&station.active);
                     self.not_now(&output, Some(surface), item, owner)

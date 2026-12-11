@@ -386,6 +386,19 @@ fn a_paused_session_holds_no_account_and_going_on_with_it_passes_the_same_check(
     let on = home.press(KIDS, TOGGLE_KEY);
     assert_eq!(refused(&on), Some(&busy("family", &living)), "{on:?}");
     assert!(!touched(&on, &kids) && !touched(&on, &living), "{on:?}");
+    // Also when the song is offline by now: going on asks the output to go on with it, with the account.
+    home.core.step(Input::Connectivity {
+        network: true,
+        internet: true,
+        unreached: vec![id(SONG)],
+    });
+    let on = home.press(KIDS, TOGGLE_KEY);
+    assert_eq!(refused(&on), Some(&busy("family", &living)), "{on:?}");
+    home.core.step(Input::Connectivity {
+        network: true,
+        internet: true,
+        unreached: Vec::new(),
+    });
 
     // Paused in its turn, the album lets the song go on.
     home.press(LIVING, TOGGLE_KEY);
