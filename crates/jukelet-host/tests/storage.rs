@@ -1,7 +1,7 @@
 //! The SQLite store passes the contract suite of the storage port (ADR 0006) and keeps what it took.
 
 use jukelet_core::storage::{Purge, Store, StoreError, Write, contract};
-use jukelet_host::storage::SqliteStore;
+use jukelet_host::storage::{self, SqliteStore};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -450,4 +450,70 @@ fn a_purge_after_a_power_cut_leaves_no_copy_of_what_was_erased_before() {
     assert!(!holds(&log, "erased listening 05"));
     assert!(!holds(&database, "erased listening 05"));
     assert_eq!(store.read("history/mia", 0, 100).unwrap().len(), 15);
+}
+
+/// A state database of many pages, closed, so that the file alone holds it, and the size of its pages.
+fn many_pages(database: &Path) -> u64 {
+    let mut store = SqliteStore::open(database).unwrap();
+    store
+        .apply(
+            (0..400)
+                .map(|number| Write::Put {
+                    collection: "made-up".into(),
+                    key: format!("{number:04}"),
+                    value: vec![b'x'; 900],
+                })
+                .collect(),
+        )
+        .unwrap();
+    drop(store);
+    let page: i64 = rusqlite::Connection::open(database)
+        .unwrap()
+        .query_row("PRAGMA page_size", [], |row| row.get(0))
+        .unwrap();
+    page.try_into().unwrap()
+}
+
+/// Writes `bytes` over the file at `path` from `at` on.
+fn overwrite(path: &Path, at: u64, bytes: &[u8]) {
+    use std::io::{Seek, SeekFrom, Write as _};
+    let mut file = fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.seek(SeekFrom::Start(at)).unwrap();
+    file.write_all(bytes).unwrap();
+    file.sync_all().unwrap();
+}
+
+/// The quick check that a node makes when it starts tells a damaged database from a whole one and from one that
+/// cannot be looked at, and changes none.
+#[test]
+fn a_damaged_database_is_told_from_a_whole_one() {
+    let folder = folder("damage");
+    let whole = folder.join("whole.db");
+    many_pages(&whole);
+    assert_eq!(storage::damage(&whole), Ok(None));
+    assert_eq!(storage::schema(&whole), Ok(1));
+
+    // A page in the middle of the records' tree, written over.
+    let page = folder.join("page.db");
+    let size = many_pages(&page);
+    overwrite(&page, 20 * size, &vec![0x5a; size as usize]);
+    let before = fs::read(&page).unwrap();
+    let damage = storage::damage(&page).unwrap();
+    assert!(damage.is_some(), "the check finds the page");
+    assert_eq!(
+        fs::read(&page).unwrap(),
+        before,
+        "the check changes nothing"
+    );
+
+    // A file whose first bytes are not those of a database.
+    let header = folder.join("header.db");
+    many_pages(&header);
+    overwrite(&header, 0, b"made-up text, not a database");
+    assert!(storage::damage(&header).unwrap().is_some());
+
+    // A file that is not there cannot be looked at, and is not made.
+    let missing = folder.join("missing.db");
+    assert!(storage::damage(&missing).is_err());
+    assert!(!missing.exists());
 }
