@@ -489,6 +489,11 @@ fn the_overview_of_a_node() {
                 again_in_s: None,
             },
         ],
+        state_replaced: Some(jukelet_api::node::StateReplaced {
+            damage: "database disk image is malformed".into(),
+            kept_as: "state-damaged-2026-12-01T03-00-00Z.db".into(),
+            snapshot: Some("state-2026-11-30T03-00-00Z.db".into()),
+        }),
     };
     is_written_as(
         &described,
@@ -523,8 +528,17 @@ fn the_overview_of_a_node() {
                     "failure": "panicked while it was made: no device", "failures": 5,
                 },
             ],
+            "state-replaced": {
+                "damage": "database disk image is malformed",
+                "kept-as": "state-damaged-2026-12-01T03-00-00Z.db",
+                "snapshot": "state-2026-11-30T03-00-00Z.db",
+            },
         }),
     );
+    // A state replaced with no snapshot names none.
+    let new_state = json!({ "damage": "file is not a database", "kept-as": "state-damaged-2026-12-01T03-00-00Z.db" });
+    let new_state = serde_json::from_value::<jukelet_api::node::StateReplaced>(new_state).unwrap();
+    assert_eq!(new_state.snapshot, None);
     // A node of before the fields were there keeps none and names no station.
     let older = json!({ "surfaces": [], "outputs": [], "default-output": "demo/browser" });
     let older = serde_json::from_value::<Described>(older).unwrap();
@@ -534,6 +548,7 @@ fn the_overview_of_a_node() {
     assert!(older.sources.is_empty());
     assert!(older.requests.is_empty());
     assert!(older.failed.is_empty());
+    assert!(older.state_replaced.is_none());
 }
 
 #[test]

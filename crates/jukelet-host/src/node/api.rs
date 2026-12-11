@@ -1038,6 +1038,7 @@ impl Node {
             station_details,
             keeps_changes: self.configuration.is_some(),
             failed: self.failed_instances(),
+            state_replaced: self.state_replaced.clone(),
             requests: (self.sources.iter())
                 .map(|(key, source)| SourceRequests {
                     source: key.clone(),

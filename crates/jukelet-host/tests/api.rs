@@ -352,7 +352,21 @@ fn a_client_learns_what_the_node_has() {
                 wait_s: None,
             }],
             failed: Vec::new(),
+            state_replaced: None,
         }
+    );
+
+    // The state that the program replaced before the node started is named until it starts again.
+    let mut replaced = household(HOUSEHOLD);
+    let state = jukelet_api::node::StateReplaced {
+        damage: "database disk image is malformed".into(),
+        kept_as: "state-damaged-2026-12-01T03-00-00Z.db".into(),
+        snapshot: None,
+    };
+    replaced.node.say_state_replaced(state.clone());
+    assert_eq!(
+        replaced.node.overview(&Caller::local()).state_replaced,
+        Some(state)
     );
 
     // The default output is named also when its device is not there.
