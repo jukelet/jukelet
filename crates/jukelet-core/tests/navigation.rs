@@ -72,6 +72,7 @@ fn shown(outputs: &[Output], surface: SurfaceId) -> Vec<String> {
         .map(|tile| match (&tile.icon, tile.label.as_str()) {
             (_, label) if !label.is_empty() => label.to_string(),
             (Some(Icon::Emoji(emoji)), _) => emoji.clone(),
+            (Some(Icon::Character(character)), _) => character.to_string(),
             (Some(Icon::Picture { image, .. }), _) => format!("{image:?}"),
             (None, _) => String::new(),
         })

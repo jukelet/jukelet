@@ -96,6 +96,11 @@ impl Value {
             Value::Text(value) => Json::String(value.clone()),
             Value::Icon(None) => Json::Null,
             Value::Icon(Some(Icon::Emoji(emoji))) => serde_json::json!({ "emoji": emoji }),
+            // Only the core draws a character, on a screen it makes: configuration writes none, and a character
+            // reads as the text it is.
+            Value::Icon(Some(Icon::Character(character))) => {
+                serde_json::json!({ "emoji": character.to_string() })
+            }
             Value::Icon(Some(Icon::Picture { image, instead, .. })) => {
                 let mut icon = Map::new();
                 if let Some(emoji) = instead {

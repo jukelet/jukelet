@@ -58,6 +58,22 @@ fn cases() -> Vec<(&'static str, Tile, Option<Picture>)> {
         // The paging keys of the automatic layout.
         ("icon-previous-page", tile(Some("⬅"), "")),
         ("icon-next-page", tile(Some("➡"), "")),
+        // A character of a code read off the keys, as the setup code of a node without users is shown: a letter and a
+        // digit, each as large as an icon, in the font of labels.
+        (
+            "icon-character-letter",
+            Tile {
+                icon: Some(Icon::Character('K')),
+                ..Tile::default()
+            },
+        ),
+        (
+            "icon-character-digit",
+            Tile {
+                icon: Some(Icon::Character('7')),
+                ..Tile::default()
+            },
+        ),
         ("icon-and-label", tile(Some("🚒"), "Strażak Sam")),
         (
             "icon-and-label-truncated",
