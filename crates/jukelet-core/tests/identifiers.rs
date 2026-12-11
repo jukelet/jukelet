@@ -287,3 +287,27 @@ fn identifiers_made_before_the_first_reading_of_the_clock_are_kept_too() {
     let (next, _) = after.record_id(RecordKind::Event);
     assert!(id < next, "{next:?} after {id:?}");
 }
+
+#[test]
+fn a_kept_time_at_the_last_time_an_identifier_holds_is_not_read() {
+    let mut core = node();
+    let last = serde_json::json!({ "until-ms": RecordId::LAST_MS });
+    let outputs = core.step(Input::Restored {
+        collection: identifiers::COLLECTION.into(),
+        records: vec![Record {
+            key: identifiers::KEY.into(),
+            value: serde_json::to_vec(&last).unwrap(),
+        }],
+    });
+    assert_eq!(
+        outputs,
+        [Output::Event(Event::StateNotRead {
+            collection: identifiers::COLLECTION.into(),
+            key: identifiers::KEY.into(),
+        })]
+    );
+    read(&mut core, 0, NOON, true);
+    let (one, _) = core.record_id(RecordKind::Event);
+    let (two, _) = core.record_id(RecordKind::Event);
+    assert!(one < two, "identifiers still differ: {one:?} {two:?}");
+}
