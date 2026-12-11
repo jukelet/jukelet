@@ -23,6 +23,19 @@ pub(crate) struct Journaled {
     pub(crate) what: Audited,
 }
 
+/// A change of the managed layer that a caller asked for, while the configuration makes it. Its entry is written when
+/// the node is first asked to apply it: after the change was found valid and its document was made ready beside the
+/// managed one, before the node runs it and before the document takes its place. A change the trail cannot record is
+/// therefore not made, and one that is made always has its entry; one that is then not made after all gets a second
+/// entry that says so.
+pub(crate) struct Tracing {
+    pub(crate) caller: Caller,
+    pub(crate) what: Audited,
+    /// Nothing before the node was asked to apply the change; then the entry's position, or nothing inside when the
+    /// trail could not have it.
+    pub(crate) written: Option<Option<u64>>,
+}
+
 /// Who a caller is, as the trail names it: its user, or the node's own machine for a caller without one.
 pub(crate) fn who(caller: &Caller) -> Who {
     match caller.user_name() {

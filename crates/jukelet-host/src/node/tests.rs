@@ -775,14 +775,14 @@ fn an_entry_of_the_audit_trail_that_cannot_be_read_is_passed_over() {
         source: "streaming".parse().unwrap(),
         account: "family".into(),
     };
-    node.audit(&Caller::local(), signed_out.clone());
+    assert_eq!(node.audit(&Caller::local(), signed_out.clone()), Some(1));
     node.store
         .apply(vec![jukelet_core::storage::Write::Append {
             journal: crate::audit::JOURNAL.into(),
             entry: b"{\"at\":1}".to_vec(),
         }])
         .unwrap();
-    node.audit(&Caller::local(), signed_out.clone());
+    assert_eq!(node.audit(&Caller::local(), signed_out.clone()), Some(3));
     node.take_log();
     let trail = node.audit_log(&Caller::local(), &Log::default()).unwrap();
     let read: Vec<(u64, &Audited)> = (trail.entries.iter())
@@ -798,7 +798,8 @@ fn an_entry_of_the_audit_trail_that_cannot_be_read_is_passed_over() {
     );
 }
 
-/// An entry of the audit trail the store does not take is said, and the core is told, as every state not kept is.
+/// An entry of the audit trail the store does not take is said, and the core is told, as every state not kept is; the
+/// node's call says it was not written, for whoever made the change to answer so.
 #[test]
 fn an_entry_of_the_audit_trail_not_written_is_said_and_told() {
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
@@ -807,17 +808,18 @@ fn an_entry_of_the_audit_trail_not_written_is_said_and_told() {
     let mut node = Node::start_keeping(&folder, Box::new(Broken), &config, &plugins, None).unwrap();
     node.take_log();
     node.take_events();
-    node.audit(
+    let written = node.audit(
         &Caller::local(),
         jukelet_api::audit::Audited::SignedOut {
             source: "streaming".parse().unwrap(),
             account: "family".into(),
         },
     );
+    assert_eq!(written, None);
     let log = node.take_log();
     assert!(
         log.iter().any(|line| line
-            == "an entry of the audit trail was not written: the store failed: the card is gone; it is lost"),
+            == "an entry of the audit trail was not written: the store failed: the card is gone"),
         "{log:?}"
     );
     assert!(node.take_events().contains(&Event::StateNotKept {

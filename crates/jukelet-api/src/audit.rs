@@ -74,8 +74,13 @@ pub enum Who {
 #[schemars(rename = "AuditWhat")]
 pub enum Audited {
     /// The managed layer of the configuration was changed (`config.change`): its edits, in their order, by the path
-    /// each set or dropped, without the values set.
+    /// each set or dropped, without the values set. The entry is written once the change is found valid, before the
+    /// node runs it; a change the trail cannot record is not made. Should the change then not be made after all, an
+    /// entry `config-not-changed` follows.
     ConfigChanged { edits: Vec<Edited> },
+    /// The change of the managed layer that the entry at the position `entry` says was not made after all: the node
+    /// could not run it, or could not keep it and went back. The managed layer is as it was before it.
+    ConfigNotChanged { entry: u64 },
     /// An account of a source was signed in, by the account's name in the configuration.
     SignedIn {
         #[schemars(with = "String")]

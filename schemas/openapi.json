@@ -196,7 +196,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "The managed layer of the configuration was changed (`config.change`): its edits, in their order, by the path\neach set or dropped, without the values set.",
+            "description": "The managed layer of the configuration was changed (`config.change`): its edits, in their order, by the path\neach set or dropped, without the values set. The entry is written once the change is found valid, before the\nnode runs it; a change the trail cannot record is not made. Should the change then not be made after all, an\nentry `config-not-changed` follows.",
             "properties": {
               "edits": {
                 "items": {
@@ -212,6 +212,26 @@
             "required": [
               "kind",
               "edits"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The change of the managed layer that the entry at the position `entry` says was not made after all: the node\ncould not run it, or could not keep it and went back. The managed layer is as it was before it.",
+            "properties": {
+              "entry": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "config-not-changed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "entry"
             ],
             "type": "object"
           },

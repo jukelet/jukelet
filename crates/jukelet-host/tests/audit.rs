@@ -8,6 +8,7 @@ use jukelet_api::account::{BeginSignIn, FinishSignIn, SignOut};
 use jukelet_api::audit::{Audited, Edited, Log, Trail, Who};
 use jukelet_api::config::{Change, Edit};
 use jukelet_api::error::ErrorKind;
+use jukelet_core::storage::{Entry, MemoryStore, Purge, Record, Store, StoreError, Write};
 use jukelet_domain::id::ConfigKey;
 use jukelet_host::caller::{Caller, Grants, Role};
 use jukelet_host::config::Layers;
@@ -17,8 +18,10 @@ use jukelet_host::node::Node;
 use jukelet_host::server::{Server, Tick};
 use jukelet_plugin_simulators::Accounts;
 use serde_json::json;
+use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 const RADIO: [&str; 5] = ["screens", "stories", "placements", "radio", "label"];
 
@@ -28,6 +31,11 @@ fn path(keys: &[&str]) -> Vec<String> {
 
 /// A node that runs [`HOUSEHOLD`] from a folder of the test, with a managed layer that `config.change` changes.
 fn managed(name: &str) -> Node {
+    managed_keeping(name, None).0
+}
+
+/// [`managed`], keeping the node's state in `store` when one is given; with the folder of the test.
+fn managed_keeping(name: &str, store: Option<Box<dyn Store>>) -> (Node, PathBuf) {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("audit")
         .join(name);
@@ -40,9 +48,47 @@ fn managed(name: &str) -> Node {
         .config()
         .unwrap();
     let plugins = Simulators::default();
-    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut node = match store {
+        Some(store) => Node::start_keeping(&folder.join("node"), store, &config, &plugins, None),
+        None => Node::start(&config, &plugins, None),
+    }
+    .expect("the node starts");
     node.set_configuration(Box::new(Kept { managed, plugins }));
-    node
+    (node, folder)
+}
+
+/// A store that refuses to append to the audit trail while `refusing` is set, and keeps everything else. Its
+/// words name where it keeps things, as a real store's may.
+#[derive(Default)]
+struct Refusing {
+    kept: MemoryStore,
+    refusing: Rc<Cell<bool>>,
+}
+
+impl Store for Refusing {
+    fn get(&self, collection: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.kept.get(collection, key)
+    }
+    fn scan(&self, collection: &str, from: &str, limit: usize) -> Result<Vec<Record>, StoreError> {
+        self.kept.scan(collection, from, limit)
+    }
+    fn read(&self, journal: &str, from: u64, limit: usize) -> Result<Vec<Entry>, StoreError> {
+        self.kept.read(journal, from, limit)
+    }
+    fn last(&self, journal: &str) -> Result<u64, StoreError> {
+        self.kept.last(journal)
+    }
+    fn purge(&mut self) -> Result<Purge, StoreError> {
+        self.kept.purge()
+    }
+    fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
+        let audited =
+            |write: &Write| matches!(write, Write::Append { journal, .. } if journal == "audit");
+        if self.refusing.get() && batch.iter().any(audited) {
+            return Err(StoreError::Failed("/srv/jukelet/state is full".into()));
+        }
+        self.kept.apply(batch)
+    }
 }
 
 fn trail(node: &mut Node) -> Trail {
@@ -127,6 +173,89 @@ fn a_change_of_the_configuration_is_written_by_its_paths_without_its_values() {
             ),
         ]
     );
+}
+
+/// A change is written before the node runs it, and one the node then cannot run gets a second entry that says it
+/// was not made.
+#[test]
+fn a_change_the_node_cannot_run_is_written_and_then_said_not_made() {
+    let mut node = managed("not-run");
+    let kitchen = path(&["outputs", "kitchen"]);
+    let refused = node
+        .change_configuration(
+            &Caller::local(),
+            &Change {
+                edits: vec![Edit::Set {
+                    path: kitchen.clone(),
+                    value: json!({ "plugin": "no-such-plugin" }),
+                }],
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("not-applied"));
+    assert_eq!(
+        said(&mut node),
+        [
+            (
+                Who::Local,
+                Audited::ConfigChanged {
+                    edits: vec![Edited::Set { path: kitchen }],
+                },
+            ),
+            (Who::Local, Audited::ConfigNotChanged { entry: 1 }),
+        ]
+    );
+}
+
+/// A privileged change is never made without a trace: one the trail cannot record is not made, and the answer says
+/// why without the store's words, which the node's log has.
+#[test]
+fn a_change_the_trail_cannot_record_is_not_made() {
+    let store = Refusing::default();
+    let refusing = store.refusing.clone();
+    let (mut node, folder) = managed_keeping("untraced", Some(Box::new(store)));
+    refusing.set(true);
+    let before = node.config().clone();
+    node.take_log();
+    let change = Change {
+        edits: vec![Edit::Set {
+            path: path(&RADIO),
+            value: json!("Trójka"),
+        }],
+    };
+    let refused = node
+        .change_configuration(&Caller::local(), &change)
+        .unwrap_err();
+    assert_eq!(
+        (
+            refused.kind,
+            refused.reason.as_deref(),
+            refused.message.as_str()
+        ),
+        (
+            ErrorKind::Unavailable,
+            Some("not-audited"),
+            "the change was not made: the audit trail could not record it; the node's log says why"
+        )
+    );
+    assert_eq!(node.config(), &before);
+    let state: Vec<_> = std::fs::read_dir(folder.join(".state"))
+        .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+        .unwrap_or_default();
+    assert_eq!(state, [] as [std::ffi::OsString; 0], "nothing was written");
+    let log = node.take_log();
+    assert!(
+        log.iter().any(|line| line
+            == "an entry of the audit trail was not written: the store failed: /srv/jukelet/state is full"),
+        "{log:?}"
+    );
+
+    // Once the trail takes it, the same change is made, and its entry is the trail's first.
+    refusing.set(false);
+    node.change_configuration(&Caller::local(), &change)
+        .expect("the change is made");
+    assert_ne!(node.config(), &before);
+    assert_eq!(trail(&mut node).entries[0].position, 1);
 }
 
 #[test]
@@ -259,6 +388,70 @@ fn sign_ins_and_sign_outs_are_written_without_what_was_brought_or_who_the_servic
         !json.contains("simulated") && !json.contains("sign-in.example"),
         "{json}"
     );
+}
+
+/// A sign-in or a sign-out is made by the source before the node can write it: one the trail cannot record is
+/// answered as such, so that it is not made silently.
+#[test]
+fn a_sign_in_or_out_the_trail_cannot_record_is_answered_so() {
+    let plugins = Simulators::default();
+    plugins.accounts.sign_in("family");
+    plugins.accounts.run_out("kids");
+    let config = parse(STREAMING, "home.yaml").unwrap();
+    let store = Refusing::default();
+    store.refusing.set(true);
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("audit/untraced-sign-in");
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
+        .expect("the node starts");
+    let source: ConfigKey = "streaming".parse().unwrap();
+    node.begin_sign_in(
+        &Caller::local(),
+        &BeginSignIn {
+            source: source.clone(),
+            account: "kids".into(),
+        },
+    )
+    .unwrap();
+    let finished = node.finish_sign_in(
+        &Caller::local(),
+        &FinishSignIn {
+            source: source.clone(),
+            account: "kids".into(),
+            answer: Accounts::answer("kids"),
+        },
+    );
+    let refused = finished.unwrap_err();
+    assert_eq!(
+        (
+            refused.kind,
+            refused.reason.as_deref(),
+            refused.message.as_str()
+        ),
+        (
+            ErrorKind::Unavailable,
+            Some("not-audited"),
+            "the account 'kids' of the source 'streaming' was signed in, and the audit trail could not record it; \
+             the node's log says why"
+        )
+    );
+    let out = node.sign_out(
+        &Caller::local(),
+        &SignOut {
+            source,
+            account: "family".into(),
+        },
+    );
+    let refused = out.unwrap_err();
+    assert_eq!(
+        (refused.reason.as_deref(), refused.message.as_str()),
+        (
+            Some("not-audited"),
+            "the account 'family' of the source 'streaming' is signed out, and the audit trail could not record \
+             it; the node's log says why"
+        )
+    );
+    assert!(said(&mut node).is_empty());
 }
 
 #[test]

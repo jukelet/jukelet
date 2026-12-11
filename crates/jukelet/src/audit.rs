@@ -40,7 +40,8 @@ fn lines(node: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// One entry as a line: when, how sure that time is, who, and what to what.
+/// One entry as a line: its position, which a later entry may name; when, how sure that time is; who; and what to
+/// what.
 fn line(entry: &Entry) -> String {
     let sure = match entry.confidence {
         Some(Confidence::Uncertain) => " (time uncertain)",
@@ -50,7 +51,12 @@ fn line(entry: &Entry) -> String {
         Who::Local => "this machine".to_string(),
         Who::User { name } => format!("the user {name}"),
     };
-    format!("{}{sure}  {who}: {}", entry.at, what(&entry.what))
+    format!(
+        "{}  {}{sure}  {who}: {}",
+        entry.position,
+        entry.at,
+        what(&entry.what)
+    )
 }
 
 fn what(what: &Audited) -> String {
@@ -63,6 +69,9 @@ fn what(what: &Audited) -> String {
                 })
                 .collect();
             format!("changed the configuration: {}", edits.join("; "))
+        }
+        Audited::ConfigNotChanged { entry } => {
+            format!("the change of the configuration of entry {entry} was not made after all")
         }
         Audited::SignedIn { source, account } => {
             format!("signed in the account {account} of the source {source}")
@@ -97,7 +106,7 @@ mod tests {
         };
         assert_eq!(
             line(&entry),
-            "2026-12-11T19:00:00Z  this machine: changed the configuration: set screens.stories.name; dropped \
+            "3  2026-12-11T19:00:00Z  this machine: changed the configuration: set screens.stories.name; dropped \
              stations.hall.brightness"
         );
         let entry = Entry {
@@ -112,7 +121,19 @@ mod tests {
         };
         assert_eq!(
             line(&entry),
-            "2026-12-11T19:00:01Z (time uncertain)  the user mum: signed out the account family of the source spotify"
+            "4  2026-12-11T19:00:01Z (time uncertain)  the user mum: signed out the account family of the source \
+             spotify"
+        );
+        let entry = Entry {
+            position: 5,
+            at: "2026-12-11T19:00:02Z".into(),
+            confidence: Some(Confidence::Trusted),
+            who: Who::Local,
+            what: Audited::ConfigNotChanged { entry: 3 },
+        };
+        assert_eq!(
+            line(&entry),
+            "5  2026-12-11T19:00:02Z  this machine: the change of the configuration of entry 3 was not made after all"
         );
     }
 }
