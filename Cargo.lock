@@ -1325,6 +1325,7 @@ dependencies = [
  "rpassword",
  "rusqlite",
  "serde_json",
+ "unicode-normalization",
  "ureq",
 ]
 

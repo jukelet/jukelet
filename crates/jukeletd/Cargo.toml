@@ -28,6 +28,7 @@ jukelet-plugin-spotify = { workspace = true }
 jukelet-plugin-streamdeck = { workspace = true }
 rpassword = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
+unicode-normalization = { workspace = true }
 ureq = { workspace = true }
 
 [dev-dependencies]
