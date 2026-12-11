@@ -43,10 +43,12 @@ section 4. No test in CI reaches Spotify; CI runs the scenarios against the simu
 
 ## 2. Decisions
 
-Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names
-one decision in the whole project: a new one takes the number after the highest in all of `docs/plan-*.md` (the
-highest is D310, in `plan-0.6.md`; D253 to D310 are those of `plan-0.5.md` and `plan-0.6.md`; D198 to D203 are
-`plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56 until 2026-12-03.
+Only the owner decides these. A stage that depends on an open decision stops at it and asks. A decision number names one
+decision in the whole project: a new one takes the number after the highest in all of `docs/plan-*.md` (the highest is
+D347, in this plan; D340 to D347 are row B4's, and D348 to D359 are kept for rows B5 and B6; D320 to D329 belong to
+`plan-documentation.md`; D253 to D315 are those of `plan-0.5.md` and `plan-0.6.md`, and `plan-0.5.md` takes its numbers
+from D317 on, skipping these ranges; D198 to D203 are `plan-browser-demo.md`'s). D85 to D94 were numbered D47 to D56
+until 2026-12-03.
 
 Every decision below was taken as recommended unless its State says otherwise, so the Decision column gives what
 holds. "Built first" means it was built before the owner decided and confirmed as built.
@@ -74,7 +76,6 @@ holds. "Built first" means it was built before the owner decided and confirmed a
   `artist`, and the PoC's artist settings wait for it (P7, P18).
 - **ADR 0038** (D224) is proposed, for the owner to accept.
 - **ADR 0039** (D241) is proposed, for the owner to accept.
-- **D246**: which part of ADR 0023 comes in 0.4 (the recommendation is in the row).
 - **D242**: the hosts the relay page returns a browser to: an IP address of a loopback, private or link-local range,
   or a name that public DNS does not give out (one label, `.local`, `.lan`, `.home`, `.home.arpa`, `.internal`,
   `.localhost`); anything else gets the view to copy from.
@@ -169,13 +170,21 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 | D243 | How the core knows which account a device streams with (D208) | Contract 0.15: `accepted-forms.own-accounts` lists the services a device plays with an account it holds (the Sonos plugin `spotify`, the Spotify Connect output none). Such a device streams with `outputs.<output>.accounts.<source>`, for every device of the output, else the source's household account (`core.account.<source>`, else `default-account`); any other with the account its request names. Kept out of the plugin instance, so that a change does not make the plugin again | D5 | owner, 2026-12-11, as recommended; built |
 | D244 | Which sessions hold an account, and where the check runs | A session of Jukelet's that is starting, playing or interrupted by an announcement, and that it was not asked to stop, holds the account it streams with from the service; a paused one does not, and going on with it is checked again. A stream of the same source fetched over HTTP holds none. Checked after the sign-in at every start: a press, play and pause, a rule's play, a queue that goes on (which ends there). `account-busy` names the source, the account and the other output, not its owner (F-SES-6). A stage of ADR 0014, as D91 reads S-21: a refusal where ADR 0014 has a takeover subject to protection, which comes with protected sessions in 0.5; no new ADR | D5 | owner, 2026-12-11, as recommended; built |
 | D245 | What a client is told of a refused press (row D1 left "the reason on the key") | `surface.screen` gives the refused key `refused`: `because` in the rule log's words (`account-busy` added there), with `source`, `account`, `rule` or `output`, while the mark stays; said of a refused play only. The device shows the mark alone and says nothing aloud | D1, D5 | owner, 2026-12-11, as recommended; built |
-| D246 | Whether the WebUI serves the local network before 0.5 | Yes: users, roles, sessions and the setup code of ADR 0023 move from 0.5 to 0.4 (the owner: "the full scope now"), so that D242's sign-in works from a phone. Recommended: API tokens, confirmations outside a conversation (F-MCP-7), surface credentials, the first-run wizard (F-WEB-3) and the admin panel stay in 0.5 | B4, B5 | owner, 2026-12-11; the part that stays in 0.5 is recommended and not confirmed |
+| D246 | Whether the WebUI serves the local network before 0.5 | Yes: users, roles, sessions and the setup code of ADR 0023 move from 0.5 to 0.4 (the owner: "the full scope now"), so that D242's sign-in works from a phone. Recommended: API tokens, confirmations outside a conversation (F-MCP-7), surface credentials, the first-run wizard (F-WEB-3) and the admin panel stay in 0.5 | B4, B5 | owner, 2026-12-11; the part that stays in 0.5 confirmed on 2026-12-11 (B4 to B6 go on, as split in the rows) |
 | D247 | How a node is installed on Linux | A system account `jukelet` in `plugdev` and `audio`; the programs in `/usr/local/bin`; the configuration in `/etc/jukelet`, the household's, which the account only reads (ADR 0005); the state in `/var/lib/jukelet`, 0700 (ADR 0028); the media in `/srv/jukelet/media`; `packaging/linux/jukelet.service`, which starts the node at boot and after an error; the log in the journal, kept on the card (`docs/install.md`) | F3 | owner, 2026-12-11; built |
 | D248 | How the programs for such a machine are built | `packaging/linux/build.sh`: a container of Debian 12, aarch64 and x86_64, the toolchain of `rust-toolchain.toml`; no build in CI before 0.8, whose minutes are paid | F3 | owner, 2026-12-11; built |
 | D249 | The address speakers fetch files by, with `--media 0.0.0.0:<port>` | Found each time a file is handed out, so that a node starts without a network and follows a new address; with none, the file is refused and the log says why | F3 | owner, 2026-12-11; built |
 | D250 | The way back to the PoC | The PoC stays installed on its machine, stopped and without its autostart; going back is the node disabled, the deck's cable moved and the PoC started (section 4, F3) | F3, F4 | owner, 2026-12-11; written, not tried |
 | D251 | When F4 starts, and how long it runs | On the day the node first runs as a service, 2026-12-11, not with its days by hand since 2026-12-09; it runs until it is done, for no fixed time (the owner, 2026-12-11) | F4 | owner, 2026-12-11 |
 | D252 | Whether the Raspberry Pi 4 is measured in 0.4 | Once, in F3: the node at rest, a start at boot, the press benchmark and NF-PERF-2's catalogue (section 4); the nightly measurement stays in 0.5 | F3 | owner, 2026-12-11; measured |
+| D340 | Where users are kept | In the identity data (`identity.json`, F-CFG-10, D255), a map `users` by name, read at each call; not in the configuration, which the program never rewrites (ADR 0005) | B4 | owner, 2026-12-11; built |
+| D341 | What a user is | A name of 1 to 32 lower-case ASCII letters, digits and hyphens, starting with a letter, which never changes and is what the audit trail records; a role (administrator, member or guest, ADR 0036); the password's hash; an acting profile, if any; own and permitted profiles | B4 | owner, 2026-12-11; built |
+| D342 | How passwords are kept | Argon2id in a PHC string with the library's default parameters; 8 to 128 characters of any kind, with no rules of composition; checked in constant time, and an unknown name costs one check too; never logged or returned, and hidden from debug output | B4 | owner, 2026-12-11; built |
+| D343 | The setup code | Made in memory when a node starts with no user: 8 characters of Crockford's base32, shown `XXXX-XXXX`; entered without regard to case, spaces and the hyphen, with I and L read as 1 and O as 0; compared in constant time. After 5 wrong entries a new code is made and said again. None is made while the node has a user; a node whose users are all taken away while it runs makes a new one | B4 | owner, 2026-12-11; built; "until a node starts with no user" became "while the node has a user" in the review of the pull request (2026-12-11), as users are read at each call |
+| D344 | Where the setup code is shown | The log and the console (standard output) at a start and whenever a new code is made: "No one is set up yet. Open Jukelet's web page and enter the setup code 7KQM-2XRB." The control surfaces show it only when the setup page asks (`setup.show-code`), for 2 minutes or until a key is pressed, then what they showed before | B4 | owner, 2026-12-11; built |
+| D345 | The last administrator | Removing it or changing its role is refused (`last-administrator`) | B4 | owner, 2026-12-11; built |
+| D346 | The API of users | `setup.status`, `setup.show-code`, `setup.finish`, `user.list`, `user.create`, `user.remove`, `user.set-role`, `user.set-password`; who may call which comes with B5 | B4, B5 | owner, 2026-12-11; built, without the checks of B5 |
+| D347 | A lost password | Replaced only on the device, over SSH, with `jukeletd user password <name>`, the administrator's too; no way in the WebUI or the API to replace a forgotten one in 0.4 | B4 | owner, 2026-12-11; built |
 
 ## 3. Stages
 
@@ -187,8 +196,8 @@ B2; D1 needs C1; D2 and D3 need D1 and A2; D4 needs D2 or D3; D5 needs D4 and B1
 needs E1; F1 and F2 at any time; F3 needs D93; F4 needs everything the owner marks "before the switch" (D94); F5 comes
 before the runs that look for F4's defects. G is last.
 
-**State on 2026-12-11.** Done: A1, A2, B1, B2, C1, C2, D1 to D4, D6, E1 to E3, F1, F2, F5. Partly: A3, F3, G1. Not done:
-B3 to B6, D5, F4, G2, G3.
+**State on 2026-12-11.** Done: A1, A2, B1, B2, B4, C1, C2, D1 to D4, D6, E1 to E3, F1, F2, F5. Partly: A3, F3, G1. Not
+done: B3, B5, B6, D5, F4, G2, G3.
 
 ### A. What is true today
 
@@ -216,7 +225,7 @@ B3 to B6, D5, F4, G2, G3.
 | B1 | Source accounts and the state "authorisation needed": accounts chosen through the cascade, the badge, a refused press, recovery without a restart; the simulated source with accounts | no | yes (2026-12-05): contract 0.9 `source.accounts()` (D167), `core.account.<source>` (D166), the badge `authorisation-needed`, `node.overview` with the accounts, `SimulatedSource::with_accounts`; S-19's test |
 | B2 | The Spotify plugin's sign-in (R-01, D87): PKCE, the paste fallback, tokens with the identity data, renewal, the end told beforehand, several accounts | yes | yes (2026-12-05; the first real sign-in 2026-12-07, section 4): `plugins/spotify`; contract 0.10 `begin-auth`, `continue-auth`, `end-auth`; the API's `account.sign-in.begin`, `account.sign-in.finish`, `account.sign-out`, `account.notices`; `jukelet accounts` with `spotify-app`; tokens in `identity.json` under `sign_ins`; D173 to D175, D180, D181 |
 | B3 | The relay page (D86, D240 to D242) in `jukelet/auth.jukelet.org`: it returns the browser to the node named in `state`, to no address outside a local network, and shows the address to copy otherwise; a test in a browser that it keeps nothing and sends nothing anywhere else; a check under the Workers runtime before a deploy and on the live site after one | no | |
-| B4 | Users and the setup code (ADR 0023, D246): users with the roles of ADR 0036, passwords hashed with a memory-hard function and kept with the identity data (F-CFG-10); a node without users shows a setup code where a person at the device sees it (its log, the console, the control surface) and makes the first administrator with it | no | |
+| B4 | Users and the setup code (ADR 0023, D246): users with the roles of ADR 0036, passwords hashed with a memory-hard function and kept with the identity data (F-CFG-10); a node without users shows a setup code where a person at the device sees it (its log, the console, the control surface) and makes the first administrator with it | no | yes (2026-12-11; D340 to D347): `users` in `identity.json` and `jukelet_host::users`, whose `User::caller` gives what `Caller::user` takes; the setup code (`jukelet_host::setup`), said in the log and on standard output, shown on the surfaces as the core's notice (`@notice`, an icon of one character); the API's `setup.*` and `user.*`, without the checks of B5; `jukeletd user password` |
 | B5 | Sessions and the API on the local network (ADR 0023, NF-SEC-3, D246): signing in and out in the WebUI, an HTTP-only same-site cookie, the origin checked and an anti-forgery token on every change; the API and the WebUI listen on the local network with ADR 0023's checks of the sender, of forwarding headers and of `Host`; every command and query checked against the role, with a test of the whole matrix | no | |
 | B6 | The household's sign-in in the WebUI (D242): the app registered there (the redirect address shown to copy), a sign-in begun, finished at `/accounts/finish`, where the relay page returns the browser (ADR 0039), the accounts and their notices; `sign_in::REDIRECT` becomes D240's address once the page is live and the household's app has it; `jukelet accounts` stays for makers; a test end to end in a browser against a made-up service | no (yes for the first real sign-in) | |
 
@@ -232,6 +241,24 @@ B3 to B6, D5, F4, G2, G3.
   `spotify-app` says; a renewal while the file cannot be written; the lock on another file system than APFS. An open
   end of the contract: that kept tokens are "of another app" is known only for a linked plugin; a sandboxed source
   would have to say it in `account-state`.
+- **B4**: passwords are hashed on the node's thread, so each `setup.finish`, `user.create` and `user.set-password` holds
+  the node for the time of one hash; a request refused for the users there (a name taken, a node set up, no such user)
+  is refused before the hash. B5 moves the check of a password at a sign-in off that thread. How long one hash takes on
+  the Raspberry Pi is not measured. A name or a password that breaks the rules is refused before the setup code is
+  looked at, so a typo does not use up one of the 5 entries. Whether the node waits for its first administrator is
+  worked out from its users at each call: a node whose users are all taken out of `identity.json` while it runs makes a
+  new code, and refuses `user.create` (`setup-needed`) until the code makes an administrator. The notice is shown only
+  on the surfaces attached when it is asked for; a key pressed on one leaves it there only, and the time and the first
+  administrator end it everywhere. The demo says a setup code too, its users being in memory; a node whose program gave
+  it no users (the tests, the browser's demo) makes its code when first asked.
+- **B4, for B5**: the new code after 5 wrong entries limits how many guesses meet one code, not how fast they come: each
+  still has one chance in 2^40, and anyone who reaches `setup.finish` can make the node change its code. B5, which
+  brings the sender's address, throttles `setup.finish` for each sender; not with a pause for the whole node, which
+  would keep its owner out too. Before the first administrator, a caller who can read `surface.screen` reads the code
+  shown on the surfaces, so `surface.*` must not be open on the local network while setup is needed. A change of
+  password or role does not yet end sessions.
+- **B4, not verified**: the notice on a real Stream Deck (the reference images show the character icon at 72 pixels);
+  `jukeletd user password` typed at a real terminal (the test pipes the password).
 
 ### C. Spotify as a source (F-SRC-1; R-02 to R-04)
 
