@@ -36,6 +36,7 @@ pub(super) fn act(act: &KeyAct, key: &str, titles: &BTreeMap<ItemId, String>) ->
         Taken::Menu => ", which opens the menu of its item".into(),
         Taken::Name => ", which says the key's name".into(),
         Taken::Nothing => ", which does nothing here".into(),
+        Taken::Notice => ", which leaves the notice there".into(),
         Taken::Dropped => {
             return format!(
                 "{gesture} on {key} did nothing: the surface showed something else by then than when the key went \

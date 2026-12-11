@@ -295,7 +295,8 @@ impl Screens {
             | ScreenId::Found(_)
             | ScreenId::Series(_)
             | ScreenId::Menu(_)
-            | ScreenId::PinTo(_) => self.made.get(id),
+            | ScreenId::PinTo(_)
+            | ScreenId::Notice => self.made.get(id),
         }
     }
 }

@@ -26,6 +26,7 @@ pub mod light;
 pub mod message;
 pub mod mode;
 mod navigation;
+pub mod notice;
 mod playback;
 pub mod profile;
 pub mod progress;
@@ -43,6 +44,7 @@ mod volume;
 
 pub use gesture::{Gesture, Timings};
 pub use navigation::{HISTORY, REMEMBERED};
+pub use notice::Notice;
 pub use playback::{FAILED_SHOWN, STARTING_TIMEOUT, STOPS_AFTER_END, SessionState};
 pub use volume::{LOUDEST, VOLUME_ANSWER, VolumeRefusal};
 
@@ -238,6 +240,8 @@ pub enum Taken {
     /// for when it went down is not there to act on. Its label and item are none, as what the key shows now is not
     /// what was pressed.
     Dropped,
+    /// A gesture on a notice, which leaves it on the surface and does nothing else.
+    Notice,
 }
 
 /// What the core is told: a command to carry out or an event that happened outside it.
@@ -574,6 +578,17 @@ pub enum Input {
     /// queue that goes on, a rule. Everything else is as before, and when the account is signed in again the tiles are
     /// made again. Until the host says otherwise, no account waits for a sign-in.
     Authorisation { sources: Vec<SourceSignIns> },
+    /// Shows a notice ([`notice`]) for `millis` milliseconds on every surface attached now, in place of what each shows,
+    /// and wakes those that were dimmed; they stay lit while they show it. A press on any key of the notice leaves it
+    /// on that surface and does nothing else; when the time is over, every surface that still shows it shows again what
+    /// it showed before. A notice shown already is replaced, shown again where it was left and given the time anew. A
+    /// surface that attaches later does not show it.
+    ShowNotice { notice: Notice, millis: u64 },
+    /// The notice shown says something else now, as a code made anew: the surfaces that show it show what it says, for
+    /// the time it has left. Nothing when no notice is shown.
+    ChangeNotice { notice: Notice },
+    /// The notice is over before its time: every surface that shows it shows again what it showed before.
+    EndNotice,
 }
 
 /// A source whose service asks for a sign-in, as [`Input::Authorisation`] describes it.
@@ -1461,6 +1476,8 @@ pub struct Core {
     /// The keys that went down on a PIN's screen and have not come up yet: what they form is of the PIN, also when the
     /// screen changed meanwhile.
     pin_keys: BTreeSet<(SurfaceId, usize)>,
+    /// The notice that surfaces show, and for how long yet.
+    notice: Option<notice::Shown>,
     /// The household's rules (ADR 0009).
     rules: rules::Rules,
     /// The counters of the rules, with their counts (F-RULE-1).
@@ -1878,6 +1895,7 @@ impl Core {
             presses: 0,
             acts: Vec::new(),
             pin_keys: BTreeSet::new(),
+            notice: None,
             counters: counter::Counters::new(counters_of(&setup.rules)),
             rules: setup.rules,
             schedules: schedule::Schedules::default(),
@@ -3394,6 +3412,7 @@ impl Core {
             || self.series.waits()
             || self.counters.waits()
             || self.counts_inactivity()
+            || self.notice.is_some()
     }
 
     /// Whether a station's output plays while a rule's trigger of inactivity has yet to fire there: its time is
@@ -5819,7 +5838,8 @@ impl Core {
                 | ScreenId::Profiles
                 | ScreenId::Pin(_)
                 | ScreenId::Menu(_)
-                | ScreenId::PinTo(_) => continue,
+                | ScreenId::PinTo(_)
+                | ScreenId::Notice => continue,
             };
             self.stations[s].navigation.remake(&id, screen);
         }
@@ -6183,7 +6203,8 @@ impl Core {
                 | ScreenId::Found(_)
                 | ScreenId::Series(_)
                 | ScreenId::Menu(_)
-                | ScreenId::PinTo(_) => {}
+                | ScreenId::PinTo(_)
+                | ScreenId::Notice => {}
             }
         }
     }
@@ -6805,6 +6826,11 @@ impl Core {
             item: (navigation.place(surface, key).and_then(|(_, _, item)| item)).filter(|_| !pin),
             pin,
         };
+        if (navigation.at(surface)).is_some_and(|(screen, _)| screen == ScreenId::Notice) {
+            act.taken = Taken::Notice;
+            self.acts.push(act);
+            return self.leave_notice(s, surface);
+        }
         // In exploration a long press on an item's tile opens the item's menu for a profile that may pin (D170);
         // for every other profile, and everywhere else, it does what `core.gesture.long-press` says.
         if gesture == Gesture::LongPress
@@ -6829,7 +6855,7 @@ impl Core {
         match taken {
             Taken::As(gesture) => self.press(s, surface, key, gesture),
             // The long press does nothing, so that a listener who holds a key does not start it.
-            Taken::Nothing | Taken::Menu | Taken::Dropped => Vec::new(),
+            Taken::Nothing | Taken::Menu | Taken::Dropped | Taken::Notice => Vec::new(),
             Taken::Name => self.say_tile_name(s, surface, key),
         }
     }
@@ -6846,6 +6872,84 @@ impl Core {
             item: None,
             pin,
         });
+    }
+
+    /// The surfaces attached to the station `s`.
+    fn surfaces_of(&self, s: usize) -> Vec<SurfaceId> {
+        let station = &self.stations[s].key;
+        (self.surfaces.iter())
+            .filter(|(_, of)| *of == station)
+            .map(|(surface, _)| *surface)
+            .collect()
+    }
+
+    /// Shows a notice on every attached surface, as [`Input::ShowNotice`] says.
+    fn show_notice(&mut self, notice: Notice, millis: u64) -> Vec<Output> {
+        let mut outputs = Vec::new();
+        for s in 0..self.stations.len() {
+            let surfaces = self.surfaces_of(s);
+            let station = &mut self.stations[s];
+            let grids: Vec<Grid> = (surfaces.iter())
+                .filter_map(|surface| station.navigation.grid(*surface))
+                .collect();
+            let screen = notice::screen(&notice, &grids);
+            for surface in surfaces {
+                // Whoever is at the surface is to read the notice, not to wake the surface first.
+                outputs.extend(station.lights.press(surface).unwrap_or_default());
+                outputs.extend(
+                    station
+                        .navigation
+                        .open(surface, ScreenId::Notice, screen.clone()),
+                );
+            }
+        }
+        self.notice = Some(notice::Shown {
+            notice,
+            left: millis,
+        });
+        outputs
+    }
+
+    /// The notice says something else, as [`Input::ChangeNotice`] says.
+    fn change_notice(&mut self, notice: Notice) -> Vec<Output> {
+        let Some(shown) = &mut self.notice else {
+            return Vec::new();
+        };
+        shown.notice = notice;
+        let notice = shown.notice.clone();
+        let mut outputs = Vec::new();
+        for s in 0..self.stations.len() {
+            let surfaces = self.surfaces_of(s);
+            let navigation = &mut self.stations[s].navigation;
+            let grids: Vec<Grid> = (surfaces.iter())
+                .filter_map(|surface| navigation.grid(*surface))
+                .collect();
+            let screen = notice::screen(&notice, &grids);
+            outputs.extend(navigation.remade(&ScreenId::Notice, screen));
+        }
+        outputs
+    }
+
+    /// The notice is over: every surface that shows it shows what it showed before.
+    fn end_notice(&mut self) -> Vec<Output> {
+        self.notice = None;
+        (self.stations.iter_mut())
+            .flat_map(|station| station.navigation.close(&ScreenId::Notice))
+            .collect()
+    }
+
+    /// A key of the notice was pressed on the surface: the surface shows what it showed before, and the notice is over
+    /// once no surface shows it.
+    fn leave_notice(&mut self, s: usize, surface: SurfaceId) -> Vec<Output> {
+        let back = Some(Target::Action(Action::Back));
+        let outputs = match self.stations[s].navigation.go(surface, back, None) {
+            Pressed::Handled(outputs) => outputs,
+            _ => Vec::new(),
+        };
+        if !(self.stations.iter()).any(|station| station.navigation.shows(&ScreenId::Notice)) {
+            self.notice = None;
+        }
+        outputs
     }
 
     /// Whether the surface shows the screen of a PIN's digits (F-PRF-10).
@@ -6890,7 +6994,8 @@ impl Core {
             | ScreenId::Letters(..)
             | ScreenId::Series(_)
             | ScreenId::Menu(_)
-            | ScreenId::PinTo(_) => return None,
+            | ScreenId::PinTo(_)
+            | ScreenId::Notice => return None,
         }
         let (_, _, item) = station.navigation.place(surface, key)?;
         item
@@ -7270,6 +7375,9 @@ impl Core {
                 }
             },
             Input::SurfaceDetached { surface } => self.detach(surface),
+            Input::ShowNotice { notice, millis } => self.show_notice(notice, millis),
+            Input::ChangeNotice { notice } => self.change_notice(notice),
+            Input::EndNotice => self.end_notice(),
             Input::KeyDown { surface, key } => {
                 let mut outputs = self.pressing(surface);
                 outputs.extend(self.key_down(surface, key));
@@ -7742,6 +7850,27 @@ impl Core {
                     if let Some(s) = self.station_of(surface) {
                         self.stations[s].idle = 0;
                         self.stations[s].lights.touch(surface);
+                    }
+                }
+                // A notice is read where it is shown: its surfaces stay lit, and their station does not go back to its
+                // default profile, which would take it away, until its time is over.
+                if let Some(shown) = &mut self.notice {
+                    shown.left = shown.left.saturating_sub(u64::from(millis));
+                    if shown.left == 0 {
+                        outputs.extend(self.end_notice());
+                    }
+                }
+                if self.notice.is_some() {
+                    for s in 0..self.stations.len() {
+                        for surface in self.surfaces_of(s) {
+                            let station = &mut self.stations[s];
+                            if (station.navigation.at(surface))
+                                .is_some_and(|(screen, _)| screen == ScreenId::Notice)
+                            {
+                                station.idle = 0;
+                                station.lights.touch(surface);
+                            }
+                        }
                     }
                 }
                 // The state of a press that waits for a container's entries ages from the press, as a kept one does
