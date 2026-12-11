@@ -8,7 +8,7 @@ use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Config, SourceInstance};
 use jukelet_host::identity::SignIns;
-use jukelet_host::node::{Configuration, LARGEST_KEY, Node, Plugins, Settings};
+use jukelet_host::node::{Configuration, Fuse, LARGEST_KEY, Node, Plugins, Settings};
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{
@@ -41,18 +41,19 @@ use std::time::{Duration, Instant};
 /// `spotify-connect`, `virtual-surface` and `streamdeck`.
 ///
 /// The node owns the instances. This list only knows them, so that an instance which a changed configuration
-/// drops is gone, and its device with it.
+/// drops is gone, and its device with it. It calls those it polls through their fuses, as the node calls them, so
+/// that a panic in a poll is contained as one in the node's calls is (F-PLG-4): the node drops the instance.
 #[derive(Default)]
 pub struct Linked {
     /// The simulated outputs that exist, so that the program can let their time pass, each with the clock of its
     /// position if its settings ask for one.
     simulated: RefCell<Vec<Simulated>>,
     /// The Stream Deck plugins that exist, so that the program can have their keys read.
-    decks: RefCell<Vec<Weak<RefCell<StreamDeck<System>>>>>,
+    decks: RefCell<Vec<Polled<StreamDeck<System>>>>,
     /// The Sonos plugins that exist, so that what their speakers did reaches the node.
-    speakers: RefCell<Vec<Weak<RefCell<Sonos>>>>,
+    speakers: RefCell<Vec<Polled<Sonos>>>,
     /// The node's own audio outputs, so that what they played reaches the node.
-    sound: RefCell<Vec<Weak<RefCell<LocalOutput>>>>,
+    sound: RefCell<Vec<Polled<LocalOutput>>>,
     /// Where the sign-ins of the accounts of sources are kept; in the program's memory unless it was given a state
     /// folder ([`Linked::keeping`]).
     sign_ins: SignIns,
@@ -79,6 +80,7 @@ pub struct Linked {
 /// A Spotify Connect output with the key of the source whose accounts it plays with.
 struct ConnectOf {
     connect: Weak<RefCell<Connect>>,
+    fuse: Fuse,
     source: String,
     /// What the log last said of why the output has no accounts, so that it says it once until that changes.
     said: Option<String>,
@@ -88,8 +90,13 @@ struct ConnectOf {
 type AccountsOf = (Vec<String>, Option<String>);
 
 /// What a Spotify Connect output is handed: the accounts of its source with their clients, and the default
-/// account.
-type Handout = (Rc<RefCell<Connect>>, Vec<(String, Client)>, Option<String>);
+/// account; with the output's fuse.
+type Handout = (
+    Rc<RefCell<Connect>>,
+    Fuse,
+    Vec<(String, Client)>,
+    Option<String>,
+);
 
 /// What the program keeps of sign-ins, for the node's notices and for removing one that nothing uses (D181).
 pub struct SignInsKept(pub Rc<Linked>);
@@ -179,14 +186,19 @@ fn seconds_now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// A simulated output that the program knows, with the clock of its position if it has one.
-type Simulated = (Weak<RefCell<SimulatedOutput>>, Option<Clock>);
+/// A simulated output that the program knows, with the clock of its position if it has one, and its fuse.
+type Simulated = (Weak<RefCell<SimulatedOutput>>, Option<Clock>, Fuse);
 
-/// The instances of a list that still exist; those that are gone leave the list.
-fn alive<T>(list: &RefCell<Vec<Weak<RefCell<T>>>>) -> Vec<Rc<RefCell<T>>> {
+/// An instance that the program polls, with the fuse the node made it with.
+type Polled<T> = (Weak<RefCell<T>>, Fuse);
+
+/// The instances of a list that still exist, each with its fuse; those that are gone leave the list.
+fn alive<T>(list: &RefCell<Vec<Polled<T>>>) -> Vec<(Rc<RefCell<T>>, Fuse)> {
     let mut list = list.borrow_mut();
-    list.retain(|known| known.strong_count() > 0);
-    list.iter().filter_map(Weak::upgrade).collect()
+    list.retain(|(known, _)| known.strong_count() > 0);
+    (list.iter())
+        .filter_map(|(known, fuse)| Some((known.upgrade()?, fuse.clone())))
+        .collect()
 }
 
 impl Linked {
@@ -337,14 +349,16 @@ impl Linked {
     /// node. A source made again keeps the clients of the accounts that stay, so an output is handed them anew
     /// only when an account came, went or signed in.
     fn tend_connects(&self) {
-        for (connect, accounts, default) in self.handouts() {
-            let mut connect = connect.borrow_mut();
-            connect.accounts(accounts);
-            connect.default_account(default);
-            connect.poll();
-            for line in connect.take_log() {
-                crate::say(&line);
-            }
+        for (connect, fuse, accounts, default) in self.handouts() {
+            fuse.call("poll", || {
+                let mut connect = connect.borrow_mut();
+                connect.accounts(accounts);
+                connect.default_account(default);
+                connect.poll();
+                for line in connect.take_log() {
+                    crate::say(&line);
+                }
+            });
         }
     }
 
@@ -359,6 +373,7 @@ impl Linked {
         let mut handouts = Vec::new();
         for ConnectOf {
             connect,
+            fuse,
             source,
             said,
         } in connects.iter_mut()
@@ -388,7 +403,7 @@ impl Linked {
             served.push(source.clone());
             let default = (self.spotify_order.borrow().get(source.as_str()))
                 .and_then(|(_, default)| default.clone());
-            handouts.push((connect, accounts, default));
+            handouts.push((connect, fuse.clone(), accounts, default));
         }
         handouts
     }
@@ -420,39 +435,47 @@ impl Linked {
                 crate::say(&line);
             }
             let mut simulated = self.simulated.borrow_mut();
-            simulated.retain(|(output, _)| output.strong_count() > 0);
-            for (output, clock) in simulated.iter_mut() {
+            simulated.retain(|(output, _, _)| output.strong_count() > 0);
+            for (output, clock, fuse) in simulated.iter_mut() {
                 let Some(output) = output.upgrade() else {
                     continue;
                 };
-                let mut output = output.borrow_mut();
-                output.tick();
-                if let Some(clock) = clock {
-                    clock.tick(&mut output, Instant::now());
-                }
+                fuse.call("tick", || {
+                    let mut output = output.borrow_mut();
+                    output.tick();
+                    if let Some(clock) = clock {
+                        clock.tick(&mut output, Instant::now());
+                    }
+                });
             }
             drop(simulated);
-            for deck in alive(&self.decks) {
-                let mut deck = deck.borrow_mut();
-                deck.poll();
-                for line in deck.take_log() {
-                    crate::say(&line);
-                }
+            for (deck, fuse) in alive(&self.decks) {
+                fuse.call("poll", || {
+                    let mut deck = deck.borrow_mut();
+                    deck.poll();
+                    for line in deck.take_log() {
+                        crate::say(&line);
+                    }
+                });
             }
-            for speakers in alive(&self.speakers) {
-                let mut speakers = speakers.borrow_mut();
-                speakers.poll();
-                for line in speakers.take_log() {
-                    crate::say(&line);
-                }
+            for (speakers, fuse) in alive(&self.speakers) {
+                fuse.call("poll", || {
+                    let mut speakers = speakers.borrow_mut();
+                    speakers.poll();
+                    for line in speakers.take_log() {
+                        crate::say(&line);
+                    }
+                });
             }
             self.tend_connects();
-            for sound in alive(&self.sound) {
-                let mut sound = sound.borrow_mut();
-                sound.poll();
-                for line in sound.take_log() {
-                    crate::say(&line);
-                }
+            for (sound, fuse) in alive(&self.sound) {
+                fuse.call("poll", || {
+                    let mut sound = sound.borrow_mut();
+                    sound.poll();
+                    for line in sound.take_log() {
+                        crate::say(&line);
+                    }
+                });
             }
             while let Some(outcome) = watcher.as_ref().and_then(|watcher| watcher.next()) {
                 for line in changed(node, &self, outcome) {
@@ -642,6 +665,18 @@ impl Plugins for Linked {
         settings: &Settings,
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Output>, String> {
+        self.fused_output(plugin, settings, host, &Fuse::default())
+    }
+
+    /// The program polls the outputs `local-output`, `sonos`, `spotify-connect` and `simulated-output` through
+    /// `fuse`.
+    fn fused_output(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Output>, String> {
         match plugin.as_str() {
             "local-output" => {
                 let volume = match settings.get("volume") {
@@ -652,7 +687,7 @@ impl Plugins for Linked {
                         as u8,
                 };
                 let sound = Rc::new(RefCell::new(LocalOutput::new(volume, host)));
-                self.sound.borrow_mut().push(Rc::downgrade(&sound));
+                (self.sound.borrow_mut()).push((Rc::downgrade(&sound), fuse.clone()));
                 Ok(Box::new(Sound(sound)))
             }
             "sonos" => {
@@ -663,7 +698,7 @@ impl Plugins for Linked {
                 }
                 speakers.log_in_detail(crate::log::detailed());
                 let speakers = Rc::new(RefCell::new(speakers));
-                self.speakers.borrow_mut().push(Rc::downgrade(&speakers));
+                (self.speakers.borrow_mut()).push((Rc::downgrade(&speakers), fuse.clone()));
                 Ok(Box::new(Speakers(speakers)))
             }
             "spotify-connect" => {
@@ -673,6 +708,7 @@ impl Plugins for Linked {
                 let connect = Rc::new(RefCell::new(connect));
                 (self.connects.borrow_mut()).push(ConnectOf {
                     connect: Rc::downgrade(&connect),
+                    fuse: fuse.clone(),
                     source,
                     said: None,
                 });
@@ -708,7 +744,7 @@ impl Plugins for Linked {
                     }
                 };
                 let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
-                (self.simulated.borrow_mut()).push((Rc::downgrade(&output), clock));
+                (self.simulated.borrow_mut()).push((Rc::downgrade(&output), clock, fuse.clone()));
                 Ok(Box::new(Shared(output)))
             }
             _ => Err("this program has no such output plugin".into()),
@@ -723,6 +759,17 @@ impl Plugins for Linked {
         plugin: &Slug,
         settings: &Settings,
         host: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Surface>, String> {
+        self.fused_surface(plugin, settings, host, &Fuse::default())
+    }
+
+    /// The program polls the surface `streamdeck` through `fuse`.
+    fn fused_surface(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+        fuse: &Fuse,
     ) -> Result<Box<dyn Surface>, String> {
         match plugin.as_str() {
             "virtual-surface" => {
@@ -777,7 +824,7 @@ impl Plugins for Linked {
                     crate::say(&line);
                 }
                 let plugin = Rc::new(RefCell::new(plugin));
-                self.decks.borrow_mut().push(Rc::downgrade(&plugin));
+                (self.decks.borrow_mut()).push((Rc::downgrade(&plugin), fuse.clone()));
                 Ok(Box::new(Decks(plugin)))
             }
             _ => Err("this program has no such surface plugin".into()),
@@ -1175,6 +1222,57 @@ mod tests {
             start_ms,
             account: None,
         }
+    }
+
+    /// An output the program ticks and a surface, with nothing placed.
+    const TICKED: &str = r#"
+schema: 1
+outputs:
+  browser: { plugin: simulated-output, settings: { speed: 1 } }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 1, columns: 2, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Rodzina, home: start }
+screens:
+  start: { name: Start, placements: {} }
+"#;
+
+    /// What the program does with an instance at each step goes through the fuse the node made it with (F-PLG-4): a
+    /// panic there fails the instance in the node, which lets it go, and the program calls it no more.
+    #[test]
+    fn a_panic_in_a_step_of_the_program_fails_the_instance_in_the_node() {
+        let config = jukelet_host::config::parse(TICKED, "home.yaml").expect("a valid document");
+        let plugins = Rc::new(Linked::default());
+        let mut node = Node::start(&config, &*plugins, None).expect("the node starts");
+        let mut tick = Rc::clone(&plugins).ticker(None);
+        tick(&mut node);
+        let fuse = (plugins.simulated.borrow().first())
+            .map(|(_, _, fuse)| fuse.clone())
+            .expect("the program ticks the output");
+        // As the output's tick would, were it to panic.
+        assert_eq!(
+            fuse.call("tick", || panic!("made to panic in tick")),
+            None::<()>
+        );
+        node.pump();
+        let line = "output 'browser' (plugin 'simulated-output') panicked in tick: made to panic in tick. It is \
+                    asked nothing more until the node starts again or the configuration changes it: its devices \
+                    count as gone, and what they play goes on until it ends";
+        assert_eq!(node.take_log(), [line]);
+        assert!(
+            node.overview(&jukelet_host::caller::Caller::local())
+                .outputs
+                .is_empty()
+        );
+        tick(&mut node);
+        assert!(
+            plugins.simulated.borrow().is_empty(),
+            "the node let the instance go, and the program forgot it"
+        );
     }
 
     /// A source instance as a configuration document writes it.
@@ -1622,7 +1720,7 @@ mod tests {
             )
             .expect("the output is made");
         let handed: Vec<(Vec<String>, Option<String>)> = (plugins.handouts().into_iter())
-            .map(|(_, accounts, default)| {
+            .map(|(_, _, accounts, default)| {
                 let keys = accounts.into_iter().map(|(key, _)| key).collect();
                 (keys, default)
             })
@@ -1655,7 +1753,7 @@ mod tests {
             )
             .expect("the output is made");
         let defaults: Vec<Option<String>> = (plugins.handouts().into_iter())
-            .map(|(_, _, default)| default)
+            .map(|(_, _, _, default)| default)
             .collect();
         assert_eq!(defaults, [Some("kids".to_owned())]);
         drop(output);

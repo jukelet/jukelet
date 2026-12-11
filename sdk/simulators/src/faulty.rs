@@ -67,7 +67,10 @@ impl Faults {
     }
 
     /// Counts the call and, if it is armed, fails it. The lock is let go before, so that the panic poisons nothing.
-    fn strike(&self, call: &str) {
+    ///
+    /// The wrapped plugin's calls of the contract do this themselves. A test calls it for a call that a program makes
+    /// of a plugin itself, outside the contract, as one that polls the plugin's devices, named as the program names it.
+    pub fn strike(&self, call: &str) {
         let fault = {
             let mut armed = self.armed();
             armed.calls.push(call.to_owned());

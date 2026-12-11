@@ -15,6 +15,7 @@ mod marks;
 mod trace;
 pub use api::Media;
 use contain::Contained;
+pub use contain::Fuse;
 
 /// What a sound is for (F-ACT-11): the announcement it becomes once it is made, with the text it says, or none, as it
 /// is made ahead of time for the configuration of this number.
@@ -137,6 +138,31 @@ pub trait Plugins {
         settings: &Settings,
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Surface>, String>;
+    /// The output the node makes, as [`output`](Self::output) makes it. A program that also calls the instance
+    /// itself, outside the node, as it polls the devices of its plugins, makes those calls through `fuse`
+    /// ([`Fuse::call`]), so that a panic in them is contained as one in the node's calls is (F-PLG-4).
+    fn fused_output(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Output>, String> {
+        let _ = fuse;
+        self.output(plugin, settings, host)
+    }
+    /// The surface the node makes, as [`surface`](Self::surface) makes it, with its `fuse` as for
+    /// [`fused_output`](Self::fused_output).
+    fn fused_surface(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Surface>, String> {
+        let _ = fuse;
+        self.surface(plugin, settings, host)
+    }
 }
 
 /// A sign-in the program keeps something of (F-CFG-10), as the node is told of it: the keys it was kept under, and
@@ -1231,7 +1257,9 @@ impl Node {
         let mut sources = BTreeMap::new();
         for (key, instance) in &config.sources {
             let requests = crate::http::Requests::default();
-            match contain::made(|| plugins.source_of(key, instance, &requests)) {
+            match contain::made(Fuse::default(), |_| {
+                plugins.source_of(key, instance, &requests)
+            }) {
                 Ok(plugin) => {
                     let instance =
                         SourceInstance::new(instance.clone(), plugin, requests, cache.clone());
@@ -2079,7 +2107,9 @@ impl Node {
                 continue;
             }
             let requests = crate::http::Requests::default();
-            match contain::made(|| plugins.source_of(key, instance, &requests)) {
+            match contain::made(Fuse::default(), |_| {
+                plugins.source_of(key, instance, &requests)
+            }) {
                 Ok(plugin) => {
                     let mut made =
                         SourceInstance::new(instance.clone(), plugin, requests, self.cache.clone());
@@ -7035,7 +7065,8 @@ fn new_output(
         queue: queue.clone(),
         origin: Origin::Output(number),
     });
-    match contain::made(|| plugins.output(&instance.plugin, &instance.settings, sink)) {
+    let made = |fuse: &Fuse| plugins.fused_output(&instance.plugin, &instance.settings, sink, fuse);
+    match contain::made(Fuse::default(), made) {
         Ok(plugin) => Ok((
             number,
             OutputInstance {
@@ -7065,7 +7096,9 @@ fn new_surface(
         queue: queue.clone(),
         origin: Origin::Surface(number),
     });
-    match contain::made(|| plugins.surface(&instance.plugin, &instance.settings, sink)) {
+    let made =
+        |fuse: &Fuse| plugins.fused_surface(&instance.plugin, &instance.settings, sink, fuse);
+    match contain::made(Fuse::default(), made) {
         Ok(plugin) => Ok((
             number,
             SurfaceInstance {
