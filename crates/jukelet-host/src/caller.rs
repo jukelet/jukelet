@@ -149,10 +149,13 @@ impl Grants {
 
 /// Who asks for an operation of the API: a user, or whoever uses the API on this machine; the profile it acts as;
 /// and what it may do.
+///
+/// A caller does not answer as its role: its role decides its grants when it is made, and an operation decides from
+/// the grants. A narrower caller, as a token's, has fewer grants and the same role, so a decision taken from the role
+/// would let it do what its scopes leave out (ADR 0023: a token can never exceed its user's permissions).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Caller {
     user: Option<String>,
-    role: Role,
     acting_profile: Option<ConfigKey>,
     grants: Grants,
 }
@@ -163,12 +166,10 @@ impl Caller {
     /// has the configuration and the identity data too, which the API could not keep from them. It acts as no
     /// profile of its own, so what it plays belongs to the household's profile.
     pub fn local() -> Self {
-        let role = Role::Administrator;
         Self {
             user: None,
-            role,
             acting_profile: None,
-            grants: Grants::of(role, &Access::none(), &Access::Every),
+            grants: Grants::of(Role::Administrator, &Access::none(), &Access::Every),
         }
     }
 
@@ -193,28 +194,26 @@ impl Caller {
         }
         Ok(Self {
             user: Some(name.into()),
-            role,
             acting_profile,
             grants,
         })
     }
 
     /// The same caller with only what both its grants and `limit` give, as for a request made with a token whose
-    /// scopes leave something out. A caller can never gain a grant this way.
+    /// scopes leave something out. A caller can never gain a grant this way. An acting profile that the narrower
+    /// caller may neither view nor activate does not stay: the narrower caller acts as the household's profile.
     #[must_use]
     pub fn within(mut self, limit: &Grants) -> Self {
         self.grants = self.grants.and(limit);
+        if (self.acting_profile.as_ref()).is_some_and(|profile| !self.grants.may_act_as(profile)) {
+            self.acting_profile = None;
+        }
         self
     }
 
     /// The user who asks; none for whoever uses the API on this machine.
     pub fn user_name(&self) -> Option<&str> {
         self.user.as_deref()
-    }
-
-    /// The caller's role.
-    pub fn role(&self) -> Role {
-        self.role
     }
 
     /// The profile the caller acts as, which owns what it plays; none for the household's profile.
