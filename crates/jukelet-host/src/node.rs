@@ -64,7 +64,7 @@ use jukelet_core::{
     Core, Effect, Event, Input, Output as CoreOutput, PinOutcome, PlayId, Refusal, RequestOutcome,
     Setup, SourceSignIns, StationSetup, SurfaceId, Transport,
 };
-use jukelet_domain::id::{ConfigKey, ItemId, Slug};
+use jukelet_domain::id::{ConfigKey, ItemId, NodeId, Slug};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{
@@ -1460,7 +1460,9 @@ impl Node {
         if let Some(cache) = node.cache.clone() {
             node.pictures.use_cache(cache);
         }
-        // What the core kept before, before anything shows or plays.
+        // Who the node is, before the core makes an identifier, and what the core kept before, before anything shows or
+        // plays.
+        node.identify();
         node.restore(jukelet_core::RESTORED);
         // And the waits services asked for, before any source is asked.
         node.restore_waits();
@@ -2654,6 +2656,11 @@ impl Node {
     /// What the core's time service says now (ADR 0018): nothing before the node has a clock.
     pub fn time(&self) -> Option<jukelet_core::time::Now> {
         self.core.now()
+    }
+
+    /// The node's identifier (F-NODE-3), which its state keeps from the first start on.
+    pub fn identifier(&self) -> NodeId {
+        self.core.node()
     }
 
     /// Tells the core the time that went by and that it was not told yet.
@@ -5635,6 +5642,61 @@ impl Node {
         }
     }
 
+    /// Gives the core the node's identifier (F-NODE-3, ADR 0020), which the store keeps in [`NODE`]: made at random at
+    /// the first start and kept from then on. One that cannot be read is replaced by a new one; when the store cannot
+    /// be read or written, the node takes one for this run. The log says each of these.
+    fn identify(&mut self) {
+        let node = match self.store.get(NODE, IDENTIFIER) {
+            Ok(Some(value)) => match serde_json::from_slice::<NodeId>(&value) {
+                Ok(node) => Some(node),
+                Err(_) => {
+                    self.log.push(
+                        "the node's identifier could not be read; the node takes a new one".into(),
+                    );
+                    None
+                }
+            },
+            Ok(None) => None,
+            Err(error) => {
+                self.log.push(format!(
+                    "the node's identifier could not be read: {error}; the node takes one for this run"
+                ));
+                let node = self.new_identifier();
+                self.step(Input::NodeIdentified { node });
+                return;
+            }
+        };
+        let node = node.unwrap_or_else(|| {
+            let node = self.new_identifier();
+            let kept = self.store.apply(vec![jukelet_core::storage::Write::Put {
+                collection: NODE.into(),
+                key: IDENTIFIER.into(),
+                value: serde_json::to_vec(&node).expect("an identifier is written as JSON"),
+            }]);
+            if let Err(error) = kept {
+                self.log.push(format!(
+                    "the node's identifier could not be kept: {error}; it serves this run only"
+                ));
+            }
+            node
+        });
+        self.step(Input::NodeIdentified { node });
+    }
+
+    /// A new node identifier, drawn at random so that the nodes of a household differ. If the system gives no random
+    /// bytes, the time of the clock in nanoseconds serves, and the log says so.
+    fn new_identifier(&mut self) -> NodeId {
+        let mut bytes = [0; 8];
+        if let Err(error) = getrandom::fill(&mut bytes) {
+            self.log.push(format!(
+                "the system gave no random bytes for the node's identifier: {error}; the clock's time serves"
+            ));
+            let since = (wall().duration_since(SystemTime::UNIX_EPOCH)).unwrap_or_default();
+            bytes = (since.as_nanos() as u64).to_le_bytes();
+        }
+        NodeId::new(u64::from_le_bytes(bytes))
+    }
+
     /// Gives the core the records of each collection it keeps, as the store has them now.
     fn restore(&mut self, collections: &[&str]) {
         self.restoring = true;
@@ -6955,6 +7017,10 @@ pub(crate) fn station_output(config: &Config, key: &ConfigKey) -> Option<ConfigK
 
 /// The journal of the interactions the station blocked (S-09), each entry a [`Journaled`] written as JSON.
 pub(crate) const BLOCKED: &str = "blocked";
+/// The collection of what the host keeps about the node itself: its identifier in [`IDENTIFIER`].
+pub const NODE: &str = "node";
+/// The node's identifier (F-NODE-3), as JSON text such as `"nod_028t5cy4tqkff"`.
+pub const IDENTIFIER: &str = "identifier";
 /// The collection of the waits the services of sources asked for (D232): a record for each source whose service asked
 /// to be left alone, its key the source's key and its value the source's plugin and the moment the wait ends, in
 /// seconds since 1970 in UTC, as `spotify 1796753454`. A node that restarts within a wait does not ask the source
