@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn topics_and_filters_are_checked() {
-        assert_eq!(check_topic("jukelet/output/salon/state"), Ok(()));
+        assert_eq!(check_topic("jukelet/output/den/state"), Ok(()));
         assert_eq!(check_topic("jukelet/ąę"), Ok(()));
         for topic in ["", "jukelet/+/state", "jukelet/#", "a\0b"] {
             assert!(

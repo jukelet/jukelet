@@ -110,7 +110,7 @@ fn publishes_retained_and_plain_messages() {
     let mut client = start(&settings(&broker));
     until(&mut client, connected);
     client
-        .publish_retained("jukelet/output/salon/state", b"playing")
+        .publish_retained("jukelet/output/den/state", b"playing")
         .unwrap();
     client.publish("jukelet/event", b"pressed").unwrap();
     let seen = broker.wait_for(|seen| {
@@ -127,24 +127,24 @@ fn publishes_retained_and_plain_messages() {
         sent,
         [
             ("jukelet/status", true),
-            ("jukelet/output/salon/state", true),
+            ("jukelet/output/den/state", true),
             ("jukelet/event", false)
         ]
     );
     assert_eq!(
-        broker.retained("jukelet/output/salon/state").as_deref(),
+        broker.retained("jukelet/output/den/state").as_deref(),
         Some(&b"playing"[..])
     );
     assert_eq!(broker.retained("jukelet/event"), None);
     // An empty retained message takes the kept one away.
     client
-        .publish_retained("jukelet/output/salon/state", b"")
+        .publish_retained("jukelet/output/den/state", b"")
         .unwrap();
     broker.wait_for(|seen| {
         seen.iter()
-            .any(|seen| published(seen, "jukelet/output/salon/state", b""))
+            .any(|seen| published(seen, "jukelet/output/den/state", b""))
     });
-    assert_eq!(broker.retained("jukelet/output/salon/state"), None);
+    assert_eq!(broker.retained("jukelet/output/den/state"), None);
 }
 
 #[test]
