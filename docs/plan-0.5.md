@@ -148,7 +148,7 @@ A decision number names one decision in the whole project. D235 to D252 belong t
 |---|---|---|---|
 | D274 | Where the recorder runs | In the core, beside the rule log; the host only reads, folds and trims | Only the core's state knows owner, origin and heard time; D104 is the precedent |
 | D275 | How detail is laid out | One journal per profile; the host's fold builds the day index | Deleting a profile becomes a truncation, and the core does not know a position until the store answers |
-| D276 | How a period is deleted | Add an erase of a position range to the port, and to the criteria for choosing the Embedded store | ADR 0006's journal operations cannot remove a period from the middle |
+| D276 | How a period is deleted | Add an erase of a position range to the port, and to the criteria for choosing the Embedded store | ADR 0006's journal operations cannot remove a period from the middle. Built in H1, the criterion in `roadmap.md` E1; **put to the owner, built as recommended** |
 | D277 | Shape of a listening record | An entry at the start and one at the end, versioned, paired by the fold | A power cut must not erase a whole chapter from "recently played" |
 | D278 | Statistics without history | Not possible: history off writes nothing at all | S-08 says nothing appears in history or statistics |
 | D279 | Defaults | The household switch is off until enabled; profiles are on once it is | NF-PRIV-1 and F-STAT-1's "enabled", against the draft's `default: true` |
@@ -160,7 +160,7 @@ A decision number names one decision in the whole project. D235 to D252 belong t
 | D285 | Recently and most played | Answered by the host at the press; most played over 30 days | ADR 0017 says "through the history service"; history is not among the collections restored at start |
 | D286 | Delete and export permission | Delete needs view plus confirmation of a privileged operation; export needs view | ADR 0013's table has neither row |
 | D287 | Retention | 90 days of detail and 3 years of totals on every host; the audit trail as D83 | The node does not know its variant |
-| D288 | Unrecoverable deletion | `secure_delete` on, and J4 | SQLite keeps deleted rows in free pages |
+| D288 | Unrecoverable deletion | `secure_delete` on, and J4 | SQLite keeps deleted rows in free pages. `secure_delete` built in H1 with one addition: the write-ahead log keeps copies of the old pages, so the store truncates it after an erasure (see H1); **put to the owner, built as recommended** |
 | D289 | Backup mechanism | `VACUUM INTO`; restore only while the node is stopped; new names `backups/` and `state.lock`, recorded as D77 recorded the others | Readers already share the file (`jukelet-host/tests/storage.rs:118-134`). **Put to the owner, built as recommended** in J1 (`VACUUM INTO`, `state.lock`); `backups/` comes with J2 |
 | D290 | Identity backup | CLI only, owner-readable, never in an export | F-CFG-6, but a restore without it loses every sign-in. **Put to the owner, built as recommended** in J1 |
 | D291 | CSV | Made by clients from JSON pages | Every operation returns JSON |
@@ -289,7 +289,7 @@ The loopback server uses `Caller::local()`.
 
 | id | what is built | needs hardware | state |
 |---|---|---|---|
-| H1 | The storage port can erase a range of a journal's positions and read a journal's last position. Both go into the contract suite, `MemoryStore` and `SqliteStore`; `SqliteStore` also turns on `secure_delete`. F-STAT-5, NF-PRIV-1. Files: `jukelet-core/src/storage.rs`, `storage/contract.rs`, `storage/memory.rs`, `jukelet-host/src/storage.rs`. Shared files: none. Needs: none | no | |
+| H1 | The storage port can erase a range of a journal's positions and read a journal's last position. Both go into the contract suite, `MemoryStore` and `SqliteStore`; `SqliteStore` also turns on `secure_delete`. F-STAT-5, NF-PRIV-1. Files: `jukelet-core/src/storage.rs`, `storage/contract.rs`, `storage/memory.rs`, `jukelet-host/src/storage.rs`. Shared files: none. Needs: none | no | yes (2026-12-11): `Write::Erase { journal, from, before }` drops the entries in `from..before`, and `Store::last` gives the position of the last entry ever appended (0 for none; truncation and erasure keep it). Both are in the contract suite, `MemoryStore` and `SqliteStore`. `SqliteStore` turns on `secure_delete`. Checked that day against the bundled SQLite 3.54.1 in tests: the database file is overwritten with zeros, but the write-ahead log keeps copies of the old pages until it is truncated. So after a batch with an erasure the store runs `wal_checkpoint(TRUNCATE)` without waiting, and while a reader keeps the log, it tries again after each later batch. Only an erasure truncates the log: H9 erases a person's deletion, also a whole journal (`from` 0, `before` `u64::MAX`), rather than truncating it. Not measured: the extra writes (zeroed free pages, the checkpoint). Not covered: copies that the file system or the SD card's controller keep |
 | H2 | The configuration gets switches and periods: `history` and `statistics` on a profile, and the household's switch and retention periods. Documented in `config-schema.md` as "History as built". F-STAT-1, F-STAT-6, C-06. Files: `jukelet-core/src/config.rs` (`ProfileDocument`, `HouseholdDocument`), `profile.rs`. Shared files: `docs/config-schema.md`; `ProfileDocument` is also changed by stage P (`visibility`). Needs: none | no | |
 | H3 | A node identifier, made by the host at first start and kept in `state.db`. Record identifiers as ADR 0020 describes them (time-service time, a logical counter and the node), made by the core. F-NODE-3. Files: `jukelet-domain/src/id/`, `jukelet-core/src/lib.rs`, `jukelet-host/src/node.rs`, `jukeletd/src/run.rs`. Shared files: none. Needs: none | no | |
 | H4 | The recorder, as `jukelet-core/src/history.rs` beside `rule_log.rs`. It follows sessions the way `settle_counters` does (`lib.rs:1982`). It appends to `history/<profile>`, in the step's batch, one entry when an item first becomes audible and one when it ends or the node shuts down. Each entry holds: item, title, owner, session, output, station, origin, times with their confidence, heard time, finished, and started by itself. It writes nothing when history is off, and nothing for announcements or for playback started outside Jukelet. Core tests cover radio with an announcement and a foreign playlist. F-STAT-1, F-STAT-2, F-STAT-6. Files: `history.rs` (new), `lib.rs`, `playback.rs` (the session keeps the kind of press that started it). Shared files: none, but `playback.rs` and `lib.rs` are also changed by stage P. Needs: H2, H3 | no | |
@@ -462,6 +462,7 @@ Read on 2026-12-11. A row that meets one of these either builds what the documen
   batch is applied at once with a full sync (`lib.rs:7825-7830`, `node.rs:4371, 5399`). ADR 0017's "never block the bus"
   is therefore not met either.
 - ADR 0006's journal operations cannot delete the period that F-STAT-5 and ADR 0017 ask to delete (`storage.rs:27-40`).
+  H1 added an erasure and a read of the last position to the port (D276); the ADR still lists three operations.
 - ADR 0006 asks for a check at start, automatic backups and a snapshot before each migration. None of these exists
   (`jukelet-host/src/storage.rs:49-87`).
 - ADR 0020 says every event and record carries a node identifier and a logical clock. Nothing does, and session numbers
@@ -498,6 +499,7 @@ Of history and backups:
 
 - The WebUI.
 - The behaviour of `VACUUM INTO` and `secure_delete` in rusqlite 0.43 with its bundled SQLite, taken from memory of
-  SQLite's documentation and not checked that day. J1 checked `VACUUM INTO` (see its row).
+  SQLite's documentation and not checked that day. J1 checked `VACUUM INTO` and H1 checked `secure_delete` later that
+  day (see their rows).
 - The full texts of `plan-0.3.md` and `plan-0.4.md`, the Embedded store, and MCP.
 - Nothing was built or run.
