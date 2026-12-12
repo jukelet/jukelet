@@ -66,6 +66,7 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | Tool | Why |
 |---|---|
 | `account_sign-in_begin` | A person signs an account in, with `jukelet accounts sign-in`. |
+| `account_sign-in_complete` | A person signs an account in, on the WebUI's page of accounts. |
 | `account_sign-in_finish` | A person signs an account in, with `jukelet accounts sign-in`. |
 | `account_sign-out` | A person signs an account out, with `jukelet accounts sign-out`. |
 | `audit_log` | The audit trail says who changed what on the node, for an administrator to read. |

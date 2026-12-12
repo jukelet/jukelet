@@ -53,7 +53,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
+use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
@@ -152,12 +152,18 @@ enum Call {
     Users(Users, oneshot::Sender<Result<serde_json::Value, Error>>),
     Overview(oneshot::Sender<Result<serde_json::Value, Error>>),
     Compatibility(oneshot::Sender<Result<serde_json::Value, Error>>),
+    /// The begin, and the origin of the page that asks, as the request's `Origin` says.
     BeginSignIn(
         BeginSignIn,
+        Option<String>,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     FinishSignIn(
         FinishSignIn,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    CompleteSignIn(
+        CompleteSignIn,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
     SignOut(SignOut, oneshot::Sender<Result<serde_json::Value, Error>>),
@@ -667,12 +673,18 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         }
         Call::Overview(answer) => drop(answer.send(node.overview(caller).map(json))),
         Call::Compatibility(answer) => drop(answer.send(node.compatibility(caller).map(json))),
-        Call::BeginSignIn(begin, answer) => {
-            drop(answer.send(node.begin_sign_in(caller, &begin).map(json)))
-        }
+        Call::BeginSignIn(begin, page, answer) => drop(
+            answer.send(
+                node.begin_sign_in_from(caller, &begin, page.as_deref())
+                    .map(json),
+            ),
+        ),
         Call::SignOut(out, answer) => drop(answer.send(node.sign_out(caller, &out).map(json))),
         Call::FinishSignIn(finish, answer) => {
             drop(answer.send(node.finish_sign_in(caller, &finish).map(json)))
+        }
+        Call::CompleteSignIn(complete, answer) => {
+            drop(answer.send(node.complete_sign_in(caller, &complete).map(json)))
         }
         Call::AccountNotices(answer) => drop(answer.send(node.account_notices(caller).map(json))),
         Call::ConfigChange(change, answer) => {
@@ -1096,9 +1108,11 @@ async fn command(
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         BeginSignIn::NAME => match serde_json::from_slice::<BeginSignIn>(&body) {
-            Ok(begin) => answer(&api, caller, |reply| Call::BeginSignIn(begin, reply))
-                .await
-                .into_response_or_error(),
+            Ok(begin) => answer(&api, caller, |reply| {
+                Call::BeginSignIn(begin, asked.origin.clone(), reply)
+            })
+            .await
+            .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
         SignOut::NAME => match serde_json::from_slice::<SignOut>(&body) {
@@ -1166,6 +1180,16 @@ async fn command(
                 ErrorKind::Validation,
                 "malformed",
                 "the command takes `source`, `account` and `answer`, each a text",
+            ),
+        },
+        CompleteSignIn::NAME => match serde_json::from_slice::<CompleteSignIn>(&body) {
+            Ok(complete) => answer(&api, caller, |reply| Call::CompleteSignIn(complete, reply))
+                .await
+                .into_response_or_error(),
+            Err(_) => failure(
+                ErrorKind::Validation,
+                "malformed",
+                "the command takes `state`, and `code` or `error`, each a text",
             ),
         },
         _ => failure(

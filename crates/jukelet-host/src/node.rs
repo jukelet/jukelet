@@ -1173,6 +1173,8 @@ pub struct Node {
     accounts_now: bool,
     /// Why a source did not say its accounts when it was last asked, said in the log once.
     accounts_unsaid: BTreeMap<ConfigKey, String>,
+    /// The sign-ins the node began and waits for, with their states.
+    sign_ins: sign_ins::SignIns,
     /// The accounts of the configuration that their source did not name when it was last asked, said in the log
     /// once: a sign-in cannot mend them, only the configuration or the plugin.
     accounts_unknown: BTreeMap<ConfigKey, BTreeSet<Slug>>,
@@ -1510,6 +1512,7 @@ impl Node {
             accounts_in: ACCOUNTS_EVERY,
             accounts_now: false,
             accounts_unsaid: BTreeMap::new(),
+            sign_ins: sign_ins::SignIns::default(),
             accounts_unknown: BTreeMap::new(),
             refusing: BTreeSet::new(),
             refusing_said: BTreeSet::new(),

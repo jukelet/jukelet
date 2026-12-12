@@ -124,6 +124,7 @@ of its own.
 |---|---|
 | `account.notices` | administer |
 | `account.sign-in.begin` | administer |
+| `account.sign-in.complete` | administer |
 | `account.sign-in.finish` | administer |
 | `account.sign-out` | administer |
 | `audit.log` | administer |

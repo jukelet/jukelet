@@ -582,11 +582,18 @@
       },
       "BeginSignIn": {
         "additionalProperties": false,
-        "description": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before\nfor it. Refused with `validation` for a source or an account the configuration does not have (`unknown-source`,\n`unknown-account`), and with `unavailable` for a source that has no sign-in (`not-supported`) or cannot begin one.",
+        "description": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before\nfor it. What is brought back for it is taken for ten minutes. Refused with `validation` for a source or an\naccount the configuration does not have (`unknown-source`, `unknown-account`) and for an `origin` the node does\nnot send a browser back to (`origin-not-the-page`, `origin-not-local`), and with `unavailable` for a source that\nhas no sign-in (`not-supported`) or cannot begin one.",
         "properties": {
           "account": {
             "description": "The account's key in the configuration.",
             "type": "string"
+          },
+          "origin": {
+            "description": "The origin of the node's page that begins the sign-in, as the browser writes it (`location.origin`), for the\nservice's answer to come back to that page: the project's relay page sends the browser to\n`<origin>/accounts/finish`, which completes the sign-in with `account.sign-in.complete`. Taken only from that\npage itself, as the request's `Origin` says, and only on a local network: an address of loopback, of a private\nnetwork or of a link, a name of one label, or a name under `local`, `lan`, `home`, `home.arpa`, `internal` or\n`localhost`, as the relay page takes. Without it, the relay page shows the address for the person to copy.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "source": {
             "type": "string"
@@ -824,6 +831,34 @@
           "outputs",
           "transformers",
           "cells"
+        ],
+        "type": "object"
+      },
+      "CompleteSignIn": {
+        "additionalProperties": false,
+        "description": "`account.sign-in.complete`: completes a sign-in with the service's answer as the node's page `/accounts/finish`\nwas opened with it, by the project's relay page: the state the node gave the sign-in, with the code or the\nservice's refusal. The node finds the sign-in by its state, so the page need not know which account it is for.\n\nAnswered and refused as `account.sign-in.finish` is, and the source and the account are named in the answer. A\nstate of no sign-in that waits, or of one begun more than ten minutes before, is refused with `conflict`\n(`not-begun`); a state that has been answered with another code is refused with `conflict` (`answered`), so that\nthe first answer is the one that counts; the service's refusal, as when the person did not agree, with\n`permission` (`refused-by-service`). Refused with `validation` (`malformed`) unless it has exactly one of `code`\nand `error`.",
+        "properties": {
+          "code": {
+            "description": "The code the service sent back, when the person agreed. It is a secret for a few minutes: the node keeps it out\nof its log.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "description": "The service's word for why it did not sign the account in, as `access_denied`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "The state the service sent back.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
         ],
         "type": "object"
       },
@@ -4017,6 +4052,35 @@
         ],
         "type": "object"
       },
+      "SignInCompleted": {
+        "additionalProperties": false,
+        "description": "What became of a sign-in that was to be completed, and whose it was.",
+        "properties": {
+          "account": {
+            "description": "The account's key in the configuration.",
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/SignInState"
+          },
+          "who": {
+            "description": "What the service calls who signed in, as in [`SignInFinished`].",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source",
+          "account",
+          "state"
+        ],
+        "type": "object"
+      },
       "SignInFinished": {
         "additionalProperties": false,
         "description": "What became of a sign-in that was to be finished.",
@@ -4658,6 +4722,72 @@
           }
         ],
         "summary": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it",
+        "x-permission": "administer"
+      }
+    },
+    "/api/v1/commands/account.sign-in.complete": {
+      "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "operationId": "account.sign-in.complete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInCompleted"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`account.sign-in.complete`: completes a sign-in with the service's answer as the node's page `/accounts/finish` was opened with it, by the project's relay page: the state the node gave the sign-in, with the code or the service's refusal",
         "x-permission": "administer"
       }
     },

@@ -69,6 +69,7 @@ fn every_operation_has_its_path_and_its_method() {
         [
             "account.notices",
             "account.sign-in.begin",
+            "account.sign-in.complete",
             "account.sign-in.finish",
             "account.sign-out",
             "audit.log",

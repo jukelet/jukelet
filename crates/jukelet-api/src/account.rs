@@ -2,7 +2,9 @@
 //!
 //! A sign-in is the source's own: the node keeps none of what the service gives, and passes on what the source says.
 //! It is begun for one account of one source, a person signs in at the service in a browser, and it is finished with
-//! what the browser was sent back with.
+//! what the browser was sent back with. The node gives each sign-in a state, which the service sends back with its
+//! answer: the address the person copies has it, and a page of the node's that the project's relay page sends the
+//! browser back to hands it on with the answer (`account.sign-in.complete`).
 
 use crate::{Kind, Operation, Permission};
 use alloc::string::String;
@@ -12,8 +14,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before
-/// for it. Refused with `validation` for a source or an account the configuration does not have (`unknown-source`,
-/// `unknown-account`), and with `unavailable` for a source that has no sign-in (`not-supported`) or cannot begin one.
+/// for it. What is brought back for it is taken for ten minutes. Refused with `validation` for a source or an
+/// account the configuration does not have (`unknown-source`, `unknown-account`) and for an `origin` the node does
+/// not send a browser back to (`origin-not-the-page`, `origin-not-local`), and with `unavailable` for a source that
+/// has no sign-in (`not-supported`) or cannot begin one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct BeginSignIn {
@@ -21,6 +25,14 @@ pub struct BeginSignIn {
     pub source: ConfigKey,
     /// The account's key in the configuration.
     pub account: String,
+    /// The origin of the node's page that begins the sign-in, as the browser writes it (`location.origin`), for the
+    /// service's answer to come back to that page: the project's relay page sends the browser to
+    /// `<origin>/accounts/finish`, which completes the sign-in with `account.sign-in.complete`. Taken only from that
+    /// page itself, as the request's `Origin` says, and only on a local network: an address of loopback, of a private
+    /// network or of a link, a name of one label, or a name under `local`, `lan`, `home`, `home.arpa`, `internal` or
+    /// `localhost`, as the relay page takes. Without it, the relay page shows the address for the person to copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 impl Operation for BeginSignIn {
@@ -84,6 +96,60 @@ impl Operation for FinishSignIn {
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
     type Output = SignInFinished;
+}
+
+/// `account.sign-in.complete`: completes a sign-in with the service's answer as the node's page `/accounts/finish`
+/// was opened with it, by the project's relay page: the state the node gave the sign-in, with the code or the
+/// service's refusal. The node finds the sign-in by its state, so the page need not know which account it is for.
+///
+/// Answered and refused as `account.sign-in.finish` is, and the source and the account are named in the answer. A
+/// state of no sign-in that waits, or of one begun more than ten minutes before, is refused with `conflict`
+/// (`not-begun`); a state that has been answered with another code is refused with `conflict` (`answered`), so that
+/// the first answer is the one that counts; the service's refusal, as when the person did not agree, with
+/// `permission` (`refused-by-service`). Refused with `validation` (`malformed`) unless it has exactly one of `code`
+/// and `error`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct CompleteSignIn {
+    /// The state the service sent back.
+    pub state: String,
+    /// The code the service sent back, when the person agreed. It is a secret for a few minutes: the node keeps it out
+    /// of its log.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// The service's word for why it did not sign the account in, as `access_denied`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Neither the state nor the code is shown: a command that is printed does not give them away.
+impl core::fmt::Debug for CompleteSignIn {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("CompleteSignIn")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Operation for CompleteSignIn {
+    const NAME: &'static str = "account.sign-in.complete";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
+    type Output = SignInCompleted;
+}
+
+/// What became of a sign-in that was to be completed, and whose it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SignInCompleted {
+    #[schemars(with = "String")]
+    pub source: ConfigKey,
+    /// The account's key in the configuration.
+    pub account: String,
+    pub state: SignInState,
+    /// What the service calls who signed in, as in [`SignInFinished`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
 }
 
 /// What became of a sign-in that was to be finished.
@@ -204,6 +270,13 @@ mod tests {
             printed.contains("kids") && printed.contains("music"),
             "{printed}"
         );
+        assert!(!printed.contains("made-up"), "{printed}");
+        let complete = CompleteSignIn {
+            state: "made-up-state".into(),
+            code: Some("made-up-code".into()),
+            error: None,
+        };
+        let printed = format!("{complete:?}");
         assert!(!printed.contains("made-up"), "{printed}");
     }
 }

@@ -10,6 +10,7 @@
 
 use super::Node;
 use super::contain::NOT_SHOWN;
+use super::sign_ins;
 use crate::audit;
 use crate::caller::{Caller, ProfileScope};
 use crate::config::schema;
@@ -17,8 +18,8 @@ use crate::history::SNAPSHOTS_OWED;
 use crate::history::read::{self as history_read, NotAPeriod, Period};
 use crate::history::trim::{self as history_trim, PURGE_KEY, PURGE_OWED};
 use jukelet_api::account::{
-    BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
-    SignInState, SignOut,
+    BeginSignIn, BringBack, CompleteSignIn, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun,
+    SignInCompleted, SignInFinished, SignInState, SignOut,
 };
 use jukelet_api::audit::{Audited, Entry as Audit, Log as AuditLog, Trail};
 use jukelet_api::behaviour::{Explain, Explained, Found};
@@ -1683,22 +1684,56 @@ impl Node {
     }
 
     /// `account.sign-in.begin`: begins the sign-in of an account at its source, with a new state of the node's that
-    /// the answer is to carry.
+    /// the answer is to carry, for a program that does not ask from a page: an `origin` is refused.
     pub fn begin_sign_in(
         &mut self,
         caller: &Caller,
         begin: &BeginSignIn,
     ) -> Result<SignInBegun, Error> {
+        self.begin_sign_in_from(caller, begin, None)
+    }
+
+    /// `account.sign-in.begin` asked from a page whose origin is `page`, as the request's `Origin` says: the begin's
+    /// `origin` is taken when it is that page's, on a local network, and the state then names it, for the project's
+    /// relay page to send the browser back to `<origin>/accounts/finish`. The node keeps the state for ten minutes.
+    pub fn begin_sign_in_from(
+        &mut self,
+        caller: &Caller,
+        begin: &BeginSignIn,
+        page: Option<&str>,
+    ) -> Result<SignInBegun, Error> {
         crate::permissions::check::<BeginSignIn>(caller, None)?;
         let (source, account) = (&begin.source, &begin.account);
-        let running = self.account_of(source, account)?;
-        let state = super::sign_ins::check().map_err(|reason| Error {
+        self.account_of(source, account)?;
+        let origin = begin.origin.as_deref();
+        if let Some(why) = origin.and_then(|origin| sign_ins::refuse_origin(origin, page)) {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: match why {
+                    "origin-not-the-page" => {
+                        "a sign-in comes back only to the page that begins it, which `origin` names as the browser \
+                         writes it"
+                    }
+                    _ => {
+                        "the service's answer comes back to a page only on a local network: open the WebUI at the \
+                         node's address there, or at its name there, as one ending in `.local`"
+                    }
+                }
+                .into(),
+                reason: Some(why.into()),
+            });
+        }
+        let check = sign_ins::check().map_err(|reason| Error {
             kind: ErrorKind::Unavailable,
             message: format!("the sign-in was not begun: {reason}"),
             reason: Some("unavailable".into()),
         })?;
-        let begun = (running.begin_auth(account.clone(), state))
+        let state = sign_ins::state(&check, origin);
+        let begun = (self.account_of(source, account)?)
+            .begin_auth(account.clone(), state.clone())
             .map_err(|error| unavailable_for(source, "begin a sign-in", &error))?;
+        let now = self.running;
+        self.sign_ins.begun((source, account), state, now);
         (self.log).push(format!(
             "a sign-in of the account '{account}' of the source '{source}' was begun"
         ));
@@ -1722,11 +1757,90 @@ impl Node {
         finish: &FinishSignIn,
     ) -> Result<SignInFinished, Error> {
         crate::permissions::check::<FinishSignIn>(caller, None)?;
+        let (source, account) = (&finish.source, &finish.account);
+        self.account_of(source, account)?;
+        let now = self.running;
+        if self.sign_ins.of_account((source, account), now).is_none() {
+            return Err(not_begun(format!(
+                "no sign-in of the account '{account}' of the source '{source}' waits for an answer: begin one"
+            )));
+        }
+        self.continue_sign_in(caller, (source, account), finish.answer.clone())
+    }
+
+    /// `account.sign-in.complete`: hands the service's answer, as the node's page was sent it, to the source of the
+    /// sign-in its state names. The answer is a secret while the sign-in lasts and is not written to the log.
+    pub fn complete_sign_in(
+        &mut self,
+        caller: &Caller,
+        complete: &CompleteSignIn,
+    ) -> Result<SignInCompleted, Error> {
+        crate::permissions::check::<CompleteSignIn>(caller, None)?;
+        let malformed = |message: &str| Error {
+            kind: ErrorKind::Validation,
+            message: message.into(),
+            reason: Some("malformed".into()),
+        };
+        let (field, value) = match (&complete.code, &complete.error) {
+            (Some(code), None) => ("code", code),
+            (None, Some(error)) => ("error", error),
+            _ => {
+                return Err(malformed(
+                    "the answer has a code or the service's refusal, one of them",
+                ));
+            }
+        };
+        if value.is_empty() || value.len() > ANSWER_MOST || complete.state.len() > ANSWER_MOST {
+            return Err(malformed("the answer is not one a service gives"));
+        }
+        let answer = format!("{field}={}", form_value(value));
+        let now = self.running;
+        let waiting = match self.sign_ins.answered(&complete.state, &answer, now) {
+            Ok(waiting) => waiting,
+            Err(sign_ins::NotTaken::NotBegun) => {
+                return Err(not_begun(
+                    "no sign-in of this node waits for this answer: it was begun again, or it is over, or it was \
+                     begun more than ten minutes ago. Begin it again"
+                        .into(),
+                ));
+            }
+            Err(sign_ins::NotTaken::Answered) => {
+                return Err(Error {
+                    kind: ErrorKind::Conflict,
+                    message:
+                        "this sign-in was answered already, with another answer: that one counts"
+                            .into(),
+                    reason: Some("answered".into()),
+                });
+            }
+        };
+        let (source, account) = (waiting.source.clone(), waiting.account.clone());
+        // The source takes the answer's fields alone, as a query, with the state it was begun with.
+        let input = format!("?{answer}&state={}", form_value(&complete.state));
+        let finished = self.continue_sign_in(caller, (&source, &account), input)?;
+        Ok(SignInCompleted {
+            source,
+            account,
+            state: finished.state,
+            who: finished.who,
+        })
+    }
+
+    /// Hands what was brought back for a sign-in that waits to its source, and says what became of it. The sign-in
+    /// ends with a refusal; it waits on while the source asks its service, and when what was brought is not the
+    /// answer.
+    fn continue_sign_in(
+        &mut self,
+        caller: &Caller,
+        (source, account): (&ConfigKey, &String),
+        input: String,
+    ) -> Result<SignInFinished, Error> {
         use jukelet_plugin_api::source::AuthError;
         use jukelet_plugin_api::types::Error as PluginError;
-        let (source, account) = (&finish.source, &finish.account);
-        let finished = (self.account_of(source, account)?)
-            .continue_auth(account.clone(), finish.answer.clone());
+        let now = self.running;
+        let again = (self.sign_ins.of_account((source, account), now))
+            .is_some_and(|waiting| waiting.signed_in);
+        let finished = (self.account_of(source, account)?).continue_auth(account.clone(), input);
         let refused = |kind, reason: &str, message: String| Error {
             kind,
             message,
@@ -1735,7 +1849,33 @@ impl Node {
         if !matches!(finished, Err(AuthError::Failed(PluginError::Timeout))) {
             self.accounts_now = true;
         }
+        match &finished {
+            Err(AuthError::NotBegun | AuthError::Refused(_)) => {
+                self.sign_ins.end((source, account));
+            }
+            outcome => {
+                if let Some(waiting) = self.sign_ins.of_account((source, account), now) {
+                    match outcome {
+                        Ok(_) => {
+                            waiting.signed_in = true;
+                            waiting.asking = false;
+                        }
+                        Err(AuthError::NotTheAnswer(_)) => waiting.not_the_answer(),
+                        _ => {
+                            waiting.asking =
+                                matches!(outcome, Err(AuthError::Failed(PluginError::Timeout)))
+                        }
+                    }
+                }
+            }
+        }
         match finished {
+            // An answer brought again for a sign-in that signed the account in, as by a client whose first reply
+            // was lost: it is told so, and nothing is forgotten, logged or traced again.
+            Ok(signed_in) if again => Ok(SignInFinished {
+                state: SignInState::SignedIn,
+                who: signed_in.who,
+            }),
             Ok(signed_in) => {
                 // Who signed in may be another person at the service than before: what the account's tree listed
                 // is not theirs.
@@ -1769,14 +1909,9 @@ impl Node {
                 state: SignInState::Pending,
                 who: None,
             }),
-            Err(AuthError::NotBegun) => Err(refused(
-                ErrorKind::Conflict,
-                "not-begun",
-                format!(
-                    "no sign-in of the account '{account}' of the source '{source}' waits for an answer: begin \
-                     one"
-                ),
-            )),
+            Err(AuthError::NotBegun) => Err(not_begun(format!(
+                "no sign-in of the account '{account}' of the source '{source}' waits for an answer: begin one"
+            ))),
             Err(AuthError::NotTheAnswer(why)) => Err(refused(
                 ErrorKind::Validation,
                 "not-the-answer",
@@ -1844,6 +1979,7 @@ impl Node {
             }
         }
         let ended = self.account_of(source, account)?.end_auth(account.clone());
+        self.sign_ins.end((source, account));
         self.forget_marks(source, account, ": the account was signed out");
         if let Err(error @ (PluginError::NotSupported | PluginError::NotFound)) = &ended {
             return Err(unavailable_for(source, "sign an account out", error));
@@ -2591,6 +2727,32 @@ fn said_of(error: &jukelet_plugin_api::types::Error) -> String {
         PluginError::DeviceGone => "its device is gone".into(),
         PluginError::Timeout => "it did not answer in time".into(),
     }
+}
+
+/// The longest code, refusal or state of a service's answer the node takes: far longer than any service's.
+const ANSWER_MOST: usize = 2048;
+
+/// The refusal of an answer for which no sign-in waits.
+fn not_begun(message: String) -> Error {
+    Error {
+        kind: ErrorKind::Conflict,
+        message,
+        reason: Some("not-begun".into()),
+    }
+}
+
+/// A value as a field of a query has it: every byte but the letters, the digits, `-`, `.`, `_` and `~` as `%XX`.
+fn form_value(value: &str) -> String {
+    let mut written = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                written.push(char::from(byte));
+            }
+            other => written.push_str(&format!("%{other:02X}")),
+        }
+    }
+    written
 }
 
 /// Why a source could not do what the API asked of it for an account, by what its plugin answered. An account
