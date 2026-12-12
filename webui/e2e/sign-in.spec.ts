@@ -4,40 +4,19 @@
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import { type ChildProcess, spawn } from "node:child_process";
-import { rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createInterface } from "node:readline";
+import { ownDemo, type OwnDemo } from "./own-demo";
 
-const folder = join(tmpdir(), "jukelet-e2e-sign-in");
-let demo: ChildProcess | undefined;
+let demo: OwnDemo | undefined;
 let address = "";
 let code = "";
 
 test.beforeAll(async () => {
-  rmSync(folder, { recursive: true, force: true });
-  // The other tests' demo has built the program already.
-  demo = spawn(
-    "cargo",
-    ["run", "--locked", "--quiet", "--package", "jukeletd", "--", "demo", "--port", "0", "--require-sign-in", "--dir", folder],
-    { cwd: "..", stdio: ["ignore", "pipe", "inherit"] },
-  );
-  const lines = createInterface({ input: demo.stdout! });
-  await new Promise<void>((started, failed) => {
-    demo!.once("exit", (status) => failed(new Error(`the demo ended with ${status}`)));
-    lines.on("line", (line) => {
-      address ||= line.match(/^Jukelet demo is running at (http:\/\/\S+)$/)?.[1] ?? "";
-      code ||= line.match(/the setup code ([0-9A-Z]{4}-[0-9A-Z]{4})\.$/)?.[1] ?? "";
-      if (address && code) {
-        started();
-      }
-    });
-  });
+  demo = await ownDemo("jukelet-e2e-sign-in");
+  ({ address, code } = demo);
 });
 
 test.afterAll(() => {
-  demo?.kill();
+  demo?.stop();
 });
 
 test("the first user is set up, signs out and signs in again", async ({ page }) => {
