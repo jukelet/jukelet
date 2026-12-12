@@ -5,8 +5,9 @@ use super::*;
 use crate::caller::Caller;
 use crate::config::parse;
 use jukelet_api::Kind;
+use jukelet_api::audit::{Audited, Log as AuditLog};
 use jukelet_api::error::ErrorKind;
-use jukelet_api::node::{FailedInstance, InstanceKind};
+use jukelet_api::node::{FailedInstance, InstanceKind, RestartPlugin};
 use jukelet_api::surface::Screen;
 use jukelet_domain::tile::Live;
 use jukelet_plugin_api::output::Device as Speaker;
@@ -2104,6 +2105,128 @@ fn an_integration_that_keeps_failing_is_given_up() {
     assert_eq!(node.apply(&changed, &plugins), Ok(true));
     assert!(!Rc::ptr_eq(&plugins.bridge(), &before));
     assert_eq!(node.overview(&Caller::local()).unwrap().failed, []);
+}
+
+/// An integration given up is made anew when someone asks with `plugin.restart`, named as `node.overview` names it,
+/// and its failures count from none; the audit trail says who asked.
+#[test]
+fn an_integration_given_up_is_made_anew_when_asked() {
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    bridge_faults(&plugins).arm("integration.poll", Fault::Panic);
+    node.pump();
+    node.pump();
+    *plugins.breaking.borrow_mut() = Some("the bridge is broken".into());
+    for waited in [1, 2, 4, 8] {
+        wait_and_make_anew(&mut node, &plugins, Duration::from_secs(waited));
+    }
+    let failed = node.overview(&Caller::local()).unwrap().failed;
+    assert!(
+        matches!(
+            failed.as_slice(),
+            [FailedInstance {
+                kind: InstanceKind::Integration,
+                again_in_s: None,
+                ..
+            }]
+        ),
+        "given up: {failed:?}"
+    );
+    *plugins.breaking.borrow_mut() = None;
+    node.take_lines();
+
+    let before = plugins.bridge();
+    let restart = RestartPlugin {
+        kind: InstanceKind::Integration,
+        name: "bridge".into(),
+        station: None,
+    };
+    assert_eq!(node.restart_plugin(&Caller::local(), &restart), Ok(()));
+    assert_eq!(
+        node.take_lines(),
+        ["integration 'bridge' is made anew, as asked through the API"]
+    );
+    wait_and_make_anew(&mut node, &plugins, Duration::ZERO);
+    assert_eq!(
+        node.take_lines(),
+        ["integration 'bridge' (plugin 'simulated-integration') was made anew"]
+    );
+    assert!(!Rc::ptr_eq(&plugins.bridge(), &before), "a new instance");
+    assert_eq!(node.overview(&Caller::local()).unwrap().failed, []);
+    let trail = node
+        .audit_log(&Caller::local(), &AuditLog::default())
+        .unwrap();
+    let written: Vec<Audited> = (trail.entries.into_iter())
+        .map(|entry| entry.what)
+        .collect();
+    assert_eq!(
+        written,
+        [Audited::PluginRestarted {
+            instance: InstanceKind::Integration,
+            name: "bridge".into(),
+            station: None,
+        }]
+    );
+
+    // Asked again, now that it runs, it is refused and nothing more is written.
+    let refused = node.restart_plugin(&Caller::local(), &restart).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("not-failed"));
+    let trail = node
+        .audit_log(&Caller::local(), &AuditLog::default())
+        .unwrap();
+    assert_eq!(trail.entries.len(), 1);
+}
+
+/// The commands that bring a plugin back and clear what the node said of a replaced state database are for whoever
+/// looks after the node: an integration is refused both, and neither is done.
+#[test]
+fn an_integration_may_not_restart_a_plugin_nor_clear_a_replacement() {
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let cleared = Rc::new(std::cell::Cell::new(0));
+    let clearing = cleared.clone();
+    node.say_state_replaced(
+        jukelet_api::node::StateReplaced {
+            damage: "made-up damage".into(),
+            kept_as: "state-damaged-000001-2026-12-04T03-00-00Z.db".into(),
+            snapshot: None,
+        },
+        Box::new(move || {
+            clearing.set(clearing.get() + 1);
+            Ok(())
+        }),
+    );
+    let bridge: ConfigKey = "bridge".parse().unwrap();
+    for (name, input) in [
+        (
+            "plugin.restart",
+            r#"{"kind":"integration","name":"bridge"}"#,
+        ),
+        ("node.clear-state-replaced", "{}"),
+    ] {
+        let refused = node
+            .operate_for_integration(&bridge, Kind::Command, name, input)
+            .unwrap_err();
+        assert_eq!(
+            (refused.kind, refused.reason.as_deref()),
+            (ErrorKind::Permission, Some("not-for-integrations")),
+            "'{name}'"
+        );
+    }
+    assert_eq!(cleared.get(), 0);
+    assert!(
+        node.overview(&Caller::local())
+            .unwrap()
+            .state_replaced
+            .is_some()
+    );
+    let trail = node
+        .audit_log(&Caller::local(), &AuditLog::default())
+        .unwrap();
+    assert_eq!(trail.entries, []);
 }
 
 /// A node whose integration 'bridge', with the secret 'broker-password' in its settings, panicked in its turn and
