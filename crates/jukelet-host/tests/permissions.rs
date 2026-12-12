@@ -556,9 +556,15 @@ use std::time::Duration;
 /// A server of the household on this machine that has every caller sign in, as one of the local network must; the
 /// node keeps `users`, and says what it says on its console through the receiver.
 fn serve_signing_in(users: Users) -> (Server, std::sync::mpsc::Receiver<String>) {
+    serve_with(users, Local::SignsIn)
+}
+
+/// A server of the household on this machine, which takes a program of this machine that does not sign in as `local`
+/// says.
+fn serve_with(users: Users, local: Local) -> (Server, std::sync::mpsc::Receiver<String>) {
     let (said, console) = std::sync::mpsc::channel();
     let listen = Listen {
-        local: Local::SignsIn,
+        local,
         ..Listen::at("127.0.0.1:0".parse().unwrap())
     };
     let server = Server::start_with(listen, move |_media| {
@@ -743,6 +749,45 @@ fn every_operation_is_refused_over_http_as_the_table_says() {
             }
         }
     }
+}
+
+/// A request from this machine is a program of the machine only under a name or an address of the machine itself. One
+/// under another name was passed on by something that serves others, as a reverse proxy that keeps the name its
+/// clients asked for, and signs in.
+#[test]
+fn a_request_from_this_machine_under_another_name_signs_in() {
+    let (server, _console) = serve_with(users_of_the_household(), Local::Trusted);
+    let at = server.address();
+    let port = at.port();
+    let users = |host: &str| {
+        let host = format!("Host: {host}");
+        request(at, "GET", "/api/v1/queries/user.list", &[&host], "")
+    };
+    for machine in [format!("127.0.0.1:{port}"), format!("localhost:{port}")] {
+        assert_eq!(users(&machine).status, 200, "{machine}");
+    }
+    let proxied = users(&format!("jukelet.lan:{port}"));
+    assert_eq!(
+        (proxied.status, proxied.json()["reason"].as_str()),
+        (401, Some("not-signed-in"))
+    );
+    // A command too, with the page's own origin, as a browser behind such a proxy sends it.
+    let host = format!("Host: jukelet.lan:{port}");
+    let origin = format!("Origin: http://jukelet.lan:{port}");
+    let stop = request(
+        at,
+        "POST",
+        "/api/v1/commands/playback.stop",
+        &[&host, &origin, "Content-Type: application/json"],
+        r#"{ "output": "browser/tab" }"#,
+    );
+    assert_eq!(
+        (stop.status, stop.json()["reason"].as_str()),
+        (401, Some("not-signed-in"))
+    );
+    let status = request(at, "GET", "/api/v1/queries/session.status", &[&host], "");
+    assert_eq!(status.json()["caller"], json!("nobody"));
+    server.stop();
 }
 
 #[test]

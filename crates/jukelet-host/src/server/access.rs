@@ -180,9 +180,12 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         let caller = session.user.caller().ok()?;
         Some((caller.in_session(session.hash.clone()), session))
     });
+    // A program of this machine asks for the node under a name or an address of the machine itself. A request from
+    // this machine under another name was passed on by something that serves others, as a reverse proxy: it signs in.
+    let machine = from.is_loopback() && loopback_host(host, access.port);
     let (caller, session) = match session {
         Some((caller, session)) => (caller, Some(session)),
-        None if from.is_loopback() && access.local == Local::Trusted => (Caller::local(), None),
+        None if machine && access.local == Local::Trusted => (Caller::local(), None),
         None => (Caller::anonymous(), None),
     };
     if let (Some(token), Some(_)) = (&cookie, &session) {
@@ -377,6 +380,23 @@ pub(super) fn host_allowed(host: &str, port: u16, own: impl Fn(IpAddr) -> bool) 
         .iter()
         .any(|suffix| name.ends_with(suffix));
     labels_valid && not_a_number && local_name && name.len() <= 253
+}
+
+/// Whether `host`, which [`host_allowed`] let through, names this machine itself at `port`: `localhost`, or an address
+/// of loopback. `Origin`, where a request has one, is `host` itself, so it names this machine too.
+pub(super) fn loopback_host(host: &str, port: u16) -> bool {
+    let (name, given) = match host.strip_prefix('[') {
+        Some(rest) => match rest.split_once("]:") {
+            Some((address, port)) => (address, port),
+            None => (rest.strip_suffix(']').unwrap_or(rest), "80"),
+        },
+        None => host.rsplit_once(':').unwrap_or((host, "80")),
+    };
+    let loopback = name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback());
+    loopback && given.parse::<u16>().is_ok_and(|given| given == port)
 }
 
 /// Whether an address in `Host` is local by its form or one of this machine's.
@@ -792,6 +812,32 @@ mod tests {
 
     fn none(_: IpAddr) -> bool {
         false
+    }
+
+    #[test]
+    fn a_host_of_this_machine_is_localhost_or_an_address_of_loopback_at_the_port() {
+        for host in [
+            "localhost:7878",
+            "LOCALHOST:7878",
+            "127.0.0.1:7878",
+            "127.1.2.3:7878",
+            "[::1]:7878",
+        ] {
+            assert!(loopback_host(host, 7878), "{host}");
+        }
+        for host in [
+            "localhost:7879",
+            "localhost",
+            "jukelet.lan:7878",
+            "app.localhost:7878",
+            "192.0.2.10:7878",
+            "[2001:db8::1]:7878",
+            "[::1]",
+        ] {
+            assert!(!loopback_host(host, 7878), "{host}");
+        }
+        assert!(loopback_host("localhost", 80));
+        assert!(loopback_host("[::1]", 80));
     }
 
     #[test]

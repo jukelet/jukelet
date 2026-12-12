@@ -192,12 +192,19 @@ surface for two minutes instead. Everyone else signs in with the name and the pa
 A browser stays signed in for 30 days after it was last used, until it signs out, or until its user's password or role
 changes.
 
-A program on the node's machine may do everything without signing in: `jukelet status` there, or from another
-computer through SSH, which carries the port to the machine itself:
+A program on the node's machine may do everything without signing in, when it asks for the node under the machine's
+own name, `localhost` or `127.0.0.1`: `jukelet status` there, or from another computer through SSH, which carries the
+port to the machine itself:
 
 ```sh
 ssh -L 7878:127.0.0.1:7878 pi
 ```
+
+Jukelet 0.4 supports no reverse proxy in front of the node, as nginx or Caddy. A proxy that adds a forwarding header,
+as `X-Forwarded-For`, is refused. One that adds none passes its clients on as requests from the machine itself. If it
+keeps the name they asked for, as `jukelet.lan`, they sign in as everyone does. But nginx's own default,
+`proxy_pass http://127.0.0.1:7878;` without `proxy_set_header`, sends `Host: 127.0.0.1:7878`: the node cannot tell its
+clients from a program on the machine, and every one of them may do everything without signing in.
 
 To keep the WebUI and the API on the machine itself, as before the first user is set up on a network that others
 share, put `--loopback` into the options:
