@@ -25,7 +25,14 @@ pub struct Broker {
 
 impl Broker {
     pub fn parse(text: &str) -> Result<Broker, String> {
-        let shown = |why: &str| format!("'{text}' cannot name a broker: {why}");
+        // A text with a `@` may hold a user and a password, as `mqtt://user:password@host` does, and why it is
+        // refused goes to the node's log: it is not quoted then.
+        let shown = |why: &str| match text.contains('@') {
+            true => {
+                format!("the broker, not shown here as it has a `@`, cannot be named so: {why}")
+            }
+            false => format!("'{text}' cannot name a broker: {why}"),
+        };
         let Some(rest) = text.strip_prefix("mqtt://") else {
             if text.starts_with("mqtts://") {
                 return Err(shown("MQTT over TLS is not supported yet; use `mqtt://`"));
@@ -295,6 +302,11 @@ mod tests {
         refused("broker.lan", "write it `mqtt://<host>`");
         refused("http://broker.lan", "write it `mqtt://<host>`");
         refused("mqtt://user:made-up@broker.lan", "settings of their own");
+        // What may hold a password is not quoted.
+        for text in ["mqtt://user:made-up@broker.lan", "user:made-up@broker.lan"] {
+            let message = Broker::parse(text).unwrap_err();
+            assert!(!message.contains("made-up"), "{message}");
+        }
         refused("mqtt://broker.lan/topic", "no path");
         refused("mqtt://", "no host");
         refused("mqtt://:1883", "no host");
