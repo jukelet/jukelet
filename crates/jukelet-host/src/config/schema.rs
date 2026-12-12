@@ -10,6 +10,8 @@
 //! others, so that a client that asks for one section refers to nothing outside its answer. It carries the whole's
 //! title and description too, which say what the schema does not check, so that a reader of one section learns that
 //! as a reader of the whole does.
+//!
+//! A node's answer names the node's version, so that a program that asks a node knows whose schema it was given.
 
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -25,6 +27,10 @@ pub const TEXT: &str = include_str!(concat!(
 /// Where a schema of draft 2020-12 keeps the definitions its parts refer to, as a reference names them.
 const DEFINITIONS: &str = "#/$defs/";
 
+/// The keyword of a node's answer that names the node's version: one of this program's own, which a validator passes
+/// over, as JSON Schema lets it.
+pub const VERSION: &str = "x-jukelet-version";
+
 /// The whole schema.
 pub fn whole() -> &'static Value {
     static WHOLE: OnceLock<Value> = OnceLock::new();
@@ -39,6 +45,21 @@ pub fn sections() -> Vec<&'static str> {
         .unwrap_or_default();
     sections.sort_unstable();
     sections
+}
+
+/// What a node answers to `config.schema`: the whole schema, or one section's, with the version of this program.
+pub fn answer(section: Option<&str>) -> Result<Value, NoSuchSection> {
+    let mut schema = match section {
+        None => whole().clone(),
+        Some(section) => self::section(section)?,
+    };
+    if let Value::Object(fields) = &mut schema {
+        fields.insert(
+            VERSION.into(),
+            Value::String(env!("CARGO_PKG_VERSION").into()),
+        );
+    }
+    Ok(schema)
 }
 
 /// The schema of one section of a document: its part of the whole, with the dialect of the whole and the definitions
@@ -171,6 +192,22 @@ mod tests {
             );
             assert!(title.ends_with(&format!("`{name}`")), "{name}");
         }
+    }
+
+    /// A node's answer is the schema with the node's version, whole or by section.
+    #[test]
+    fn an_answer_names_the_version() {
+        let mut whole_answer = answer(None).unwrap();
+        let version = whole_answer.as_object_mut().unwrap().remove(VERSION);
+        assert_eq!(
+            version,
+            Some(Value::String(env!("CARGO_PKG_VERSION").into()))
+        );
+        assert_eq!(&whole_answer, whole());
+        let mut rules = answer(Some("rules")).unwrap();
+        assert!(rules.as_object_mut().unwrap().remove(VERSION).is_some());
+        assert_eq!(rules, section("rules").unwrap());
+        assert!(answer(Some("cards")).is_err());
     }
 
     #[test]

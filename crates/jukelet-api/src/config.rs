@@ -56,7 +56,7 @@ impl Operation for Overrides {
 
 /// `config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each
 /// section takes, with its options, patterns, ranges and defaults. It is the node's program's, and names nothing of
-/// the household.
+/// the household; its keyword `x-jukelet-version`, which a validator passes over, names the program's version.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Schema {

@@ -3360,7 +3360,7 @@
       },
       "Schema": {
         "additionalProperties": false,
-        "description": "`config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each\nsection takes, with its options, patterns, ranges and defaults. It is the node's program's, and names nothing of\nthe household.",
+        "description": "`config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each\nsection takes, with its options, patterns, ranges and defaults. It is the node's program's, and names nothing of\nthe household; its keyword `x-jukelet-version`, which a validator passes over, names the program's version.",
         "properties": {
           "section": {
             "description": "One section of a document, as `rules`: its schema alone, with the definitions it uses. A section the\nconfiguration does not have is refused with those it has.",

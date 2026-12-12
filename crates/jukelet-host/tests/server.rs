@@ -760,10 +760,13 @@ fn a_client_reads_the_schema_of_the_configuration() {
     let at = server.address();
     let whole = get(at, "/api/v1/queries/config.schema");
     assert_eq!(whole.status, 200);
-    assert_eq!(&whole.json(), schema::whole());
+    let mut whole = whole.json();
+    let version = whole.as_object_mut().unwrap().remove(schema::VERSION);
+    assert_eq!(version, Some(json!(env!("CARGO_PKG_VERSION"))));
+    assert_eq!(&whole, schema::whole());
     let rules = get(at, "/api/v1/queries/config.schema?section=rules");
     assert_eq!(rules.status, 200);
-    assert_eq!(rules.json(), schema::section("rules").unwrap());
+    assert_eq!(rules.json(), schema::answer(Some("rules")).unwrap());
     let refused = get(at, "/api/v1/queries/config.schema?section=cards");
     assert_eq!(refused.status, 400);
     let refused = refused.json();
