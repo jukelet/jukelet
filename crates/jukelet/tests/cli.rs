@@ -649,7 +649,7 @@ fn the_config_commands_read_the_packs_imported_in_their_namespaces() {
         "{out}"
     );
 
-    // A pack that says what a pack may not is refused where it says it, and so is the configuration.
+    // A pack that says what a pack may not is refused where it says it; a node would leave it out.
     std::fs::write(
         folder.join(".state/packs/classic-tales/more.yml"),
         PACK_MORE.replace("ours: { name", "ours: { $remove: true, name"),
@@ -660,6 +660,10 @@ fn the_config_commands_read_the_packs_imported_in_their_namespaces() {
     assert_eq!(code, Some(1));
     assert!(
         problems.starts_with(".state/packs/classic-tales/more.yml:3:"),
+        "{problems}"
+    );
+    assert!(
+        problems.ends_with("; a node would leave out the pack 'classic-tales' and run the rest\n"),
         "{problems}"
     );
 }

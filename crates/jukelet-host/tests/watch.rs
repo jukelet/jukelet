@@ -73,8 +73,8 @@ fn nothing(watcher: &Watcher) {
 }
 
 fn label(outcome: &Outcome) -> String {
-    let config = outcome.as_ref().expect("the configuration is valid");
-    config.screens[&key("stories")].placements()[0]
+    let running = outcome.as_ref().expect("the configuration is valid");
+    running.config.screens[&key("stories")].placements()[0]
         .label
         .clone()
 }
@@ -146,7 +146,7 @@ fn files_that_come_and_go_and_the_managed_file_are_seen() {
     )
     .unwrap();
     let outcome = next(&watcher);
-    assert!(outcome.unwrap().screens.contains_key(&key("music")));
+    assert!(outcome.unwrap().config.screens.contains_key(&key("music")));
 
     // The managed file appears.
     save(
@@ -159,7 +159,7 @@ fn files_that_come_and_go_and_the_managed_file_are_seen() {
     // A document is deleted.
     std::fs::remove_file(folder.join("screens/music.yaml")).unwrap();
     let outcome = next(&watcher);
-    assert!(!outcome.unwrap().screens.contains_key(&key("music")));
+    assert!(!outcome.unwrap().config.screens.contains_key(&key("music")));
 
     // What is not a document changes nothing.
     save(folder.join("notes.txt"), "remember the milk").unwrap();

@@ -1,10 +1,11 @@
 //! The packs a household imported, read from the node's state folder as the layer `packs` (ADR 0005): each in its
-//! namespace, below what the household writes, and refused where it says what a pack may not.
+//! namespace, below what the household writes, and refused where it says what a pack may not. A node leaves out a pack
+//! that fails its checks, whole, and runs the rest; a check of the configuration reports it.
 
 use jukelet_core::config::layers::Layer;
 use jukelet_domain::id::ConfigKey;
 use jukelet_host::config::watch::Watcher;
-use jukelet_host::config::{Diagnostic, Layers};
+use jukelet_host::config::{Diagnostic, Layers, LeftOut};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -176,14 +177,166 @@ fn a_pack_s_folder_is_named_after_its_namespace() {
         "tales",
         &[("pack.yaml", MANIFEST), ("stories.yaml", STORIES)],
     );
-    let problems = read(&folder).unwrap_err();
+    let layers = read(&folder).unwrap();
+    let misnamed = folder.join("state/packs/tales");
+    let expected = [format!(
+        "{}: the folder of the pack 'classic-tales' is named after its namespace: classic-tales",
+        misnamed.display()
+    )];
+    assert_eq!(said(&layers.config().unwrap_err()), expected);
+    let running = layers.running().unwrap();
+    assert_eq!(running.left_out.len(), 1);
+    assert_eq!(running.left_out[0].path, misnamed);
+    assert_eq!(said(&running.left_out[0].problems), expected);
+}
+
+/// A pack that refers to `music`, which the household defines, and a screen that is right.
+const BROKEN: &str = "\
+schema: 1
+screens:
+  fine: { name: Fine }
+  outward:
+    name: Outward
+    placements:
+      music: { order: 10, screen: music }
+";
+
+fn broken(folder: &Path) {
+    pack(
+        folder,
+        "broken",
+        &[
+            ("pack.yaml", &MANIFEST.replace("classic-tales", "broken")),
+            ("screens.yaml", BROKEN),
+        ],
+    );
+}
+
+#[test]
+fn a_pack_that_fails_its_checks_is_left_out_whole_and_the_rest_runs() {
+    let folder = folder("left-out", ALONE);
+    pack(
+        &folder,
+        "classic-tales",
+        &[("pack.yaml", MANIFEST), ("stories.yaml", STORIES)],
+    );
+    broken(&folder);
+    let layers = read(&folder).unwrap();
+    let screens_yaml = folder.join("state/packs/broken/screens.yaml");
+    let expected = [format!(
+        "{}:7:35: screens.outward.placements.music.screen: there is no screen 'music'",
+        screens_yaml.display()
+    )];
+    // A check of the configuration reports it.
+    assert_eq!(said(&layers.config().unwrap_err()), expected);
+
+    // A node runs the household's configuration and the other pack, and none of the pack that fails.
+    let running = layers
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    assert!(running.config.screens.contains_key(&key("music")));
+    assert!(
+        running
+            .config
+            .screens
+            .contains_key(&key("classic-tales/stories"))
+    );
+    assert!(!running.config.screens.contains_key(&key("broken/fine")));
+    let broken = folder.join("state/packs/broken");
+    assert_eq!(running.left_out.len(), 1);
+    assert_eq!(running.left_out[0].path, broken);
+    assert_eq!(running.left_out[0].namespace(), "broken");
     assert_eq!(
-        said(&problems),
+        running.left_out[0].lines(),
+        [
+            format!(
+                "{} is left out of the configuration, as it fails the checks of a pack:",
+                broken.display()
+            ),
+            format!("  {}", expected[0]),
+        ]
+    );
+}
+
+#[test]
+fn a_household_that_names_what_a_pack_left_out_defines_is_told_which_pack() {
+    let folder = folder(
+        "named-left-out",
+        &ALONE.replace("home: music", "home: broken/fine"),
+    );
+    broken(&folder);
+    let problems = said(&read(&folder).unwrap().running().unwrap_err());
+    let home_yaml = folder.join("home/home.yaml");
+    assert_eq!(
+        problems[1..],
         [format!(
-            "{}: the folder of the pack 'classic-tales' is named after its namespace: classic-tales",
-            folder.join("state/packs/tales").display()
+            "{}:7:33: profiles.family.home: there is no screen 'broken/fine'; it is of the pack 'broken', which is \
+             left out, as it fails its checks",
+            home_yaml.display()
         )]
     );
+}
+
+#[test]
+fn what_is_no_pack_in_the_folder_of_packs_is_left_out_and_said() {
+    let folder = folder("no-pack", ALONE);
+    pack(
+        &folder,
+        "classic-tales",
+        &[("pack.yaml", MANIFEST), ("stories.yaml", STORIES)],
+    );
+    let packs = folder.join("state/packs");
+    std::fs::write(packs.join("notes.txt"), "not a pack").unwrap();
+    let mut expected = vec![(
+        packs.join("notes.txt"),
+        "a file, which the folder of packs does not have: a pack is a folder in it, with its manifest".to_string(),
+    )];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        symlink(packs.join("classic-tales"), packs.join("linked")).unwrap();
+        expected.push((
+            packs.join("linked"),
+            "a link, which the folder of packs does not have: a pack is a folder in it, and all of it is inside \
+             that folder"
+                .into(),
+        ));
+        pack(&folder, "locked", &[("pack.yaml", MANIFEST)]);
+        let locked = packs.join("locked");
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Whoever may read every folder reads this one too.
+        if std::fs::read_dir(&locked).is_err() {
+            expected.push((locked.clone(), "cannot be read".into()));
+        }
+    }
+    let layers = read(&folder).unwrap();
+    let running = layers
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(packs.join("locked"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    }
+    assert!(
+        running
+            .config
+            .screens
+            .contains_key(&key("classic-tales/stories"))
+    );
+    expected.sort();
+    let found: Vec<(PathBuf, String)> = (running.left_out.iter())
+        .map(|left_out: &LeftOut| (left_out.path.clone(), left_out.problems[0].message.clone()))
+        .collect();
+    assert_eq!(found.len(), expected.len(), "{found:#?}");
+    for ((path, message), (expected_path, expected_message)) in found.iter().zip(&expected) {
+        assert_eq!(path, expected_path);
+        assert!(message.contains(expected_message.as_str()), "{message}");
+    }
+    assert_eq!(layers.config().unwrap_err().len(), expected.len());
 }
 
 #[test]
@@ -238,6 +391,11 @@ fn a_pack_that_comes_is_seen_by_the_watcher() {
         assert!(Instant::now() < until, "the watcher handed nothing on");
         std::thread::sleep(interval);
     };
-    let config = outcome.map_err(|problems| said(&problems)).unwrap();
-    assert!(config.screens.contains_key(&key("classic-tales/stories")));
+    let running = outcome.map_err(|problems| said(&problems)).unwrap();
+    assert!(
+        running
+            .config
+            .screens
+            .contains_key(&key("classic-tales/stories"))
+    );
 }

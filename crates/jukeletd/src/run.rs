@@ -6,7 +6,7 @@ use jukelet_host::cache::{self, Cache};
 use jukelet_host::clock::SystemClock;
 use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
-use jukelet_host::config::{Layers, folder_of};
+use jukelet_host::config::{Layers, LeftOut, folder_of};
 use jukelet_host::identity::Identity;
 use jukelet_host::node::Node;
 use jukelet_host::server::Server;
@@ -120,7 +120,12 @@ pub fn start(
     for line in layers.passed_over() {
         crate::say(line);
     }
-    let config = layers.config().map_err(said)?;
+    // A pack that fails its checks is left out, and the rest runs.
+    let running = layers.running().map_err(said)?;
+    for line in running.left_out.iter().flat_map(LeftOut::lines) {
+        crate::say(&line);
+    }
+    let config = running.config;
     // From now on the files are watched: a change is applied without a restart, or not at all (S-25).
     let watcher = Watcher::start_with_packs(
         files.into(),

@@ -400,3 +400,60 @@ fn the_packs_in_the_state_folder_are_read_and_watched() {
         node.screen().contains(r#""label":"The fox""#)
     });
 }
+
+/// A pack that fails its checks is left out, whole, and the node runs the rest: it starts, and it applies a change of
+/// the files, with the household's own configuration and the packs that pass. The log says which pack is left out.
+#[test]
+fn a_pack_that_fails_its_checks_is_left_out_at_the_start_and_on_a_change() {
+    let (folder, configuration) = household("packs-left-out");
+    let state = folder.join(".state");
+    let manifest =
+        |id: &str| format!("schema: 1\nid: {id}\nname: {{ en: A pack }}\nversion: 1.0.0\n");
+    let put = |id: &str, document: &str| {
+        let pack = state.join("packs").join(id);
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("pack.yaml"), manifest(id)).unwrap();
+        std::fs::write(pack.join("screens.yaml"), document).unwrap();
+    };
+    let screens = "schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements:\n      \
+                   wolf: { order: 10, label: The wolf }\n";
+    // It names the household's screen, which a pack may not.
+    let broken = "schema: 1\nscreens:\n  outward:\n    name: Outward\n    placements:\n      \
+                  tunes: { order: 10, screen: tunes }\n";
+    put("classic-tales", screens);
+    put("broken", broken);
+    std::fs::write(
+        folder.join("home.yaml"),
+        configuration.replace("home: tunes", "home: classic-tales/stories"),
+    )
+    .unwrap();
+
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    assert!(node.screen().contains(r#""label":"The wolf""#));
+    let left_out = |id: &str| {
+        format!(
+            "{} is left out of the configuration, as it fails the checks of a pack:",
+            state.join("packs").join(id).display()
+        )
+    };
+    until("the log names the pack left out", || {
+        node.log().contains(&left_out("broken"))
+            && node.log().contains("there is no screen 'tunes'")
+    });
+
+    // A change of the pack that passes is applied, while another that fails comes.
+    put("worse", broken);
+    std::fs::write(
+        state.join("packs/classic-tales/screens.yaml"),
+        screens.replace("The wolf", "The fox"),
+    )
+    .unwrap();
+    until("the pack's renamed tile shows", || {
+        node.screen().contains(r#""label":"The fox""#)
+    });
+    until("the log names the other pack left out", || {
+        node.log().contains(&left_out("worse"))
+    });
+    let overview = node.request("GET", "/api/v1/queries/node.overview", "");
+    assert!(overview.contains(r#""study""#), "{overview}");
+}

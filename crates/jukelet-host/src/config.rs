@@ -16,7 +16,7 @@ pub use jukelet_core::config::layers::{Effect, Layer, Override};
 use jukelet_core::config::layers::{Merged, Sheet, merge, overrides};
 use jukelet_core::config::pack::{Misfit, Namespacing, Written as PackDocument, defined, gather};
 use jukelet_core::config::templates::{self, Expanded};
-use jukelet_core::config::{Document, Problem, validate};
+use jukelet_core::config::{Document, Problem, SCHEMA, validate};
 use jukelet_domain::id::Slug;
 use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
@@ -57,6 +57,56 @@ impl fmt::Display for Diagnostic {
         }
         write!(f, "{}", self.message)
     }
+}
+
+/// A pack that a node leaves out of the configuration it runs, whole, because it fails its checks, with what is wrong
+/// with it. `jukelet config check` reports the same as problems.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftOut {
+    /// The pack's folder, or what stands in the folder of packs where a pack's folder would.
+    pub path: PathBuf,
+    pub problems: Vec<Diagnostic>,
+}
+
+impl LeftOut {
+    /// The namespace the pack would have: the name of its folder.
+    #[must_use]
+    pub fn namespace(&self) -> String {
+        (self.path.file_name()).map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    }
+
+    /// What a node says of it in its log, line by line.
+    #[must_use]
+    pub fn lines(&self) -> Vec<String> {
+        let first = format!(
+            "{} is left out of the configuration, as it fails the checks of a pack:",
+            self.path.display()
+        );
+        let problems = self.problems.iter().map(|problem| format!("  {problem}"));
+        std::iter::once(first).chain(problems).collect()
+    }
+
+    /// A pack left out for one reason, which is not in one of its documents.
+    fn because(path: &Path, message: String) -> Self {
+        LeftOut {
+            path: path.into(),
+            problems: vec![Diagnostic {
+                layer: Some(Layer::Packs),
+                file: Some(path.display().to_string()),
+                position: None,
+                path: None,
+                message,
+            }],
+        }
+    }
+}
+
+/// The configuration a node runs: valid, without the packs that fail their checks.
+#[derive(Debug, Clone)]
+pub struct Running {
+    pub config: Config,
+    /// The packs left out of it, by their paths.
+    pub left_out: Vec<LeftOut>,
 }
 
 /// The layer `defaults`: what the release brings.
@@ -106,6 +156,9 @@ impl Written {
         data(&self.text).map_err(|(position, message)| self.diagnostic(position, message))
     }
 }
+
+/// The documents as data, in their order, and the packs left out of them.
+type Contents = (Vec<Map<String, Value>>, Vec<LeftOut>);
 
 /// Where a document cannot be read, if the reader says so, and why.
 type Unreadable = (Option<(u64, u64)>, String);
@@ -168,6 +221,10 @@ pub struct Layers {
     documents: Vec<Written>,
     /// The folders that were passed over when the documents were found, each as a line for a person.
     passed_over: Vec<String>,
+    /// The packs that could not be read, which a node leaves out.
+    left_out: Vec<LeftOut>,
+    /// The folder of each pack that was read, by its namespace.
+    packs: Vec<(Slug, PathBuf)>,
 }
 
 /// The documents of the layers `files` and `packs` as a walk found them, for [`Layers::load`].
@@ -177,6 +234,8 @@ pub struct Walked {
     passed_over: Vec<String>,
     /// Each pack's folder, and its manifest and documents by their paths inside it.
     packs: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// What stands in the folder of packs and is no pack that can be read.
+    left_out: Vec<LeftOut>,
 }
 
 impl Default for Layers {
@@ -197,6 +256,8 @@ impl Layers {
                 namespace: None,
             }],
             passed_over: Vec::new(),
+            left_out: Vec::new(),
+            packs: Vec::new(),
         }
     }
 
@@ -225,7 +286,9 @@ impl Layers {
 
     /// Reads the layers from disk as [`Layers::read`] does, and the layer `packs` from the folder `packs`: each folder in
     /// it whose name does not start with a dot is a pack, read as `jukelet pack check` reads one, whose folder is named
-    /// after its namespace. A folder of packs that is not there holds none.
+    /// after its namespace. A folder of packs that is not there holds none. A pack that cannot be read, and whatever
+    /// else is in the folder of packs but a name that starts with a dot, is not an error here: a node leaves it out
+    /// ([`Layers::running`]), and [`Layers::config`] reports it.
     pub fn read_with_packs(
         files: &Path,
         managed: Option<&Path>,
@@ -257,6 +320,7 @@ impl Layers {
             documents: Vec::new(),
             passed_over: Vec::new(),
             packs: Vec::new(),
+            left_out: Vec::new(),
         };
         if files.is_dir() {
             let mut refused = Vec::new();
@@ -312,51 +376,75 @@ impl Layers {
             return Err(vec![problem(Layer::Packs, packs, message)]);
         }
         if let Some(packs) = packs {
-            walked.packs = Self::find_packs(packs)?;
+            (walked.packs, walked.left_out) = Self::find_packs(packs);
         }
         Ok(walked)
     }
 
-    /// The packs in the folder of packs, each with its files, as [`Layers::read_with_packs`] reads them.
-    fn find_packs(packs: &Path) -> Result<Vec<(PathBuf, Vec<PathBuf>)>, Vec<Diagnostic>> {
-        let in_layer = |diagnostics: Vec<Diagnostic>| -> Vec<Diagnostic> {
-            (diagnostics.into_iter())
-                .map(|diagnostic| Diagnostic {
-                    layer: Some(Layer::Packs),
-                    ..diagnostic
-                })
-                .collect()
-        };
-        let unreadable = |error: std::io::Error| {
-            in_layer(vec![Diagnostic {
-                layer: None,
-                file: Some(packs.display().to_string()),
-                position: None,
-                path: None,
-                message: format!("the folder of packs cannot be read: {error}"),
-            }])
-        };
+    /// The packs in the folder of packs, each with its files, as [`Layers::read_with_packs`] reads them, and what is
+    /// left out: a pack whose files cannot be found, and whatever else stands there, a link or a file, but a name that
+    /// starts with a dot.
+    fn find_packs(packs: &Path) -> (Vec<(PathBuf, Vec<PathBuf>)>, Vec<LeftOut>) {
         let entries = match std::fs::read_dir(packs) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            entries => entries.and_then(|entries| entries.collect::<Result<Vec<_>, _>>()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return (Vec::new(), Vec::new());
+            }
+            Err(error) => {
+                let message = format!("the folder of packs cannot be read: {error}");
+                return (Vec::new(), vec![LeftOut::because(packs, message)]);
+            }
+            Ok(entries) => entries,
         };
-        let mut folders: Vec<PathBuf> = (entries.map_err(unreadable)?.into_iter())
-            .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .map(|entry| entry.path())
-            .collect();
+        let (mut folders, mut found, mut left_out) = (Vec::new(), Vec::new(), Vec::new());
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    let message =
+                        format!("an entry of the folder of packs cannot be read: {error}");
+                    left_out.push(LeftOut::because(packs, message));
+                    continue;
+                }
+            };
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let path = entry.path();
+            // What the entry is itself: a link is not followed.
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(path),
+                Ok(kind) if kind.is_symlink() => left_out.push(LeftOut::because(
+                    &path,
+                    "a link, which the folder of packs does not have: a pack is a folder in it, and all of it is \
+                     inside that folder"
+                        .into(),
+                )),
+                Ok(_) => left_out.push(LeftOut::because(
+                    &path,
+                    "a file, which the folder of packs does not have: a pack is a folder in it, with its manifest"
+                        .into(),
+                )),
+                Err(error) => {
+                    left_out.push(LeftOut::because(&path, format!("it cannot be read: {error}")));
+                }
+            }
+        }
         folders.sort();
-        let (mut found, mut diagnostics) = (Vec::new(), Vec::new());
         for folder in folders {
             match pack::files(&folder) {
                 Ok(files) => found.push((folder, files)),
-                Err(problems) => diagnostics.extend(in_layer(problems)),
+                Err(problems) => left_out.push(LeftOut {
+                    path: folder,
+                    problems: (problems.into_iter())
+                        .map(|problem| Diagnostic {
+                            layer: Some(Layer::Packs),
+                            ..problem
+                        })
+                        .collect(),
+                }),
             }
         }
-        match diagnostics.is_empty() {
-            true => Ok(found),
-            false => Err(diagnostics),
-        }
+        (found, left_out)
     }
 
     /// The folders below the configuration folder that were passed over because the program may not read
@@ -377,6 +465,7 @@ impl Layers {
         };
         let mut layers = Layers::new();
         layers.passed_over = walked.passed_over.clone();
+        layers.left_out = walked.left_out.clone();
         let mut problems = Vec::new();
         for path in &walked.documents {
             match std::fs::read_to_string(path) {
@@ -386,8 +475,18 @@ impl Layers {
         }
         for (folder, files) in &walked.packs {
             match Self::load_pack(folder, files) {
-                Ok(documents) => layers.documents.extend(documents),
-                Err(diagnostics) => problems.extend(diagnostics),
+                Ok(documents) => {
+                    if let Some(namespace) =
+                        documents.first().and_then(|first| first.namespace.clone())
+                    {
+                        layers.packs.push((namespace, folder.clone()));
+                    }
+                    layers.documents.extend(documents);
+                }
+                Err(problems) => layers.left_out.push(LeftOut {
+                    path: folder.clone(),
+                    problems,
+                }),
             }
         }
         if let Some(path) = managed {
@@ -473,13 +572,51 @@ impl Layers {
 
     /// Merges the layers, and reads and validates the result as a whole.
     ///
-    /// Documents that are not valid YAML give one diagnostic each, and nothing further is looked at. After
-    /// that everything wrong is reported at once, except that a value which does not have the shape of the
-    /// schema (an unknown key, a wrong type) is reported alone of its kind, and hides the contradictions in
-    /// what the configuration says.
+    /// Documents of the household's that are not valid YAML give one diagnostic each, and nothing further is looked
+    /// at. After that everything wrong is reported at once, except that a value which does not have the shape of the
+    /// schema (an unknown key, a wrong type) is reported alone of its kind, and hides the contradictions in what the
+    /// configuration says. A pack that fails its checks is reported with what is wrong with it, where a node leaves it
+    /// out ([`Layers::running`]).
     pub fn config(&self) -> Result<Config, Vec<Diagnostic>> {
-        let (merged, expanded) = self.expanded()?;
-        let mut found = Finder::new(&self.documents, &merged);
+        let running = self.running()?;
+        match running.left_out.is_empty() {
+            true => Ok(running.config),
+            false => Err((running.left_out.into_iter())
+                .flat_map(|left_out| left_out.problems)
+                .collect()),
+        }
+    }
+
+    /// The configuration a node runs: the merge of the layers without the packs that fail their checks, each left out
+    /// whole ([`Layers::contents`]), read and validated as [`Layers::config`] does. What is wrong with the rest is an
+    /// error, which says so where it names something of a pack that is left out; it comes after what is wrong with
+    /// those packs.
+    pub fn running(&self) -> Result<Running, Vec<Diagnostic>> {
+        let (merged, expanded, left_out) = self.expanded()?;
+        match self.validated(&merged, &expanded) {
+            Ok(config) => Ok(Running { config, left_out }),
+            Err(diagnostics) => {
+                let namespaces: Vec<String> = left_out.iter().map(LeftOut::namespace).collect();
+                let named = |mut diagnostic: Diagnostic| {
+                    let pack = (namespaces.iter())
+                        .find(|namespace| diagnostic.message.contains(&format!("'{namespace}/")));
+                    if let Some(pack) = pack {
+                        diagnostic.message = format!(
+                            "{}; it is of the pack '{pack}', which is left out, as it fails its checks",
+                            diagnostic.message
+                        );
+                    }
+                    diagnostic
+                };
+                let packs = left_out.into_iter().flat_map(|left_out| left_out.problems);
+                Err(packs.chain(diagnostics.into_iter().map(named)).collect())
+            }
+        }
+    }
+
+    /// The merge with the rules templates make, read and validated as a whole.
+    fn validated(&self, merged: &Merged, expanded: &Expanded) -> Result<Config, Vec<Diagnostic>> {
+        let mut found = Finder::new(&self.documents, merged);
         let mut diagnostics = Vec::new();
         for problem in &merged.problems {
             let (path, message) = (problem.path.clone(), problem.message.clone());
@@ -528,15 +665,22 @@ impl Layers {
         Err(diagnostics)
     }
 
-    /// The documents as data, in their order, a pack's in its namespace. Documents that are not valid YAML give one
-    /// diagnostic each, and so does everything a pack may not say, which is not looked at further.
-    fn contents(&self) -> Result<Vec<Map<String, Value>>, Vec<Diagnostic>> {
+    /// The documents as data, in their order, a pack's in its namespace, and the packs left out because they fail
+    /// their checks: a pack that cannot be read, one with a document that is not valid YAML, and one that `jukelet pack
+    /// check` would refuse. A pack is left out whole: its documents stand as documents that say nothing. A document of
+    /// the household's that is not valid YAML gives one diagnostic, and nothing further is looked at.
+    fn contents(&self) -> Result<Contents, Vec<Diagnostic>> {
         let mut diagnostics = Vec::new();
         let mut contents = Vec::new();
+        let mut unreadable: BTreeMap<&Slug, Vec<Diagnostic>> = BTreeMap::new();
         for document in &self.documents {
-            match document.content() {
-                Ok(content) => contents.push(content),
-                Err(diagnostic) => diagnostics.push(diagnostic),
+            match (document.content(), &document.namespace) {
+                (Ok(content), _) => contents.push(content),
+                (Err(diagnostic), Some(namespace)) => {
+                    unreadable.entry(namespace).or_default().push(diagnostic);
+                    contents.push(Map::new());
+                }
+                (Err(diagnostic), None) => diagnostics.push(diagnostic),
             }
         }
         if !diagnostics.is_empty() {
@@ -545,24 +689,41 @@ impl Layers {
         let namespaces: std::collections::BTreeSet<&Slug> = (self.documents.iter())
             .filter_map(|document| document.namespace.as_ref())
             .collect();
+        let mut left_out = self.left_out.clone();
         for namespace in namespaces {
             let numbers: Vec<usize> = (self.documents.iter().enumerate())
                 .filter(|(_, document)| document.namespace.as_ref() == Some(namespace))
                 .map(|(number, _)| number)
                 .collect();
-            match self.pack(&numbers, &contents) {
+            let folder = (self.packs.iter())
+                .find(|(pack, _)| pack == namespace)
+                .map_or_else(
+                    || PathBuf::from(namespace.as_str()),
+                    |(_, folder)| folder.clone(),
+                );
+            let checked = match unreadable.remove(namespace) {
+                Some(problems) => Err(problems),
+                None => self.pack(&numbers, &contents),
+            };
+            match checked {
                 Ok(namespacing) => {
                     for &number in &numbers {
                         namespacing.apply(&mut contents[number]);
                     }
                 }
-                Err(problems) => diagnostics.extend(problems),
+                Err(problems) => {
+                    for &number in &numbers {
+                        contents[number] = Map::from_iter([("schema".into(), SCHEMA.into())]);
+                    }
+                    left_out.push(LeftOut {
+                        path: folder,
+                        problems,
+                    });
+                }
             }
         }
-        match diagnostics.is_empty() {
-            true => Ok(contents),
-            false => Err(diagnostics),
-        }
+        left_out.sort_by(|one, other| one.path.cmp(&other.path));
+        Ok((contents, left_out))
     }
 
     /// The pack whose documents have the numbers `numbers`, checked as `jukelet pack check` checks one: what a pack may
@@ -626,17 +787,18 @@ impl Layers {
         }
     }
 
-    /// The merge of the documents with the rules that templates make in place (D131), and what the templates and the
-    /// values the rules give them have wrong.
-    fn expanded(&self) -> Result<(Merged, Expanded), Vec<Diagnostic>> {
-        let mut merged = self.merged()?;
+    /// The merge of the documents with the rules that templates make in place (D131), what the templates and the
+    /// values the rules give them have wrong, and the packs left out of it.
+    fn expanded(&self) -> Result<(Merged, Expanded, Vec<LeftOut>), Vec<Diagnostic>> {
+        let (mut merged, left_out) = self.merged()?;
         let expanded = templates::expand(&mut merged.document);
-        Ok((merged, expanded))
+        Ok((merged, expanded, left_out))
     }
 
-    /// The merge of the documents as they are written, with what is wrong with single documents in it.
-    fn merged(&self) -> Result<Merged, Vec<Diagnostic>> {
-        let contents = self.contents()?;
+    /// The merge of the documents as they are written, with what is wrong with single documents in it, and the packs
+    /// left out of it.
+    fn merged(&self) -> Result<(Merged, Vec<LeftOut>), Vec<Diagnostic>> {
+        let (contents, left_out) = self.contents()?;
         let sheets: Vec<Sheet<'_>> = (self.documents.iter().zip(&contents))
             .map(|(document, content)| Sheet {
                 layer: document.layer,
@@ -644,14 +806,14 @@ impl Layers {
                 content,
             })
             .collect();
-        Ok(merge(&sheets))
+        Ok((merge(&sheets), left_out))
     }
 
     /// The effective configuration as data: the merge of the layers, with the rules that templates make in place
     /// of those that name them (D37), before the model reads it. It need not be valid; [`Layers::config`] says
     /// whether it is. Documents that cannot be read as YAML are an error.
     pub fn effective(&self) -> Result<Effective<'_>, Vec<Diagnostic>> {
-        let (merged, _) = self.expanded()?;
+        let (merged, _, _) = self.expanded()?;
         Ok(Effective {
             documents: &self.documents,
             places: Default::default(),
@@ -661,7 +823,7 @@ impl Layers {
 
     /// The merge of the layers as they are written, which the overrides of the layer `managed` are said against.
     fn written(&self) -> Result<Effective<'_>, Vec<Diagnostic>> {
-        let merged = self.merged()?;
+        let (merged, _) = self.merged()?;
         Ok(Effective {
             documents: &self.documents,
             places: Default::default(),
@@ -673,13 +835,15 @@ impl Layers {
     /// overrides that ADR 0005 has the CLI list. Each comes with where it is written and, if it changes or
     /// removes a value, with where that value is written.
     pub fn overrides(&self) -> Result<Vec<Overridden>, Vec<Diagnostic>> {
-        let contents = self.contents()?;
+        let (contents, _) = self.contents()?;
         let below = Layers {
             documents: (self.documents.iter())
                 .filter(|document| document.layer < Layer::Managed)
                 .cloned()
                 .collect(),
             passed_over: Vec::new(),
+            left_out: Vec::new(),
+            packs: self.packs.clone(),
         };
         let below = below.written()?;
         let mut found = Vec::new();

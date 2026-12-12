@@ -160,7 +160,8 @@ impl Managed {
             Refusal::Invalid(problems) => invalid(problems),
             Refusal::Unreadable(problems) => unreadable(&problems),
         })?;
-        let config = layers.config().map_err(invalid)?;
+        // A pack that fails its checks is left out, as it is when the files change.
+        let config = layers.running().map_err(invalid)?.config;
         let not_kept = |error: std::io::Error, then: &str| Error {
             kind: ErrorKind::Unavailable,
             message: format!(
