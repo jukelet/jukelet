@@ -593,6 +593,16 @@ fn pack_check_says_whether_a_pack_may_be_imported() {
             ("pack.yaml", PACK_MANIFEST),
             ("screens/stories.yaml", PACK_SCREENS),
             ("more.yml", PACK_MORE),
+            // Series of feeds, which the household's source of the plugin plays.
+            (
+                "series.yaml",
+                "\
+schema: 1
+series:
+  grimm: { name: Grimm, recipe: { from: { source: podcasts, uri: \"https://feeds.example/grimm.xml\" } } }
+  andersen: { name: Andersen, recipe: { from: { source: podcasts, uri: \"https://feeds.example/andersen.xml\" } } }
+",
+            ),
             // A name that starts with a dot is passed over, as in a household's configuration.
             (".draft.yaml", "not: [a document"),
         ],
@@ -601,7 +611,12 @@ fn pack_check_says_whether_a_pack_may_be_imported() {
         jukelet(&folder, &["pack", "check", "classic-tales"]),
         (
             Some(0),
-            "The pack classic-tales 1.2.0 is valid: 2 screens, 1 collection, 1 tree.\n".into(),
+            "\
+The pack classic-tales 1.2.0 is valid: 2 screens, 2 series, 1 collection, 1 tree.
+It plays from the household's source of the plugin 'podcasts' what it names there: \
+'https://feeds.example/andersen.xml' and 'https://feeds.example/grimm.xml'.
+"
+            .into(),
             String::new()
         )
     );

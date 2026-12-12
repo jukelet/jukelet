@@ -142,6 +142,9 @@ pub struct Running {
     pub config: Config,
     /// The packs left out of it, by their paths.
     pub left_out: Vec<LeftOut>,
+    /// What a node says of the packs it runs, line by line, with nothing being wrong: the household's source that each
+    /// plays from, and what it names there.
+    pub notes: Vec<String>,
 }
 
 /// The layer `defaults`: what the release brings.
@@ -193,7 +196,15 @@ impl Written {
 }
 
 /// The documents as data, in their order, and the packs left out of them.
-type Contents = (Vec<Map<String, Value>>, Vec<LeftOut>);
+type Contents = (Vec<Map<String, Value>>, Packs);
+
+/// What reading the packs comes to besides their documents: the packs a node leaves out, and its notes on the rest
+/// ([`Running::notes`]).
+#[derive(Debug, Clone, Default)]
+struct Packs {
+    left_out: Vec<LeftOut>,
+    notes: Vec<String>,
+}
 
 /// Where a document cannot be read, if the reader says so, and why.
 type Unreadable = (Option<(u64, u64)>, String);
@@ -278,6 +289,10 @@ struct Household {
     plugins: BTreeMap<String, String>,
     named: BTreeMap<String, BTreeMap<String, String>>,
 }
+
+/// What a pack names at a source, by the plugin whose source it is: the `path` or the `uri` of each of its items and
+/// containers there.
+type Named = BTreeMap<String, BTreeSet<String>>;
 
 /// The documents of the layers `files` and `packs` as a walk found them, for [`Layers::load`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -655,9 +670,13 @@ impl Layers {
     /// pack that is left out, in its message or in the keys that lead to it; it comes after what is wrong with those
     /// packs.
     pub fn running(&self) -> Result<Running, Vec<Diagnostic>> {
-        let (merged, expanded, left_out) = self.expanded()?;
+        let (merged, expanded, Packs { left_out, notes }) = self.expanded()?;
         match self.validated(&merged, &expanded) {
-            Ok(config) => Ok(Running { config, left_out }),
+            Ok(config) => Ok(Running {
+                config,
+                left_out,
+                notes,
+            }),
             Err(diagnostics) => {
                 let namespaces: Vec<String> =
                     left_out.iter().filter_map(LeftOut::namespace).collect();
@@ -767,6 +786,7 @@ impl Layers {
             false => Some(self.household(&contents)),
         };
         let mut left_out = self.left_out.clone();
+        let mut notes = Vec::new();
         for namespace in namespaces {
             let numbers: Vec<usize> = (self.documents.iter().enumerate())
                 .filter(|(_, document)| document.namespace.as_ref() == Some(namespace))
@@ -802,14 +822,29 @@ impl Layers {
                         .flat_map(|message| LeftOut::because(&folder, message).problems)
                         .collect::<Vec<_>>()
                 })?;
-                Ok((namespacing, bound))
+                Ok((namespacing, named, bound))
             });
             match checked {
-                Ok((namespacing, bound)) => {
+                Ok((namespacing, named, bound)) => {
                     for &number in &numbers {
                         // After the namespace, which puts the rules a pack's mode makes from its templates in place.
                         namespacing.apply(&mut contents[number]);
                         bind(&mut contents[number], &bound);
+                    }
+                    for (plugin, source) in &bound {
+                        let names = named.get(plugin).filter(|names| !names.is_empty());
+                        notes.push(match names {
+                            None => format!(
+                                "{} plays from the household's source '{source}' of the plugin '{plugin}'",
+                                folder.display()
+                            ),
+                            Some(names) => format!(
+                                "{} plays from the household's source '{source}' of the plugin '{plugin}', and names \
+                                 there {}",
+                                folder.display(),
+                                listed(names)
+                            ),
+                        });
                     }
                 }
                 Err(problems) => {
@@ -822,7 +857,7 @@ impl Layers {
         }
         self.leave_out_managed(&mut contents, &mut left_out);
         left_out.sort_by(|one, other| one.path.cmp(&other.path));
-        Ok((contents, left_out))
+        Ok((contents, Packs { left_out, notes }))
     }
 
     /// Takes out of the documents of the layer `managed`, in `contents`, every entity in the namespace of a pack that
@@ -906,16 +941,17 @@ impl Layers {
     }
 
     /// The household's source that the items and the containers of the pack `namespace` play from, for each plugin of
-    /// `named`, the plugins they name: the source the household names for the plugin in `packs.<namespace>.sources`, or
-    /// else its only source of the plugin. Where there is none, what the household should write, as a person reads it.
+    /// `named`, the plugins they name with what they name at its source: the source the household names for the plugin
+    /// in `packs.<namespace>.sources`, or else its only source of the plugin. Where there is none, what the household
+    /// should write, as a person reads it, with what the pack names there.
     fn bound(
         namespace: &Slug,
-        named: &BTreeSet<String>,
+        named: &Named,
         household: &Household,
     ) -> Result<BTreeMap<String, String>, Vec<String>> {
         let mut bound = BTreeMap::new();
         let mut unbound = Vec::new();
-        for plugin in named {
+        for (plugin, names) in named {
             let of_plugin: Vec<&String> = (household.plugins.iter())
                 .filter(|(_, of)| *of == plugin)
                 .map(|(key, _)| key)
@@ -923,7 +959,11 @@ impl Layers {
             let setting = format!("packs.{namespace}.sources.{plugin}");
             let has = match of_plugin.as_slice() {
                 [] => "the household has none: add one".to_owned(),
-                some => format!("the household has {}", listed(some)),
+                some => format!("the household has {}", listed(some.iter().copied())),
+            };
+            let plays = match names.is_empty() {
+                true => "plays".to_owned(),
+                false => format!("plays {}", listed(names)),
             };
             let named = household.named.get(namespace.as_str());
             let source = match named.and_then(|named| named.get(plugin)) {
@@ -931,22 +971,22 @@ impl Layers {
                     Some(of) if of == plugin => Ok(key.clone()),
                     Some(of) => Err(format!(
                         "`{setting}` names '{key}', a source of the plugin '{of}': name the source of the plugin \
-                         '{plugin}' that the pack plays from; {has}"
+                         '{plugin}' that the pack {plays} from; {has}"
                     )),
                     None => Err(format!(
                         "`{setting}` names '{key}', which is no source of the household's: name the source of the \
-                         plugin '{plugin}' that the pack plays from; {has}"
+                         plugin '{plugin}' that the pack {plays} from; {has}"
                     )),
                 },
                 None => match of_plugin.as_slice() {
                     [only] => Ok((*only).clone()),
                     [] => Err(format!(
-                        "the pack plays from a source of the plugin '{plugin}', and the household has none: add one"
+                        "the pack {plays} from a source of the plugin '{plugin}', and the household has none: add one"
                     )),
                     several => Err(format!(
-                        "the pack plays from a source of the plugin '{plugin}', and the household has several, {}: \
+                        "the pack {plays} from a source of the plugin '{plugin}', and the household has several, {}: \
                          name the one in `{setting}`",
-                        listed(several)
+                        listed(several.iter().copied())
                     )),
                 },
             };
@@ -965,14 +1005,14 @@ impl Layers {
 
     /// The pack whose documents have the numbers `numbers`, and which requires the plugins `plugins`, checked as
     /// `jukelet pack check` checks one: what a pack may not say, and what it defines read and validated on its own, so
-    /// that it refers only to itself. What puts it in its namespace and the plugins its items and containers name, or
-    /// what is wrong with it.
+    /// that it refers only to itself. What puts it in its namespace and the plugins its items and containers name, with
+    /// what they name at the source of each, or what is wrong with it.
     fn pack(
         &self,
         numbers: &[usize],
         contents: &[Map<String, Value>],
         plugins: &[Slug],
-    ) -> Result<(Namespacing, BTreeSet<String>), Vec<Diagnostic>> {
+    ) -> Result<(Namespacing, Named), Vec<Diagnostic>> {
         let written: Vec<PackDocument<'_>> = (numbers.iter())
             .map(|&number| PackDocument {
                 name: &self.documents[number].name,
@@ -1030,17 +1070,17 @@ impl Layers {
     }
 
     /// The merge of the documents with the rules that templates make in place (D131), what the templates and the
-    /// values the rules give them have wrong, and the packs left out of it.
-    fn expanded(&self) -> Result<(Merged, Expanded, Vec<LeftOut>), Vec<Diagnostic>> {
-        let (mut merged, left_out) = self.merged()?;
+    /// values the rules give them have wrong, and the packs left out of it, with the notes on the rest.
+    fn expanded(&self) -> Result<(Merged, Expanded, Packs), Vec<Diagnostic>> {
+        let (mut merged, packs) = self.merged()?;
         let expanded = templates::expand(&mut merged.document);
-        Ok((merged, expanded, left_out))
+        Ok((merged, expanded, packs))
     }
 
     /// The merge of the documents as they are written, with what is wrong with single documents in it, and the packs
-    /// left out of it.
-    fn merged(&self) -> Result<(Merged, Vec<LeftOut>), Vec<Diagnostic>> {
-        let (contents, left_out) = self.contents()?;
+    /// left out of it, with the notes on the rest.
+    fn merged(&self) -> Result<(Merged, Packs), Vec<Diagnostic>> {
+        let (contents, packs) = self.contents()?;
         let sheets: Vec<Sheet<'_>> = (self.documents.iter().zip(&contents))
             .map(|(document, content)| Sheet {
                 layer: document.layer,
@@ -1048,7 +1088,7 @@ impl Layers {
                 content,
             })
             .collect();
-        Ok((merge(&sheets), left_out))
+        Ok((merge(&sheets), packs))
     }
 
     /// The effective configuration as data: the merge of the layers, with the rules that templates make in place
@@ -1171,19 +1211,21 @@ impl Effective<'_> {
     }
 }
 
-/// Whether a managed file at this path is, or would be once it is written, a document of the layer `files`.
-/// It is decided from the path and not from what is on disk, so that a managed file which does not exist yet
-/// is refused before the program writes it where the layer of files reads.
-/// Keys quoted, as `'a', 'b' and 'c'`.
-fn listed(keys: &[&String]) -> String {
-    let keys: Vec<String> = keys.iter().map(|key| format!("'{key}'")).collect();
-    match keys.split_last() {
+/// Names quoted, as `'a', 'b' and 'c'`.
+fn listed<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
+    let names: Vec<String> = (names.into_iter())
+        .map(|name| format!("'{name}'"))
+        .collect();
+    match names.split_last() {
         None => String::new(),
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
     }
 }
 
+/// Whether a managed file at this path is, or would be once it is written, a document of the layer `files`.
+/// It is decided from the path and not from what is on disk, so that a managed file which does not exist yet
+/// is refused before the program writes it where the layer of files reads.
 fn among_documents(files: &Path, managed: &Path) -> bool {
     /// The path with its nearest part that exists made canonical, and the rest as it is written.
     fn resolved(path: &Path) -> PathBuf {

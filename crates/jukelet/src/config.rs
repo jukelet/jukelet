@@ -30,6 +30,14 @@ fn notes(layers: Option<&Layers>, managed: Option<&Path>) -> String {
     passed + &absent(managed)
 }
 
+/// Lines as the program says them.
+fn said(lines: &[String]) -> String {
+    lines
+        .iter()
+        .map(|line| format!("jukelet: {line}\n"))
+        .collect()
+}
+
 /// A word about a managed file that was named and is not there. It is no problem, since nothing may have been
 /// changed through the program yet; but a mistyped path must not pass for that.
 fn absent(managed: Option<&Path>) -> String {
@@ -99,7 +107,7 @@ pub fn check(files: &Path, managed: Option<&Path>, packs: Option<&Path>) -> Said
             let (diagnostics, what) = leaves_out(&running.left_out);
             Said {
                 problems: problems(&diagnostics, &what),
-                notes: notes(Some(&layers), managed),
+                notes: notes(Some(&layers), managed) + &said(&running.notes),
                 ..Said::default()
             }
         }
@@ -141,7 +149,7 @@ pub fn check(files: &Path, managed: Option<&Path>, packs: Option<&Path>) -> Said
                     count(config.screens.len(), "screen"),
                     count(config.items.len(), "item"),
                 ),
-                notes: notes(Some(&layers), managed) + &unshown + &unplayed,
+                notes: notes(Some(&layers), managed) + &said(&running.notes) + &unshown + &unplayed,
                 ..Said::default()
             }
         }

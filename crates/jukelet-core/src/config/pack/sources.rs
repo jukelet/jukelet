@@ -54,14 +54,32 @@ pub(super) fn each(value: &mut Value, path: &str, visit: &mut impl FnMut(&mut St
     }
 }
 
-/// The plugins that the items and the containers of a pack's document name in their `source`, as written.
+/// The plugins that the items and the containers of a pack's document name in their `source`, as written, each with
+/// the `path` or the `uri` of each: what the pack names at the household's source of the plugin. A hole (`$name`) in
+/// either is passed over, as the household fills it in the rule it makes.
 #[must_use]
-pub fn named(document: &Map<String, Value>) -> BTreeSet<String> {
-    let mut named = BTreeSet::new();
-    let mut document = Value::Object(document.clone());
-    each(&mut document, "", &mut |source, _| {
-        named.insert(source.clone());
-    });
+pub fn named(document: &Map<String, Value>) -> BTreeMap<String, BTreeSet<String>> {
+    fn walk(value: &Value, named: &mut BTreeMap<String, BTreeSet<String>>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(source) = source_of(map) {
+                    let names = named.entry(source.into()).or_default();
+                    for field in ["path", "uri"] {
+                        if let Some(name) = map.get(field).and_then(Value::as_str)
+                            && templates::hole(name).is_none()
+                        {
+                            names.insert(name.into());
+                        }
+                    }
+                }
+                map.values().for_each(|value| walk(value, named));
+            }
+            Value::Array(values) => values.iter().for_each(|value| walk(value, named)),
+            _ => {}
+        }
+    }
+    let mut named = BTreeMap::new();
+    document.values().for_each(|value| walk(value, &mut named));
     named
 }
 

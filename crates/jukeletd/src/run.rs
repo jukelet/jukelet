@@ -146,6 +146,9 @@ pub fn start(
     for line in running.left_out.iter().flat_map(LeftOut::lines) {
         crate::say(&line);
     }
+    for line in &running.notes {
+        crate::say(line);
+    }
     let config = running.config;
     // From now on the files are watched: a change is applied without a restart, or not at all (S-25).
     let watcher = Watcher::start_with_packs(
