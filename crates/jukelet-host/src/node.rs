@@ -4841,8 +4841,8 @@ impl Node {
         let counted = self.core.awaits_entries_to_show(surface, item);
         // The library is that of who pressed (contract 0.11).
         let account = self.account_for(&source, Some(surface), Some(item));
-        // An artist entered to play is listed by the tracks of its first album that has any, so that the press is
-        // answered soon: the others are asked for once a track plays. It is waited for as long as they are.
+        // An artist entered to play is listed by the first tracks of its albums, so that the press is answered soon:
+        // the others are asked for once a track plays. It is waited for as long as they are.
         let tracks = self.core.awaits_tracks_of_artist(surface, item);
         let wait = if tracks { ARTIST_WAIT } else { LISTING_WAIT };
         let listed = match self.sources.get_mut(&source) {
@@ -7948,6 +7948,11 @@ pub const MARK_KEPT_FOR: Duration = Duration::from_secs(5 * 60);
 /// asked for: each costs a service a request or more.
 pub const ARTIST_ALBUMS: usize = 10;
 
+/// How many tracks of an artist entered to play are listed before the first plays: its albums are listed in order
+/// until they hold this many, so that a first release of one track does not leave the queue at that track while
+/// the others are waited for.
+pub const ARTIST_FIRST_TRACKS: usize = 10;
+
 /// How long the node asks a source that answers `timeout` again for the albums of an artist: longer than for a list,
 /// as a service that counts its requests over a window of time may hold back the ten albums for most of one.
 pub const ARTIST_WAIT: Duration = Duration::from_secs(30);
@@ -8347,8 +8352,8 @@ struct ArtistAwaited {
 /// entered to play): the artist is the item itself where the source describes it as one, and else the first of its
 /// ancestors that the source describes so; its albums the first [`ARTIST_ALBUMS`] of its
 /// entries that hold entries, as the source lists them, and their entries are listed as a press to play lists a
-/// container's. With `first`, only the first of those albums that has entries is listed. None if no ancestor is an
-/// artist.
+/// container's. With `first`, those albums are listed only until they hold [`ARTIST_FIRST_TRACKS`] entries. None if
+/// no ancestor is an artist.
 fn artist_albums(
     instance: &mut SourceInstance,
     external: &str,
@@ -8372,7 +8377,7 @@ fn artist_albums(
             Ok(entries) => {
                 any = true;
                 listed.extend(entries);
-                if first && !listed.is_empty() {
+                if first && listed.len() >= ARTIST_FIRST_TRACKS {
                     break;
                 }
             }

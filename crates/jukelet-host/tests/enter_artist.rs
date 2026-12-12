@@ -13,7 +13,8 @@ use jukelet_host::node::Node;
 use jukelet_plugin_api::types::ItemKind;
 use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
 
-/// A catalogue with an artist of two albums and an artist whose only album holds nothing. Every identifier is made up.
+/// A catalogue with an artist of two albums, an artist whose only album holds nothing and an artist whose first
+/// release is one track. Every identifier is made up.
 fn with_artists() -> SimulatedSource {
     let track = |id: &str| Entry::track(id, id, stream(&format!("https://files.example/{id}")));
     SimulatedSource::new(vec![
@@ -36,11 +37,26 @@ fn with_artists() -> SimulatedSource {
             vec![Entry::folder("quiet/none", "None", vec![])],
         )
         .with_kind(Some(ItemKind::Artist)),
+        Entry::folder(
+            "solo",
+            "The Solo",
+            vec![
+                Entry::folder("solo/single", "Single", vec![track("solo/single/1")]),
+                Entry::folder(
+                    "solo/big",
+                    "Big",
+                    (1..=9).map(|n| track(&format!("solo/big/{n}"))).collect(),
+                ),
+                Entry::folder("solo/late", "Late", vec![track("solo/late/1")]),
+            ],
+        )
+        .with_kind(Some(ItemKind::Artist)),
     ])
 }
 
 /// A library screen with the artist, an album of it and the artist with nothing to play, each with `behaviours` on
-/// its placement, and the key of `playback.next` last; `household` is written into the household's own behaviours.
+/// its placement, then the key of `playback.next` and the artist that starts with one track; `household` is written
+/// into the household's own behaviours.
 fn document(behaviours: &str, household: &str) -> String {
     format!(
         r#"
@@ -66,6 +82,7 @@ screens:
       album: {{ order: 20, item: {{ source: music, path: band/one }}{behaviours} }}
       quiet: {{ order: 30, item: {{ source: music, path: quiet }}{behaviours} }}
       next: {{ order: 40, action: playback.next }}
+      solo: {{ order: 50, item: {{ source: music, path: solo }}{behaviours} }}
 "#
     )
 }
@@ -201,6 +218,27 @@ fn an_artist_with_nothing_to_play_refuses_the_press() {
             "{events:?}"
         );
     }
+}
+
+/// A press lists the artist's albums until they hold ten tracks: a first release of one track is followed by the
+/// next album at once, and an album after those is not listed for the press. `core.next: group` keeps the queue to
+/// what the press listed, so it shows.
+#[test]
+fn an_artist_is_listed_by_its_first_ten_tracks_for_the_press() {
+    let (mut node, plugins) = start(
+        ", behaviours: { core.on-enter: play, core.next: group }",
+        "",
+    );
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 1, 1).unwrap();
+    node.pump();
+    let events = node.take_events();
+    assert_eq!(played(&events), [item("solo/single/1")], "{events:?}");
+    for n in 1..=9 {
+        let big = item(&format!("solo/big/{n}"));
+        assert_eq!(next(&mut node, &plugins), Some(big), "{n}");
+    }
+    assert_eq!(next(&mut node, &plugins), None, "the third album");
 }
 
 /// `core.resume` on the artist's key holds for the tracks a press on it plays, as it does for an album's.
