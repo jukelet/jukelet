@@ -47,7 +47,9 @@ Rules and limits refuse a press as they refuse a finger's, and a scene's steps a
 the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. A PIN is for a
 person: while a surface shows the screen that asks for a profile's PIN, the command presses none of its keys and tells
 the assistant why. It looks at the screen just before each press, so a person who opens the PIN screen in that moment is
-not seen.
+not seen. A sleep timer counts the time since someone pressed a key on the station's device, so what an assistant does
+there does not put it off; while the music fades out, a press, a volume or a scene ends the fade, and the sleep timer
+counts its whole time again from then.
 
 A private profile stays private: the command calls it `private` where the node names it, says of what it plays only that
 it plays or is paused, on the keys of a surface too, and answers nothing about a profile that no station offers, its

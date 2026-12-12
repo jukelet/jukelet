@@ -1981,7 +1981,8 @@ rules:
   - `when` is exactly one of: `time: "HH:MM"`, the household's time of day, with an optional `days` (`mon` to `sun`,
     every day without it); `inactivity: <time>` (`90s`, `20m`, `2h`), nobody pressed a key of a station for that long
     while its output played, counted in running time, once until the next press; the count starts again when the
-    output stops playing, and a change of the configuration does not fire such a rule again; `playback: started |
+    output stops playing, a call of the API is no press (see "Scenes as built"), and a change of the configuration does
+    not fire such a rule again; `playback: started |
     ended | stopped`, with the optional `items` and `types` of D95: started is when the output reports the item audible,
     ended when it came to its end by itself, stopped when it stopped before (stopped, taken over or replaced);
     `press: <screen>/<placement>`, a placement of a screen of the configuration, after the press is handled (a pack's
@@ -2072,7 +2073,7 @@ rules:
   | `schedule` | `at`, `days`, `item`, `catch-up` | Plays the item at the time of day |
   | `return-to-default-profile` | `at`, `days`, `profile` | Switches the station to the profile at the time of day |
   | `daily-time-limit` | `minutes` (0 to 1440), `items`, `types`, `overrun` (`5m`; `0s` to `1h`), `fade` (`30s`; `5s` to `5m`), `automatic-starts` (`true`), `say` | Keeps a counter of time named after the rule; once the profile has heard `minutes` of the items today, they are denied with the badge `limit`, a refused press hears `say`, and what plays goes on for `overrun`, then fades out and stops |
-  | `sleep-timer` | `after` (`20m`; `1m` to `4h`), `fade` (`30s`; `5s` to `5m`) | Fades out and stops what plays once nobody has pressed a key of the station for `after` |
+  | `sleep-timer` | `after` (`20m`; `1m` to `4h`), `fade` (`30s`; `5s` to `5m`) | Fades out and stops what plays once nobody has pressed a key of the station for `after`; a call of the API is no press |
 
   `items`, `types`, `days`, `catch-up` and `say` may be left out; the others without a default must be given. `say`
   is the household's words by language, as a feedback's `say` (row D4, D146); left out, a refused press hears nothing.
@@ -2466,6 +2467,14 @@ rules:
   without `after` is an error. The template `sleep-timer` (`after`, `20m` by default, and `fade`) writes the rule
   `when: { inactivity: <after> }` with `playback.stop` and its `fade`, which stops once nobody has pressed for that
   long while something plays; a stop at a time of day is a rule with `when: { time }`.
+- A sleep timer counts the time since someone was at the station's devices. A call of the API that acts on what plays
+  there (`playback.set-volume`, `scene.run`, `surface.press`) is no press: it does not start a `last-press` timer
+  again, nor the count of a `when: { inactivity }`. It ends a fade that a press would end, since whoever called wants
+  what plays now. If the fade was the stop of a sleep timer, that one counts again from the call: the rule of
+  inactivity alone, the station's other rules of inactivity counting on, or the `last-press` timer, started again for
+  its `after`. What plays then fades out and stops again after that time. A press during such a fade ends it as well:
+  the rule of inactivity counts again from the press, but a `last-press` timer that ran out does not start again, and
+  what plays goes on until something stops it.
 - A press runs a scene as its steps (`scene.run` as a gesture's action or a step of its list): they are checked on a
   copy of the core and the press is refused as a whole if one would be, with `StepsRefused`, as any list of steps is
   (D128). There `play` does what a key of the item does. A press's list has at most 16 steps with those of its scenes,
@@ -2484,7 +2493,8 @@ rules:
   refused (`step-refused`, naming the step). A scene a key would not run is refused before any step
   (`not-for-a-key`): one that starts or stops a mode, switches the profile before its last step, switches to a profile
   that asks for its PIN, or switches while the station's active profile keeps its devices from switching. What it
-  plays goes to the history as asked from the remote, and it is not in the rule log.
+  plays goes to the history as asked from the remote, and it is not in the rule log. It acts on a fade and a sleep
+  timer as every call of the API does (above).
 
 ### Integrations as built
 
