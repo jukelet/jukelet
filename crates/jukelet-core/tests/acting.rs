@@ -10,8 +10,8 @@ use jukelet_core::history::{self, Entry, What};
 use jukelet_core::storage::Write;
 use jukelet_core::time::Reading;
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PinOutcome, PlayId, Refusal, SessionInfo, SessionOrigin,
-    Setup, StationSetup, SurfaceId, Transport, User,
+    Core, Effect, Event, Gesture, Input, Output, PinOutcome, PlayId, Refusal, SessionInfo,
+    SessionOrigin, Setup, StationSetup, SurfaceId, Transport, User,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
@@ -442,9 +442,9 @@ fn a_rule_of_the_clock_plays_for_the_household_s_profile_unless_it_says_active()
 }
 
 /// A rule set off by what plays (`playback`) that names no profile plays for the station's active profile where a
-/// person's press started what plays: directly, once the node has described the item the press waited for, or through
-/// a rule the press set off; and for the household's profile where nobody's press did: a rule at a time of day, a user
-/// of the remote, a scene the API runs (ADR 0043).
+/// person's press started what plays: directly, also on a key that a client of the API chose (`surface.press`), once
+/// the node has described the item the press waited for, or through a rule the press set off; and for the household's
+/// profile where nobody's press did: a rule at a time of day, a user of the remote, a scene the API runs (ADR 0043).
 #[test]
 fn a_rule_set_off_by_what_plays_plays_for_the_active_profile_where_a_press_started_it() {
     let config = |more: Json| {
@@ -468,8 +468,20 @@ fn a_rule_set_off_by_what_plays_plays_for_the_active_profile_where_a_press_start
     } });
     let up = json!({ "song": on_up(json!("household"), SONG, json!({})) });
     type Plays = fn(&mut Core) -> Vec<Output>;
-    let routes: [(&str, Json, Plays, &str); 6] = [
+    let routes: [(&str, Json, Plays, &str); 7] = [
         ("a key", json!({}), |core| press(core, SONG_KEY), "mia"),
+        (
+            "a key that a client of the API chose",
+            json!({}),
+            |core| {
+                core.step(Input::KeyChosen {
+                    surface: DECK,
+                    key: SONG_KEY,
+                    gesture: Gesture::Press,
+                })
+            },
+            "mia",
+        ),
         (
             "a key whose item the node describes first",
             json!({}),
