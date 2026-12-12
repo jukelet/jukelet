@@ -123,11 +123,12 @@ const PACKS: &str = "packs";
 /// The import never writes the managed file: the node does, and only one program writes a file. A source chosen with
 /// `--source`, and the pack's screens attached to a profile with `--attach`, are given to the node that runs on the
 /// state folder in one `config.change`, which keeps them in the managed layer, once the pack is in place, as the node
-/// checks a change with the packs that are there; where the node refuses, the pack is taken out again, where no answer
-/// comes, the pack stays, as the node may have taken the change, and where no node runs, they are refused. A profile
-/// without a list of screens has every screen, and is left so. The folder of packs is written by imports only, and the
-/// copy is put in place in one step ([`pack::install`]). Where no node runs, the import holds the lock of the state
-/// folder while it copies, so that none starts meanwhile.
+/// checks a change with the packs that are there; where the node refuses, or takes the change and the managed file of
+/// the state folder does not hold it, as a node that runs on another folder does, the pack is taken out again; where no
+/// answer comes, the pack stays, as the node may have taken the change; and where no node runs, they are refused. A
+/// profile without a list of screens has every screen, and is left so. The folder of packs is written by imports only,
+/// and the copy is put in place in one step ([`pack::install`]). Where no node runs, the import holds the lock of the
+/// state folder while it copies, so that none starts meanwhile.
 pub fn import(
     asked: &Import,
     typed: &mut dyn BufRead,
@@ -376,7 +377,11 @@ pub fn import(
         true => None,
         false => match lock::hold(&asked.state) {
             Ok(held) => Some(held),
-            Err(NotHeld::Taken) => None,
+            // Taken since the question: by a node that started, or by a restore, which does not answer.
+            Err(NotHeld::Taken) => match answers(asked) {
+                Ok(()) => None,
+                Err(problem) => return refused(format!("{problem}; nothing is imported")),
+            },
             Err(NotHeld::CannotLock(error)) => {
                 return refused(format!(
                     "{}; nothing is imported",
@@ -391,20 +396,48 @@ pub fn import(
     drop(held);
     // One change, which the node takes whole or not at all, and checks with the pack in place.
     if let (Ok(_), true) = (&installed, edits_sent) {
-        let change = serde_json::to_value(Change { edits }).expect("a change is data");
+        let change = serde_json::to_value(Change {
+            edits: edits.clone(),
+        })
+        .expect("a change is data");
+        let withdrawn = || match pack::withdraw(&packs, &namespace) {
+            Ok(()) => "so the pack is taken out again and nothing is imported".to_string(),
+            Err(trouble) => format!("and {trouble}: take it out by hand"),
+        };
         match command_or_reason(&asked.node, "config.change", &change) {
-            Ok(_) => {}
+            // The node that runs on the state folder keeps the change in its managed file.
+            Ok(_) => match kept_here(asked, &managed, &packs, &edits) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return refused(format!(
+                        "the node at {} took {}, and {} does not hold them: it is not the node that runs on {}, \
+                         and keeps them in a managed file of its own, {}; name the node of {} with --node",
+                        asked.node,
+                        kept(asked),
+                        managed.display(),
+                        asked.state.display(),
+                        withdrawn(),
+                        asked.state.display()
+                    ));
+                }
+                Err(problem) => {
+                    return refused(format!(
+                        "the node at {} took {}, and whether {} holds them cannot be seen: {problem}; the pack \
+                         stays in place",
+                        asked.node,
+                        kept(asked),
+                        managed.display()
+                    ));
+                }
+            },
             // The node answered, and refused the change: it keeps nothing of it.
             Err(problem) if problem.kind.is_some() => {
-                let back = match pack::withdraw(&packs, &namespace) {
-                    Ok(()) => "so the pack is taken out again and nothing is imported".to_string(),
-                    Err(trouble) => format!("and {trouble}: take it out by hand"),
-                };
                 return refused(format!(
-                    "{}; the node that runs on {} did not take {}, {back}",
+                    "{}; the node that runs on {} did not take {}, {}",
                     problem.said,
                     asked.state.display(),
-                    kept(asked)
+                    kept(asked),
+                    withdrawn()
                 ));
             }
             // No answer came: the node may have taken the change before it was lost.
@@ -452,18 +485,38 @@ fn node_runs(asked: &Import) -> Result<bool, String> {
     }
     match lock::hold(&asked.state) {
         Ok(_) => Ok(false),
-        Err(NotHeld::Taken) => match query_or_reason(&asked.node, "node.overview", "") {
-            Err(problem) if problem.kind.is_none() => Err(format!(
-                "a program holds the state folder {}, and {}: a restore of a backup may be putting files back, or \
-                 the node listens where --node does not say",
-                asked.state.display(),
-                problem.said
-            )),
-            _ => Ok(true),
-        },
+        Err(NotHeld::Taken) => answers(asked).map(|()| true),
         Err(NotHeld::CannotLock(error)) => Err(unlockable(asked, &error)),
         Err(NotHeld::Failed(reason)) => Err(reason),
     }
+}
+
+/// Whether a node answers at `--node`, where a program holds the lock of the state folder: one that does not answer
+/// may be a restore of a backup.
+fn answers(asked: &Import) -> Result<(), String> {
+    match query_or_reason(&asked.node, "node.overview", "") {
+        Err(problem) if problem.kind.is_none() => Err(format!(
+            "a program holds the state folder {}, and {}: a restore of a backup may be putting files back, or the \
+             node listens where --node does not say",
+            asked.state.display(),
+            problem.said
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Whether the managed file of the state folder holds every edit of `edits`, as it does once the node that runs on the
+/// folder took them: a node that answers at `--node` and runs on another folder keeps them in its own.
+fn kept_here(asked: &Import, managed: &Path, packs: &Path, edits: &[Edit]) -> Result<bool, String> {
+    let found = Managed::new(&asked.files, managed)
+        .with_packs(packs)
+        .overrides()
+        .map_err(|error| error.message)?;
+    Ok(edits.iter().all(|edit| match edit {
+        Edit::Set { path, value } => (found.overrides.iter())
+            .any(|kept| kept.path == *path && kept.after.as_ref() == Some(value)),
+        _ => true,
+    }))
 }
 
 /// Why an import cannot be made where the state folder cannot be locked.
