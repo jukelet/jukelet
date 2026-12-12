@@ -1,8 +1,8 @@
 //! The connection to the broker, kept on a thread of the client's own.
 //!
 //! The thread runs rumqttc's blocking client, which drives the connection in a tokio runtime of its own on that
-//! thread: the node needs no runtime for it, and the node's thread only puts requests into a channel and takes
-//! events out of another, neither of which waits.
+//! thread: the host needs no runtime for it, and the thread the host calls the plugin on only puts requests into a
+//! channel and takes events out of another, neither of which waits.
 
 use crate::settings::{Password, Settings};
 use crate::{Event, Link, Refused};
@@ -312,8 +312,8 @@ impl Drop for Client {
         }
         self.shared.ending.store(true, Ordering::SeqCst);
         let _ = self.wake.send(());
-        // A drop takes the node's thread for [`ENDING`] at most. A thread that has not ended by then, as one in the
-        // middle of an attempt to connect, ends on its own when the attempt does, and is left to it.
+        // A drop takes the thread that drops the plugin for [`ENDING`] at most. A thread that has not ended by then, as
+        // one in the middle of an attempt to connect, ends on its own when the attempt does, and is left to it.
         let until = Instant::now() + ENDING;
         if let Some(working) = self.working.take() {
             while !working.is_finished() && Instant::now() < until {

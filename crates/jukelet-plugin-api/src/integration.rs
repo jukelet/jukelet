@@ -1,8 +1,10 @@
 //! An integration (`interface integration`, contract 0.17, F-ACT-12): a plugin with no devices that follows what the
 //! node does and asks it to act, as a bridge to a home automation system does. It speaks the application API
 //! (ADR 0007): it is handed the events of the API's stream and asks the API's commands and queries by their names,
-//! with the API's JSON, through [`HostApi`](crate::host_api::HostApi). The host calls it only on the node's thread,
-//! one call at a time.
+//! with the API's JSON, through [`HostApi`](crate::host_api::HostApi). The host calls it one call at a time, always
+//! from the same thread: Jukelet's program makes each instance on a thread of its own and calls it there, and a host
+//! without threads calls it on the node's. The node waits for each call; where the host gives it a deadline, a call
+//! that does not return by then fails the instance, as a panic does (ADR 0042).
 
 use alloc::string::String;
 
@@ -22,8 +24,8 @@ pub trait Integration {
     /// and `reason`. Every request is answered once, at a later call than the one that asked it; a number the plugin
     /// does not know is passed over.
     fn answered(&mut self, request: u64, answer: Result<String, String>);
-    /// The plugin's turn to do what it has to, as to pass on what its service sent: called on the node's thread at
-    /// each step of the node, many times a second. A plugin with nothing to do returns at once, as this default
-    /// does; a call that waits holds the node.
+    /// The plugin's turn to do what it has to, as to pass on what its service sent: called at each step of the node,
+    /// many times a second. A plugin with nothing to do returns at once, as this default does; a call that waits
+    /// holds the node, and one that does not return within a deadline of the host fails the instance.
     fn poll(&mut self) {}
 }

@@ -827,7 +827,10 @@ be in the output's lists.
 ### Integrations
 
 An integration (F-ACT-12) has no devices: it follows what the node does and asks the node to act, through the
-application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host calls it on the node's thread only.
+application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host calls it one call at a time, always
+from the same thread: Jukelet's program makes each instance on a thread of its own and calls it there, and a host
+without threads calls it on the node's. In Jukelet's program a call that does not return within 5 s fails the
+instance, as a panic does.
 
 - **What it is handed.** The events of the API's stream (`surface-changed`, `playback-changed`, `profile-changed`,
   `mode-changed`), as the JSON a client of the stream gets, except for what they show of a private profile (below). A

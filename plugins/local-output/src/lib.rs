@@ -3,8 +3,8 @@
 //!
 //! [`LocalOutput`] is an output plugin with one device, `speaker`. It decodes and plays on threads of its own, so
 //! that a call from the host never waits for a file, the network or the sound device: the program calls
-//! [`LocalOutput::poll`] regularly on the node's thread, and that is when what played reaches the host. The device
-//! is there once the machine's sound device could be opened.
+//! [`LocalOutput::poll`] regularly, on the thread it calls the plugin on, and that is when what played reaches the
+//! host. The device is there once the machine's sound device could be opened.
 //!
 //! Sound is decoded by Symphonia through rodio, which also mixes and resamples it for the device (cpal). A radio
 //! station's ICY metadata is taken out of its stream and reported as what plays.
