@@ -20,10 +20,16 @@ pub const COOKIE: &str = "jukelet-session";
 /// The name of the header that carries a session's anti-forgery token with each of its commands.
 pub const ANTI_FORGERY: &str = "jukelet-anti-forgery";
 
-/// `session.sign-in`: signs a user in with its name and its password, and sets the session's cookie. Refused with
-/// `authentication` when the name or the password is wrong (`sign-in-failed`, which does not say which), and with
-/// `throttled` after too many failed tries for the name or from the sender (`too-many-attempts`), with the seconds
-/// to wait in the header `Retry-After`.
+/// The name of the cookie that names the browser a user signed in on, which the browser sends with `session.sign-in`
+/// only.
+pub const DEVICE_COOKIE: &str = "jukelet-device";
+
+/// `session.sign-in`: signs a user in with its name and its password, and sets the session's cookie and the cookie
+/// [`DEVICE_COOKIE`], which names the browser as one the user signed in on. Refused with `authentication` when the name
+/// or the password is wrong (`sign-in-failed`, which does not say which), and with `throttled` after too many failed
+/// tries (`too-many-attempts`), with the seconds to wait in the header `Retry-After`. Failed tries are counted for the
+/// browser where it brings the cookie of a user it signed in on, and only for it; else for the name and for the
+/// sender, so that the tries of strangers keep no one from signing in where it signed in before.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SessionSignIn {

@@ -21,8 +21,13 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-/// `session.sign-in`: the user of the name, if the password is its own, gets a new session and its cookie. A session
-/// the request carried is ended, so that a browser holds one at a time.
+/// `session.sign-in`: the user of the name, if the password is its own, gets a new session and its cookie, and the
+/// browser is remembered as one the user signed in on. A session the request carried is ended, so that a browser holds
+/// one at a time.
+///
+/// A browser that brings the token of one the user signed in on before is counted apart, by that token alone: what
+/// others try for the name keeps no one from signing in where it signed in before. Any other try is counted for the
+/// name and for the sender, so that guessing at a name from many addresses stays as slow as from one.
 pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response {
     // What a body that cannot be read says is not passed on: it may hold the password.
     let Ok(SessionSignIn { name, password }) = serde_json::from_slice::<SessionSignIn>(body) else {
@@ -32,13 +37,24 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
             "the command takes `name` and `password`, each a text",
         );
     };
-    let tried = [Tried::Name(name.clone()), Tried::sender(asked.from)];
+    let device = match &asked.device {
+        Some(device) => match known_device(api, device, &name).await {
+            Ok(device) => device,
+            Err(error) => return respond(&error),
+        },
+        None => None,
+    };
+    let tried = match device {
+        Some(device) => vec![Tried::Device(device)],
+        None => vec![Tried::Name(name.clone()), Tried::sender(asked.from)],
+    };
     let checking = match begin(api, &tried).await {
         Ok(checking) => checking,
         Err(wait) => return access::throttled(wait),
     };
     let users = api.access.users.clone();
     let ending = asked.token.clone();
+    let brought = asked.device.clone();
     let checked = tokio::task::spawn_blocking(move || -> Result<Signed, Refused> {
         // The try is counted and ends here, with the check, so that one whose asker went away counts all the same and
         // the next waits for it.
@@ -50,24 +66,29 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         if let Err(not) = user.caller() {
             return Ok(Signed::CannotAct(not.to_string()));
         }
-        let token = users.open_session(&user.name, access::now())?;
+        let opened = users.open_session(&user.name, access::now(), brought.as_deref())?;
         if let Some(ending) = ending {
             users.end_session(&ending)?;
         }
-        Ok(Signed::In(user, token))
+        Ok(Signed::In(user, opened))
     })
     .await;
     match checked {
-        Ok(Ok(Signed::In(user, token))) => {
-            throttle(api).succeeded(&Tried::Name(user.name.clone()));
-            let session = signed_in(&user, &token, false);
-            with_cookie(
+        Ok(Ok(Signed::In(user, opened))) => {
+            // The count the try was made under starts again: the browser's, or the name's. The sender's goes on.
+            throttle(api).succeeded(&tried[0]);
+            let session = signed_in(&user, &opened.token, false);
+            let response = with_cookie(
                 Json(session).into_response(),
-                &access::session_cookie(&token, asked.secure),
+                &access::session_cookie(&opened.token, asked.secure),
+            );
+            with_cookie(
+                response,
+                &access::device_cookie(&opened.device, asked.secure),
             )
         }
         Ok(Ok(Signed::Failed)) => {
-            let wait = throttle(api).wait(&tried[1..], Instant::now());
+            let wait = throttle(api).wait(&tried, Instant::now());
             // The name is not said: it may be a password typed into the wrong field.
             let _ = api.node.send(Ask::Note(match wait {
                 Some(wait) => format!(
@@ -171,9 +192,25 @@ impl Drop for Waiting<'_> {
     }
 }
 
+/// The hash of the browser whose token is `device`, if the user `name` signed in on it before.
+async fn known_device(api: &Api, device: &str, name: &str) -> Result<Option<String>, Error> {
+    let users = api.access.users.clone();
+    let (device, name) = (device.to_owned(), name.to_owned());
+    match tokio::task::spawn_blocking(move || users.device_of(&device, &name, access::now())).await
+    {
+        Ok(Ok(device)) => Ok(device),
+        Ok(Err(refused)) => Err(not_kept(&refused)),
+        Err(_) => Err(Error {
+            kind: ErrorKind::Unavailable,
+            message: "the sign-in could not be checked".into(),
+            reason: Some("users-not-kept".into()),
+        }),
+    }
+}
+
 /// What a sign-in came to.
 enum Signed {
-    In(User, String),
+    In(User, crate::users::Opened),
     Failed,
     CannotAct(String),
 }
@@ -259,12 +296,22 @@ pub(super) async fn finish_setup(
         Ok(user) => {
             drop(checking);
             let users = api.access.users.clone();
-            let opened =
-                tokio::task::spawn_blocking(move || users.open_session(&name, access::now())).await;
+            let brought = asked.device.clone();
+            let opened = tokio::task::spawn_blocking(move || {
+                users.open_session(&name, access::now(), brought.as_deref())
+            })
+            .await;
             let response = Json(user).into_response();
             match opened {
-                Ok(Ok(token)) => {
-                    with_cookie(response, &access::session_cookie(&token, asked.secure))
+                Ok(Ok(opened)) => {
+                    let response = with_cookie(
+                        response,
+                        &access::session_cookie(&opened.token, asked.secure),
+                    );
+                    with_cookie(
+                        response,
+                        &access::device_cookie(&opened.device, asked.secure),
+                    )
                 }
                 // The administrator is made all the same; it signs in as any user does.
                 problem => {
@@ -309,9 +356,10 @@ fn throttle(api: &Api) -> std::sync::MutexGuard<'_, access::Throttle> {
     (api.access.throttle.lock()).unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Adds the cookie `cookie` to `response`, beside any it sets already.
 fn with_cookie(mut response: Response, cookie: &str) -> Response {
     if let Ok(value) = HeaderValue::from_str(cookie) {
-        response.headers_mut().insert(SET_COOKIE, value);
+        response.headers_mut().append(SET_COOKIE, value);
     }
     response
 }

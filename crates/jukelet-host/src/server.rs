@@ -2111,7 +2111,10 @@ mod callers {
         users
             .create("bob", Role::Guest, "made-up password")
             .unwrap();
-        let token = users.open_session("bob", super::access::now()).unwrap();
+        let token = (users
+            .open_session("bob", super::access::now(), None)
+            .unwrap())
+        .token;
         let hash = crate::users::session_hash(&token);
         // Kept for the whole test, as the headers of every request name them.
         let cookie: &'static str = Box::leak(format!("jukelet-session={token}").into_boxed_str());

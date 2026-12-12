@@ -39,10 +39,19 @@ Every command of a session sends the session's anti-forgery token, which `sessio
 answer, in the header `jukelet-anti-forgery`, and the node's own origin in `Origin`. A WebSocket of a session is
 opened from the node's own origin. Queries need the cookie only.
 
-Failed sign-ins are counted for the name and for the sender: after five, each next try waits a second, then twice as
-long after each further failure, up to 15 minutes. One try of a name or a sender is checked at a time, and another waits
-until it is, for a minute at most. A try that must wait is answered 429 with the seconds in `Retry-After`.
-`setup.finish` is counted for its sender the same way.
+A sign-in also sets the cookie `jukelet-device`, which names the browser as one the user signed in on: `HttpOnly`,
+`SameSite=Strict`, sent with `session.sign-in` only, for a year. The node keeps its hash with the names of the users
+who signed in on it, and forgets it for a user who is taken away or gets a new password.
+
+Failed sign-ins are counted so that a stranger keeps no one from signing in where they signed in before:
+
+- A browser that brings the cookie `jukelet-device` of the user it tries is counted by that cookie alone.
+- Any other try is counted for the name and for the sender, by its whole address. Guessing at one name from many
+  addresses is as slow as from one.
+
+After five failures, each next try waits a second, then twice as long after each further failure, up to 15 minutes.
+One try is checked at a time for each of these counts, and another waits until it is, for a minute at most. A try that
+must wait is answered 429 with the seconds in `Retry-After`. `setup.finish` is counted for its sender the same way.
 
 ## Refusals
 
