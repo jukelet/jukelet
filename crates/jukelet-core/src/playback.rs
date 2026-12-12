@@ -223,11 +223,12 @@ struct Last {
     left: Option<LeftPaused>,
 }
 
-/// Where an item the output let go of while it was paused was left, and whose session it was.
+/// Where an item the output let go of while it was paused was left, whose session it was, and what led to it.
 #[derive(Debug, Clone)]
 struct LeftPaused {
     whose: Whose,
     position_ms: u64,
+    cause: Cause,
 }
 
 impl LeftPaused {
@@ -237,6 +238,7 @@ impl LeftPaused {
         (session.audible == Some(Transport::Paused) && !session.at_end()).then(|| LeftPaused {
             whose: session.whose.clone(),
             position_ms: session.position_ms.unwrap_or(session.from_ms),
+            cause: session.cause,
         })
     }
 }
@@ -1788,9 +1790,9 @@ impl Playback {
             // does, whatever `replay` says (D234).
             _ => match self.last.get(&output).cloned() {
                 Some(last) if last.left.is_some() || replays(replay, last.ending) => {
-                    let (whose, start_ms) = match &last.left {
-                        Some(left) => (left.whose.clone(), left.position_ms),
-                        None => (whose, start_of(last.item)),
+                    let (whose, start_ms, cause) = match &last.left {
+                        Some(left) => (left.whose.clone(), left.position_ms, left.cause),
+                        None => (whose, start_of(last.item), self.cause),
                     };
                     let Last {
                         item,
@@ -1798,7 +1800,14 @@ impl Playback {
                         queue,
                         ..
                     } = last;
-                    self.play(&output, Some(surface), item, origin, whose, start_ms, queue)
+                    // What was left paused goes on with what led to it, as a session the output still holds does when
+                    // it is resumed: a press on play and pause changes neither whose it is nor what set it off (ADR
+                    // 0014, ADR 0043). Played again as it ended, it is the press's.
+                    let pressed = core::mem::replace(&mut self.cause, cause);
+                    let outputs =
+                        self.play(&output, Some(surface), item, origin, whose, start_ms, queue);
+                    self.cause = pressed;
+                    outputs
                 }
                 _ => vec![Output::Event(Event::PlayPauseRefused { surface, output })],
             },
