@@ -409,6 +409,11 @@ impl Volumes {
         }
     }
 
+    /// The volume `output` last reported; none while it has reported none.
+    pub(crate) fn known(&self, output: &ConfigKey) -> Option<u8> {
+        self.outputs.get(output)?.known
+    }
+
     /// The volume `output` goes to: the one a call that waits for its answer asked for, with what was pressed meanwhile,
     /// or the one it last reported.
     pub(crate) fn heading(&self, output: &ConfigKey) -> Option<u8> {

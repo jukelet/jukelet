@@ -1426,6 +1426,7 @@ impl Node {
             collections: config.collections.clone(),
             trees: config.trees.clone(),
             modes: config.modes.clone(),
+            scenes: config.scenes.clone(),
             output_accounts: config.output_accounts.clone(),
         });
         let mut node = Self {
@@ -2546,6 +2547,7 @@ impl Node {
                 collections: config.collections.clone(),
                 trees: config.trees.clone(),
                 modes: config.modes.clone(),
+                scenes: config.scenes.clone(),
                 output_accounts: config.output_accounts.clone(),
             }),
         });

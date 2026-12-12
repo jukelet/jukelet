@@ -1,13 +1,17 @@
 //! Scenes (F-ACT-5, row C1 of the plan for 0.3): named lists of the actions a rule does (D126), with `playback.stop`
 //! after a time as a timer of the station (D127), run by a press as its steps, checked and refused as a whole, and by
 //! a rule step by step, as one entry of the rule log (D128, D130); a step does not wait for what fails later
-//! (ADR 0035).
+//! (ADR 0035). The API runs a scene on a station as a key of the station would, and sets an output's volume as a
+//! volume key does.
 
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::rule_log;
 use jukelet_core::storage::Write;
 use jukelet_core::time::Reading;
-use jukelet_core::{Core, Effect, Event, Input, Output, Setup, StationSetup, SurfaceId};
+use jukelet_core::{
+    Core, Effect, Event, Input, NotForAKey, Output, SessionOrigin, Setup, StationSetup, SurfaceId,
+    VolumeRefusal,
+};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
 use jukelet_domain::layout::Grid;
@@ -139,6 +143,9 @@ fn start(config: &Config) -> Core {
         finished_rule: config.finished_rule,
         gestures: config.gestures,
         rules: config.rules.clone(),
+        profiles: config.profiles.clone(),
+        modes: config.modes.clone(),
+        scenes: config.scenes.clone(),
         ..Default::default()
     });
     core.step(Input::OutputAttached {
@@ -563,4 +570,243 @@ fn a_rule_sends_each_request_its_scene_asks_for() {
             },
         ]
     );
+}
+
+/// The API runs a scene on a station as a key of the station would, for its active profile: in the steps' order, with
+/// the request no rule's and nothing in the rule log. What it plays is the user's session, asked from the remote.
+#[test]
+fn the_api_runs_a_scene_as_a_key_does() {
+    let config = config(good_night(), run("good-night"), json!({}));
+    let mut core = start(&config);
+    let outputs = core.step(Input::RunScene {
+        station: key("hall"),
+        scene: key("good-night"),
+        user: Some("ada".into()),
+    });
+    assert_eq!(
+        done(&outputs),
+        [
+            "timer sleep",
+            "request dim-lights",
+            "volume 20",
+            "play song"
+        ]
+    );
+    assert!(outputs.contains(&Output::Effect(Effect::SendRequest {
+        rule: None,
+        station: key("hall"),
+        request: key("dim-lights"),
+    })));
+    assert_eq!(logged(&outputs), []);
+    let session = core.session(&output()).expect("the song is the session's");
+    assert_eq!(session.owner, key("mia"));
+    assert_eq!(session.origin, SessionOrigin::User { user: "ada".into() });
+}
+
+/// A scene with a step a rule denies the station's active profile is refused as a whole, as a key's would be: no
+/// step runs, and the refusal of the step comes before the scene's.
+#[test]
+fn the_api_is_refused_a_scene_as_a_whole() {
+    let rules = json!({
+        "no-songs-for-mia": {
+            "scope": { "profile": "mia" },
+            "then": [ { "restrict": { "play": "deny", "items": [SONG] } } ]
+        }
+    });
+    let config = config(good_night(), run("good-night"), rules);
+    let mut core = start(&config);
+    let outputs = core.step(Input::RunScene {
+        station: key("hall"),
+        scene: key("good-night"),
+        user: None,
+    });
+    assert_eq!(done(&outputs), Vec::<String>::new());
+    let refused = |output: &Output| matches!(output, Output::Event(Event::PlayRefused { .. }));
+    let scene = Output::Event(Event::SceneRefused {
+        station: key("hall"),
+        scene: key("good-night"),
+        step: 2,
+    });
+    let at = |wanted: &dyn Fn(&Output) -> bool| outputs.iter().position(wanted);
+    assert!(at(&refused) < at(&|output| *output == scene), "{outputs:?}");
+    assert!(at(&|output| *output == scene).is_some(), "{outputs:?}");
+    assert_eq!(core.session(&output()), None);
+}
+
+/// A scene that a key would not run is refused before any step: one that starts or stops a mode, switches the profile
+/// before its last step, switches to a profile with a PIN, or switches while the active profile keeps the devices.
+#[test]
+fn the_api_does_not_run_a_scene_that_no_key_runs() {
+    let scenes = json!({
+        "quiet": { "steps": [
+            { "do": "volume.set", "with": { "percent": 20 } },
+            { "do": "mode.start", "with": { "mode": "calm" } }
+        ] },
+        "to-dad-first": { "steps": [
+            { "do": "profile.switch", "with": { "profile": "dad" } },
+            { "do": "volume.set", "with": { "percent": 20 } }
+        ] },
+        "to-dad": { "steps": [
+            { "do": "volume.set", "with": { "percent": 20 } },
+            { "do": "profile.switch", "with": { "profile": "dad" } }
+        ] },
+        "both": { "steps": [ { "do": "scene.run", "with": { "scene": "to-dad" } } ] }
+    });
+    let mut document = document(
+        scenes,
+        json!({ "action": "volume.step", "with": { "by": 5 } }),
+        json!({}),
+    );
+    document["modes"] = json!({ "calm": { "name": "Calm" } });
+    document["profiles"]["eve"] = json!({ "name": "Eve", "home": "home", "visibility": "private" });
+    let config: Config = validate(&serde_json::from_value(document.clone()).unwrap()).unwrap();
+    let mut core = start(&config);
+    let steps = |scene: &str| config.scenes[&key(scene)].clone();
+    let hall = key("hall");
+    assert_eq!(
+        core.not_for_a_key(&hall, &steps("quiet")),
+        Some((1, NotForAKey::Mode))
+    );
+    assert_eq!(
+        core.not_for_a_key(&hall, &steps("to-dad-first")),
+        Some((0, NotForAKey::SwitchBeforeLast))
+    );
+    assert_eq!(core.not_for_a_key(&hall, &steps("to-dad")), None);
+    // The steps of a scene it runs count in their places.
+    assert_eq!(core.not_for_a_key(&hall, &steps("both")), None);
+    let outputs = core.step(Input::RunScene {
+        station: hall.clone(),
+        scene: key("quiet"),
+        user: None,
+    });
+    assert_eq!(
+        outputs,
+        [Output::Event(Event::SceneRefused {
+            station: hall.clone(),
+            scene: key("quiet"),
+            step: 1,
+        })]
+    );
+    // Eve, a private profile, keeps the station's devices from switching away from her, and so the scene too.
+    core.step(Input::SwitchProfile {
+        station: hall.clone(),
+        profile: key("eve"),
+    });
+    assert_eq!(
+        core.not_for_a_key(&hall, &steps("to-dad")),
+        Some((1, NotForAKey::Held))
+    );
+    assert_eq!(
+        core.not_for_a_key(&hall, &steps("quiet")),
+        Some((1, NotForAKey::Mode))
+    );
+
+    // Dad asks for his PIN on a device, where nobody enters it for the remote.
+    document["profiles"]["dad"]["switch"] = json!({ "pin": "required" });
+    let config: Config = validate(&serde_json::from_value(document).unwrap()).unwrap();
+    let mut core = start(&config);
+    let to_dad = config.scenes[&key("both")].clone();
+    assert_eq!(
+        core.not_for_a_key(&hall, &to_dad),
+        Some((1, NotForAKey::Pin))
+    );
+    let outputs = core.step(Input::RunScene {
+        station: hall.clone(),
+        scene: key("both"),
+        user: None,
+    });
+    assert_eq!(done(&outputs), Vec::<String>::new());
+    assert_eq!(core.active_profile(&hall).unwrap().key, key("mia"));
+}
+
+/// The API sets an output's volume as a `volume.set` key of its station does: within the ceiling of the station's
+/// active profile, and only on an output a station plays on.
+#[test]
+fn the_api_sets_the_volume_within_the_ceiling() {
+    let mut document = document(
+        json!({}),
+        json!({ "action": "volume.step", "with": { "by": 5 } }),
+        json!({}),
+    );
+    document["profiles"]["mia"]["volume"] = json!({ "max": 60 });
+    let config: Config = validate(&serde_json::from_value(document).unwrap()).unwrap();
+    let mut core = start(&config);
+    assert_eq!(core.volume(&output()), Some(45));
+    let outputs = core.step(Input::SetVolume {
+        output: output(),
+        percent: 80,
+    });
+    assert_eq!(done(&outputs), ["volume 60"]);
+    assert!(outputs.contains(&Output::Event(Event::VolumeCapped {
+        surface: None,
+        output: output(),
+        asked: 80,
+        ceiling: 60,
+        rule: None,
+    })));
+    // What the output reports is the volume from then on.
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 60,
+    });
+    assert_eq!(core.volume(&output()), Some(60));
+    assert_eq!(
+        done(&core.step(Input::SetVolume {
+            output: output(),
+            percent: 30
+        })),
+        ["volume 30"]
+    );
+
+    // No station plays on another output: it has no ceiling to set a volume within.
+    let elsewhere = key("speaker/two");
+    let outputs = core.step(Input::SetVolume {
+        output: elsewhere.clone(),
+        percent: 30,
+    });
+    assert_eq!(
+        outputs,
+        [Output::Event(Event::VolumeRefused {
+            surface: None,
+            output: elsewhere,
+            reason: VolumeRefusal::OutputUnavailable,
+            rule: None,
+        })]
+    );
+}
+
+/// A volume the API sets ends a fade that yields to a press, as a key does, so that the two do not pull the volume
+/// each its way.
+#[test]
+fn a_volume_set_through_the_api_ends_a_fade() {
+    let scenes = json!({
+        "fade-out": { "steps": [ { "do": "playback.stop", "with": { "fade": "10s" } } ] }
+    });
+    let config = config(scenes, run("fade-out"), json!({}));
+    let mut core = start(&config);
+    let (play, _) = (press(&mut core, 0).iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::Play { play, item, .. }) => Some((*play, *item)),
+            _ => None,
+        })
+        .expect("the song plays");
+    core.step(Input::TransportChanged {
+        output: output(),
+        play,
+        state: jukelet_core::Transport::Playing,
+    });
+    core.step(Input::RunScene {
+        station: key("hall"),
+        scene: key("fade-out"),
+        user: None,
+    });
+    let outputs = core.step(Input::SetVolume {
+        output: output(),
+        percent: 30,
+    });
+    assert!(
+        outputs.contains(&Output::Event(Event::FadeCancelled { output: output() })),
+        "{outputs:?}"
+    );
+    assert_eq!(done(&outputs).last().map(String::as_str), Some("volume 30"));
 }

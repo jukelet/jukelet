@@ -1956,6 +1956,9 @@ pub struct Config {
     pub recordings: BTreeMap<(Language, String), Recording>,
     /// The modes, in the order of their keys (F-PRF-13, D157).
     pub modes: Vec<Mode>,
+    /// The scenes, a pack's among them, by their keys (F-ACT-5): each the actions of its steps, with the scenes it runs
+    /// in their places, which the API's `scene.run` runs.
+    pub scenes: BTreeMap<ConfigKey, Vec<RuleAction>>,
     /// The household's switches of history and statistics and how long history is kept (F-STAT-1, F-STAT-5). Each
     /// profile has the switches that apply to it ([`Profile::history`], [`Profile::statistics`]).
     pub history: HistorySettings,
@@ -4463,6 +4466,9 @@ pub fn validate_with(
             voices,
             recordings,
             modes,
+            scenes: (scenes.iter())
+                .filter_map(|(key, steps)| Some((key.clone(), steps.clone()?)))
+                .collect(),
             history,
         }),
         false => Err(problems),
