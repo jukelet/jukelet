@@ -953,7 +953,8 @@ impl Drop for Keeper {
 
 /// What the log says in `said`, with the paths in it that are in the state folder `state` given from that folder, as
 /// `backups`, and the folder itself as `.`, for `node.overview`, which any caller reads: the path of the state folder
-/// may hold the name of the account that runs the node. The log keeps them whole.
+/// may hold the name of the account that runs the node. The log keeps them whole. The paths are found as text, so the
+/// paths in `said` are made from `state` as it is given: by its parts, as [`Keeping::new`] keeps it.
 fn within(state: &Path, said: &str) -> String {
     let folder = state.display().to_string();
     let inside = format!("'{folder}{}", std::path::MAIN_SEPARATOR);
@@ -1028,8 +1029,11 @@ impl Retry {
 
 impl Keeping {
     fn new(state: &Path, at_once: bool) -> Self {
+        // As its parts, without a separator at the end or a `.` within: the paths made from it are then written as it
+        // is, which [`within`] looks for in what the log says.
+        let state: PathBuf = state.components().collect();
         Self {
-            state: state.to_owned(),
+            state: state.clone(),
             database: state.join(STATE_DATABASE),
             folder: state.join(FOLDER),
             store: None,
@@ -2015,7 +2019,20 @@ mod tests {
             .unwrap();
         // A file where the folder of the snapshots would be.
         std::fs::write(state.join(FOLDER), "in the way").unwrap();
-        let mut keeping = Keeping::new(&state, false);
+        // The state folder as a person may give it, with a separator at the end and a `.` within.
+        let given = state
+            .parent()
+            .unwrap()
+            .join(".")
+            .join(state.file_name().unwrap())
+            .join("");
+        assert!(
+            given
+                .display()
+                .to_string()
+                .ends_with(std::path::MAIN_SEPARATOR)
+        );
+        let mut keeping = Keeping::new(&given, false);
         let told = keeping.told.clone();
         let instant = Instant::now();
         keeping.look(day(1), instant);
