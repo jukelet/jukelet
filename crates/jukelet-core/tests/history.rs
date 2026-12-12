@@ -555,8 +555,8 @@ fn a_start_the_store_did_not_keep_is_written_again() {
 }
 
 /// A start the store kept is not written again when the store does not take other writes: a write of the host's own
-/// right after the step that wrote the start, which is told with none, or a later batch that held no start. The
-/// session keeps its one start, and its end comes with it.
+/// right after the step that wrote the start, which is told with none, a later batch that held no start, or one that
+/// appended to another journal what reads as the start. The session keeps its one start, and its end comes with it.
 #[test]
 fn a_start_the_store_kept_is_not_written_again_when_other_writes_are_lost() {
     let mut core = node(true);
@@ -579,6 +579,13 @@ fn a_start_the_store_kept_is_not_written_again_when_other_writes_are_lost() {
             Input::StoreFailed {
                 reason: "disk full".into(),
                 writes: vec![progress],
+            },
+            Input::StoreFailed {
+                reason: "disk full".into(),
+                writes: vec![Write::Append {
+                    journal: "rule-log".into(),
+                    entry: serde_json::to_vec(&kept[0].1).unwrap(),
+                }],
             },
             pass(1_000),
             reported(play, Transport::Stopped),
