@@ -82,6 +82,8 @@ A private profile is one that no device names: a parent's music on a child's sta
 - Keys that would switch to another profile show ⚠ and do nothing, unless the household lets devices switch back.
 - After 30 minutes without a press, or the time the household set, the station goes back to its usual profile.
   What plays keeps playing.
+- Nothing it listens to goes into the household's history, unless the profile's settings ask for it. It still
+  goes on where it left each story or song.
 
 ## Favourites
 
