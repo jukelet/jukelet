@@ -281,6 +281,11 @@ impl Fuse {
         }
     }
 
+    /// Whether the instance failed and the node has not said why yet.
+    fn pending(&self) -> bool {
+        matches!(*self.0.blown.borrow(), Blown::Yes(Some(_)))
+    }
+
     /// Why the instance failed, once, so that the node says it once.
     pub(super) fn take(&self) -> Option<Failure> {
         match &mut *self.0.blown.borrow_mut() {
@@ -345,8 +350,12 @@ impl<P: ?Sized> Contained<P> {
     }
 
     /// What went wrong as the instance, which failed, was let go on its thread, once, as the log says it: it panicked
-    /// there, or its thread did not drop it within the deadline.
+    /// there, or its thread did not drop it within the deadline. Nothing while its failure is not taken yet, so that
+    /// the log says this after the failure: an instance may fail in a call that the node makes as it says another's.
     pub(super) fn dropped(&self) -> Option<String> {
+        if self.fuse.pending() {
+            return None;
+        }
         let happened = match self.fuse.take_dropped()? {
             Dropped::Panicked(said) => format!("panicked as it was let go after it failed: {said}"),
             Dropped::Unanswered(deadline) => format!(
@@ -1738,6 +1747,7 @@ mod tests {
         faults.arm("surface.clear", Fault::Panic);
         faults.arm("drop", Fault::Panic);
         assert_eq!(panicking.clear("deck".into()), Err(failed()));
+        assert_eq!(panicking.dropped(), None, "not before its failure is taken");
         assert!(panicking.take_failure().is_some());
         assert_eq!(
             panicking.dropped().as_deref(),
