@@ -65,7 +65,9 @@ and commit it with the change:
 JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test schema
 ```
 
-The descriptions in it are the doc comments of those types and their fields, so these comments are written for a
+The node and `jukelet` compile the file in (`jukelet_host::config::schema`) and answer it to `config.schema`, so a
+build after the change carries the new schema only once the file is regenerated. The descriptions in it are the doc
+comments of those types and their fields, so these comments are written for a
 person who writes configuration; a note for developers goes into a `//` comment beside them. A text the core reads
 with a grammar, a number it holds to a range and a value it takes without a field belong in the schema too: the
 pattern as a constant beside its reader, the range and the default from the constants `validate` checks with, given
