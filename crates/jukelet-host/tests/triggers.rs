@@ -7,6 +7,7 @@ mod common;
 use common::*;
 use jukelet_api::rules::{Confidence, Outcome, RuleDid};
 use jukelet_core::Event;
+use jukelet_core::storage::{Store, Write};
 use jukelet_host::caller::Caller;
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::node::{Node, READ_CLOCK_EVERY};
@@ -16,6 +17,8 @@ use std::path::{Path, PathBuf};
 /// 2026-12-03 12:00 UTC.
 const NOON: u64 = 1_796_299_200_000;
 const MINUTE: u64 = 60_000;
+/// The collection of the state database that the running timers are kept in.
+const TIMERS: &str = "timers";
 
 /// A synchronised clock that stands at a time.
 struct At(u64);
@@ -110,6 +113,59 @@ fn a_timer_a_press_started_runs_out_after_a_restart_and_stops_playback() {
         events.iter().any(|event| matches!(
             event,
             Event::RuleFired { rule, .. } if rule.to_string() == "stop-when-asleep"
+        )),
+        "{events:?}"
+    );
+}
+
+/// A timer that an older release kept, under the key `<station>/<timer>`, is moved in the state database to the key it
+/// has now when the node starts, and runs out as it would have.
+#[test]
+fn a_timer_kept_by_an_older_release_is_moved_in_the_database_and_runs_out() {
+    let folder = folder("older-timer");
+    let (mut node, plugins) = start(&folder, NOON);
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    node.shut_down();
+    drop(node);
+
+    let records = |store: &SqliteStore| -> Vec<String> {
+        let records = store.scan(TIMERS, "", 10).unwrap();
+        records.into_iter().map(|record| record.key).collect()
+    };
+    // As an older release wrote it.
+    let mut store = SqliteStore::open(folder.join("state.db")).unwrap();
+    assert_eq!(records(&store), ["demo sleep"]);
+    let value = store.get(TIMERS, "demo sleep").unwrap().unwrap();
+    store
+        .apply(vec![
+            Write::Delete {
+                collection: TIMERS.into(),
+                key: "demo sleep".into(),
+            },
+            Write::Put {
+                collection: TIMERS.into(),
+                key: "demo/sleep".into(),
+                value,
+            },
+        ])
+        .unwrap();
+    drop(store);
+
+    let (mut node, _plugins) = start(&folder, NOON + 5 * MINUTE);
+    node.shut_down();
+    drop(node);
+    let store = SqliteStore::open(folder.join("state.db")).unwrap();
+    assert_eq!(records(&store), ["demo sleep"]);
+    drop(store);
+
+    let (mut node, _plugins) = start(&folder, NOON + 30 * MINUTE);
+    let events = node.take_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::TimerRanOut { timer, .. } if timer.to_string() == "sleep"
         )),
         "{events:?}"
     );
