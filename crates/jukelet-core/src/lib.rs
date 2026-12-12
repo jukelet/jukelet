@@ -8853,7 +8853,9 @@ impl Core {
     }
 
     /// Gives the recorder of history the sessions as they are after the step, and keeps what it writes with the step:
-    /// for each, its owner, what started it, the station it plays for and whether its owner keeps history.
+    /// for each, its owner, what started it, the station it plays for and whether its owner keeps history; and for an
+    /// item first heard, what its totals count to (ADR 0017): the nearest container its source describes as an artist,
+    /// and the first series, in the order of the keys, whose list has it.
     fn record_history(&mut self) {
         let now = self.clock.now();
         let seen: Vec<history::Seen<'_>> = (self.playback.sessions())
@@ -8885,9 +8887,25 @@ impl Core {
             })
             .collect();
         let (identifiers, clock) = (&mut self.identifiers, &self.clock);
-        let writes = self.history.settle(now.as_ref(), &seen, || {
-            identifiers.make(RecordKind::Session, clock.now().map(|now| now.unix_ms))
-        });
+        let (playback, series) = (&self.playback, &self.series);
+        let writes = self.history.settle(
+            now.as_ref(),
+            &seen,
+            || identifiers.make(RecordKind::Session, clock.now().map(|now| now.unix_ms)),
+            |item| history::Keys {
+                artist: (playback.ancestors(item).into_iter()).find(|container| {
+                    (playback.item(*container)).and_then(|known| known.item_type)
+                        == Some(ItemType::Artist)
+                }),
+                series: (series.keys())
+                    .find(|key| {
+                        series
+                            .playable(key)
+                            .is_some_and(|entries| entries.contains(&item))
+                    })
+                    .cloned(),
+            },
+        );
         self.pending.extend(writes);
     }
 
