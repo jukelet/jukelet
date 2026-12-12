@@ -93,8 +93,10 @@ A deletion does not reach:
 
 ## Who may read and delete it
 
-The node answers only requests from the machine it runs on. Whoever uses that machine reads every profile's history,
-private profiles included, with the commands above. Whoever may correct a profile's progress and counters may delete
-its history; today that is whoever uses the node's machine. An [AI assistant](assistant.md) connected to the node reads
-the history of every profile that a station offers, and none of a private profile's: it is told the same as for a
-profile the household does not have. It deletes no history.
+Whoever uses the machine the node runs on reads every profile's history, private profiles included, with the
+commands above. Through the node's API, a signed-in administrator reads every profile's history too, a member those of
+the profiles they were permitted, and a guest none. Whoever may correct a profile's progress and counters may delete
+its history: whoever uses the node's machine, an administrator, or a member, of a profile whose history they may read or
+of a private profile of their own. An [AI assistant](assistant.md) connected to the node reads the history of every
+profile that a station offers, and none of a private profile's: it is told the same as for a profile the household does
+not have. It deletes no history.
