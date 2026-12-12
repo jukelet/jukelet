@@ -522,6 +522,9 @@ pub struct Worker {
     /// The speakers the host has called for, which are its outputs: only they are watched. The contract names no
     /// outputs to a plugin, and Jukelet's host asks the volume of each output as it attaches it.
     named: BTreeSet<String>,
+    /// The transport state that the last event of each coordinator said, by its host: a speaker's first event comes as
+    /// the plugin subscribes, which may be before the host calls for a speaker of its group.
+    transport_said: BTreeMap<String, String>,
     /// Each speaker's last request that ended before it ever played, for a while: the host was told it stopped, and a
     /// speaker that begins it meanwhile plays Jukelet's, not someone else's.
     late: BTreeMap<String, Late>,
@@ -566,6 +569,7 @@ impl Worker {
             active: BTreeMap::new(),
             watched: BTreeMap::new(),
             named: BTreeSet::new(),
+            transport_said: BTreeMap::new(),
             late: BTreeMap::new(),
             reports: Vec::new(),
             listener,
@@ -605,6 +609,8 @@ impl Worker {
             self.unwatch(&device, true);
         }
         self.late.retain(|device, _| speakers.contains_key(device));
+        (self.transport_said)
+            .retain(|host, _| speakers.values().any(|found| found.coordinator == *host));
         // What is known of a speaker that left, or now answers at another address, is asked anew.
         let moved = |device: &String, host: &str| {
             speakers.get(device).is_none_or(|found| found.host != host)
@@ -797,8 +803,18 @@ impl Worker {
             // speaker's events say it again.
             Command::Pause { device } => self.pause_or_resume(&device, true, now),
             Command::Resume { device } => self.pause_or_resume(&device, false, now),
+            // A speaker that plays on sends no event until it changes: a speaker whose group's coordinator last said
+            // that it plays or holds a pause is watched as the host calls for it, as if that event came now. It is so
+            // also for a speaker that joined the group before.
             Command::Name { device } => {
-                self.named.insert(device);
+                let said =
+                    (self.host(&device)).and_then(|host| self.transport_said.get(&host).cloned());
+                if self.named.insert(device.clone())
+                    && !self.active.contains_key(&device)
+                    && begins(said.as_deref())
+                {
+                    self.watch(device, now);
+                }
             }
             // The volume is a speaker's own, also in a group; it is said as the speaker took it, also when it did
             // not change.
@@ -958,6 +974,17 @@ impl Worker {
             // What a coordinator says is what its group plays: it is news of every speaker of the group that plays a
             // request of Jukelet's.
             Service::Transport => {
+                if let Some(state) = &change.state {
+                    let coordinators: BTreeSet<String> = (self.speakers.values())
+                        .filter(|found| {
+                            events::addresses_of(&found.coordinator).contains(&notified.from)
+                        })
+                        .map(|found| found.coordinator.clone())
+                        .collect();
+                    for coordinator in coordinators {
+                        self.transport_said.insert(coordinator, state.clone());
+                    }
+                }
                 let playing: Vec<String> = (self.active.keys())
                     .filter(|device| {
                         (self.speakers.get(*device)).is_some_and(|found| {
@@ -1054,11 +1081,7 @@ impl Worker {
             watched.next = Some(now);
             return;
         }
-        let begins = matches!(
-            change.state.as_deref(),
-            Some("PLAYING" | "PAUSED_PLAYBACK" | "TRANSITIONING")
-        );
-        if begins {
+        if begins(change.state.as_deref()) {
             self.watch(device, now);
         }
     }
@@ -1770,4 +1793,10 @@ impl Worker {
             state: Transport::Stopped,
         });
     }
+}
+
+/// Whether a speaker in the transport state that UPnP names plays, holds a pause or is changing: what someone else
+/// plays there is watched.
+fn begins(state: Option<&str>) -> bool {
+    matches!(state, Some("PLAYING" | "PAUSED_PLAYBACK" | "TRANSITIONING"))
 }
