@@ -707,6 +707,68 @@ fn a_pack_s_template_writes_the_plugin_of_a_source_itself() {
 }
 
 #[test]
+fn a_pack_names_no_whole_source() {
+    // A series of the root of a source, an item without a URI, and the default of a template's hole and a value a rule
+    // of its mode gives one, each empty; a hole the household fills is its own to give.
+    let pack = json!({
+        "schema": 1,
+        "series": {
+            "all": { "name": "All", "recipe": { "from": { "source": "files", "path": "" } } },
+            "tales": { "name": "Tales", "recipe": { "from": { "source": "files", "path": "Tales" } } },
+        },
+        "screens": {
+            "stories": {
+                "name": "Stories",
+                "placements": { "nothing": { "order": 10, "item": { "source": "podcasts", "uri": "" } } },
+            },
+        },
+        "rule-templates": {
+            "wake": {
+                "parameters": {
+                    "at": { "type": "time" },
+                    "folder": { "type": "text" },
+                    "story": { "type": "item", "default": { "source": "files", "path": "" } },
+                },
+                "rule": {
+                    "when": { "time": "$at" },
+                    "then": [
+                        { "do": "play", "with": { "item": "$story" } },
+                        { "do": "play", "with": { "item": { "source": "files", "path": "$folder" } } },
+                    ],
+                },
+            },
+        },
+        "modes": {
+            "morning": {
+                "name": "Morning",
+                "rules": {
+                    "wake": {
+                        "scope": "household",
+                        "template": "wake",
+                        "with": { "at": "07:00", "folder": "Tales", "story": { "source": "files", "path": "" } },
+                    },
+                },
+            },
+        },
+    });
+    let (refused, _) = checked_requiring(&[pack], &["files", "podcasts"]);
+    let whole = "a pack names a folder or an item of a source, not the whole source: that is the household's library";
+    let mut expected: Vec<String> = [
+        "modes.morning.rules.wake.with.story.path",
+        "rule-templates.wake.parameters.story.default.path",
+        "screens.stories.placements.nothing.item.uri",
+        "series.all.recipe.from.path",
+    ]
+    .iter()
+    .map(|path| format!("0: {path}: {whole}"))
+    .collect();
+    expected.sort();
+    let mut refused = refused;
+    refused.sort();
+    assert_eq!(refused, expected);
+}
+
+#[test]
 fn the_plugins_a_pack_names_are_bound_to_the_household_s_sources() {
     let mut pack = playing_from_sources().as_object().unwrap().clone();
     assert_eq!(

@@ -3,9 +3,10 @@
 //! An item or a container at a source is written `{ source, path }` or `{ source, uri }`, and in a pack its `source`
 //! is the id of a plugin the manifest requires, as `podcasts`: the sources are the household's, and their keys are its
 //! own. The node puts the key of one of the household's sources of that plugin in its place ([`bind`]) when it reads the
-//! pack as a layer. That is all of a source a pack reaches: the items and the containers it writes. A source's tree is
-//! the household's library, its folders or the playlists of its account, so a pack explores only its own trees and a
-//! pack's tree lists no node of a source's ([`super::gather`] refuses its `from`).
+//! pack as a layer. That is all of a source a pack reaches: the items and the containers it writes, which may be any
+//! folder of the source but not the whole of it ([`whole`]). A source's tree is the household's library, its folders or
+//! the playlists of its account, so a pack explores only its own trees and a pack's tree lists no node of a source's
+//! ([`super::gather`] refuses its `from`).
 //!
 //! A pack checked on its own has no sources: each plugin it requires stands for one of the household's while it is
 //! checked, under a key that no `explore` of the pack can name ([`stand_in`]).
@@ -35,10 +36,8 @@ pub(super) fn each(value: &mut Value, path: &str, visit: &mut impl FnMut(&mut St
     };
     match value {
         Value::Object(map) => {
-            let at_source = map.contains_key("path") || map.contains_key("uri");
-            if at_source
+            if source_of(map).is_some()
                 && let Some(Value::String(source)) = map.get_mut("source")
-                && templates::hole(source).is_none()
             {
                 visit(source, inner("source"));
             }
@@ -64,6 +63,40 @@ pub fn named(document: &Map<String, Value>) -> BTreeSet<String> {
         named.insert(source.clone());
     });
     named
+}
+
+/// The `source` of a map that is an item or a container at a source: a text that is no hole, beside a `path` or a `uri`.
+fn source_of(map: &Map<String, Value>) -> Option<&str> {
+    let at_source = map.contains_key("path") || map.contains_key("uri");
+    let source = map.get("source").and_then(Value::as_str)?;
+    (at_source && templates::hole(source).is_none()).then_some(source)
+}
+
+/// Refuses the items and the containers at a source in `value`, written at `path`, whose `path` or `uri` is empty: a
+/// pack names a folder or an item of a source, and an empty one would be the whole source, the household's library.
+pub(super) fn whole(value: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
+    match value {
+        Value::Object(map) => {
+            if source_of(map).is_some() {
+                for field in ["path", "uri"] {
+                    if map.get(field).and_then(Value::as_str) == Some("") {
+                        let message = "a pack names a folder or an item of a source, not the whole source: that is \
+                                       the household's library";
+                        problem(format!("{path}.{field}"), message.into());
+                    }
+                }
+            }
+            for (key, inner) in map {
+                whole(inner, &format!("{path}.{key}"), problem);
+            }
+        }
+        Value::Array(values) => {
+            for (number, inner) in values.iter().enumerate() {
+                whole(inner, &format!("{path}.{number}"), problem);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Puts in a pack's document, in place of the plugin each item and container names in its `source`, the key of the
