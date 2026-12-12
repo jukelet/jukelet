@@ -21,9 +21,14 @@ started it, and how long it was heard.
 ```
 
 - `--from 2027-03-01 --to 2027-03-02` gives only the plays that started on those days of the household, both included.
+  A `--from` later than the `--to` is refused.
 - `(time uncertain)` after the time says that the node's clock was not synchronised then; *before the clock was read*
-  stands for a play from before the node knew the time.
-- *no end recorded* is a play that still goes on, or whose end the node could not note, as after a power cut.
+  stands for a play from before the node knew the time. Such a play has no day, so `--from` and `--to` leave it out;
+  the command says how many it left out, and lists them without `--from` and `--to`.
+- *no end recorded* is a play that still goes on, or one whose end the node did not note: the power was cut or the
+  node stopped before it could, or its storage did not take the write, as when the card is full. It is also a play
+  whose end comes more than 500 entries later in the history, as a radio left on in one room while hundreds of songs
+  played in another: the node looks no further for it.
 - *The history of dad is not recorded now* says that the profile is left out, or that history is off; the plays
   noted before are listed all the same.
 - `--node <address>:<port>` names the node when it does not answer at `127.0.0.1:7878`.
@@ -31,15 +36,19 @@ started it, and how long it was heard.
 ## Taking it elsewhere
 
 ```sh
-jukelet history export --profile mia --format csv >| mia.csv
+jukelet history export --profile mia --format csv > mia.csv
 ```
 
 writes every play of the profile, of the days asked for with `--from` and `--to`, for a spreadsheet: one row a play,
 with the times, the item, the speaker, what started it, and how long it was heard. `--format json` writes the same
 plays as JSON.
 
+- A field that a spreadsheet would take for a formula, one that starts with `=`, `+`, `-` or `@`, gets a `'` in front
+  of it, so that opening the file runs nothing.
+- The shell makes the file, and whoever the umask lets read it can: usually everyone with an account on the machine.
+  `umask 077` before the command keeps it to you.
+
 ## Who may read it
 
-The node answers only requests from the machine it runs on, so for now whoever uses that machine reads every
-profile's history. Once people sign in, a user reads the history of the profiles they may view; of any other
-profile the node answers that it has no such profile, so the answer does not tell that it exists.
+The node answers only requests from the machine it runs on. Whoever uses that machine reads every profile's history,
+private profiles included, with the commands above. An AI assistant connected to the node does not read history.
