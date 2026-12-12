@@ -448,6 +448,31 @@ fn a_trim_begins_when_the_date_changes() {
     assert!(titles(&mut home.node, "mia").is_empty());
 }
 
+/// A play recorded after the last fold of the day, as at 23:50 after the fold of 23:45, goes with the trim when the
+/// date changes: the trim folds the histories before it begins, so that `none` keeps none of the day before.
+#[test]
+fn a_trim_at_the_date_change_takes_the_plays_since_the_last_fold() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    let none = HOME.replace("detail: 2d", "detail: none");
+    let (mut home, clock) = started_at("since-the-fold", &none, &store, NOON);
+    home.node.advance(TICK);
+    assert!(store.folded());
+    // 23:50 in Warsaw, five minutes after a fold.
+    clock.move_to(NOON + 10 * HOUR_MS + 50 * 60 * 1_000);
+    store.append("mia", &play(2, Some("2026-12-03")));
+    assert!(!store.folded());
+
+    runs(&mut home, &clock, NOON + 11 * HOUR_MS, READ);
+    assert!(store.folded(), "the trim due folds the histories first");
+    // The fold finds it caught up at the next step, and the trim begins at the tick after it.
+    home.node.advance(TICK);
+    assert!(titles(&mut home.node, "mia").is_empty());
+    let totals = store.get("history-totals/mia", "2026-12-03").unwrap();
+    let totals: Json = serde_json::from_slice(&totals.expect("the day's totals")).unwrap();
+    assert_eq!(totals["plays"], 2, "{totals}");
+}
+
 /// How often the node reads its clock.
 const READ: Duration = Duration::from_secs(5);
 

@@ -5,11 +5,11 @@
 //! that the store does not name yet, as one recorded before profiles were named; then, while a purge is owed, it purges
 //! before it takes presses. It folds each named history into its totals at the start and every quarter of an hour, in
 //! bounded steps, one at each tick (see `history::fold`). Once it knows the household date, and each time the date
-//! changes after that, it trims each named history to what `household.retention` keeps of plays and of totals, in
-//! bounded steps, one at each tick, once no fold is under way, and no fold begins while a trim is: a tick makes one
-//! step of either, and a trim erases no play the fold has not read; a date that jumped ahead waits until the clock has
-//! kept to it (see `history::trim`). A history of a profile the configuration no longer has is folded and trimmed too,
-//! and its name goes once nothing of it is left, of its plays or of their totals.
+//! changes after that, it folds the named histories once more and then trims each to what `household.retention` keeps
+//! of plays and of totals, in bounded steps, one at each tick; no fold begins while a trim is under way: a tick makes
+//! one step of either, and a trim erases no play the fold has not read; a date that jumped ahead waits until the clock
+//! has kept to it (see `history::trim`). A history of a profile the configuration no longer has is folded and trimmed
+//! too, and its name goes once nothing of it is left, of its plays or of their totals.
 //!
 //! A deletion that a person asked for owes a purge. The node purges on its own connection, which holds its thread for
 //! a time that grows with the database, so it waits until nothing sounds and no key moved for [`QUIET_BEFORE_PURGE`];
@@ -400,8 +400,9 @@ impl Node {
     }
 
     /// One step of trimming: the trim begins at the first tick at which the node knows the household date, and again at
-    /// each tick whose date is another, once no fold of the totals is under way, and goes through the named histories a
-    /// step a tick. Whether a trim is under way: a fold waits for it.
+    /// each tick whose date is another, once a fold of the totals that begins when it is due has read the named
+    /// histories, and goes through them a step a tick. Whether the tick's step is taken, by the trim or by the first
+    /// step of that fold: a fold waits for it.
     fn trim_history(&mut self) -> bool {
         if self.keeping.trimming.is_none() {
             let Some(now) = self.core.now() else {
@@ -410,9 +411,22 @@ impl Node {
             let today = now.date;
             let due = !self.keeping.trimmed_in_this_run
                 || (self.keeping.trimmed_on).is_none_or(|(date, _)| date != today);
-            // The trim begins once the fold has read what the histories hold, so that it erases all it may.
+            // The trim begins once the fold has read what the histories hold, so that it erases all it may: also the
+            // plays recorded since the last fold, as a period of `none` keeps none of the day before.
             if !due || self.folding.under_way() || !self.date_holds(now) {
                 return false;
+            }
+            if self.keeping.folded_for != Some(today) {
+                self.keeping.folded_for = Some(today);
+                let histories = trim::profiles(&*self.store);
+                let mut said = self.folding.begin(histories, self.running);
+                let (stepped, taken) = self.folding.step_taken(&mut *self.store);
+                said.extend(stepped);
+                self.log.extend(said);
+                // A fold that found nothing to read leaves the tick to the trim.
+                if taken {
+                    return true;
+                }
             }
             self.keeping.trimmed_on = Some((today, self.running));
             self.keeping.trimmed_in_this_run = true;

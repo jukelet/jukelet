@@ -598,13 +598,19 @@ impl Schedule {
     /// step, so that a fold is under way only while it has entries to read. A history whose fold fails waits for the
     /// next fold, and the others go on.
     pub(crate) fn step(&mut self, store: &mut dyn Store) -> Vec<String> {
+        self.step_taken(store).0
+    }
+
+    /// A step as [`step`](Self::step) makes it, and whether it took the tick: whether it wrote a batch, or failed, and
+    /// did not only pass histories up to date.
+    pub(crate) fn step_taken(&mut self, store: &mut dyn Store) -> (Vec<String>, bool) {
         let mut said = Vec::new();
         while !self.left.is_empty() {
             if self.step_one(store, &mut said) {
-                break;
+                return (said, true);
             }
         }
-        said
+        (said, false)
     }
 
     /// A step of the fold of the history in hand; whether it wrote or failed.
