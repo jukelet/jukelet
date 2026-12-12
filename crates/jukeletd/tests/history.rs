@@ -45,13 +45,18 @@ fn entry(value: serde_json::Value) -> Write {
 
 /// Three plays of Mia's on 2026-12-03, each a start and an end.
 fn plays() -> Vec<Write> {
+    plays_on("2026-12-03")
+}
+
+/// Three plays of Mia's on `date`, each a start and an end.
+fn plays_on(date: &str) -> Vec<Write> {
     (1..=3_u64)
         .flat_map(|number| {
             let session = format!("ses_{number:0>26}");
             [
                 entry(json!({
                     "version": 1, "session": session, "entry": "started", "item": "itm_00000000000000000000000001",
-                    "title": "A song", "owner": "mia", "output": "tab", "origin": "device", "date": "2026-12-03",
+                    "title": "A song", "owner": "mia", "output": "tab", "origin": "device", "date": date,
                 })),
                 entry(json!({
                     "version": 1, "session": session, "entry": "ended", "heard-ms": 1_000, "finished": true,
@@ -158,4 +163,32 @@ fn a_rebuild_needs_a_state_database() {
     let refused = rebuild(&missing);
     assert_eq!(refused.status.code(), Some(1), "{}", said(&refused));
     assert!(!missing.exists(), "the folder is not made");
+}
+
+/// Where every play of a history is dated after the machine's date, as when its clock is set back before them all, the
+/// rebuild is refused and writes nothing: a record of the fold at the history's end would keep the node from ever
+/// counting those plays.
+#[test]
+fn a_rebuild_is_refused_where_the_clock_is_before_every_play() {
+    let folder = folder("behind");
+    let state = folder.join("state");
+    let database = state.join("state.db");
+    std::fs::create_dir_all(&state).unwrap();
+    let mut store = SqliteStore::open(&database).unwrap();
+    store.apply(plays_on("2099-12-03")).unwrap();
+    drop(store);
+
+    let refused = rebuild(&state);
+    assert_eq!(refused.status.code(), Some(1), "{}", said(&refused));
+    assert!(
+        said(&refused).contains(
+            "the totals of mia cannot be made again: the clock of this machine is before every play of its history, \
+             the earliest of them dated 2099-12-03"
+        ),
+        "{}",
+        said(&refused)
+    );
+    let store = SqliteStore::open(&database).unwrap();
+    assert_eq!(store.get("history-folded", "mia").unwrap(), None);
+    assert!(store.scan("history-totals/mia", "", 10).unwrap().is_empty());
 }

@@ -341,6 +341,20 @@ pub(crate) fn index_within(
 
 /// What a rebuild of a profile's totals did.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rebuild {
+    /// Nothing of the history is left, no entry, no totals and no day index, as after the deletion of all of it:
+    /// nothing was written.
+    Empty,
+    /// Every start with a date is dated after the present, as where the machine's clock is behind them all: nothing was
+    /// written. Totals made then would hold none of those plays, and the record of the fold would put them behind it
+    /// for good. The earliest date of those starts.
+    Behind(Date),
+    /// The totals were made again.
+    Made(Rebuilt),
+}
+
+/// What a rebuild that made the totals of a profile again made.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rebuilt {
     /// How many entries of the journal it read.
     pub entries: u64,
@@ -350,7 +364,7 @@ pub struct Rebuilt {
     /// trim where it is later, as after a clock set back.
     pub present: Date,
     /// The first date whose totals it made again: that of the journal's first start, by position, dated no later than
-    /// the present. None where the journal has no such start.
+    /// the present. None where the journal has no start with a date.
     pub from: Option<Date>,
     /// How many days' totals it made, each from the plays of it that the journal holds: those of every date from the
     /// first on that it holds a play of.
@@ -372,8 +386,8 @@ pub fn present(now: SystemTime) -> Date {
 
 /// Makes the totals of `profile`'s history, its day index and the record of its fold again from its journal, as the
 /// node's fold makes them, in a store that no node uses meanwhile, and names the profile among those with a history
-/// where anything of it is left. None, and nothing written, where nothing of the history is left: no entry, no totals
-/// and no day index, as after the deletion of all of it.
+/// where anything of it is left. Nothing is written where nothing of the history is left, or where every start with a
+/// date is dated after the present ([`Rebuild`]).
 ///
 /// The household's retention erases a beginning of the journal, up to its first start of a date the household keeps,
 /// so that every play of a date from that start's on is still there, but plays of earlier dates may be gone. The
@@ -386,7 +400,7 @@ pub fn rebuild(
     store: &mut dyn Store,
     profile: &ConfigKey,
     present: Date,
-) -> Result<Option<Rebuilt>, StoreError> {
+) -> Result<Rebuild, StoreError> {
     let journal = recorded::journal(profile);
     let through = store.last(&journal)?;
     let trimmed = (store.get(TRIMMED, TRIMMED_KEY)?)
@@ -404,6 +418,8 @@ pub fn rebuild(
     let mut made: BTreeMap<Date, Day> = BTreeMap::new();
     let mut first: BTreeMap<Date, u64> = BTreeMap::new();
     let mut undated_starts = Vec::new();
+    // The earliest date of the starts dated after the present.
+    let mut ahead: Option<Date> = None;
     let mut from = 1;
     loop {
         let read = store.read(&journal, from, READ_AT_ONCE as usize)?;
@@ -420,13 +436,17 @@ pub fn rebuild(
                 Err(_) => rebuilt.unreadable += 1,
             }
         }
-        if rebuilt.from.is_none() {
-            rebuilt.from = (entries.iter()).find_map(|(_, entry)| match &entry.what {
-                What::Started { date, .. } => (date.as_deref())
-                    .and_then(|date| date.parse::<Date>().ok())
-                    .filter(|date| *date <= rebuilt.present),
-                What::Ended { .. } => None,
-            });
+        for (_, entry) in &entries {
+            let What::Started { date, .. } = &entry.what else {
+                continue;
+            };
+            match (date.as_deref()).and_then(|date| date.parse::<Date>().ok()) {
+                Some(date) if date <= rebuilt.present => {
+                    rebuilt.from.get_or_insert(date);
+                }
+                Some(date) => ahead = Some(ahead.map_or(date, |ahead| ahead.min(date))),
+                None => {}
+            }
         }
         let folding = recorded::fold(&mut folded, &mut made, &entries, last);
         for (date, position) in folding.first {
@@ -440,7 +460,10 @@ pub fn rebuild(
     let totals_kept = keys(store, &totals(profile))?;
     let index_kept = keys(store, &days(profile))?;
     if rebuilt.entries == 0 && totals_kept.is_empty() && index_kept.is_empty() {
-        return Ok(None);
+        return Ok(Rebuild::Empty);
+    }
+    if let (None, Some(ahead)) = (rebuilt.from, ahead) {
+        return Ok(Rebuild::Behind(ahead));
     }
     folded.version = TOTALS_VERSION;
     folded.position = folded.position.max(through);
@@ -503,7 +526,7 @@ pub fn rebuild(
         });
     }
     store.apply(batch)?;
-    Ok(Some(rebuilt))
+    Ok(Rebuild::Made(rebuilt))
 }
 
 /// The keys of every record of `collection`, in their order.
