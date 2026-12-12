@@ -124,7 +124,7 @@ pub const REFUSED: &[(&str, &str)] = &[
     ),
     (
         "history.delete",
-        "a deletion of history cannot be undone, and a person confirms it on the node's machine",
+        "a deletion of history cannot be undone, and a person confirms it outside the conversation",
     ),
     (
         "node.clear-state-replaced",

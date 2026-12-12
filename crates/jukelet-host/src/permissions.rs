@@ -111,8 +111,9 @@ pub fn may_view(caller: &Caller, profile: &ConfigKey) -> bool {
 }
 
 /// Whether `caller` may act as `profile`: view its history or activate it, as an operation of the permission
-/// [`Permission::ControlProfile`] asks once it has read which profile the call names. See [`may_view`] for how a
-/// refusal is answered.
+/// [`Permission::ControlProfile`] asks once it has read which profile the call names, and `history.delete` of the
+/// permission [`Permission::EditRules`]: one of its own private profiles counts. See [`may_view`] for how a refusal is
+/// answered.
 pub fn may_act_as(caller: &Caller, profile: &ConfigKey) -> bool {
     caller.grants().may_act_as(profile)
 }

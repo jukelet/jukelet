@@ -548,9 +548,12 @@ fn a_period_goes_with_the_ends_of_its_plays() {
     );
 }
 
-/// Whoever may not see a profile, a private one or one taken out of the configuration among them, is answered as for
-/// one the household does not have; a caller narrowed as for a token is refused, as a deletion cannot be undone; a
-/// reversed period is refused. Nothing is deleted or written to the trail.
+/// A caller without the permission to edit rules and correct progress and counters is refused, also one that may view
+/// every profile; a caller narrowed as for a token is refused, as a deletion cannot be undone. Both are refused alike
+/// for any profile, a private one, one taken out of the configuration and one the household never had, so that the
+/// answer tells nothing of which profiles have a history. A member is answered for a profile it may not act as, a
+/// private one of someone else's or one taken out of the configuration, as for one the household does not have. So is
+/// a reversed period. Nothing is deleted or written to the trail.
 #[test]
 fn a_deletion_is_refused_to_whom_may_not_make_it() {
     let store = Shared::default();
@@ -558,7 +561,7 @@ fn a_deletion_is_refused_to_whom_may_not_make_it() {
     store.append("nana", &play(2, Some("2026-12-03")));
     store.append("ghost", &play(3, Some("2026-12-03")));
     let mut home = start("refused", HOME, &store);
-    let member = Caller::user(
+    let sees_leo = Caller::user(
         "ada",
         Role::Member,
         None,
@@ -566,18 +569,27 @@ fn a_deletion_is_refused_to_whom_may_not_make_it() {
         BTreeSet::from(["leo".parse().unwrap()]),
     )
     .unwrap();
+    // Fails closed: seeing every profile is not enough to delete one's history.
+    let sees_all = Caller::local().within(&Grants {
+        see_profiles: jukelet_host::caller::Access::Every,
+        ..Grants::none()
+    });
+    let guest = Caller::user("cat", Role::Guest, None, BTreeSet::new(), BTreeSet::new()).unwrap();
     let narrowed = Caller::local().within(&Grants::every());
-    let refused = [
-        (&Caller::local(), delete("nobody", None, None, None)),
-        (&member, delete("mia", None, None, None)),
-        (&member, delete("nana", None, None, None)),
-        (&member, delete("ghost", None, None, None)),
-        (&narrowed, delete("mia", None, None, None)),
-        (
-            &Caller::local(),
-            delete("mia", Some("2026-12-03"), Some("2026-12-01"), None),
-        ),
-    ];
+    let local = Caller::local();
+    let mut refused = vec![(&local, delete("nobody", None, None, None))];
+    for profile in ["mia", "nana", "ghost", "nobody"] {
+        refused.push((&sees_all, delete(profile, None, None, None)));
+        refused.push((&guest, delete(profile, None, None, None)));
+        refused.push((&narrowed, delete(profile, None, None, None)));
+    }
+    for profile in ["mia", "nana", "ghost", "nobody"] {
+        refused.push((&sees_leo, delete(profile, None, None, None)));
+    }
+    refused.push((
+        &local,
+        delete("mia", Some("2026-12-03"), Some("2026-12-01"), None),
+    ));
     let reasons: Vec<(ErrorKind, Option<String>)> = (refused.iter())
         .map(|(caller, asked)| {
             let error = home
@@ -587,19 +599,69 @@ fn a_deletion_is_refused_to_whom_may_not_make_it() {
             (error.kind, error.reason)
         })
         .collect();
-    assert_eq!(
-        reasons,
-        [
-            (ErrorKind::Validation, Some("no-such-profile".into())),
-            (ErrorKind::Validation, Some("no-such-profile".into())),
-            (ErrorKind::Validation, Some("no-such-profile".into())),
-            (ErrorKind::Validation, Some("no-such-profile".into())),
-            (ErrorKind::Permission, Some("confirmation-needed".into())),
-            (ErrorKind::Validation, Some("not-a-period".into())),
-        ]
-    );
+    let mut expected = vec![(ErrorKind::Validation, Some("no-such-profile".to_owned()))];
+    for _ in 0..4 {
+        expected.push((ErrorKind::Permission, Some("rule-editing-needed".into())));
+        expected.push((ErrorKind::Permission, Some("rule-editing-needed".into())));
+        expected.push((ErrorKind::Permission, Some("confirmation-needed".into())));
+    }
+    for _ in 0..4 {
+        expected.push((ErrorKind::Validation, Some("no-such-profile".into())));
+    }
+    expected.push((ErrorKind::Validation, Some("not-a-period".into())));
+    assert_eq!(reasons, expected);
     assert_eq!(titles(&mut home.node, "mia"), ["Song 1"]);
     assert!(deletions(&mut home.node).is_empty());
+}
+
+/// A member deletes the history of a profile whose history it may view, and of a private profile of its own, which it
+/// may not view as someone else's; the trail names the member.
+#[test]
+fn a_member_deletes_a_history_it_may_view_or_of_its_own_profile() {
+    let store = Shared::default();
+    store.append("leo", &play(1, Some("2026-12-03")));
+    store.append("nana", &play(2, Some("2026-12-03")));
+    let mut home = start("member", HOME, &store);
+    let member = Caller::user(
+        "bob",
+        Role::Member,
+        None,
+        BTreeSet::from(["nana".parse().unwrap()]),
+        BTreeSet::from(["leo".parse().unwrap()]),
+    )
+    .unwrap();
+    for profile in ["leo", "nana"] {
+        let answer = (home.node)
+            .history_delete(&member, &delete(profile, None, None, None))
+            .expect("a member deletes");
+        assert_eq!(answer.entries, 2, "{profile}");
+        assert!(store.positions(profile).is_empty(), "{profile}");
+    }
+    let trail = deletions(&mut home.node);
+    assert_eq!(trail.len(), 2);
+    assert!(
+        trail
+            .iter()
+            .all(|(who, _)| *who == Who::User { name: "bob".into() })
+    );
+}
+
+/// A signed-in administrator, not on the node's machine, may delete a history, and the trail names them.
+#[test]
+fn an_administrator_deletes_a_history_from_elsewhere() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    let mut home = start("administrator", HOME, &store);
+    let administrator =
+        Caller::user("ada", Role::Administrator, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let answer = (home.node)
+        .history_delete(&administrator, &delete("mia", None, None, None))
+        .expect("an administrator deletes");
+    assert_eq!(answer.entries, 2);
+    assert!(store.positions("mia").is_empty());
+    let trail = deletions(&mut home.node);
+    assert_eq!(trail.len(), 1);
+    assert_eq!(trail[0].0, Who::User { name: "ada".into() });
 }
 
 /// Every part of a deletion is in the audit trail but one that goes on from the part the node made last, for the same

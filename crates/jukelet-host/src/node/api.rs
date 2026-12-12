@@ -979,14 +979,19 @@ impl Node {
     /// `history.delete`: deletes a part of a profile's history, of a period or whole (F-STAT-5, NF-PRIV-1), in one batch
     /// with what the deletion owes: its entry in the audit trail, so that a deletion the trail does not take is not
     /// made, a purge, and the replacement of the automatic snapshots taken before. The core is told, so that a play of
-    /// the profile that plays now is recorded no further. A profile the caller may not view is refused as one the
-    /// household does not have, as `history.list` refuses it; a caller narrowed as for a token is refused, as a
-    /// deletion cannot be undone.
+    /// the profile that plays now is recorded no further.
     ///
     /// Every part has an entry in the trail but one that goes on from the deletion the node made last, in this run:
     /// asked by the same caller, of the same profile and period, after the very position the node answered to an
     /// audited part. Only the node hands out that position, and it keeps it in memory alone, so a part that asks after
     /// any other position, or after a restart, is audited anew.
+    ///
+    /// Whoever may correct a profile's progress and counters deletes its history, as the table of permissions says
+    /// ([`Permission::EditRules`](jukelet_api::Permission::EditRules)), and of those only one that confirms as a person:
+    /// a caller narrowed as for a token is refused, as a deletion cannot be undone. Both are refused before the profile
+    /// is looked at, so that the answer says nothing of which profiles have a history. A profile the caller may not act
+    /// as, neither one whose history it may view nor a private one of its own, is refused as one the household does
+    /// not have, as `history.list` refuses it.
     pub fn history_delete(
         &mut self,
         caller: &Caller,
@@ -999,24 +1004,25 @@ impl Node {
             message: format!("the history of '{profile}' was not deleted: {error}"),
             reason: None,
         };
+        if !caller.confirms() {
+            return Err(Error {
+                kind: ErrorKind::Permission,
+                message: "a deletion of history cannot be undone, and a person confirms it: a signed-in user, or one \
+                          on the node's machine"
+                    .into(),
+                reason: Some("confirmation-needed".into()),
+            });
+        }
         // A profile the configuration no longer has keeps its history until it runs out, and it may be deleted: a
         // journal that ever had entries says that it was recorded, also one recorded before profiles were named.
         let known = self.core.profile(profile).is_some()
             || (self.store.last(&jukelet_core::history::journal(profile))).map_err(unavailable)?
                 > 0;
-        if !known || !caller.grants().see_profiles.allows(profile) {
+        if !known || !crate::permissions::may_act_as(caller, profile) {
             return Err(Error {
                 kind: ErrorKind::Validation,
                 message: format!("the household has no profile '{profile}'"),
                 reason: Some("no-such-profile".into()),
-            });
-        }
-        if !caller.confirms() {
-            return Err(Error {
-                kind: ErrorKind::Permission,
-                message: "a deletion of history cannot be undone, and a person confirms it on the node's machine"
-                    .into(),
-                reason: Some("confirmation-needed".into()),
             });
         }
         let period = period_of(delete.from.as_deref(), delete.to.as_deref())?;

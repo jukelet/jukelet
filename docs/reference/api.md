@@ -116,7 +116,9 @@ which keys are profiles the caller may not see. So is a private profile that the
 by every operation that names a profile; `station.switch-profile` answers it with `not-selectable`, as it answers a key
 that is no profile. `rules.explain` without a profile explains the station's active one; if the caller may not view it,
 it is refused with `history-needed`, which does not name it. A profile's favourites are read by whoever may mark them,
-with `control-profile`: also the owner of a private profile, who may activate it.
+with `control-profile`: also the owner of a private profile, who may activate it. `history.delete` needs edit-rules,
+and is checked in the same way for a profile the caller may act as: one whose history it may view, or a private profile
+of its own.
 
 | Operation | Permission |
 |---|---|

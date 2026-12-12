@@ -57,10 +57,11 @@ impl Operation for List {
 /// from the database file. Backups and exports made before keep what they hold: whoever deletes a history deletes
 /// those too.
 ///
-/// Whoever may correct the profile's progress and counters may delete its history: today, whoever uses the node's
-/// machine. A caller that is not told of the profile is answered `no-such-profile`, as for one the household does not
-/// have. A caller acting for a token or for an integration is refused with `confirmation-needed`, as a deletion cannot
-/// be undone.
+/// Whoever may correct the profile's progress and counters may delete its history: an administrator, a member, or a
+/// program on the node's machine, of a profile whose history it may view or a private profile of its own. Any other
+/// caller is refused with `permission` whatever profile it names, also one acting for a token, as a deletion cannot be
+/// undone, so that the answer tells nothing of which profiles have a history. A profile the caller may not act as is
+/// answered `no-such-profile`, as one the household does not have.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[schemars(rename = "HistoryDelete")]
