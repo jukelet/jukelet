@@ -449,6 +449,9 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                         nested(section, &mut value, &at, &mut problem);
                         behaviours(&value, &at, &mut problem);
                         actions(&value, &at, section == TEMPLATES, &mut problem);
+                        if section == TEMPLATES {
+                            webhook_default(&value, &at, &mut problem);
+                        }
                         let section = (document.entry(section.clone()))
                             .or_insert_with(|| Value::Object(Map::new()));
                         if let Value::Object(section) = section {
@@ -459,11 +462,73 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
             }
         }
     }
+    made_rules(&document, &said, &mut problems);
     document.insert("schema".into(), SCHEMA.into());
     Gathered {
         document,
         problems,
         said,
+    }
+}
+
+/// Refuses what a rule of a pack's mode may not do as it is made: one made from a template of the pack is looked at
+/// with the values the pack gives it, so that a value is refused for the field it fills, as one written there is. A
+/// template refused already is not looked at again in the rules made from it.
+fn made_rules(
+    document: &Map<String, Value>,
+    said: &BTreeMap<String, BTreeMap<String, usize>>,
+    problems: &mut Vec<Refused>,
+) {
+    let refused: Vec<String> = (problems.iter())
+        .filter_map(|refused| refused.path.strip_prefix(&format!("{TEMPLATES}.")))
+        .filter_map(|inside| inside.split('.').next())
+        .map(String::from)
+        .collect();
+    let mut made = document.clone();
+    let expanded = templates::expand(&mut made);
+    let modes = made.get("modes").and_then(Value::as_object);
+    for (mode, written) in modes.into_iter().flatten() {
+        let number = said.get("modes").and_then(|modes| modes.get(mode));
+        let (Some(&number), Some(Value::Object(rules))) = (number, written.get("rules")) else {
+            continue;
+        };
+        let mut problem = |path: String, message: String| {
+            problems.push(Refused {
+                document: number,
+                path,
+                message,
+            });
+        };
+        for (key, rule) in rules {
+            let at = format!("modes.{mode}.rules.{key}");
+            if expanded
+                .made
+                .get(key)
+                .is_some_and(|template| !refused.contains(template))
+            {
+                actions(rule, &at, false, &mut problem);
+            }
+        }
+    }
+}
+
+/// Refuses a default of the parameter whose hole names the webhook that a pack's template, written at `path`, listens
+/// to: a webhook is the household's, so the household's rule made from the template names it.
+fn webhook_default(template: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
+    let webhook = (template.get("rule"))
+        .and_then(|rule| rule.get("when"))
+        .and_then(|when| when.get("webhook"))
+        .and_then(Value::as_str)
+        .and_then(templates::hole);
+    let Some(name) = webhook else {
+        return;
+    };
+    let parameter = (template.get("parameters")).and_then(|parameters| parameters.get(name));
+    if parameter.is_some_and(|parameter| parameter.get("default").is_some()) {
+        let message = format!(
+            "`{name}` names a webhook, which is the household's: in a pack's template it has no default"
+        );
+        problem(format!("{path}.parameters.{name}.default"), message);
     }
 }
 

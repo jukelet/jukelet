@@ -3,13 +3,17 @@
 //! A pack writes its keys without a namespace, and refers only to what it defines itself ([`super::defined`]). In the
 //! layer, its entities are `<namespace>/<key>`, so the namespace is put in front of every key the pack defines and of
 //! every value that names one: a placement's screen, series, collection and tree, a screen's layout template, a
-//! mode's screens, the rules of a mode, which share their keys with the household's rules, a rule's template and
-//! the values its parameters of the kind `key` are given, the press a rule listens to, the scene, mode and rule of an
-//! action, and the series a restriction unlocks. A pack's timers are its own too: their names take the namespace,
-//! and `playback.stop` with `after` and no timer of its own, which runs the household's `sleep`, runs the pack's.
+//! mode's screens, the rules of a mode, which share their keys with the household's rules, a rule's template, the
+//! press a rule listens to, the scene, mode and rule of an action, and the series a restriction unlocks. A pack's
+//! timers are its own too: their names take the namespace, and `playback.stop` with `after` and no timer of its own,
+//! which runs the household's `sleep`, runs the pack's.
 //!
-//! A value that is a hole of a template (`$name`) is left as it is: the rule made from the template gives it. What the
-//! pack may not name, as a profile or a source, is not looked for: the pack is refused for it before.
+//! A rule of a mode made from a template of the pack is put in the namespace as it is made, with the values the pack
+//! gives it, so that a value takes the namespace for the field it fills, whatever the kind of its parameter. In a
+//! template, a hole (`$name`) is left as it is: the household's rule made from it gives its value, which names what
+//! the household names. A parameter's default is the pack's, so it takes the namespace where its hole fills a field
+//! that names a key. What the pack may not name, as a profile, a source or a webhook, is not looked for:
+//! the pack is refused for it before.
 
 use super::PERMITTED;
 use super::templates::{self, SECTION as TEMPLATES};
@@ -19,18 +23,22 @@ use alloc::string::String;
 use jukelet_domain::id::Slug;
 use serde_json::{Map, Value};
 
-/// The kind of a template's parameter whose value is a key or a name, as a timer's.
-const KEY: &str = "key";
-
 /// The timer that `playback.stop` with `after` runs unless it names one.
 const SLEEP: &str = "sleep";
+
+/// What a hole is written as while it is found which fields the holes of a template fill: no value a person writes
+/// begins with it.
+const PROBE: char = '\u{0}';
 
 /// What puts one pack's documents in its namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Namespacing {
     namespace: Slug,
-    /// The parameters of the kind `key` of each of the pack's rule templates, by the template's name as written.
-    keyed: BTreeMap<String, BTreeSet<String>>,
+    /// The rules of the pack's modes made from its templates, by the mode's key and the rule's, as written.
+    made: BTreeMap<String, BTreeMap<String, Value>>,
+    /// The parameters of each of the pack's rule templates whose hole fills a field that names a key, by the
+    /// template's name as written.
+    naming: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Namespacing {
@@ -38,20 +46,38 @@ impl Namespacing {
     /// [`super::gather`] makes it): a rule of a mode in one document may be made from a template in another.
     #[must_use]
     pub fn new(namespace: Slug, pack: &Map<String, Value>) -> Self {
+        let mut probe = Namespacing {
+            namespace,
+            made: BTreeMap::new(),
+            naming: BTreeMap::new(),
+        };
         let templates = pack.get(TEMPLATES).and_then(Value::as_object);
-        let keyed = (templates.into_iter().flatten())
+        let naming = (templates.into_iter().flatten())
             .map(|(name, template)| {
-                let parameters = template.get("parameters").and_then(Value::as_object);
-                let keyed = (parameters.into_iter().flatten())
-                    .filter(|(_, parameter)| {
-                        parameter.get("type").and_then(Value::as_str) == Some(KEY)
-                    })
-                    .map(|(parameter, _)| parameter.clone())
-                    .collect();
-                (name.clone(), keyed)
+                let mut rule = template.get("rule").cloned().unwrap_or_default();
+                probed(&mut rule);
+                probe.rule(&mut rule);
+                let mut naming = BTreeSet::new();
+                let named = format!("{}/{PROBE}", probe.namespace);
+                filled(&rule, &named, &mut naming);
+                (name.clone(), naming)
             })
             .collect();
-        Namespacing { namespace, keyed }
+        let mut expanded = pack.clone();
+        let made = templates::expand(&mut expanded).made;
+        let modes = expanded.get("modes").and_then(Value::as_object);
+        probe.made = (modes.into_iter().flatten())
+            .map(|(mode, written)| {
+                let rules = written.get("rules").and_then(Value::as_object);
+                let rules = (rules.into_iter().flatten())
+                    .filter(|(key, _)| made.contains_key(*key))
+                    .map(|(key, rule)| (key.clone(), rule.clone()))
+                    .collect();
+                (mode.clone(), rules)
+            })
+            .collect();
+        probe.naming = naming;
+        probe
     }
 
     /// Puts one of the pack's documents in the namespace: its sections' keys, and the values that name what the pack
@@ -67,7 +93,7 @@ impl Namespacing {
             *entities = core::mem::take(entities)
                 .into_iter()
                 .map(|(key, mut entity)| {
-                    self.entity(section, &mut entity);
+                    self.entity(section, &key, &mut entity);
                     (self.named(&key), entity)
                 })
                 .collect();
@@ -94,7 +120,7 @@ impl Namespacing {
         }
     }
 
-    fn entity(&self, section: &str, entity: &mut Value) {
+    fn entity(&self, section: &str, key: &str, entity: &mut Value) {
         let Value::Object(entity) = entity else {
             return;
         };
@@ -108,10 +134,14 @@ impl Namespacing {
             }
             "modes" => {
                 self.keys(entity.get_mut("screens"));
+                let made = self.made.get(key);
                 if let Some(Value::Object(rules)) = entity.get_mut("rules") {
                     *rules = core::mem::take(rules)
                         .into_iter()
                         .map(|(key, mut rule)| {
+                            if let Some(made) = made.and_then(|made| made.get(&key)) {
+                                rule = made.clone();
+                            }
                             self.rule(&mut rule);
                             (self.named(&key), rule)
                         })
@@ -119,8 +149,9 @@ impl Namespacing {
                 }
             }
             TEMPLATES => {
-                for parameter in values(entity.get_mut("parameters")) {
-                    if parameter.get("type").and_then(Value::as_str) == Some(KEY) {
+                let naming = self.naming.get(key);
+                for (name, parameter) in values_by_name(entity.get_mut("parameters")) {
+                    if naming.is_some_and(|naming| naming.contains(name)) {
                         self.key(parameter.get_mut("default"));
                     }
                 }
@@ -196,15 +227,9 @@ impl Namespacing {
         let Value::Object(rule) = rule else {
             return;
         };
-        if let Some(Value::String(template)) = rule.get("template") {
-            let keyed = self.keyed.get(template).cloned().unwrap_or_default();
-            for (parameter, value) in values_by_name(rule.get_mut("with")) {
-                if keyed.contains(parameter) {
-                    self.key(Some(value));
-                }
-            }
-            self.key(rule.get_mut("template"));
-        }
+        // A rule of the pack still made from a template is one whose template or values are wrong, for which the pack
+        // is refused.
+        self.key(rule.get_mut("template"));
         if let Some(condition) = rule.get_mut("if") {
             self.condition(condition);
         }
@@ -250,10 +275,40 @@ fn values(map: Option<&mut Value>) -> impl Iterator<Item = &mut Map<String, Valu
     (map.into_iter().flatten()).filter_map(|(_, value)| value.as_object_mut())
 }
 
-fn values_by_name(map: Option<&mut Value>) -> impl Iterator<Item = (&String, &mut Value)> {
+fn values_by_name(
+    map: Option<&mut Value>,
+) -> impl Iterator<Item = (&String, &mut Map<String, Value>)> {
     let map = match map {
         Some(Value::Object(map)) => Some(map),
         _ => None,
     };
-    map.into_iter().flatten()
+    (map.into_iter().flatten()).filter_map(|(name, value)| Some((name, value.as_object_mut()?)))
+}
+
+/// Writes every hole of a template's rule as [`PROBE`] and the parameter's name, which is no hole.
+fn probed(value: &mut Value) {
+    match value {
+        Value::String(written) => {
+            if let Some(name) = templates::hole(written) {
+                *written = format!("{PROBE}{name}");
+            }
+        }
+        Value::Array(values) => values.iter_mut().for_each(probed),
+        Value::Object(map) => map.values_mut().for_each(probed),
+        _ => {}
+    }
+}
+
+/// The parameters whose probed hole took the namespace: those written as `named` and the parameter's name.
+fn filled(value: &Value, named: &str, found: &mut BTreeSet<String>) {
+    match value {
+        Value::String(written) => {
+            if let Some(name) = written.strip_prefix(named) {
+                found.insert(name.into());
+            }
+        }
+        Value::Array(values) => values.iter().for_each(|value| filled(value, named, found)),
+        Value::Object(map) => map.values().for_each(|value| filled(value, named, found)),
+        _ => {}
+    }
 }
