@@ -8,7 +8,9 @@
 //!
 //! An integration is made by [`Node::integrate`], with the secrets its settings name filled in from the identity
 //! data: at the start, again once the program gives the node its identity data, and after the configuration
-//! changes. One that cannot be made does not stop the node: the log says why, and it is tried again then.
+//! changes. One that cannot be made does not stop the node: the log says why, and it is tried again then. One that
+//! failed, by a panic in a call or while it was made, is made anew after a wait, as a source, an output or a surface
+//! is ([`Node::make_anew`]).
 
 use super::contain::{self, Contained};
 use super::{Fuse, Node, Plugins, Settings, unavailable};
@@ -95,8 +97,29 @@ impl HostApi for Requests {
     }
 }
 
+/// Why an integration is not made now.
+pub(super) enum Unmade {
+    /// Its settings could not be filled in.
+    Secret(Unfilled),
+    /// The program gave a reason why it has none.
+    Plugin(String),
+}
+
+impl Unmade {
+    /// Why, as the log says why an instance could not be made anew.
+    pub(super) fn reason(self) -> String {
+        match self {
+            Self::Secret(Unfilled::NoIdentity(name)) => {
+                format!("the secret '{name}' cannot be read: the node runs without a state folder")
+            }
+            Self::Secret(Unfilled::NotSet(name)) => format!("the secret '{name}' is not set"),
+            Self::Plugin(reason) => reason,
+        }
+    }
+}
+
 /// Why an instance's settings could not be filled in.
-enum Unfilled {
+pub(super) enum Unfilled {
     /// The node has no identity data, as before the program gives it or without a state folder.
     NoIdentity(String),
     /// A secret the settings name is not set.
@@ -172,46 +195,51 @@ impl Node {
             if self.integrations.contains_key(key) {
                 continue;
             }
-            let settings = match with_secrets(&instance.settings, self.identity.as_deref()) {
-                Ok(settings) => settings,
-                Err(Unfilled::NoIdentity(_)) if waiting => continue,
-                Err(Unfilled::NoIdentity(name)) => {
+            match self.new_integration(key, instance, plugins) {
+                Ok(made) => drop(self.integrations.insert(key.clone(), made)),
+                Err(Unmade::Secret(Unfilled::NoIdentity(_))) if waiting => continue,
+                Err(Unmade::Secret(Unfilled::NoIdentity(name))) => {
                     self.log.push(format!(
                         "integration '{key}' is not made: the secret '{name}' cannot be read: the node runs without \
                          a state folder"
                     ));
-                    continue;
                 }
-                Err(Unfilled::NotSet(name)) => {
+                Err(Unmade::Secret(Unfilled::NotSet(name))) => {
                     self.log.push(format!(
                         "integration '{key}' is not made: the secret '{name}' is not set: set it with `jukeletd \
                          secret {name} --state <folder>` and start the node again, which reads secrets when it \
                          starts"
                     ));
-                    continue;
                 }
-            };
-            let asked = Rc::new(RefCell::new(Asked::default()));
-            let host = Box::new(Requests(asked.clone()));
-            let made =
-                |fuse: &Fuse| plugins.fused_integration(&instance.plugin, &settings, host, fuse);
-            let what = format!("integration '{key}' (plugin '{}')", instance.plugin);
-            match contain::made(Fuse::default(), what, made) {
-                Ok(plugin) => drop(self.integrations.insert(
-                    key.clone(),
-                    IntegrationInstance {
-                        instance: instance.clone(),
-                        plugin,
-                        asked,
-                        started: false,
-                    },
-                )),
-                Err(reason) => {
+                Err(Unmade::Plugin(reason)) => {
                     let said = unavailable("integration", key, &instance.plugin, &reason);
                     self.log.push(said);
                 }
             }
         }
+    }
+
+    /// Makes the integration `key`, as the configuration has it in `instance`, with its secrets filled in. A panic
+    /// while it is made makes one that failed, which the node says at its next step and makes anew after a wait.
+    pub(super) fn new_integration(
+        &self,
+        key: &ConfigKey,
+        instance: &PluginInstance,
+        plugins: &dyn Plugins,
+    ) -> Result<IntegrationInstance, Unmade> {
+        let settings =
+            with_secrets(&instance.settings, self.identity.as_deref()).map_err(Unmade::Secret)?;
+        let asked = Rc::new(RefCell::new(Asked::default()));
+        let host = Box::new(Requests(asked.clone()));
+        let made = |fuse: &Fuse| plugins.fused_integration(&instance.plugin, &settings, host, fuse);
+        let what = format!("integration '{key}' (plugin '{}')", instance.plugin);
+        let plugin = contain::made(Fuse::default(), what, made).map_err(Unmade::Plugin)?;
+        Ok(IntegrationInstance {
+            instance: instance.clone(),
+            plugin,
+            asked,
+            started: false,
+        })
     }
 
     /// Hands every integration what changed since the last step, a new one the state the node last reported first;

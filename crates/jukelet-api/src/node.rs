@@ -137,6 +137,7 @@ pub enum InstanceKind {
     Source,
     Output,
     Surface,
+    Integration,
 }
 
 /// What a source asked of its service, as `node.overview` says it.

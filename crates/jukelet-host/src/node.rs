@@ -2536,10 +2536,14 @@ impl Node {
         // stopped by an instance of its output under the same key, also one that a change made, within ten minutes of
         // the output's last failure.
         let (sources, outputs, surfaces) = (&self.sources, &self.outputs, &self.surfaces);
+        let integrations = &self.integrations;
         self.restarts.retain(|named, _| match named {
             contain::Named::Source(key) => sources.contains_key(key) && !replaced.contains(key),
             contain::Named::Output(number) => outputs.contains_key(number),
             contain::Named::Surface(number) => surfaces.contains_key(number),
+            // One that the configuration changes or no longer has is made anew below, or let go.
+            contain::Named::Integration(key) => (integrations.get(key))
+                .is_some_and(|made| config.integrations.get(key) == Some(&made.instance)),
         });
         self.left_playing
             .retain(|key, _| config.outputs.contains_key(key));

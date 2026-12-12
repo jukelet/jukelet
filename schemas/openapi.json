@@ -1805,7 +1805,8 @@
         "enum": [
           "source",
           "output",
-          "surface"
+          "surface",
+          "integration"
         ],
         "type": "string"
       },

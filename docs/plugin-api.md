@@ -854,9 +854,10 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   blocking and asks what it found (D420). An instance is not given another turn while what it asked is performed.
 - **Its settings** are the instance's under `integrations.<key>` (`config-schema.md`, "Integrations as built"), with
   each `{ secret: <name> }` replaced by the secret before the instance is made (D423).
-- **A panic** in any call is contained as for the other kinds: the log says so once, the instance is let go and
-  not called again until the node starts again or the configuration changes the instance, and what it asked and
-  was not performed is dropped.
+- **A panic** in any call, or while the instance is made, is contained as for the other kinds: the log says so once,
+  the instance is let go, and what it asked and was not performed is dropped. It is made anew after a wait as they
+  are, and given up as they are; the instance made anew is handed the state the node last reported first (D422), and
+  `node.overview` lists the instance under `failed` with the kind `integration` meanwhile (D411).
 
 The suite `jukelet_sdk::integration::check` hands an integration the events of each kind and one of an unknown
 kind, gives it its turn, checks that everything it asks names an operation of the API with JSON as its input,
