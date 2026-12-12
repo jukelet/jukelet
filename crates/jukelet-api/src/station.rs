@@ -7,7 +7,8 @@ use jukelet_domain::id::ConfigKey;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `station.profile`: which profile is active on a station, and which can be chosen there.
+/// `station.profile`: which profile is active on a station, and which can be chosen there. A private profile active on
+/// the station reads `private`, as key and as name, to a caller that may not see it (F-PRF-3, C-04).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Profile {

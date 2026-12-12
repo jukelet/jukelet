@@ -1,13 +1,18 @@
 //! Private profiles through the API (F-PRF-3, C-04, threat model 4.8): a caller that may see one corrects it as any
-//! other profile.
+//! other profile, and a caller that may not is not told of it, also where a call names no profile and so is about the
+//! station's active one.
 
 mod common;
 
 use common::*;
+use jukelet_api::behaviour::Explain;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, Favourites, SetFavourite};
+use jukelet_api::playback::NowPlaying;
 use jukelet_api::rules::Reset;
+use jukelet_api::search::Search;
 use jukelet_api::series::Finish;
+use jukelet_api::station::{Named, Profile, SwitchProfile};
 use jukelet_domain::id::ConfigKey;
 use jukelet_host::caller::{Caller, Role};
 use std::collections::BTreeSet;
@@ -114,4 +119,127 @@ fn a_private_profile_is_corrected_as_any_other() {
         reason(refused),
         (ErrorKind::Validation, "no-such-profile".into())
     );
+}
+
+fn explain(profile: Option<&str>) -> Explain {
+    Explain {
+        behaviour: "core.next".into(),
+        profile: profile.map(key),
+        station: None,
+        screen: None,
+        placement: None,
+        item: None,
+        item_type: None,
+    }
+}
+
+fn search(profile: Option<&str>) -> Search {
+    Search {
+        source: key("catalogue"),
+        query: "sam".into(),
+        types: None,
+        station: None,
+        profile: profile.map(key),
+        cursor: None,
+        limit: None,
+    }
+}
+
+/// While a private profile is active, a caller that may not see it is told that the station's profile is private, and
+/// not which: `station.profile` names it `private`, as does `playback.now-playing` for the owner of what it plays, and
+/// `behaviour.explain` and `source.search` that name no profile are refused without naming it. A caller that may see
+/// it, as its owner, is answered about it as before.
+#[test]
+fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
+    let mut home = home();
+    home.node
+        .switch_profile(
+            &member(&["dad"]),
+            &SwitchProfile {
+                station: key("demo"),
+                profile: key("dad"),
+            },
+        )
+        .unwrap();
+    let station = Profile {
+        station: key("demo"),
+    };
+    // The radio, on Dad's home.
+    home.press(0, 1);
+    let output = NowPlaying {
+        output: key("browser/tab"),
+    };
+    let owner = |home: &Household, caller: &Caller| {
+        let playing = home.node.now_playing(caller, &output).unwrap();
+        let now = playing.now.expect("the radio plays");
+        assert_eq!(now.title, "Trójka");
+        now.owner
+    };
+
+    for caller in [member(&[]), member(&["mia"])] {
+        let profiles = home.node.station_profile(&caller, &station).unwrap();
+        assert_eq!(
+            profiles.active,
+            Named {
+                key: key("private"),
+                name: "private".into(),
+            }
+        );
+        assert_eq!(profiles.selectable.len(), 2);
+        assert_eq!(owner(&home, &caller), Some(key("private")));
+        let refused = home.node.explain(&caller, &explain(None)).unwrap_err();
+        assert!(!refused.message.contains("dad"), "{}", refused.message);
+        assert_eq!(
+            reason(refused),
+            (ErrorKind::Permission, "private-profile".into())
+        );
+        let refused = home.node.search(&caller, &search(None)).unwrap_err();
+        assert!(!refused.message.contains("dad"), "{}", refused.message);
+        assert_eq!(
+            reason(refused),
+            (ErrorKind::Permission, "private-profile".into())
+        );
+        // Named, it is answered as a profile the station does not offer.
+        let named = home.node.search(&caller, &search(Some("dad"))).unwrap_err();
+        let unknown = home
+            .node
+            .search(&caller, &search(Some("nobody")))
+            .unwrap_err();
+        assert_eq!(
+            (named.kind, named.reason.as_deref()),
+            (unknown.kind, unknown.reason.as_deref())
+        );
+        // A profile the station offers is answered as before.
+        assert_eq!(
+            home.node
+                .explain(&caller, &explain(Some("mia")))
+                .unwrap()
+                .profile,
+            Some(key("mia"))
+        );
+        assert_eq!(
+            home.node
+                .search(&caller, &search(Some("mia")))
+                .unwrap()
+                .profile,
+            key("mia")
+        );
+    }
+
+    for caller in [Caller::local(), member(&["dad"])] {
+        let profiles = home.node.station_profile(&caller, &station).unwrap();
+        assert_eq!(
+            profiles.active,
+            Named {
+                key: key("dad"),
+                name: "Dad".into(),
+            }
+        );
+        assert_eq!(owner(&home, &caller), Some(key("dad")));
+        let explained = home.node.explain(&caller, &explain(None)).unwrap();
+        assert_eq!(explained.profile, Some(key("dad")));
+        // The private profile searches as it acts on the station, which offers it not.
+        let found = home.node.search(&caller, &search(None)).unwrap();
+        assert_eq!(found.profile, key("dad"));
+    }
 }
