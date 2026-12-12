@@ -714,9 +714,9 @@ fn a_change_of_users_that_cannot_be_kept_is_said_not_made() {
     );
 }
 
-/// A node writes that it made a setup code each time it begins to wait for its first administrator: at a start without
-/// users and when its users are all gone. A code the trail cannot record is not made, and is made once the trail takes
-/// it; a code made in place of one entered wrong too often is not written, as the node waited already.
+/// A node writes each setup code it makes: as it begins to wait for its first administrator, at a start without users
+/// and when its users are all gone, and in place of one entered wrong too often. A code the trail cannot record is not
+/// made, and is made once the trail takes it.
 #[test]
 fn a_setup_code_is_written_when_the_node_begins_to_wait() {
     let store = Refusing::default();
@@ -766,8 +766,75 @@ fn a_setup_code_is_written_when_the_node_begins_to_wait() {
         written,
         [
             (Who::Local, Audited::SetupCodeMade),
+            (Who::Local, Audited::SetupCodeReplaced { wrong: 5 }),
             (Who::Local, Audited::SetupFinished { user: "ada".into() }),
             (Who::Local, Audited::SetupCodeMade),
+        ]
+    );
+}
+
+/// A code entered wrong too often is void at once, also when no new one can be made in its place, as when the trail
+/// cannot record it: the guessed code makes no administrator, a further wrong code is counted as one, and the next code
+/// is made once the trail takes it.
+#[test]
+fn a_code_entered_wrong_too_often_is_void_without_a_new_one() {
+    let store = Refusing::default();
+    let refusing = store.refusing.clone();
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("audit/void-code");
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
+        .expect("the node starts");
+    let local = Caller::local();
+    node.use_users(Users::in_memory());
+    let guessed = setup_code(&mut node);
+    let wrong = FinishSetup {
+        code: "0000-0000".into(),
+        name: "ada".into(),
+        password: PASSWORDS[0].into(),
+    };
+    for _ in 1..WRONG_ENTRIES {
+        let _ = node.finish_setup(&local, &wrong);
+    }
+    refusing.set(true);
+    let fifth = node.finish_setup(&local, &wrong).unwrap_err();
+    assert_eq!(fifth.reason.as_deref(), Some("setup-code-wrong"));
+    assert!(
+        fifth.message.contains("no new one could be made yet"),
+        "{fifth:?}"
+    );
+    // Neither another wrong code nor the guessed one does anything while there is no code.
+    for code in ["0000-0000", guessed.as_str()] {
+        let tried = FinishSetup {
+            code: code.into(),
+            ..wrong.clone()
+        };
+        let refused = node.finish_setup(&local, &tried).unwrap_err();
+        assert_eq!(
+            refused.reason.as_deref(),
+            Some("not-audited"),
+            "{refused:?}"
+        );
+    }
+    refusing.set(false);
+    let guessed_again = FinishSetup {
+        code: guessed.clone(),
+        ..wrong.clone()
+    };
+    let refused = node.finish_setup(&local, &guessed_again).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("setup-code-wrong"));
+    let new = setup_code(&mut node);
+    assert_ne!(new, guessed);
+    node.finish_setup(&local, &FinishSetup { code: new, ..wrong })
+        .unwrap();
+    let written: Vec<Audited> = said(&mut node).into_iter().map(|(_, what)| what).collect();
+    assert_eq!(
+        written,
+        [
+            Audited::SetupCodeMade,
+            Audited::SetupCodeReplaced { wrong: 5 },
+            Audited::SetupFinished { user: "ada".into() },
         ]
     );
 }

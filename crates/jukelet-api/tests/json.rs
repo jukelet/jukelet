@@ -1082,8 +1082,15 @@ fn the_audit_trail() {
                     who: Who::Local,
                     what: Audited::SetupCodeMade,
                 },
+                Entry {
+                    position: 19,
+                    at: "2026-12-11T19:00:11Z".into(),
+                    confidence: Some(Confidence::Trusted),
+                    who: Who::Local,
+                    what: Audited::SetupCodeReplaced { wrong: 5 },
+                },
             ],
-            more_after: Some(18),
+            more_after: Some(19),
         },
         json!({
             "entries": [
@@ -1118,8 +1125,11 @@ fn the_audit_trail() {
                 { "position": 18, "at": "2026-12-11T19:00:10Z",
                   "who": { "kind": "local" },
                   "what": { "kind": "setup-code-made" } },
+                { "position": 19, "at": "2026-12-11T19:00:11Z", "confidence": "trusted",
+                  "who": { "kind": "local" },
+                  "what": { "kind": "setup-code-replaced", "wrong": 5 } },
             ],
-            "more-after": 18,
+            "more-after": 19,
         }),
     );
 }

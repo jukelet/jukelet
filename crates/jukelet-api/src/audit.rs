@@ -102,9 +102,11 @@ pub enum Audited {
     SetupFinished { user: String },
     /// The node has no user and made a setup code, with which whoever enters it makes the node's first administrator:
     /// at a start without users, and when all its users are gone while it runs. Written by the node itself before the
-    /// code is made and said, never the code; a code the trail cannot record is not made. A code made in place of one
-    /// entered wrong too often is not written, as the node waited already.
+    /// code is made and said, never the code; a code the trail cannot record is not made.
     SetupCodeMade,
+    /// The setup code was entered wrong `wrong` times, which made it void, and the node made a new one in its place.
+    /// Written as `setup-code-made` is; while the trail cannot record it, the node has no code.
+    SetupCodeReplaced { wrong: u32 },
     /// A user was made (`user.create`), by its name and its role: not its password.
     UserCreated { user: String, role: Role },
     /// A user was taken away (`user.remove`).

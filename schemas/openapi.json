@@ -299,7 +299,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "The node has no user and made a setup code, with which whoever enters it makes the node's first administrator:\nat a start without users, and when all its users are gone while it runs. Written by the node itself before the\ncode is made and said, never the code; a code the trail cannot record is not made. A code made in place of one\nentered wrong too often is not written, as the node waited already.",
+            "description": "The node has no user and made a setup code, with which whoever enters it makes the node's first administrator:\nat a start without users, and when all its users are gone while it runs. Written by the node itself before the\ncode is made and said, never the code; a code the trail cannot record is not made.",
             "properties": {
               "kind": {
                 "const": "setup-code-made",
@@ -308,6 +308,26 @@
             },
             "required": [
               "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The setup code was entered wrong `wrong` times, which made it void, and the node made a new one in its place.\nWritten as `setup-code-made` is; while the trail cannot record it, the node has no code.",
+            "properties": {
+              "kind": {
+                "const": "setup-code-replaced",
+                "type": "string"
+              },
+              "wrong": {
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind",
+              "wrong"
             ],
             "type": "object"
           },
