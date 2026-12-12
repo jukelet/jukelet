@@ -17,7 +17,7 @@ use jukelet_core::history::{self as recorded, Day, Entry, Folded, TOTALS_VERSION
 use jukelet_core::storage::{Store, StoreError, Write};
 use jukelet_core::time::Date;
 use jukelet_domain::id::ConfigKey;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -32,7 +32,7 @@ pub(crate) const FOLD_AT_ONCE: u64 = 1_000;
 const READ_AT_ONCE: u64 = 1_000;
 
 /// The keys of the day index that name a start without a date, before its position.
-const UNDATED: &str = "undated/";
+pub(crate) const UNDATED: &str = "undated/";
 
 /// How many records of the day index are scanned at once.
 const SCAN_AT_ONCE: usize = 200;
@@ -50,7 +50,7 @@ pub(crate) fn days(profile: &ConfigKey) -> String {
 }
 
 /// The key of the day index for the start without a date at `position`.
-fn undated(position: u64) -> String {
+pub(crate) fn undated(position: u64) -> String {
     format!("{UNDATED}{position:020}")
 }
 
@@ -240,6 +240,92 @@ pub(crate) fn first_position(
     Ok(Some(first))
 }
 
+/// How many days' totals of a profile a step of trimming or a part of a deletion erases at most: a day's record is up
+/// to some 20 KB, which the store reads and overwrites with zeros as it erases it, while a press waits.
+pub(crate) const TOTALS_AT_ONCE: usize = 1_000;
+
+/// The keys of `profile`'s totals from the key `from` on, in their order, as long as `within` holds for each, at most
+/// [`TOTALS_AT_ONCE`] of them; and whether more of them may follow.
+pub(crate) fn totals_within(
+    store: &dyn Store,
+    profile: &ConfigKey,
+    from: &str,
+    within: impl Fn(&str) -> bool,
+) -> Result<(Vec<String>, bool), StoreError> {
+    let collection = totals(profile);
+    let mut keys: Vec<String> = Vec::new();
+    let mut next = from.to_owned();
+    loop {
+        let left = TOTALS_AT_ONCE - keys.len();
+        let piece = store.scan(&collection, &next, left.min(SCAN_AT_ONCE))?;
+        let full = piece.len() == left.min(SCAN_AT_ONCE);
+        for record in piece {
+            if !within(&record.key) {
+                return Ok((keys, false));
+            }
+            next = format!("{}\0", record.key);
+            keys.push(record.key);
+        }
+        if !full {
+            return Ok((keys, false));
+        }
+        if keys.len() == TOTALS_AT_ONCE {
+            return Ok((keys, true));
+        }
+    }
+}
+
+/// A record of a profile's day index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Indexed {
+    pub(crate) key: String,
+    /// The date whose first start it gives; none for a start without a date.
+    pub(crate) date: Option<Date>,
+    /// The position it gives: the first start of its date, or the start without a date; none where it cannot be read.
+    pub(crate) position: Option<u64>,
+}
+
+/// Every record of `profile`'s day index from the key `from` on, in their order, as long as `within` holds for its key.
+/// The index has a record for each date with a start and each start without a date, so that it stays as small as the
+/// totals the household keeps.
+pub(crate) fn index_within(
+    store: &dyn Store,
+    profile: &ConfigKey,
+    from: &str,
+    within: impl Fn(&str) -> bool,
+) -> Result<Vec<Indexed>, StoreError> {
+    let collection = days(profile);
+    let mut records = Vec::new();
+    let mut next = from.to_owned();
+    loop {
+        let piece = store.scan(&collection, &next, SCAN_AT_ONCE)?;
+        let full = piece.len() == SCAN_AT_ONCE;
+        for record in piece {
+            if !within(&record.key) {
+                return Ok(records);
+            }
+            next = format!("{}\0", record.key);
+            let indexed = match record.key.strip_prefix(UNDATED) {
+                Some(position) => Indexed {
+                    date: None,
+                    position: position.parse().ok(),
+                    key: record.key,
+                },
+                None => Indexed {
+                    date: record.key.parse().ok(),
+                    position: (std::str::from_utf8(&record.value).ok())
+                        .and_then(|position| position.parse().ok()),
+                    key: record.key,
+                },
+            };
+            records.push(indexed);
+        }
+        if !full {
+            return Ok(records);
+        }
+    }
+}
+
 /// What a rebuild of a profile's totals did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Rebuilt {
@@ -390,6 +476,10 @@ pub(crate) struct Schedule {
     left: Vec<ConfigKey>,
     /// What the log last said of a history that could not be folded, so that it says it once until that changes.
     failed: BTreeMap<ConfigKey, String>,
+    /// The histories whose fold waits for `jukeletd history rebuild`, as a record of their totals cannot be read.
+    stopped: BTreeSet<ConfigKey>,
+    /// What the log last said of the histories that could not be listed.
+    unlisted: Option<String>,
 }
 
 impl Schedule {
@@ -399,19 +489,62 @@ impl Schedule {
         self.left.is_empty() && running >= self.next
     }
 
-    /// Begins to fold `histories`, at the running time `running`.
-    pub(crate) fn begin(&mut self, histories: Vec<ConfigKey>, running: Duration) {
-        self.left = histories;
-        self.left.reverse();
+    /// Begins to fold `histories`, the profiles with a history as the store names them, at the running time `running`:
+    /// the lines it has for the log, once for a store that cannot name them until it can again.
+    pub(crate) fn begin(
+        &mut self,
+        histories: Result<Vec<ConfigKey>, StoreError>,
+        running: Duration,
+    ) -> Vec<String> {
         self.next = running + FOLD_EVERY;
+        match histories {
+            Ok(histories) => {
+                self.left = histories;
+                self.left.reverse();
+                self.unlisted = None;
+                Vec::new()
+            }
+            Err(error) => {
+                let line = format!(
+                    "the profiles with a history cannot be read: {error}; their totals are made at the next fold"
+                );
+                match self.unlisted.replace(line.clone()) == Some(line.clone()) {
+                    true => Vec::new(),
+                    false => vec![line],
+                }
+            }
+        }
+    }
+
+    /// Whether a fold is under way: one that has histories left to bring up to date.
+    pub(crate) fn under_way(&self) -> bool {
+        !self.left.is_empty()
+    }
+
+    /// Whether the fold of `profile`'s history waits for `jukeletd history rebuild`, as a record of its totals cannot
+    /// be read.
+    pub(crate) fn stopped(&self, profile: &ConfigKey) -> bool {
+        self.stopped.contains(profile)
     }
 
     /// One step of the fold under way, of at most [`FOLD_AT_ONCE`] entries of one history, kept in one batch: the
-    /// lines it has for the log. A history whose fold fails waits for the next fold, and the others go on.
+    /// lines it has for the log. The histories found up to date before it, which it only reads, are passed in the same
+    /// step, so that a fold is under way only while it has entries to read. A history whose fold fails waits for the
+    /// next fold, and the others go on.
     pub(crate) fn step(&mut self, store: &mut dyn Store) -> Vec<String> {
         let mut said = Vec::new();
+        while !self.left.is_empty() {
+            if self.step_one(store, &mut said) {
+                break;
+            }
+        }
+        said
+    }
+
+    /// A step of the fold of the history in hand; whether it wrote or failed.
+    fn step_one(&mut self, store: &mut dyn Store, said: &mut Vec<String>) -> bool {
         let Some(profile) = self.left.last().cloned() else {
-            return said;
+            return false;
         };
         let stepped = step(&*store, &profile, FOLD_AT_ONCE).and_then(|step| {
             if !step.writes.is_empty() {
@@ -421,6 +554,7 @@ impl Schedule {
         });
         match stepped {
             Ok(step) => {
+                let wrote = !step.writes.is_empty();
                 for (position, error) in step.unreadable {
                     said.push(format!(
                         "the entry {position} of the history of {profile} cannot be read: {error}; it counts to no \
@@ -430,14 +564,19 @@ impl Schedule {
                 if step.caught_up {
                     self.left.pop();
                 }
+                self.stopped.remove(&profile);
                 if self.failed.remove(&profile).is_some() {
                     said.push(format!(
                         "the totals of the history of {profile} are made again"
                     ));
                 }
+                wrote
             }
             Err(not) => {
                 self.left.pop();
+                if matches!(not, NotFolded::Unreadable(_)) {
+                    self.stopped.insert(profile.clone());
+                }
                 let line = match not {
                     NotFolded::Store(error) => format!(
                         "the totals of the history of {profile} cannot be made now: {error}; the node tries again in \
@@ -452,21 +591,20 @@ impl Schedule {
                     said.push(line.clone());
                 }
                 self.failed.insert(profile, line);
+                true
             }
         }
-        said
     }
 
     /// Folds `histories` up to their ends in at most `steps` steps, as the node shuts down: the lines for the log.
     pub(crate) fn finish(
         &mut self,
         store: &mut dyn Store,
-        histories: Vec<ConfigKey>,
+        histories: Result<Vec<ConfigKey>, StoreError>,
         steps: usize,
     ) -> Vec<String> {
-        self.left = histories;
-        self.left.reverse();
-        let mut said = Vec::new();
+        let mut said = self.begin(histories, Duration::ZERO);
+
         for _ in 0..steps {
             if self.left.is_empty() {
                 break;

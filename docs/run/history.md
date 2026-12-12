@@ -57,8 +57,10 @@ on, also when it ends after midnight. One with no end recorded counts no time, a
 time counts to no day. A day names at most 100 items, 100 artists and 100 series; what comes after them that day counts
 as *other*. Nothing shows the totals yet.
 
-The node goes on from where its totals stopped, after a power cut too, so a play is never counted twice. Where it
-cannot read a profile's totals, it says so in its log and adds nothing more to them. Then, with the node stopped,
+The node goes on from where its totals stopped, after a power cut too, so a play is never counted twice, and it erases
+no play before the play counts in them. Where it cannot read a profile's totals, it says so in its log and adds nothing
+more to them; the plays it erases meanwhile, as the household keeps them, are missing from them. Then, with the node
+stopped,
 
 ```sh
 sudo -u jukelet jukeletd history rebuild --state /var/lib/jukelet
@@ -69,22 +71,24 @@ of earlier days, whose plays are no longer kept, stay as they were. The command 
 
 ## How long it is kept
 
-The node keeps the plays of the last 90 days of the household, today among them, unless the household says otherwise:
+The node keeps the plays of the last 90 days of the household, today among them, and the totals of the last 3 years,
+unless the household says otherwise:
 
 ```yaml
 household:
   history: true
   retention:
     detail: 30d   # or 2y; none keeps only today's
+    totals: 5y    # never shorter than detail
 ```
 
-Once it knows the date, and then each time the date changes, it erases the plays that started before. A play without a
-day goes with the next play that has one, and stays while none follows it; so does a play dated after today, noted
-while the clock was ahead. A play dated ahead is never erased as old: where the next play with a day comes more than a
-thousand entries later (about 500 plays), the node keeps it, and the plays after it, until its date is past. With
-`detail: none` the node keeps the plays of the present day only: it is meant to keep nothing but totals made of them,
-and the node makes no totals yet. The history of a profile taken out of the
-configuration is erased the same way, until nothing is left of it.
+Once it knows the date, and then each time the date changes, it erases the plays that started before, once they count
+in the totals, and the totals of the days before those it keeps. A play without a day goes with the next play that has
+one, and stays while none follows it; so does a play dated after today, noted while the clock was ahead. A play dated
+ahead is never erased as old: where the next play with a day comes more than a thousand entries later (about 500
+plays), the node keeps it, and the plays after it, until its date is past. With `detail: none` the node keeps the
+totals, and the plays of the present day only until the date changes. The history of a profile taken out of the
+configuration, its plays and then its totals, is erased the same way, until nothing is left of it.
 
 When the date has moved on by more than a day since the node last erased, and the node did not run all that time, as
 after a clock that jumped ahead, the node erases nothing until it has run for a day with a synchronised clock after that

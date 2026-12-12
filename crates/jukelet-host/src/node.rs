@@ -2747,7 +2747,6 @@ impl Node {
         }
         self.heed_sources();
         self.keep_history();
-        self.fold_histories();
         match self.accounts_in.checked_sub(elapsed) {
             Some(left) if !left.is_zero() && !self.accounts_now => self.accounts_in = left,
             _ => self.read_accounts(),
@@ -3579,42 +3578,9 @@ impl Node {
         self.keep_waiting_at_stop();
         self.step(Input::ShuttingDown);
         // The ends that shutting down wrote, and what came before them, go into the totals.
-        let histories = self.histories();
-        let said = (self.folding).finish(
-            &mut *self.store,
-            histories,
-            crate::history::fold::STEPS_AT_SHUTDOWN,
-        );
-        for line in said {
-            self.log.push(line);
-        }
+        self.fold_at_stop();
         // The marks kept to send are in memory only: each is given up, and the log says where it stays.
         self.give_up_marks(": the node stopped");
-    }
-
-    /// Brings the totals of the histories up to date (ADR 0017): every [`FOLD_EVERY`] of running, from the first tick,
-    /// a step of at most [`FOLD_AT_ONCE`] entries of one history at each tick until each is up to date.
-    ///
-    /// [`FOLD_EVERY`]: crate::history::fold::FOLD_EVERY
-    /// [`FOLD_AT_ONCE`]: crate::history::fold::FOLD_AT_ONCE
-    fn fold_histories(&mut self) {
-        if self.folding.due(self.running) {
-            let histories = self.histories();
-            self.folding.begin(histories, self.running);
-        }
-        for line in self.folding.step(&mut *self.store) {
-            self.log.push(line);
-        }
-    }
-
-    /// The profiles whose histories the node folds: those of the configuration, and the household's.
-    fn histories(&self) -> Vec<ConfigKey> {
-        let household = self.core.household_profile().key.clone();
-        let mut histories: Vec<ConfigKey> = self.config.profiles.keys().cloned().collect();
-        if !histories.contains(&household) {
-            histories.push(household);
-        }
-        histories
     }
 
     /// Makes an announcement heard on an output (ADR 0021): it waits for the output with the others asked for there,
