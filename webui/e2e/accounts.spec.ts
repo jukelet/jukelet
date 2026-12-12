@@ -3,7 +3,8 @@
 // asks outside the demo this test answers: the made-up service's sign-in page agrees at once, or refuses, and sends
 // the browser to the address the sign-in names to come back to, the project's relay page; a stand-in for the relay
 // page sends it on to `/accounts/finish` at the origin the state names, as the relay page does. Nothing leaves this
-// machine, and anything else the browser asks outside the demo is refused.
+// machine, and anything else the browser asks outside the demo is refused. The people of the node are managed here
+// too, by the administrator the test sets up.
 
 import AxeBuilder from "@axe-core/playwright";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
@@ -177,4 +178,35 @@ test("a sign-in that comes back to a browser not signed in completes once an adm
   } finally {
     await elsewhere.close();
   }
+});
+
+test("an administrator adds someone, gives another role and removes them", async ({ page, context }) => {
+  await outside(context, true);
+  await signIn(page);
+  await page.getByRole("link", { name: "People" }).click();
+  await expect(page.getByText("ada (you)")).toBeVisible();
+
+  const form = page.getByRole("form", { name: "Add someone" });
+  await form.getByLabel("Name").fill("bob");
+  await form.getByLabel("Role").selectOption("member");
+  await form.getByLabel("Password", { exact: true }).fill("bob's made-up password");
+  await form.getByLabel("Password again").fill("bob's made-up password");
+  await form.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByText("bob can sign in now.")).toBeVisible();
+  await accessible(page);
+
+  await page.getByLabel("Role of bob").selectOption("guest");
+  await expect(page.getByText("bob is guest now.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Role of bob")).toHaveValue("guest");
+
+  // The node keeps its last administrator.
+  await page.getByLabel("Role of ada").selectOption("member");
+  await expect(page.getByRole("alert")).toContainText("administrator");
+  await expect(page.getByLabel("Role of ada")).toHaveValue("administrator");
+
+  await page.getByRole("button", { name: "Remove bob" }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByText("bob is removed and signed out everywhere.")).toBeVisible();
+  await expect(page.getByLabel("Role of bob")).toHaveCount(0);
 });

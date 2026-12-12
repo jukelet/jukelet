@@ -25,6 +25,7 @@ export type User = Schemas["User"];
 export type FailedInstance = Schemas["FailedInstance"];
 export type StateReplaced = Schemas["StateReplaced"];
 export type SnapshotFailed = Schemas["SnapshotFailed"];
+export type Role = Schemas["Role"];
 export type Source = Schemas["SourceDetails"];
 export type Account = Schemas["AccountDetails"];
 export type Notice = Schemas["Notice"];
@@ -227,3 +228,17 @@ export const beginSignIn = (source: string, account: string, origin: string): Pr
 /** Completes a sign-in with what the service sent back to `/accounts/finish`. */
 export const completeSignIn = (answer: CompleteSignIn): Promise<SignInCompleted> =>
   command<SignInCompleted>("account.sign-in.complete", answer);
+
+/** The node's users, for an administrator. */
+export const users = (): Promise<User[]> =>
+  query<Schemas["UserList"]>("user.list").then((answer) => answer.users);
+export const createUser = (name: string, role: Role, password: string): Promise<User> =>
+  command<User>("user.create", { name, role, password });
+export const removeUser = (name: string): Promise<void> => command("user.remove", { name });
+export const setRole = (name: string, role: Role): Promise<void> => command("user.set-role", { name, role });
+/** Sets a user's password; a user who sets its own gives the one it has as `current`. */
+export const setPassword = (name: string, password: string, current?: string): Promise<void> =>
+  command(
+    "user.set-password",
+    current === undefined ? { name, password } : { name, password, "current-password": current },
+  );
