@@ -1557,6 +1557,7 @@ impl Node {
         node.identify();
         // A history recorded before profiles were named is named before the core reads the names.
         node.name_histories();
+        node.read_last_trim();
         node.restore(jukelet_core::RESTORED);
         // What a deletion owes is purged before anything plays.
         node.purge_at_start();

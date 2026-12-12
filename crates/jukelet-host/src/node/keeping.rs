@@ -3,9 +3,10 @@
 //!
 //! At the start the node names, among the profiles with a history, each of the household's whose journal holds
 //! entries that the store does not name yet, as one recorded before profiles were named; then, while a purge is owed,
-//! it purges before it takes presses. Once it knows the household date, and every [`TRIM_EVERY`] it runs after that,
-//! it trims each named history to what `household.retention.detail` keeps, in bounded steps, one at each tick. A
-//! history of a profile the configuration no longer has is trimmed too, and its name goes once it is empty.
+//! it purges before it takes presses. Once it knows the household date, and each time the date changes after that,
+//! it trims each named history to what `household.retention.detail` keeps, in bounded steps, one at each tick; a date
+//! that jumped ahead waits until the clock has kept to it (see `history::trim`). A history of a profile the
+//! configuration no longer has is trimmed too, and its name goes once it is empty.
 //!
 //! A deletion that a person asked for owes a purge. The node purges on its own connection, which holds its thread for
 //! a time that grows with the database, so it waits until nothing sounds and no key moved for [`QUIET_BEFORE_PURGE`];
@@ -19,13 +20,14 @@
 
 use super::Node;
 use crate::history::trim::{
-    self, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED, PURGE_UNFINISHED, PURGE_WHILE_RUNNING,
-    QUIET_BEFORE_PURGE, TRIM_EVERY,
+    self, DATE_CONFIRMED_AFTER, DATE_DRIFT_MS, Jump, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED,
+    PURGE_UNFINISHED, PURGE_WHILE_RUNNING, QUIET_BEFORE_PURGE, TRIMMED, TRIMMED_KEY,
 };
 use jukelet_core::Input;
 use jukelet_core::SessionState;
 use jukelet_core::history as recorded;
 use jukelet_core::storage::{Purge, Write};
+use jukelet_core::time::{Date, Now};
 use jukelet_domain::id::ConfigKey;
 use std::collections::BTreeSet;
 
@@ -130,35 +132,121 @@ impl Node {
         })
     }
 
-    /// One step of trimming: the trim begins at the first tick at which the node knows the household date, and again
-    /// every [`TRIM_EVERY`] after it began, and goes through the named histories a step a tick.
+    /// Reads the household date of the last trim that the store keeps, at the start.
+    pub(super) fn read_last_trim(&mut self) {
+        match self.store.get(TRIMMED, TRIMMED_KEY) {
+            Ok(kept) => {
+                self.keeping.trimmed_on = (kept.as_deref())
+                    .and_then(|kept| std::str::from_utf8(kept).ok())
+                    .and_then(|kept| kept.parse().ok())
+                    .map(|date| (date, self.running));
+            }
+            Err(error) => self.log.push(format!(
+                "the date of the last trim of history cannot be read: {error}; the next trim is not held back for a \
+                 date that jumped ahead"
+            )),
+        }
+    }
+
+    /// The first date the household keeps detail of, on the household date `today`. Without a period, detail is kept
+    /// only until totals are made of it; until the node makes totals, that is the present date's.
+    fn first_kept(&self, today: Date) -> Date {
+        (self.config.history.detail).map_or(today, |period| period.first_kept(today))
+    }
+
+    /// Whether a trim may use the household date of `now`: one not more than a day past the last trim's, beyond the days
+    /// the node ran since, or one that the clock has kept to for [`DATE_CONFIRMED_AFTER`], moving with the node's
+    /// running time.
+    fn date_holds(&mut self, now: Now) -> bool {
+        let Some((last, at)) = self.keeping.trimmed_on else {
+            return true;
+        };
+        let days_run =
+            i32::try_from((self.running.saturating_sub(at)).as_secs() / 86_400).unwrap_or(i32::MAX);
+        if now.date.days() <= last.days().saturating_add(1).saturating_add(days_run) {
+            self.keeping.jump = None;
+            return true;
+        }
+        let kept = self.keeping.jump.is_some_and(|jump| {
+            let run = u64::try_from(self.running.saturating_sub(jump.running).as_millis())
+                .unwrap_or(u64::MAX);
+            now.unix_ms
+                .checked_sub(jump.unix_ms)
+                .is_some_and(|moved| moved.abs_diff(run) <= DATE_DRIFT_MS)
+        });
+        match self.keeping.jump {
+            Some(jump) if kept => {
+                if self.running.saturating_sub(jump.running) < DATE_CONFIRMED_AFTER {
+                    return false;
+                }
+                self.keeping.jump = None;
+                true
+            }
+            jumped => {
+                if jumped.is_none() {
+                    self.log.push(format!(
+                        "the household date is {}, more than a day past {last}, the date of the last trim of history, \
+                         beyond the days the node ran since: the node trims by it once the clock has kept to it for an \
+                         hour",
+                        now.date
+                    ));
+                }
+                self.keeping.jump = Some(Jump {
+                    running: self.running,
+                    unix_ms: now.unix_ms,
+                });
+                false
+            }
+        }
+    }
+
+    /// One step of trimming: the trim begins at the first tick at which the node knows the household date, and again at
+    /// each tick whose date is another, and goes through the named histories a step a tick.
     fn trim_history(&mut self) {
         if self.keeping.trimming.is_none() {
-            let due = (self.keeping.trimmed_at).is_none_or(|at| self.running >= at + TRIM_EVERY);
-            let Some(today) = self.core.now().map(|now| now.date).filter(|_| due) else {
+            let Some(now) = self.core.now() else {
                 return;
             };
-            self.keeping.trimmed_at = Some(self.running);
-            // Without a period, detail is kept only until totals are made of it; until the node makes totals, that
-            // is the present date's.
-            let first_kept =
-                (self.config.history.detail).map_or(today, |period| period.first_kept(today));
+            let today = now.date;
+            let due = !self.keeping.trimmed_in_this_run
+                || (self.keeping.trimmed_on).is_none_or(|(date, _)| date != today);
+            if !due || !self.date_holds(now) {
+                return;
+            }
+            self.keeping.trimmed_on = Some((today, self.running));
+            self.keeping.trimmed_in_this_run = true;
+            if let Err(error) = self.store.apply(vec![Write::Put {
+                collection: TRIMMED.into(),
+                key: TRIMMED_KEY.into(),
+                value: today.to_string().into_bytes(),
+            }]) {
+                self.log.push(format!(
+                    "the date of this trim of history cannot be kept: {error}; the next start does not hold back a \
+                     trim for a date that jumped ahead of it"
+                ));
+            }
             match trim::profiles(&*self.store) {
                 Ok(profiles) => {
-                    self.keeping.trimming = Some((first_kept, profiles));
+                    self.keeping.trimming = Some((today, self.first_kept(today), profiles));
                     self.keeping.trimmed = 0;
                 }
                 Err(error) => {
                     self.log.push(format!(
-                        "the histories cannot be trimmed now: {error}; the node tries again in a day"
+                        "the histories cannot be trimmed now: {error}; the node tries again on the next date"
                     ));
                     return;
                 }
             }
         }
-        let Some((first_kept, profiles)) = &self.keeping.trimming else {
+        let Some(today) = (self.keeping.trimming.as_ref()).map(|(today, _, _)| *today) else {
             return;
         };
+        // A period lengthened while the trim is under way keeps what it keeps from the next step on.
+        let current = self.first_kept(today);
+        let Some((_, first_kept, profiles)) = &mut self.keeping.trimming else {
+            return;
+        };
+        *first_kept = (*first_kept).min(current);
         let first_kept = *first_kept;
         let Some(profile) = profiles.last().cloned() else {
             let trimmed = self.keeping.trimmed;
@@ -171,7 +259,7 @@ impl Node {
             return;
         };
         let configured = self.core.profile(&profile).is_some();
-        let trimmed = trim::trim(&*self.store, &profile, first_kept, configured)
+        let trimmed = trim::trim(&*self.store, &profile, first_kept, today, configured)
             .and_then(|step| self.store.apply(step.writes.clone()).map(|_| step));
         match trimmed {
             Ok(step) => {
@@ -185,7 +273,7 @@ impl Node {
                     });
                 }
                 if step.done
-                    && let Some((_, profiles)) = &mut self.keeping.trimming
+                    && let Some((_, _, profiles)) = &mut self.keeping.trimming
                 {
                     profiles.pop();
                 }
@@ -193,7 +281,7 @@ impl Node {
             Err(error) => {
                 self.keeping.trimming = None;
                 self.log.push(format!(
-                    "a history cannot be trimmed now: {error}; the node tries again in a day"
+                    "a history cannot be trimmed now: {error}; the node tries again on the next date"
                 ));
             }
         }

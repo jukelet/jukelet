@@ -4,8 +4,15 @@
 //! A journal of history grows at its end, and its starts come in the order they were heard, with dates that need not
 //! grow with them: a clock corrected backwards, or plays from before the node read a clock, which have none. Trimming
 //! erases the journal's beginning up to the first play it keeps: the first dated within the period kept, whatever the
-//! time's confidence, with the plays without a date just before it. An end after it whose start went stays until a
-//! later trim, and a reader passes it over.
+//! time's confidence, with the plays without a date just before it. A play dated after the present date, noted while
+//! the clock was ahead, counts as one without a date, so that it does not keep the plays after it. An end after the
+//! first play kept whose start went stays until a later trim, and a reader passes it over.
+//!
+//! A trim begins at the first tick at which the node knows the household date, and again at each tick whose date is
+//! another. A clock that jumps ahead would have one trim erase every play older than the wrong date, so a date more
+//! than a day past the last trim's, beyond the days the node ran since, is used only once the clock has kept to it,
+//! moving with the node's running time, for [`DATE_CONFIRMED_AFTER`]; a store keeps the last trim's date
+//! ([`TRIMMED`]) for the next start. The first trim of a store, which has none, is not held back.
 //!
 //! Both run on the node's thread, where a press waits for them, so each reads and erases a bounded part of a journal
 //! at a time: trimming goes on at the next step, a deletion at the next call.
@@ -31,8 +38,16 @@ pub(crate) const PURGE_UNFINISHED: &str = "unfinished";
 /// How many records of [`recorded::PROFILES`] are read at once.
 const PROFILES_AT_ONCE: usize = 500;
 
-/// How often, in the time the node runs, a trim begins after the one at the start.
-pub(crate) const TRIM_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// The collection that keeps the household date of the last trim that began, under the key [`TRIMMED_KEY`].
+pub(crate) const TRIMMED: &str = "history-trimmed";
+pub(crate) const TRIMMED_KEY: &str = "date";
+
+/// How long the clock must keep to a date that jumped ahead before a trim uses it.
+pub(crate) const DATE_CONFIRMED_AFTER: Duration = Duration::from_secs(60 * 60);
+
+/// How far the clock may move apart from the node's running time while it confirms a date, for the corrections of a
+/// clock that is synchronised.
+pub(crate) const DATE_DRIFT_MS: u64 = 60_000;
 
 /// How long no key moved and nothing sounded before the node purges: a purge holds the node's thread for a time that
 /// grows with the database, so it waits for the node to be idle.
@@ -50,11 +65,16 @@ pub(crate) const PURGE_WHILE_RUNNING: u64 = 256 * 1024 * 1024;
 /// What the node keeps of trimming and purging history between its steps.
 #[derive(Debug, Default)]
 pub(crate) struct Keeping {
-    /// The time the node had run when the last trim began; none before the first.
-    pub(crate) trimmed_at: Option<Duration>,
-    /// The trim under way: the first household date it keeps, and the profiles whose histories it has yet to trim,
-    /// the one in hand last.
-    pub(crate) trimming: Option<(Date, Vec<ConfigKey>)>,
+    /// The household date of the last trim that began, and the time the node had run then: from the store at the
+    /// start, with no time run; none before the first trim of the store.
+    pub(crate) trimmed_on: Option<(Date, Duration)>,
+    /// Whether a trim began in this run.
+    pub(crate) trimmed_in_this_run: bool,
+    /// A date that jumped ahead, while the clock confirms it.
+    pub(crate) jump: Option<Jump>,
+    /// The trim under way: its present date, the first household date it keeps so far, and the profiles whose
+    /// histories it has yet to trim, the one in hand last.
+    pub(crate) trimming: Option<(Date, Date, Vec<ConfigKey>)>,
     /// What the trim under way erased so far, in entries.
     pub(crate) trimmed: u64,
     /// The purge owed, if one is.
@@ -64,6 +84,13 @@ pub(crate) struct Keeping {
     /// The deletion that a further part may go on from without a new entry in the audit trail: the last one the node
     /// made in this run, if it answered that more may follow.
     pub(crate) deleting: Option<Deleting>,
+}
+
+/// A household date that jumped ahead of the last trim's: when the node saw it, by its running time and by the clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Jump {
+    pub(crate) running: Duration,
+    pub(crate) unix_ms: u64,
 }
 
 /// A deletion of history that the audit trail has, and that a further part goes on from: who asked for it, what it
@@ -137,11 +164,13 @@ pub(crate) struct Trimmed {
     pub(crate) gone: bool,
 }
 
-/// One step of trimming the history of `profile` to the plays that started on `first_kept` or later: it reads at most
-/// [`ENTRIES_AT_ONCE`] entries from the journal's beginning and erases those before the first play it keeps.
+/// One step of trimming the history of `profile` to the plays that started on `first_kept` or later, on the household
+/// date `today`: it reads at most [`ENTRIES_AT_ONCE`] entries from the journal's beginning and erases those before the
+/// first play it keeps.
 ///
 /// A play without a date, noted before the node read its clock, goes with the next play that has one: it is kept where
-/// that play is, and where no play with a date follows it in the journal. Where the entries read end in such plays and
+/// that play is, and where no play with a date follows it in the journal. A play dated after `today` counts as one
+/// without a date. Where the entries read end in such plays and
 /// the journal goes on, the step erases up to them, and the next step, which reads from them, decides. Where all it
 /// reads is plays without a date, with the journal going on, they go as old, so that the trim goes on; a node reads its
 /// clock as it starts, so that a thousand entries without a date do not come one after another.
@@ -152,6 +181,7 @@ pub(crate) fn trim(
     store: &dyn Store,
     profile: &ConfigKey,
     first_kept: Date,
+    today: Date,
     configured: bool,
 ) -> Result<Trimmed, StoreError> {
     let journal = recorded::journal(profile);
@@ -168,7 +198,7 @@ pub(crate) fn trim(
                     ..
                 }) => Some((
                     entry.position,
-                    date.and_then(|date| date.parse::<Date>().ok()),
+                    (date.and_then(|date| date.parse::<Date>().ok())).filter(|date| *date <= today),
                 )),
                 _ => None,
             },
