@@ -2726,12 +2726,13 @@ The import (row B4), `jukelet pack import <folder> <configuration> --state <fold
 - Before anything is written it shows what the pack is (id, version, name, authors, licence, what it brings); for each
   plugin it requires, the household's source it would play from and every `path` and `uri` it names there; the
   capabilities it asks for; what to look at before importing it; which profiles would show its screens, and what each
-  `--attach` adds; and whether a node would run it, read with the
-  household's files, the managed layer and the packs there, the pack in its place, as the node reads them, or the
-  problems for which the node would leave it out. A pack that a node would leave out is not imported, and one that is
-  in the folder of packs already is not replaced: an update is row B6. `--dry-run` shows the preview and writes
-  nothing, and its exit code says whether a node would run the pack. Without it the import asks `y` on a terminal, and
-  without a terminal it is refused unless `--yes` is given.
+  `--attach` adds; and whether a node would run it, read with the household's files, the managed layer and the packs
+  there, the pack in its place, as the node reads them, or the problems for which the node would leave it out. A pack
+  that a node would leave out is not imported, and one that is in the folder of packs already is not replaced: an update
+  is row B6. `--dry-run` shows the preview and writes nothing, and its exit code says whether the pack would be
+  imported: whether a node would run it, and whether what refuses an import holds, which is said before the question
+  too. A state folder that is not there is refused and not made. Without `--dry-run` the import asks `y` on a terminal,
+  and without a terminal it is refused unless `--yes` is given.
 - What it lists to look at (threat model 4.6), by the entity it is in: every scene, which a key or a rule runs; and,
   in a rule of a mode, a template, or a gesture of a placement, what acts at a time of day (`when: { time }`), after a
   while without a press (`inactivity`) or when a timer runs out (`timer`), starts a timer, stops playback `after` a
@@ -2745,28 +2746,35 @@ The import (row B4), `jukelet pack import <folder> <configuration> --state <fold
   at `--node` (default `127.0.0.1:7878`), which the node takes whole or not at all and writes to `packs.<id>.sources`
   and `profiles.<profile>.screens` in its managed layer, with the audit trail. It goes once the pack is in place, as the
   node checks a change with the packs on disk and a profile's list may name only screens that are there; where the node
-  refuses it, the pack is taken out again the way it came in, through `.import-<id>`. Until the change comes, a node may
-  read the pack and leave it out for want of a source, which its log says. Where the lock is free, no node runs,
-  `--source` and an `--attach` that changes a profile are refused, as only a node writes its managed file, and the
-  import holds the lock while it copies, so that no node starts meanwhile. Where the system cannot lock the file, the
-  import is refused, as whether a node runs cannot be told. The other option was for the import to write the managed
-  file itself under the lock, refused while a node runs: two programs would write one file, and the change would not be
-  in the audit trail. The folder of packs is written by imports only.
+  refuses it, the pack is taken out again the way it came in, through `.import-<id>`; where no answer comes, the pack
+  stays, as the node may have taken the change before its answer was lost, and the import says that it cannot tell.
+  Until the change comes, a node may read the pack and leave it out for want of a source, which its log says, and the
+  node says what the change makes of the pack when it applies it. Where the lock is taken and no node answers at
+  `--node` (`node.overview`), the import is refused, as a restore of a backup holds the lock too. Where the lock is
+  free, no node runs, `--source` and an `--attach` that changes a profile are refused, as only a node writes its managed
+  file, and the import holds the lock while it copies, so that no node starts meanwhile. Where the system cannot lock
+  the file, the import is refused, as whether a node runs cannot be told. The other option was for the import to write
+  the managed file itself under the lock, refused while a node runs: two programs would write one file, and the change
+  would not be in the audit trail. The folder of packs is written by imports only.
 - The copy (D477, put to the owner, built as recommended): the pack is copied into `.import-<id>` in the folder of
-  packs, a name with a dot that no node reads, made durable, checked again, and renamed to `<id>` in one step, so a
-  node that watches the folder sees the pack whole or not at all. Only what a node reads is copied: files and folders
-  whose names start with a dot stay behind. Each file is opened again without following a link as it is copied, and a
-  link, a file with a second name, anything that is neither a file nor a folder, more than 4096 files or more than
-  256 MiB end the copy; so does a copy that is not, read and checked, the pack that was shown. Nothing is put in place
-  then, and the folder is taken away; one that an import left when it was stopped is taken away by the next import of
-  the pack.
-- Which profiles show the pack (S-13, F-COL-3, F-SCR-1): a profile without `screens` has every screen, the pack's
-  among them, and one with `screens` has only those it lists; the preview names both. `--attach <profile>` adds every
-  screen of the pack to the list of a profile that has one, the screens its screens open included, since a screen that
-  is not listed hides every placement that opens it; the list is the profile's as the layers merge it, written whole.
-  A profile without a list is left without one, as a list would hide the screens added to the library later, and the
-  preview says so. Nothing adds a key that opens the pack's screens: a placement or a profile's `home` of the
-  household's names one, as `classic-tales/stories`. Decision D476, put to the owner, built as recommended.
+  packs, a name with a dot that no node reads, made durable, checked again, and renamed to `<id>` in one step, so a node
+  that watches the folder sees the pack whole or not at all. Only what a node reads is copied: files and folders whose
+  names start with a dot stay behind. Each file is opened again without following a link as it is copied, and a link, a
+  file with a second name, anything that is neither a file nor a folder, more than 4096 files or more than 256 MiB end
+  the copy; so does a copy that is not, read and checked, the pack that was shown. Nothing is put in place then, and the
+  folder is taken away; one that an import left when it was stopped is taken away by the next import of the pack. An
+  import holds `.import.lock` in the folder of packs while it puts a pack in or takes one out, and one that finds it
+  held is refused, so that two imports never write one `.import-<id>`. Should the folder of packs not be made durable
+  once the pack has its name, the pack is taken out again.
+- Which profiles show the pack (S-13, F-COL-3, F-SCR-1): a profile without `screens` has every screen, the pack's among
+  them, and one with `screens` has only those it lists; the preview names both. `--attach <profile>` adds every screen
+  of the pack to the list of a profile that has one, the screens its screens open included, since a screen that is not
+  listed hides every placement that opens it; the list is the profile's as the layers merge it, written whole, so that
+  the node keeps the whole list from then on over the list in the household's files, as it keeps a change made in the
+  WebUI, which the preview says. A profile without a list is left without one, as a list would hide the screens added to
+  the library later, and the preview says so. Nothing adds a key that opens the pack's screens: a placement or a
+  profile's `home` of the household's names one, as `classic-tales/stories`. Decision D476, put to the owner, built as
+  recommended.
 - Not yet: whether each item is available to the household's account (row B5), an update with a difference (row B6),
   an archive or an address (row B8), and the import in the WebUI with an administrator's confirmation.
 
