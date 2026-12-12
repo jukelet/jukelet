@@ -468,9 +468,10 @@ impl Linked {
     /// The plugins go with it: a changed configuration may need new instances of them, and they are created
     /// on the node's thread, where this runs.
     ///
-    /// `noted` is what the node said of its packs when it started ([`jukelet_host::config::Running::notes`]): a
-    /// change of the files says only the lines that changed.
-    pub fn ticker(self: Rc<Self>, watcher: Option<Rc<Watcher>>, mut noted: Vec<String>) -> Tick {
+    /// `noted` is what the node said last of its packs ([`jukelet_host::config::Running::notes`]), when it started
+    /// and after each change, of the files or through the API ([`Changes::noted`]): a change says only the lines
+    /// that changed.
+    pub fn ticker(self: Rc<Self>, watcher: Option<Rc<Watcher>>, noted: Noted) -> Tick {
         Box::new(move |node: &mut Node| {
             // What the node logged came before what its plugins did since: a press it handled at the end of the last
             // round is followed by what an output did with it, and what an output reported is handled after this.
@@ -527,7 +528,7 @@ impl Linked {
                 });
             }
             while let Some(outcome) = watcher.as_ref().and_then(|watcher| watcher.next()) {
-                for line in changed(node, &self, outcome, &mut noted) {
+                for line in changed(node, &self, outcome, &mut noted.borrow_mut()) {
                     crate::say(&line);
                 }
             }
@@ -539,12 +540,19 @@ impl Linked {
     }
 }
 
+/// What the node said last of the packs it runs, shared by what applies a change of the files and what applies one
+/// through the API, so that neither says again what the other said.
+pub type Noted = Rc<RefCell<Vec<String>>>;
+
 /// What changes the node's configuration through the API (ADR 0005): the managed layer on disk, the plugins a
 /// changed configuration may need, and the watcher of the files, which is told what the program wrote itself.
 pub struct Changes {
     pub managed: Managed,
     pub plugins: Rc<Linked>,
     pub watcher: Rc<Watcher>,
+    /// What the node said last of its packs: a change through the API may choose the source a pack plays from, or
+    /// meet a pack put in place since the files were last looked at, which the watcher then finds nothing new in.
+    pub noted: Noted,
     /// What was last listed as overridden, and the configuration the node ran then. A page asks for the list
     /// whenever its surface is redrawn; the files are read for it only when the configuration has changed.
     pub listed: Option<(Config, Overridden)>,
@@ -552,11 +560,14 @@ pub struct Changes {
 
 impl Configuration for Changes {
     fn change(&mut self, node: &mut Node, change: &Change) -> Result<(), Refused> {
-        let layers = self.managed.change(node, &*self.plugins, &change.edits)?;
+        let (layers, running) = self.managed.change(node, &*self.plugins, &change.edits)?;
         self.watcher.expect(layers);
         // An override that changes nothing changes the list and not the configuration.
         self.listed = None;
         crate::say("the configuration was changed through the API and applied");
+        for line in packs_said(&running, &mut self.noted.borrow_mut()) {
+            crate::say(&line);
+        }
         Ok(())
     }
 
@@ -594,24 +605,29 @@ fn changed(
     match outcome {
         Err(problems) => with(KEPT, problems.iter().map(ToString::to_string).collect()),
         Ok(running) => {
-            let left_out = running
-                .left_out
-                .iter()
-                .flat_map(|left_out| left_out.lines());
             let said: Vec<String> = match node.apply(&running.config, plugins) {
                 Ok(true) => vec!["the configuration changed and was applied".into()],
                 // The files say again what runs: after a change that was not applied and was taken back.
                 Ok(false) => vec!["the configuration is the one that runs".into()],
                 Err(reasons) => return with(REFUSED, reasons),
             };
-            let notes: Vec<String> = (running.notes.iter())
-                .filter(|line| !noted.contains(line))
-                .cloned()
-                .collect();
-            *noted = running.notes;
-            (said.into_iter().chain(left_out)).chain(notes).collect()
+            said.into_iter()
+                .chain(packs_said(&running, noted))
+                .collect()
         }
     }
+}
+
+/// What a configuration that the node applied says of its packs: every pack left out, and of what is said of those
+/// that run, the lines that `noted`, what was said last, does not hold. `noted` is then what is said now.
+fn packs_said(running: &jukelet_host::config::Running, noted: &mut Vec<String>) -> Vec<String> {
+    let left_out = (running.left_out.iter()).flat_map(|left_out| left_out.lines());
+    let notes = (running.notes.iter())
+        .filter(|line| !noted.contains(line))
+        .cloned();
+    let said = left_out.chain(notes).collect();
+    noted.clone_from(&running.notes);
+    said
 }
 
 impl Linked {
@@ -1365,7 +1381,7 @@ screens:
         let config = jukelet_host::config::parse(TICKED, "home.yaml").expect("a valid document");
         let plugins = Rc::new(Linked::default());
         let mut node = Node::start(&config, &*plugins, None).expect("the node starts");
-        let mut tick = Rc::clone(&plugins).ticker(None, Vec::new());
+        let mut tick = Rc::clone(&plugins).ticker(None, Default::default());
         tick(&mut node);
         let caller = jukelet_host::caller::Caller::local();
         let outputs = node.overview(&caller).unwrap().outputs;

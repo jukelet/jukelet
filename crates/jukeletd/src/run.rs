@@ -270,15 +270,17 @@ pub fn start(
             crate::say(&line);
         }
         let watcher = Rc::new(watcher);
+        let noted: crate::plugins::Noted = Rc::new(std::cell::RefCell::new(noted));
         if let Some(managed) = managed {
             node.set_configuration(Box::new(Changes {
                 managed,
                 plugins: plugins.clone(),
                 watcher: watcher.clone(),
+                noted: noted.clone(),
                 listed: None,
             }));
         }
-        Ok((node, plugins.ticker(Some(watcher), noted.clone())))
+        Ok((node, plugins.ticker(Some(watcher), noted)))
     })?;
     let console = std::mem::take(&mut *console.lock().unwrap_or_else(PoisonError::into_inner));
     Ok((server, console))
