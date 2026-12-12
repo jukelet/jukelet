@@ -1,7 +1,7 @@
 # 0041. The documentation site
 
-- Status: proposed (the owner chose its sections, its address, the change of links in accepted ADRs and its start
-  in conversation on 2026-12-11; the owner accepts it by changing this line)
+- Status: accepted (2026-12-12, by the project owner, who chose its sections, its address, the change of links in
+  accepted ADRs and its start in conversation on 2026-12-11)
 - Date: 2026-12-11
 - Requirements: V-7, OSS-5, OSS-7, NF-I18N-1, the personas of section 3.2 of `requirements.md`; changes ADR 0019
 

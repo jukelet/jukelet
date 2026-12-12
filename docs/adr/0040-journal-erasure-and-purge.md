@@ -1,6 +1,6 @@
 # 0040. The storage port erases a range of a journal, reads its last position and purges
 
-- Status: proposed (awaits the owner's acceptance; he accepts it by changing this line himself)
+- Status: accepted (2026-12-12, by the project owner)
 - Date: 2026-12-11
 - Requirements: F-STAT-5, NF-PRIV-1, NF-REL-2, A-5; D276 and D288 of [`plan-0.5.md`][plan-0.5]; changes ADR 0006
 

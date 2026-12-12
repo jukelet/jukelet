@@ -1,8 +1,8 @@
 # 0042. How the host calls a plugin with a deadline
 
-- Status: proposed (options for the owner's choice; the owner accepts one by changing this line)
+- Status: accepted (2026-12-12, by the project owner): option A, with option D for the Embedded variant
 - Date: 2026-12-12
-- Requirements: F-PLG-4, NF-PERF-1, NF-PLAT-4; reads ADR 0004's "Supervision" for linked plugins
+- Requirements: F-PLG-4, NF-PERF-1, NF-PLAT-4; reads ADR 0004's "Supervision" for linked plugins; changes ADR 0027
 
 ## Context and problem statement
 
@@ -116,6 +116,13 @@ Proposed with A, all to be checked against measurements:
 - a deadline of 5 s for every call to start with, the same as the API's answer to a request;
 - lowered per call once the watchdog's lines show how long the longest normal call is;
 - the second step (answers as inputs) taken for the calls of an output first.
+
+## Decision outcome
+
+The owner chose the recommendation on 2026-12-12: option A on the node and on every host that runs on an operating
+system, option D on the Embedded variant. The first deadline and the order of the steps are those proposed above, to
+be checked against measurements. The Rust form of the contract (ADR 0027) gains `Send` bounds on the handles that the
+host passes into a plugin, and on nothing else.
 
 ## Consequences
 
