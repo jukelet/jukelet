@@ -9323,11 +9323,11 @@ impl Core {
                     rules::PlayFor::Active => active.clone(),
                     rules::PlayFor::Household => self.household.clone(),
                 };
-                // A rule written for a private profile fires only where that profile is active, and it plays for the
-                // profile only while it still is: an action before this one may have switched the station. The
-                // household's profile owns what every rule that names no profile plays, on stations where it is never
-                // active, so it is left out even where it is private: what plays for it is masked as any private
-                // owner's session is.
+                // A private profile owns what a rule plays only while it is active on the station, whether the rule
+                // is written for it or plays for the active profile: an action before this one may have switched the
+                // station. The household's profile owns what a rule that names no profile plays where no press set it
+                // off, on every station, active there or not, so it is left out even where it is private: what plays
+                // for it is masked as any private owner's session is.
                 let private = |profile: &ConfigKey| {
                     *profile != self.household
                         && self

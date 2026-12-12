@@ -2018,12 +2018,15 @@ rules:
   - What a rule plays starts where its owner left the item, streams with the owner's account, counts for the owner's
     counters and goes into the owner's history; the station shows whose it is with the owner badge. Where that account
     streams on another output, the play is refused as `account-busy`, as a press of that profile's would be. A rule
-    plays for a private profile only as a rule written for it, and only while that profile is active on the station: a
-    `play` after the rule's own `profile.switch` to another profile is refused, and the rule log says
-    `owner-not-active`. The household's own profile is left out of this, as it is never active: where it is private,
-    every rule that plays for it does, and its session is shown as a private profile's is. A press plays for the
-    station's active profile, so a `play` with `profile` is refused where a key does it, and so is a scene with one that
-    a key runs.
+    plays for a private profile only while that profile is active on the station: as the profile the rule is written
+    for, as the station's active profile where a press set the rule off, or with `profile: active`. So a rule of the
+    household that a press sets off while a private profile is active plays for that profile, with its account, its
+    progress and its history if it keeps one. `profile` does not name a private profile. A `play` after the rule's own
+    `profile.switch` to another profile is refused, and the rule log says `owner-not-active`. The household's own
+    profile is left out of this: a rule that nobody's press set off plays for it on every station, active there or
+    not, and where it is private, its session is shown as a private profile's is. A press plays for the station's
+    active profile, so a `play` with `profile` is refused where a key does it, and so is a scene with one that a key
+    runs.
   - A rule that plays for the household's profile streams with that profile's account on every station it fires on. On
     devices that play with the account a request names (Spotify Connect), the first station, in the order of their keys,
     plays, and every other is refused as `account-busy`; such a rule says `profile: active` to play with each station's
