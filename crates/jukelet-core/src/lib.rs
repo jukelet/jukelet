@@ -7788,8 +7788,9 @@ impl Core {
                     .collect()
             }
             Input::StoreFailed { reason } => {
-                // The batch may have carried how far record identifiers go.
+                // The batch may have carried how far record identifiers go, and starts of history.
                 self.identifiers.not_kept();
+                self.history.not_kept();
                 vec![Output::Event(Event::StateNotKept { reason })]
             }
             Input::PinChecked {

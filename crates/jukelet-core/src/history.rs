@@ -11,6 +11,7 @@
 //! did not start. Where the owner's history is switched off while its session plays, the session ends in the history
 //! at that step, with the time heard until then, and nothing after it is recorded; what was recorded before stays.
 //! Where it is switched on while a session plays, that session is not recorded: recording starts with the next one.
+//! A start that the store did not keep is written again at the next step, so that no end is written without it.
 //! Progress and the counters of limits are kept apart, also where history is off (C-06).
 
 use alloc::collections::BTreeMap;
@@ -135,6 +136,8 @@ pub(crate) struct Recorder {
     /// The sessions that played while their owner's history was off, by their outputs: they are not recorded, also
     /// once the history is switched on.
     passed_over: BTreeMap<ConfigKey, u64>,
+    /// The outputs whose sessions' starts the last settling wrote.
+    written: Vec<ConfigKey>,
 }
 
 impl Recorder {
@@ -155,6 +158,14 @@ impl Recorder {
         self.shut = true;
     }
 
+    /// The batch with the writes of the last settling was not kept: the starts it wrote are written again, so that no
+    /// end is written for a start the history does not have. The ends it wrote are lost, as to a power cut.
+    pub(crate) fn not_kept(&mut self) {
+        for output in core::mem::take(&mut self.written) {
+            self.open.remove(&output);
+        }
+    }
+
     /// Follows the sessions as they are after a step, at `now`: the writes that add the entries of the sessions first
     /// heard, and of those that ended. `id` makes the identifier of a session, with the write that keeps how
     /// far identifiers go.
@@ -165,6 +176,7 @@ impl Recorder {
         mut id: impl FnMut() -> (RecordId, Option<Write>),
     ) -> Vec<Write> {
         let finished = core::mem::take(&mut self.finished);
+        self.written.clear();
         let mut writes = Vec::new();
         // A session ends in the history when it is gone, when its owner's history is switched off, and at shutdown.
         let gone: Vec<ConfigKey> = (self.open.iter())
@@ -225,6 +237,7 @@ impl Recorder {
                     date: now.map(|now| alloc::format!("{}", now.date)),
                 },
             ));
+            self.written.push(seen.output.clone());
             self.open.insert(
                 seen.output.clone(),
                 Open {
