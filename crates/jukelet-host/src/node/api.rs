@@ -1682,8 +1682,8 @@ impl Node {
         }
     }
 
-    /// `account.sign-in.begin`: begins the sign-in of an account at its source. The node keeps nothing of it: the
-    /// source does.
+    /// `account.sign-in.begin`: begins the sign-in of an account at its source, with a new state of the node's that
+    /// the answer is to carry.
     pub fn begin_sign_in(
         &mut self,
         caller: &Caller,
@@ -1691,10 +1691,14 @@ impl Node {
     ) -> Result<SignInBegun, Error> {
         crate::permissions::check::<BeginSignIn>(caller, None)?;
         let (source, account) = (&begin.source, &begin.account);
-        let begun = (self
-            .account_of(source, account)?
-            .begin_auth(account.clone()))
-        .map_err(|error| unavailable_for(source, "begin a sign-in", &error))?;
+        let running = self.account_of(source, account)?;
+        let state = super::sign_ins::check().map_err(|reason| Error {
+            kind: ErrorKind::Unavailable,
+            message: format!("the sign-in was not begun: {reason}"),
+            reason: Some("unavailable".into()),
+        })?;
+        let begun = (running.begin_auth(account.clone(), state))
+            .map_err(|error| unavailable_for(source, "begin a sign-in", &error))?;
         (self.log).push(format!(
             "a sign-in of the account '{account}' of the source '{source}' was begun"
         ));

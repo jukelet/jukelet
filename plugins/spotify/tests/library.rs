@@ -27,6 +27,13 @@ use serde_json::{Value, json as object};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+/// A state for each sign-in a test begins, as the host makes a new one each time.
+fn fresh() -> String {
+    static MADE: AtomicU64 = AtomicU64::new(0);
+    let made = MADE.fetch_add(1, Ordering::Relaxed);
+    format!("made-up-state-{made}")
+}
+
 /// The ceilings the counts of these tests are written for. The plugin's own are larger, and the count works the same
 /// under any.
 const TESTED: Budget = Budget {
@@ -1261,10 +1268,10 @@ fn what_was_learnt_of_one_account_is_not_said_of_the_next() {
         &app,
         &Hosts::default(),
         &[1; pkce::VERIFIER_BYTES],
-        &[2; pkce::STATE_BYTES],
+        "made-up-state",
     );
     let signed_in = source
-        .with_client(|client| client.finish(&pending, "made-up-code"))
+        .with_client(|client| client.finish(&pending, "?code=made-up-code&state=made-up-state"))
         .unwrap();
     assert_eq!(signed_in.who.unwrap().account, "madeUpAccount2");
     let before = world.api.asked().len();
@@ -1710,7 +1717,7 @@ fn an_account_is_signed_in_through_the_source() {
 
     // Beginning asks the service nothing: the address is made here.
     let asked = world.api.asked().len();
-    let begun = source.begin_auth(kids()).unwrap();
+    let begun = source.begin_auth(kids(), fresh()).unwrap();
     assert_eq!(begun.bring_back, BringBack::RedirectedAddress);
     assert!(
         begun.open.contains("code_challenge_method=S256"),
@@ -1727,8 +1734,10 @@ fn an_account_is_signed_in_through_the_source() {
     // What is not the answer is said at once, and the sign-in still waits.
     for wrong in [
         "",
+        "made-up-code",
         "https://example.org/?code=made-up",
         &format!("{REDIRECT}?code=made-up&state=other"),
+        &format!("{REDIRECT}?code=made-up"),
     ] {
         assert!(
             matches!(
@@ -1787,7 +1796,7 @@ fn an_account_is_signed_in_through_the_source() {
     assert_eq!(world.api.asked().len(), asked);
 
     // A sign-in the listener did not agree to, and a code the service does not take, end the sign-in.
-    let begun = source.begin_auth(kids()).unwrap();
+    let begun = source.begin_auth(kids(), fresh()).unwrap();
     let denied = format!(
         "{REDIRECT}?error=access_denied&state={}",
         state(&begun.open)
@@ -1800,7 +1809,7 @@ fn an_account_is_signed_in_through_the_source() {
         source.continue_auth(kids(), back(&begun.open)),
         Err(AuthError::NotBegun)
     );
-    let begun = source.begin_auth(kids()).unwrap();
+    let begun = source.begin_auth(kids(), fresh()).unwrap();
     world
         .api
         .will_say(common::json(400, "{\"error\":\"invalid_grant\"}"));
@@ -1814,7 +1823,10 @@ fn an_account_is_signed_in_through_the_source() {
     );
     // The account stays signed in as it was.
     assert!(source.accounts().unwrap()[1].authorised);
-    assert_eq!(source.begin_auth("nobody".into()), Err(Error::NotFound));
+    assert_eq!(
+        source.begin_auth("nobody".into(), fresh()),
+        Err(Error::NotFound)
+    );
 }
 
 /// Whether the tokens of the stand-in's first answer or of its second are kept for an account.
@@ -1849,7 +1861,7 @@ fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
     };
 
     // What was brought back for the first sign-in is on its way to the service, which is slow to answer.
-    let first = source.begin_auth(kids()).unwrap();
+    let first = source.begin_auth(kids(), fresh()).unwrap();
     let held = world.api.hold();
     world.api.will_say(tokens_of('a'));
     assert_eq!(
@@ -1862,7 +1874,7 @@ fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
 
     // The sign-in is begun again meanwhile, as by someone who lost the address. What is brought back for the new
     // one waits for the request under way: one thread asks for an account at a time.
-    let second = source.begin_auth(kids()).unwrap();
+    let second = source.begin_auth(kids(), fresh()).unwrap();
     assert_ne!(first.open, second.open);
     for _ in 0..3 {
         assert_eq!(
@@ -1913,7 +1925,7 @@ fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
         Err(AuthError::NotBegun)
     );
     // What was brought back for the first sign-in is not the answer of the second.
-    let third = source.begin_auth(kids()).unwrap();
+    let third = source.begin_auth(kids(), fresh()).unwrap();
     assert!(matches!(
         source.continue_auth(kids(), back(&first.open, "made-up-one")),
         Err(AuthError::NotTheAnswer(_))
@@ -1934,7 +1946,7 @@ fn a_sign_in_begun_again_takes_the_place_of_one_that_is_being_checked() {
     assert_eq!(source.end_auth("nobody".into()), Err(Error::NotFound));
 
     // A sign-out while the service is asked about a sign-in ends that sign-in too: its tokens are not kept.
-    let begun = source.begin_auth(kids()).unwrap();
+    let begun = source.begin_auth(kids(), fresh()).unwrap();
     let held = world.api.hold();
     world.api.will_say(tokens_of('c'));
     assert_eq!(
@@ -2247,7 +2259,7 @@ fn a_new_sign_in_under_the_same_key_starts_from_nothing_through_the_source() {
         200,
         "{\"access_token\":\"made-up-access-b\",\"refresh_token\":\"made-up-refresh-b\",\"expires_in\":3600}",
     ));
-    let begun = source.begin_auth(ACCOUNT.into()).unwrap();
+    let begun = source.begin_auth(ACCOUNT.into(), fresh()).unwrap();
     // Beginning changes nothing yet: the account stands signed in as it was.
     assert_eq!(own(&mut source), [true, true, true]);
     let (_, state) = begun.open.split_once("state=").expect("a state");

@@ -351,12 +351,12 @@ fn sign_ins_and_sign_outs_are_written_without_what_was_brought_or_who_the_servic
     };
 
     // A sign-in that is begun, or refused, changed nothing.
-    node.begin_sign_in(&mum, &kids("kids")).unwrap();
-    let refused = node.finish_sign_in(&mum, &finish(Accounts::REFUSAL));
+    let begun = node.begin_sign_in(&mum, &kids("kids")).unwrap();
+    let refused = node.finish_sign_in(&mum, &finish(&Accounts::refusal(&begun.open)));
     assert_eq!(refused.unwrap_err().kind, ErrorKind::Permission);
     assert!(said(&mut node).is_empty());
-    node.begin_sign_in(&mum, &kids("kids")).unwrap();
-    let signed_in = (node.finish_sign_in(&mum, &finish(&Accounts::answer("kids")))).unwrap();
+    let begun = node.begin_sign_in(&mum, &kids("kids")).unwrap();
+    let signed_in = (node.finish_sign_in(&mum, &finish(&Accounts::answer(&begun.open)))).unwrap();
     assert_eq!(signed_in.who.as_deref(), Some("simulated kids"));
     node.sign_out(
         &Caller::local(),
@@ -409,20 +409,21 @@ fn a_sign_in_or_out_the_trail_cannot_record_is_answered_so() {
     let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
         .expect("the node starts");
     let source: ConfigKey = "streaming".parse().unwrap();
-    node.begin_sign_in(
-        &Caller::local(),
-        &BeginSignIn {
-            source: source.clone(),
-            account: "kids".into(),
-        },
-    )
-    .unwrap();
+    let begun = node
+        .begin_sign_in(
+            &Caller::local(),
+            &BeginSignIn {
+                source: source.clone(),
+                account: "kids".into(),
+            },
+        )
+        .unwrap();
     let finished = node.finish_sign_in(
         &Caller::local(),
         &FinishSignIn {
             source: source.clone(),
             account: "kids".into(),
-            answer: Accounts::answer("kids"),
+            answer: Accounts::answer(&begun.open),
         },
     );
     let refused = finished.unwrap_err();

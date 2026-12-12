@@ -4,17 +4,18 @@
 /// implement the Rust traits of the crate `jukelet-plugin-api`, which a test keeps in step with this file
 /// (ADR 0027).
 ///
-/// Version 0.17 holds what milestones 0.3 to 0.6 use so far: a source that lists and offers items with their type,
+/// Version 0.18 holds what milestones 0.3 to 0.6 use so far: a source that lists and offers items with their type,
 /// artwork, content policy and the containers it keeps them in, may offer a category tree of them (ADR 0032), says
-/// which of its accounts are signed in (F-SRC-9), signs one in, and is asked for the account of whoever listens or
-/// looks (F-SRC-10), searches its catalogue and marks a favourite at an account (F-SRC-1); an output that plays one
-/// item, with the account of whoever listens where it plays with an account of its own, says which services it plays
-/// with an account it holds itself, pauses and goes on, reports its position, what it plays and its volume, declares
-/// how it makes an announcement heard (ADR 0021), reports what someone else plays on it (F-SES-8), and groups its
-/// devices (F-SES-7); a control surface with a key grid; an integration that follows the node and asks it to act
-/// through the application API (F-ACT-12); and the events a plugin reports to the host. It is a subset
-/// of the draft in `docs/plugin-api.md` and grows towards it; section 14 there says what each version changed.
-package jukelet:plugin@0.17.0;
+/// which of its accounts are signed in (F-SRC-9), signs one in with a state the host gives, and is asked for the
+/// account of whoever listens or looks (F-SRC-10), searches its catalogue and marks a favourite at an account
+/// (F-SRC-1); an output that plays one item, with the account of whoever listens where it plays with an account of
+/// its own, says which services it plays with an account it holds itself, pauses and goes on, reports its position,
+/// what it plays and its volume, declares how it makes an announcement heard (ADR 0021), reports what someone else
+/// plays on it (F-SES-8), and groups its devices (F-SES-7); a control surface with a key grid; an integration that
+/// follows the node and asks it to act through the application API (F-ACT-12); and the events a plugin reports to
+/// the host. It is a subset of the draft in `docs/plugin-api.md` and grows towards it; section 14 there says what
+/// each version changed.
+package jukelet:plugin@0.18.0;
 
 interface types {
     /// Identifier at the provider, opaque to the core.
@@ -195,7 +196,9 @@ interface types {
 /// A sign-in is begun and finished through the source (0.10): `begin-auth` gives the address a person opens in a
 /// browser and says what they bring back from there, `continue-auth` takes what they brought, and `end-auth` signs
 /// the account out. The source keeps
-/// what the service gives; the host keeps none of it.
+/// what the service gives; the host keeps none of it. The host gives the sign-in its state (0.18), which the service
+/// sends back with its answer: the host finds the sign-in an answer is for by it, and a page that the answer was
+/// handed on to, as the WebUI's, gives the host the answer's fields alone.
 ///
 /// A source may search its catalogue (0.13), as its service searches, and may mark an item as a favourite at an
 /// account, as a listener's "like" or "save" is there. The host asks a source to mark one only when the household's
@@ -291,9 +294,14 @@ interface source {
     /// Begins a sign-in of the account (0.10), in place of one begun before for it: what is brought back for the
     /// earlier one signs nobody in from now on, even if the source was asking its service about it. A source without
     /// sign-ins answers `not-supported`; an account the source does not have is `not-found`. The service is not
-    /// asked.
-    begin-auth: func(account: account-id) -> result<auth-begun, error>;
-    /// Finishes the sign-in begun for the account with what the person brought back (0.10). A source that asks its
+    /// asked. `state` is the host's (0.18): 1 to 600 ASCII letters, digits, `-`, `_` and `.`, which the address
+    /// carries as it is where the service gives it back with its answer (OAuth's `state`), and which the source takes
+    /// back from nothing else.
+    begin-auth: func(account: account-id, state: string) -> result<auth-begun, error>;
+    /// Finishes the sign-in begun for the account with what the person brought back (0.10): what `bring-back` names,
+    /// or, as a page that the answer was handed on to gives it, the fields the service answered with alone, as a query
+    /// from its `?` (0.18). Either is the answer only with the state the sign-in was begun with, compared in a time
+    /// that does not depend on where the two differ; a code without it is not. A source that asks its
     /// service for this does not make the host wait: it answers `failed(timeout)` until the service has answered,
     /// and the host calls again with the same input. Once the sign-in has signed the account in, that is the answer
     /// to every further call for the account, whatever its input, while the account stays signed in and until a

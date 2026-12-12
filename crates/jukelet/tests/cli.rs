@@ -78,6 +78,44 @@ fn jukelet_typing(arguments: &[&str], typed: &str) -> (Option<i32>, String, Stri
     )
 }
 
+/// Runs the program with what is typed made from what it shows: `typing` is given each line of its standard output
+/// and answers with what is typed then, if anything; standard input is closed once it has answered, so the program
+/// reads the end there. Returns its exit code, standard output and standard error.
+fn jukelet_answering(
+    arguments: &[&str],
+    typing: impl Fn(&str) -> Option<String>,
+) -> (Option<i32>, String, String) {
+    let mut program = Command::new(env!("CARGO_BIN_EXE_jukelet"))
+        .args(arguments)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the program starts");
+    let mut stdin = program.stdin.take();
+    let stderr = program.stderr.take().unwrap();
+    let problems = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = std::io::Read::read_to_string(&mut BufReader::new(stderr), &mut text);
+        text
+    });
+    let mut stdout = BufReader::new(program.stdout.take().unwrap());
+    let (mut out, mut line) = (String::new(), String::new());
+    while stdout.read_line(&mut line).unwrap_or(0) > 0 {
+        if let Some(typed) = typing(line.trim_end())
+            && let Some(mut input) = stdin.take()
+        {
+            // The program may stop before it has read all that was typed.
+            let _ = input.write_all(typed.as_bytes());
+        }
+        out.push_str(&line);
+        line.clear();
+    }
+    drop(stdin);
+    let status = program.wait().unwrap();
+    (status.code(), out, problems.join().unwrap())
+}
+
 /// Runs the program in a folder; returns its exit code, standard output and standard error.
 fn jukelet(folder: &Path, arguments: &[&str]) -> (Option<i32>, String, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_jukelet"))
@@ -1643,8 +1681,15 @@ fn accounts_are_signed_in_through_a_running_node() {
          sign in again: jukelet accounts sign-in streaming kids\n"
     );
 
-    // What is not the answer is said, and asked for again; the answer signs the account in.
-    let answer = jukelet_plugin_simulators::Accounts::answer("family");
+    // What is not the answer is said, and asked for again; the answer signs the account in. The answer has the state
+    // of the sign-in, which the address to open shows.
+    let opened = "https://sign-in.example/authorize?account=";
+    let answering = |line: &str| {
+        (line.starts_with(opened)).then(|| {
+            let answer = jukelet_plugin_simulators::Accounts::answer(line);
+            format!("something else\n  {answer}  \n")
+        })
+    };
     let arguments = [
         "accounts",
         "sign-in",
@@ -1653,11 +1698,10 @@ fn accounts_are_signed_in_through_a_running_node() {
         "--node",
         &node,
     ];
-    let (code, out, problems) =
-        jukelet_typing(&arguments, &format!("something else\n  {answer}  \n"));
+    let (code, out, problems) = jukelet_answering(&arguments, answering);
     assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
     assert!(
-        out.contains("\nhttps://sign-in.example/authorize?account=family\n"),
+        out.contains("\nhttps://sign-in.example/authorize?account=family&state="),
         "{out}"
     );
     assert!(
@@ -1718,8 +1762,11 @@ fn accounts_are_signed_in_through_a_running_node() {
         problems.contains("the sign-in was not finished"),
         "{problems}"
     );
-    let refusal = format!("{}\n", jukelet_plugin_simulators::Accounts::REFUSAL);
-    let (code, _, problems) = jukelet_typing(&kids, &refusal);
+    let refusal = |line: &str| {
+        (line.starts_with(opened))
+            .then(|| format!("{}\n", jukelet_plugin_simulators::Accounts::refusal(line)))
+    };
+    let (code, _, problems) = jukelet_answering(&kids, refusal);
     assert_eq!(code, Some(1));
     // Wherever a sign-in is given up, the person is told that the next one has a new address.
     assert_eq!(

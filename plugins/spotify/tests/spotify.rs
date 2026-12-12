@@ -22,6 +22,13 @@ const DAY: u64 = 24 * 60 * 60;
 const WAIT_UNSAID_SECONDS: u64 = WAIT_UNSAID as u64;
 /// The time the tests start at.
 const START: u64 = 1_800_000_000;
+/// The state the host gives the sign-ins, as it gives one begun in the WebUI.
+const STATE: &str = "Wm4dQe5u0nM3xL7vR2pK9g.aHR0cDovLzE5Mi4wLjIuNw";
+
+/// The fields of the service's answer with the code `made-up-code`, as the node's page hands them over.
+fn answer(pending: &Pending) -> String {
+    format!("?code=made-up-code&state={}", pending.state())
+}
 
 /// The two hosts, a clock the test moves, a store, and the client of one account over them.
 struct World {
@@ -75,12 +82,7 @@ fn world() -> World {
 
 impl World {
     fn pending(&self) -> Pending {
-        begin(
-            &self.app,
-            &self.hosts,
-            &[3; pkce::VERIFIER_BYTES],
-            &[5; pkce::STATE_BYTES],
-        )
+        begin(&self.app, &self.hosts, &[3; pkce::VERIFIER_BYTES], STATE)
     }
 
     fn later(&self, seconds: u64) {
@@ -237,6 +239,11 @@ fn what_is_not_a_code_asks_the_service_nothing() {
         ),
         Err(Failure::NotACode(NotACode::Refused("access_denied".into())))
     );
+    // A code alone says nothing of the sign-in it answers.
+    assert_eq!(
+        world.client.finish(&pending, "made-up-code"),
+        Err(Failure::NotACode(NotACode::CodeAlone))
+    );
     assert!(world.accounts.seen().is_empty());
     assert_eq!(world.store.kept(), None);
     assert_eq!(world.client.standing(), Ok(None));
@@ -256,7 +263,7 @@ fn a_code_the_service_refuses_keeps_nothing() {
     ));
     let pending = world.pending();
     assert_eq!(
-        world.client.finish(&pending, "made-up-code"),
+        world.client.finish(&pending, &answer(&pending)),
         Err(Failure::CodeRefused)
     );
     assert_eq!(world.store.kept(), None);
@@ -267,7 +274,7 @@ fn a_code_the_service_refuses_keeps_nothing() {
         .accounts
         .will_say(json(400, "{\"error\":\"invalid_client\\n injected line\"}"));
     assert_eq!(
-        world.client.finish(&pending, "made-up-code"),
+        world.client.finish(&pending, &answer(&pending)),
         Err(Failure::Unexpected {
             status: 400,
             said: "invalid_clientinjectedline".into(),
@@ -817,7 +824,7 @@ fn a_sign_in_the_store_does_not_take_is_a_sign_in_all_the_same() {
     world.api.will_say(me());
     let pending = world.pending();
     assert_eq!(
-        world.client.finish(&pending, "made-up-code"),
+        world.client.finish(&pending, &answer(&pending)),
         Ok(SignedIn {
             who: Ok(made_up()),
             not_kept: Some(NOT_TAKEN.into()),
@@ -844,7 +851,7 @@ fn a_sign_in_is_finished_when_the_tokens_came_whatever_comes_after() {
         world.api.will_say(reply);
         let pending = world.pending();
         assert_eq!(
-            world.client.finish(&pending, "made-up-code"),
+            world.client.finish(&pending, &answer(&pending)),
             Ok(SignedIn {
                 who: Err(why),
                 not_kept: None,
@@ -879,7 +886,7 @@ fn a_sign_in_is_finished_when_the_tokens_came_whatever_comes_after() {
     world.accounts.will_say(granted(1, true));
     let pending = world.pending();
     assert_eq!(
-        world.client.finish(&pending, "made-up-code"),
+        world.client.finish(&pending, &answer(&pending)),
         Ok(SignedIn {
             who: Err(Failure::QuotaExceeded { seconds: 600 }),
             not_kept: None,
@@ -923,7 +930,7 @@ fn an_account_the_service_refuses_is_said_so_and_stays_signed_in() {
     ));
     let pending = world.pending();
     assert_eq!(
-        world.client.finish(&pending, "made-up-code"),
+        world.client.finish(&pending, &answer(&pending)),
         Err(Failure::NotAllowed(
             "The account may not use this app".into()
         ))

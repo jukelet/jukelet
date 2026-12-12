@@ -11,12 +11,13 @@
 //! tokens is said to another. Each library asks on a thread of its own, started with its first question.
 //!
 //! A sign-in goes through the source (contract 0.10). It is begun without the service: the source makes the address
-//! a person opens, with random bytes of the host's. It is finished with what the person brings back, the address
-//! their browser was sent to or the code in it. What is brought back is read at once; the service is then asked on a
-//! thread of its own, and the call is answered `timeout` until it has answered. There is one such thread for an
-//! account at a time. A sign-in begun again takes the place of the one before: what the service gives for the earlier
-//! one is not kept, even if it was being asked. Once an account is signed in, that is the answer to whatever is
-//! brought back for it, until a sign-in is begun again, so that an answer lost on its way is not a failure.
+//! a person opens, with random bytes of the host's for the proof key and the state the host gives (contract 0.18).
+//! It is finished with what the person brings back, the address their browser was sent to, or the fields of its query
+//! alone as a page hands them on, either with that state. What is brought back is read at once; the service is then
+//! asked on a thread of its own, and the call is answered `timeout` until it has answered. There is one such thread
+//! for an account at a time. A sign-in begun again takes the place of the one before: what the service gives for the
+//! earlier one is not kept, even if it was being asked. Once an account is signed in, that is the answer to whatever
+//! is brought back for it, until a sign-in is begun again, so that an answer lost on its way is not a failure.
 
 use crate::Spotify;
 use crate::client::{Client, Failure};
@@ -282,12 +283,15 @@ impl Source for Accounts {
             .collect()
     }
 
-    fn begin_auth(&mut self, account: AccountId) -> Result<AuthBegun, Error> {
+    fn begin_auth(&mut self, account: AccountId, state: String) -> Result<AuthBegun, Error> {
         let known = self.account(&account).ok_or(Error::NotFound)?;
+        if !jukelet_plugin_api::sign_in::valid_state(&state) {
+            return Err(Error::Other(
+                "the host gave a sign-in a state it may not give".into(),
+            ));
+        }
         let mut verifier = [0; pkce::VERIFIER_BYTES];
-        let mut state = [0; pkce::STATE_BYTES];
         (self.random)(&mut verifier)
-            .and_then(|()| (self.random)(&mut state))
             .map_err(|reason| Error::Other(format!("no random bytes for a sign-in: {reason}")))?;
         let mut signing = known.signing();
         // From here the client keeps nothing of a sign-in begun before, whether or not it is being checked.
@@ -454,6 +458,10 @@ fn not_a_code(not: NotACode) -> AuthError {
             "it is the address of another sign-in than the one begun last; open the address given last"
         }
         NotACode::NoCode => "the address has no code in it; copy the whole address",
+        NotACode::CodeAlone => {
+            "a code alone is not taken, as it does not say which sign-in it answers; copy the whole address, which \
+             has the sign-in's state in it"
+        }
         NotACode::Refused(word) => {
             return AuthError::Refused(format!(
                 "the service ended the sign-in with '{word}': it was not agreed to"

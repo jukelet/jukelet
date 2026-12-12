@@ -7,9 +7,6 @@ use sha2::{Digest, Sha256};
 /// How many random bytes a verifier is made of; written in base64url they are 64 characters.
 pub const VERIFIER_BYTES: usize = 48;
 
-/// How many random bytes the `state` of a sign-in is made of.
-pub const STATE_BYTES: usize = 16;
-
 /// Writes bytes in base64url without padding (RFC 4648, section 5).
 pub fn base64url(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

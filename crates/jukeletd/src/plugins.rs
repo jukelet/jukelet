@@ -1589,14 +1589,21 @@ screens:
         ))
         .unwrap();
         assert_eq!(again.accounts().unwrap()[1], kids);
-        // A sign-in is begun at the service's address, with random bytes of the system's.
-        let begun = again.begin_auth("family".into()).unwrap();
+        // A sign-in is begun at the service's address, with random bytes of the system's for its proof key and the
+        // state the host gives.
+        let begun = again
+            .begin_auth("family".into(), "made-up-1".into())
+            .unwrap();
         assert!(
             begun
                 .open
                 .starts_with("https://accounts.spotify.com/authorize?")
         );
-        assert_ne!(again.begin_auth("family".into()).unwrap().open, begun.open);
+        assert!(begun.open.contains("&state=made-up-1&"), "{}", begun.open);
+        let other = again
+            .begin_auth("family".into(), "made-up-1".into())
+            .unwrap();
+        assert_ne!(other.open, begun.open);
         let _ = std::fs::remove_dir_all(&folder);
 
         // The source is made again when its accounts change in the configuration. An account that stays is the
@@ -1606,7 +1613,9 @@ screens:
         let mut before = plugins
             .source_of(&key, &instance(written.clone()), &Default::default())
             .unwrap();
-        let begun = before.begin_auth("family".into()).unwrap();
+        let begun = before
+            .begin_auth("family".into(), "made-up-2".into())
+            .unwrap();
         let mut more = written.clone();
         more["accounts"]["guests"] = serde_json::json!({});
         let mut after = plugins
@@ -1622,7 +1631,9 @@ screens:
             after.continue_auth("family".into(), other_state.clone()),
             Err(AuthError::NotTheAnswer(_))
         ));
-        after.begin_auth("family".into()).unwrap();
+        after
+            .begin_auth("family".into(), "made-up-3".into())
+            .unwrap();
         let denied = format!("{REDIRECT}?error=access_denied&state={nonce}");
         assert!(matches!(
             before.continue_auth("family".into(), denied),
@@ -1649,7 +1660,9 @@ screens:
         let mut source = plugins
             .source_of(&key, &again, &Default::default())
             .unwrap();
-        source.begin_auth("family".into()).unwrap();
+        source
+            .begin_auth("family".into(), "made-up-4".into())
+            .unwrap();
         plugins.forget_accounts_but_of([(&key, &again)].into_iter());
         let brought = format!("{REDIRECT}?code=made-up&state=x");
         let mut same = plugins

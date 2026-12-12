@@ -395,14 +395,10 @@ impl Client {
         }
     }
 
-    /// Begins a sign-in at the client's app, with random bytes of the host's for the proof key and the state. It
-    /// is finished with [`finish`](Self::finish), and takes the place of one begun before: what the service gives
-    /// for an earlier one from now on is not kept, even if it was being asked already.
-    pub fn begin(
-        &self,
-        verifier: &[u8; crate::pkce::VERIFIER_BYTES],
-        state: &[u8; crate::pkce::STATE_BYTES],
-    ) -> Pending {
+    /// Begins a sign-in at the client's app, with random bytes of the host's for the proof key and the state the host
+    /// gave the sign-in. It is finished with [`finish`](Self::finish), and takes the place of one begun before: what
+    /// the service gives for an earlier one from now on is not kept, even if it was being asked already.
+    pub fn begin(&self, verifier: &[u8; crate::pkce::VERIFIER_BYTES], state: &str) -> Pending {
         let mut pending = crate::sign_in::begin(&self.app, &self.hosts, verifier, state);
         let mut state = self.state();
         state.sign_in += 1;
