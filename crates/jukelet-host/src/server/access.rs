@@ -44,6 +44,10 @@ pub(super) struct Access {
     pub(super) local: Local,
     pub(super) network: Network,
     pub(super) throttle: Mutex<Throttle>,
+    /// Told whenever the check of a try ends, for the tries that wait for it.
+    pub(super) checked: tokio::sync::Notify,
+    /// How many tries wait for another to be checked now.
+    pub(super) waiting: std::sync::atomic::AtomicUsize,
     /// When each refusal was last said in the log, by its reason and its sender, so that one sender trying again and
     /// again fills no log.
     refusals: Mutex<HashMap<(&'static str, IpAddr), Instant>>,
@@ -57,6 +61,8 @@ impl Access {
             local,
             network,
             throttle: Mutex::new(Throttle::default()),
+            checked: tokio::sync::Notify::new(),
+            waiting: std::sync::atomic::AtomicUsize::new(0),
             refusals: Mutex::new(HashMap::new()),
         }
     }
@@ -571,8 +577,9 @@ fn read_subnets() -> Vec<Subnet> {
 ///
 /// The first [`FREE`] failures of a name or a sender cost nothing; after them, each failure makes the next try wait,
 /// one second after the first and twice as long after each further one, up to [`LONGEST`]. A try made while it must
-/// wait is refused and not counted, so that waiting is all it takes. A name or a sender is checked one try at a time, so
-/// that tries made at once wait as tries made one after another would. A name or a sender is forgotten
+/// wait is refused and not counted, so that waiting is all it takes. A name or a sender is checked one try at a time: a
+/// try for one being checked waits for that check to end, so that tries made at once wait as tries made one after
+/// another would. A name or a sender is forgotten
 /// [`FORGOTTEN`] after its last failure, and a name when it signs in. A sender is counted by its whole address, of
 /// IPv6 too: every sender the API answers is on the local network, where the devices of a household share one IPv6
 /// network, so that counting by the network would make one person's mistakes keep everyone waiting. A sender that
@@ -603,8 +610,21 @@ pub(super) const FREE: u32 = 5;
 /// The longest a try waits.
 pub(super) const LONGEST: Duration = Duration::from_secs(15 * 60);
 
-/// How long a try waits while another for its name or its sender is being checked.
-pub(super) const CHECKED_AT_ONCE: Duration = Duration::from_secs(1);
+/// How long a try waits at most for others of its name or its sender to be checked; one that waited as long is refused,
+/// to try again a second later.
+pub(super) const WAITED_AT_MOST: Duration = Duration::from_secs(60);
+
+/// How many tries wait at most for others to be checked; one more is refused, to try again a second later.
+pub(super) const WAITING_AT_MOST: usize = 64;
+
+/// Why a try cannot be checked now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Busy {
+    /// Another try for its name or its sender is being checked: it may be checked once that check ends.
+    Checking,
+    /// It must wait this long, as the failures of its name or its sender say.
+    Wait(Duration),
+}
 
 /// How long after its last failure a name or a sender is forgotten.
 pub(super) const FORGOTTEN: Duration = Duration::from_secs(60 * 60);
@@ -660,14 +680,14 @@ impl Throttle {
         self.failures.remove(tried);
     }
 
-    /// Begins to check a try for all of `tried` at `now`, unless it must wait: as long as [`wait`](Self::wait) says, or
-    /// [`CHECKED_AT_ONCE`] while another try for one of them is being checked.
-    pub(super) fn begin(&mut self, tried: &[Tried], now: Instant) -> Result<(), Duration> {
+    /// Begins to check a try for all of `tried` at `now`, unless another try for one of them is being checked, or it must
+    /// wait as long as [`wait`](Self::wait) says.
+    pub(super) fn begin(&mut self, tried: &[Tried], now: Instant) -> Result<(), Busy> {
         if tried.iter().any(|tried| self.checking.contains(tried)) {
-            return Err(CHECKED_AT_ONCE);
+            return Err(Busy::Checking);
         }
         if let Some(wait) = self.wait(tried, now) {
-            return Err(wait);
+            return Err(Busy::Wait(wait));
         }
         self.checking.extend(tried.iter().cloned());
         Ok(())
@@ -930,12 +950,12 @@ mod tests {
             Tried::sender("198.51.100.20".parse().unwrap()),
         ];
         assert_eq!(throttle.begin(&cat, later), Ok(()));
-        assert_eq!(throttle.begin(&cat[..1], later), Err(CHECKED_AT_ONCE));
-        assert_eq!(throttle.begin(&cat[1..], later), Err(CHECKED_AT_ONCE));
+        assert_eq!(throttle.begin(&cat[..1], later), Err(Busy::Checking));
+        assert_eq!(throttle.begin(&cat[1..], later), Err(Busy::Checking));
         throttle.end(&cat);
         assert_eq!(throttle.begin(&cat[1..], later), Ok(()));
         throttle.end(&cat[1..]);
-        assert_eq!(throttle.begin(&bob, later), Err(LONGEST));
+        assert_eq!(throttle.begin(&bob, later), Err(Busy::Wait(LONGEST)));
         // An hour after the last failure, everything is forgotten.
         assert_eq!(throttle.wait(&bob, later + FORGOTTEN), None);
         // A sender is counted by its address: one of IPv6 as well, and an IPv4 address written as one of IPv6 as itself.

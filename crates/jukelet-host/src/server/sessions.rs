@@ -6,7 +6,7 @@
 //! data and Argon2 takes its time on purpose. Failed tries are counted ([`Throttle`](super::access::Throttle)), and
 //! answered with the time to wait once there were too many.
 
-use super::access::{self, Access, Asked, Local, Tried};
+use super::access::{self, Access, Asked, Busy, Local, Tried};
 use super::{Api, Ask, Call, UserCall, answer, ask, failure, respond};
 use crate::caller::Caller;
 use crate::users::{Refused, User};
@@ -17,8 +17,9 @@ use axum::response::{IntoResponse, Json, Response};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::session::{Session, SessionCaller, SessionSignIn};
 use jukelet_api::setup::FinishSetup;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// `session.sign-in`: the user of the name, if the password is its own, gets a new session and its cookie. A session
 /// the request carried is ended, so that a browser holds one at a time.
@@ -32,7 +33,7 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         );
     };
     let tried = [Tried::Name(name.clone()), Tried::sender(asked.from)];
-    let checking = match begin(api, &tried) {
+    let checking = match begin(api, &tried).await {
         Ok(checking) => checking,
         Err(wait) => return access::throttled(wait),
     };
@@ -115,17 +116,59 @@ impl Drop for Checking {
         (self.access.throttle.lock())
             .unwrap_or_else(PoisonError::into_inner)
             .end(&self.tried);
+        self.access.checked.notify_waiters();
     }
 }
 
-/// Begins to check a try for `tried`, or says how long it must wait.
-fn begin(api: &Api, tried: &[Tried]) -> Result<Checking, std::time::Duration> {
-    throttle(api)
-        .begin(tried, Instant::now())
-        .map(|()| Checking {
-            access: api.access.clone(),
-            tried: tried.to_vec(),
-        })
+/// Begins to check a try for `tried` once no other try for its name or its sender is being checked, waiting for those
+/// that are, or says how long it must wait. Only the request waits: neither the node nor the server's thread does.
+async fn begin(api: &Api, tried: &[Tried]) -> Result<Checking, Duration> {
+    let access = &api.access;
+    let until = Instant::now() + access::WAITED_AT_MOST;
+    let mut waits = None;
+    loop {
+        // Told of every check that ends from here on, also of one that ends before this try waits.
+        let mut checked = std::pin::pin!(access.checked.notified());
+        checked.as_mut().enable();
+        match throttle(api).begin(tried, Instant::now()) {
+            Ok(()) => {
+                return Ok(Checking {
+                    access: access.clone(),
+                    tried: tried.to_vec(),
+                });
+            }
+            Err(Busy::Wait(wait)) => return Err(wait),
+            Err(Busy::Checking) => {}
+        }
+        if waits.is_none() {
+            waits = Some(Waiting::new(access).ok_or(AGAIN)?);
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() || tokio::time::timeout(left, checked).await.is_err() {
+            return Err(AGAIN);
+        }
+    }
+}
+
+/// How long a try that could not wait for the others waits before it tries again.
+const AGAIN: Duration = Duration::from_secs(1);
+
+/// A try that waits for others to be checked, counted as long as it waits.
+struct Waiting<'a>(&'a Access);
+
+impl<'a> Waiting<'a> {
+    /// Counts a try that waits; nothing if [`WAITING_AT_MOST`](access::WAITING_AT_MOST) wait already.
+    fn new(access: &'a Access) -> Option<Self> {
+        let waiting = access.waiting.fetch_add(1, Ordering::Relaxed);
+        let waits = Self(access);
+        (waiting < access::WAITING_AT_MOST).then_some(waits)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.waiting.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 /// What a sign-in came to.
@@ -203,7 +246,7 @@ pub(super) async fn finish_setup(
     finish: FinishSetup,
 ) -> Response {
     let tried = [Tried::sender(asked.from)];
-    let checking = match begin(api, &tried) {
+    let checking = match begin(api, &tried).await {
         Ok(checking) => checking,
         Err(wait) => return access::throttled(wait),
     };

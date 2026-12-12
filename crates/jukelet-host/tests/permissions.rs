@@ -804,9 +804,10 @@ fn tries_made_at_once_wait_as_tries_made_one_after_another() {
         .map(|_| std::thread::spawn(move || sign_in(at, "ada", "not the password").status))
         .collect();
     let answers: Vec<u16> = tries.into_iter().map(|done| done.join().unwrap()).collect();
-    // One try of a name is checked at a time, and after six failures the next waits: the others wait, unchecked.
+    // One try of a name is checked at a time and the others wait for it, so that six are checked, one after another,
+    // and the six after them are refused unchecked, as six tries made after them would be.
     let checked = answers.iter().filter(|&&status| status == 401).count();
-    assert!((1..=6).contains(&checked), "{answers:?}");
+    assert_eq!(checked, 6, "{answers:?}");
     assert!(
         answers.iter().all(|&status| matches!(status, 401 | 429)),
         "{answers:?}"
