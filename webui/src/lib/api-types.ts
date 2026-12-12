@@ -429,6 +429,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/config.schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults */
+        get: operations["config.schema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/history.list": {
         parameters: {
             query?: never;
@@ -934,7 +951,8 @@ export interface components {
         };
         /**
          * @description `config.change`: change the managed layer. All edits are made together; the configuration that results is
-         *     validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.
+         *     validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong. What
+         *     each section takes, with its options, patterns, ranges and defaults, is in `config.schema`.
          */
         Change: {
             /** @description The edits, made in this order. */
@@ -1885,6 +1903,18 @@ export interface components {
         SceneStep: {
             action: string;
             outcome: components["schemas"]["Outcome"];
+        };
+        /**
+         * @description `config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each
+         *     section takes, with its options, patterns, ranges and defaults. It is the node's program's, and names nothing of
+         *     the household.
+         */
+        Schema: {
+            /**
+             * @description One section of a document, as `rules`: its schema alone, with the definitions it uses. A section the
+             *     configuration does not have is refused with those it has.
+             */
+            section?: string | null;
         };
         /** @description `surface.screen`: what a surface shows now. */
         Screen: {
@@ -3094,6 +3124,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overridden"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "config.schema": {
+        parameters: {
+            query?: {
+                section?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

@@ -48,7 +48,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::behaviour::Explain;
-use jukelet_api::config::{Change, Overrides};
+use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::node::{Compatibility, Overview};
@@ -152,6 +152,10 @@ enum Call {
     AccountNotices(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
+    ConfigSchema(
+        ConfigSchema,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
     Explain(Explain, oneshot::Sender<Result<serde_json::Value, Error>>),
     ExplainRules(
         jukelet_api::rules::Explain,
@@ -567,6 +571,7 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
             drop(answer.send(node.change_configuration(caller, &change)))
         }
         Call::ConfigOverrides(answer) => drop(answer.send(node.overrides(caller).map(json))),
+        Call::ConfigSchema(query, answer) => drop(answer.send(node.config_schema(caller, &query))),
         Call::Explain(query, answer) => drop(answer.send(node.explain(caller, &query).map(json))),
         Call::ExplainRules(query, answer) => {
             drop(answer.send(node.explain_rules(caller, &query).map(json)))
@@ -1084,6 +1089,10 @@ async fn query(
         },
         Overrides::NAME => match read::<Overrides>(&uri) {
             Ok(Overrides {}) => answer(&api, caller, Call::ConfigOverrides).await,
+            Err(error) => Err(error),
+        },
+        ConfigSchema::NAME => match read::<ConfigSchema>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::ConfigSchema(query, reply)).await,
             Err(error) => Err(error),
         },
         Explain::NAME => match read::<Explain>(&uri) {

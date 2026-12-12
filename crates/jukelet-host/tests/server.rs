@@ -751,6 +751,31 @@ fn a_client_searches_a_source() {
 
 /// The matrix of sources and outputs over HTTP (F-OUT-5): what a running node answers for the household of these
 /// tests is the file that the command line's test prints from, so the two are tested against each other.
+/// `config.schema` answers the schema of the configuration as this node reads it, whole or one section; a section a
+/// configuration does not have is refused with those it has.
+#[test]
+fn a_client_reads_the_schema_of_the_configuration() {
+    use jukelet_host::config::schema;
+    let server = serve();
+    let at = server.address();
+    let whole = get(at, "/api/v1/queries/config.schema");
+    assert_eq!(whole.status, 200);
+    assert_eq!(&whole.json(), schema::whole());
+    let rules = get(at, "/api/v1/queries/config.schema?section=rules");
+    assert_eq!(rules.status, 200);
+    assert_eq!(rules.json(), schema::section("rules").unwrap());
+    let refused = get(at, "/api/v1/queries/config.schema?section=cards");
+    assert_eq!(refused.status, 400);
+    let refused = refused.json();
+    assert_eq!(refused["kind"], "validation", "{refused}");
+    assert_eq!(refused["reason"], "no-such-section", "{refused}");
+    let message = refused["message"].as_str().unwrap();
+    assert!(message.contains("'cards'"), "{message}");
+    for section in schema::sections() {
+        assert!(message.contains(section), "{message}");
+    }
+}
+
 #[test]
 fn a_client_reads_the_compatibility_matrix() {
     let server = serve();

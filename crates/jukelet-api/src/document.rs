@@ -11,7 +11,7 @@
 use crate::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
 use crate::audit;
 use crate::behaviour::Explain;
-use crate::config::{Change, Overrides};
+use crate::config::{Change, Overrides, Schema};
 use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
@@ -66,6 +66,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Explain>(schemas),
         describe::<Change>(schemas),
         describe::<Overrides>(schemas),
+        describe::<Schema>(schemas),
         describe::<Compatibility>(schemas),
         describe::<Overview>(schemas),
         describe::<NowPlaying>(schemas),

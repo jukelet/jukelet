@@ -94,6 +94,10 @@ pub const RULES: &[(&str, Rule)] = &[
         Rule::NamesNone("accounts of sources, by the configuration's keys"),
     ),
     ("behaviour.explain", Rule::AboutActive),
+    (
+        "config.schema",
+        Rule::NamesNone("the program's schema of the configuration, the same in every household"),
+    ),
     ("history.list", Rule::AboutProfile),
     (
         "node.compatibility",

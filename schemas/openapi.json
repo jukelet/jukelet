@@ -669,7 +669,7 @@
       },
       "Change": {
         "additionalProperties": false,
-        "description": "`config.change`: change the managed layer. All edits are made together; the configuration that results is\nvalidated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.",
+        "description": "`config.change`: change the managed layer. All edits are made together; the configuration that results is\nvalidated as a whole and applied without a restart, or nothing is changed and the error says what is wrong. What\neach section takes, with its options, patterns, ranges and defaults, is in `config.schema`.",
         "properties": {
           "edits": {
             "description": "The edits, made in this order.",
@@ -3358,6 +3358,20 @@
         ],
         "type": "object"
       },
+      "Schema": {
+        "additionalProperties": false,
+        "description": "`config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each\nsection takes, with its options, patterns, ranges and defaults. It is the node's program's, and names nothing of\nthe household.",
+        "properties": {
+          "section": {
+            "description": "One section of a document, as `rules`: its schema alone, with the definitions it uses. A section the\nconfiguration does not have is refused with those it has.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "Screen": {
         "additionalProperties": false,
         "description": "`surface.screen`: what a surface shows now.",
@@ -5257,6 +5271,46 @@
           }
         },
         "summary": "`config.overrides`: what the managed layer overrides in the layers below it, value by value"
+      }
+    },
+    "/api/v1/queries/config.schema": {
+      "get": {
+        "operationId": "config.schema",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "section",
+            "required": false,
+            "schema": {
+              "description": "One section of a document, as `rules`: its schema alone, with the definitions it uses. A section the\nconfiguration does not have is refused with those it has.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": true
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults"
       }
     },
     "/api/v1/queries/history.list": {

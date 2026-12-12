@@ -1,0 +1,154 @@
+//! The JSON Schema of the configuration as this program reads it (F-CFG-2): what the query `config.schema` answers
+//! and what `jukelet config schema` prints.
+//!
+//! The text is `schemas/config.json`, compiled in. The core generates that file from the types it reads a document
+//! into, with its feature `schema`; the programs leave the feature out, as the generator takes much more room in them
+//! than the text. A test of this crate holds the text compiled in to what the core generates, as a test of the core
+//! holds the file to it, so the schema is always that of the build that answers.
+//!
+//! A section's schema is a schema of its own: the section's part of the whole, with the definitions it uses and no
+//! others, so that a client that asks for one section refers to nothing outside its answer.
+
+use serde_json::{Map, Value};
+use std::collections::BTreeSet;
+use std::fmt;
+use std::sync::OnceLock;
+
+/// The schema as `schemas/config.json` writes it.
+pub const TEXT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../schemas/config.json"
+));
+
+/// Where a schema of draft 2020-12 keeps the definitions its parts refer to, as a reference names them.
+const DEFINITIONS: &str = "#/$defs/";
+
+/// The whole schema.
+pub fn whole() -> &'static Value {
+    static WHOLE: OnceLock<Value> = OnceLock::new();
+    // The core generates the text as JSON, and the test of this crate reads it as JSON.
+    WHOLE.get_or_init(|| serde_json::from_str(TEXT).expect("the schema compiled in is JSON"))
+}
+
+/// The sections a document may have, in the order of their names.
+pub fn sections() -> Vec<&'static str> {
+    let mut sections: Vec<&str> = (whole()["properties"].as_object())
+        .map(|sections| sections.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    sections.sort_unstable();
+    sections
+}
+
+/// The schema of one section of a document: its part of the whole, with the dialect of the whole and the definitions
+/// it uses, directly or through another definition.
+pub fn section(name: &str) -> Result<Value, NoSuchSection> {
+    let whole = whole();
+    let Some(Value::Object(part)) = whole["properties"].get(name) else {
+        return Err(NoSuchSection { asked: name.into() });
+    };
+    let empty = Map::new();
+    let definitions = whole["$defs"].as_object().unwrap_or(&empty);
+    let mut used = BTreeSet::new();
+    for value in part.values() {
+        uses(value, definitions, &mut used);
+    }
+    let mut schema = Map::new();
+    if let Some(dialect) = whole.get("$schema") {
+        schema.insert("$schema".into(), dialect.clone());
+    }
+    schema.extend(part.clone());
+    if !used.is_empty() {
+        let used = (used.into_iter())
+            .filter_map(|name| Some((name.to_owned(), definitions.get(name)?.clone())))
+            .collect();
+        schema.insert("$defs".into(), Value::Object(used));
+    }
+    Ok(Value::Object(schema))
+}
+
+/// Puts into `used` the name of every definition that `schema` refers to, and of every one those refer to in turn.
+fn uses<'a>(schema: &'a Value, definitions: &'a Map<String, Value>, used: &mut BTreeSet<&'a str>) {
+    match schema {
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                let named = (key == "$ref")
+                    .then(|| value.as_str()?.strip_prefix(DEFINITIONS))
+                    .flatten();
+                match named {
+                    Some(name) => {
+                        if used.insert(name)
+                            && let Some(definition) = definitions.get(name)
+                        {
+                            uses(definition, definitions, used);
+                        }
+                    }
+                    None => uses(value, definitions, used),
+                }
+            }
+        }
+        Value::Array(values) => {
+            for value in values {
+                uses(value, definitions, used);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A section the schema does not have; it says which it has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoSuchSection {
+    pub asked: String,
+}
+
+impl fmt::Display for NoSuchSection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "a configuration has no section '{}'; its sections are {}",
+            self.asked,
+            sections().join(", ")
+        )
+    }
+}
+
+impl std::error::Error for NoSuchSection {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_section_carries_the_definitions_it_uses_and_no_others() {
+        // `items` uses no definition; `rules` uses some, among them through another definition.
+        let items = section("items").unwrap();
+        assert!(items.get("$defs").is_none(), "{items:#}");
+        assert_eq!(items["$schema"], whole()["$schema"]);
+        let rules = section("rules").unwrap();
+        let carried = rules["$defs"].as_object().unwrap();
+        let mut used = BTreeSet::new();
+        let empty = Map::new();
+        let definitions = whole()["$defs"].as_object().unwrap_or(&empty);
+        uses(&whole()["properties"]["rules"], definitions, &mut used);
+        assert_eq!(
+            carried.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            used
+        );
+        assert!(carried.len() < definitions.len());
+        assert_eq!(
+            rules["description"],
+            whole()["properties"]["rules"]["description"]
+        );
+    }
+
+    #[test]
+    fn a_section_that_is_not_there_is_refused_with_those_that_are() {
+        let refused = section("rule").unwrap_err();
+        let said = refused.to_string();
+        assert!(said.contains("no section 'rule'"), "{said}");
+        for section in ["household", "rules", "rule-templates", "screens"] {
+            assert!(said.contains(section), "{said}");
+        }
+        assert!(section("").is_err());
+    }
+}

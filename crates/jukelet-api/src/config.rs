@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// `config.change`: change the managed layer. All edits are made together; the configuration that results is
-/// validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.
+/// validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong. What
+/// each section takes, with its options, patterns, ranges and defaults, is in `config.schema`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Change {
@@ -51,6 +52,25 @@ impl Operation for Overrides {
     const NAME: &'static str = "config.overrides";
     const KIND: Kind = Kind::Query;
     type Output = Overridden;
+}
+
+/// `config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each
+/// section takes, with its options, patterns, ranges and defaults. It is the node's program's, and names nothing of
+/// the household.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Schema {
+    /// One section of a document, as `rules`: its schema alone, with the definitions it uses. A section the
+    /// configuration does not have is refused with those it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+}
+
+impl Operation for Schema {
+    const NAME: &'static str = "config.schema";
+    const KIND: Kind = Kind::Query;
+    /// A JSON Schema of draft 2020-12.
+    type Output = Value;
 }
 
 /// The overrides of the managed layer.

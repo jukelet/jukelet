@@ -12,6 +12,7 @@ fields. A tool that reads asks a query of the node; one that changes something s
 |---|---|---|---|
 | `account_notices` | reads | What the node has to say about the accounts of its sources, for a person to act on. | – |
 | `behaviour_explain` | reads | The value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one. | `behaviour`; optional: `item`, `item-type`, `placement`, `profile`, `screen`, `station` |
+| `config_schema` | reads | The JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults. | optional: `section` |
 | `favourite_set` | changes | Mark an item as a favourite of a profile, or take the mark away. | `favourite`, `item`, `profile` |
 | `history_list` | reads | What a profile listened to, oldest first, a play to an entry. | `profile`; optional: `after`, `from`, `to` |
 | `node_compatibility` | reads | Which of the items the node knows of its sources each attached output plays. | – |
@@ -35,6 +36,7 @@ fields. A tool that reads asks a query of the node; one that changes something s
 A query that needs no field is also a resource:
 
 - `jukelet://queries/account.notices`
+- `jukelet://queries/config.schema`
 - `jukelet://queries/node.compatibility`
 - `jukelet://queries/node.overview`
 - `jukelet://queries/rules.explain`
@@ -43,6 +45,7 @@ A query that needs no field is also a resource:
 A query that takes fields is also a resource template, its fields after `?`:
 
 - `jukelet://queries/behaviour.explain{?behaviour,item,item-type,placement,profile,screen,station}`
+- `jukelet://queries/config.schema{?section}`
 - `jukelet://queries/history.list{?after,from,profile,to}`
 - `jukelet://queries/playback.now-playing{?output}`
 - `jukelet://queries/profile.favourites{?profile}`
