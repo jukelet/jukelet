@@ -27,9 +27,12 @@ use crate::time::{Confidence, Now};
 /// The version of the entries this recorder writes.
 pub const VERSION: u32 = 1;
 
+/// What the name of every journal of history begins with: [`journal`] adds the profile's key.
+pub const JOURNALS: &str = "history/";
+
 /// The journal of the history of `profile`.
 pub fn journal(profile: &ConfigKey) -> String {
-    alloc::format!("history/{profile}")
+    alloc::format!("{JOURNALS}{profile}")
 }
 
 /// An entry of a profile's history, as its journal keeps it: JSON with a version.
@@ -162,9 +165,13 @@ impl Recorder {
     /// kept, by this batch's settling or another's, and is not written again, so that no session has two starts in the
     /// history. The ends among them are lost, as to a power cut.
     pub(crate) fn not_kept(&mut self, writes: &[Write]) {
+        // Only the journals of history: an entry of another journal is never read as one of history, whatever it
+        // holds.
         let lost: Vec<RecordId> = (writes.iter())
             .filter_map(|write| match write {
-                Write::Append { entry, .. } => serde_json::from_slice::<Entry>(entry).ok(),
+                Write::Append { journal, entry } if journal.starts_with(JOURNALS) => {
+                    serde_json::from_slice::<Entry>(entry).ok()
+                }
                 _ => None,
             })
             .filter(|entry| matches!(entry.what, What::Started { .. }))
