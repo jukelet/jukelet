@@ -427,6 +427,7 @@ struct Remote {
     unsearched: Rc<std::cell::Cell<bool>>,
     loose: Rc<std::cell::Cell<bool>>,
     calls: Rc<std::cell::Cell<usize>>,
+    unanswered: Rc<std::cell::Cell<u32>>,
 }
 
 impl Remote {
@@ -537,10 +538,10 @@ impl Source for Remote {
         self.called();
         self.catalogue.accounts()
     }
-    /// A sign-in is the service's own page: the catalogue being out of reach says nothing of it.
     fn redirect_address(&mut self) -> Result<Option<String>, Error> {
         self.catalogue.redirect_address()
     }
+    /// A sign-in is the service's own page: the catalogue being out of reach says nothing of it.
     fn begin_auth(
         &mut self,
         account: String,
@@ -555,6 +556,12 @@ impl Source for Remote {
         input: String,
     ) -> Result<jukelet_plugin_api::source::SignedIn, jukelet_plugin_api::source::AuthError> {
         self.called();
+        if self.unanswered.get() > 0 {
+            self.unanswered.set(self.unanswered.get() - 1);
+            return Err(jukelet_plugin_api::source::AuthError::Failed(
+                Error::Unreachable("the service does not answer".into()),
+            ));
+        }
         self.catalogue.continue_auth(account, input)
     }
     fn end_auth(&mut self, account: String) -> Result<(), Error> {
@@ -663,6 +670,9 @@ pub struct Simulators {
     pub loose: Rc<std::cell::Cell<bool>>,
     /// How many calls the sources and their trees were made, of every kind.
     pub calls: Rc<std::cell::Cell<usize>>,
+    /// How many more times the service of a source cannot be reached when what was brought back for a sign-in is
+    /// handed on to it, so that the source answers `unreachable`.
+    pub unanswered: Rc<std::cell::Cell<u32>>,
     /// The accounts of the sources with `settings: { service: true }`, for the test to sign in and to let run out.
     pub accounts: Accounts,
     /// The limit of the service behind every source of this program, for the test to set (D172 of `plan-0.4.md`).
@@ -753,6 +763,7 @@ impl Plugins for Simulators {
                     unsearched: self.unsearched.clone(),
                     loose: self.loose.clone(),
                     calls: self.calls.clone(),
+                    unanswered: self.unanswered.clone(),
                 }))
             }
             _ => Err("this program has no such source plugin".into()),

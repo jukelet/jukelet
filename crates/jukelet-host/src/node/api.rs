@@ -1862,11 +1862,10 @@ impl Node {
                             waiting.signed_in = true;
                             waiting.asking = false;
                         }
-                        Err(AuthError::NotTheAnswer(_)) => waiting.not_the_answer(),
-                        _ => {
-                            waiting.asking =
-                                matches!(outcome, Err(AuthError::Failed(PluginError::Timeout)))
-                        }
+                        Err(AuthError::Failed(PluginError::Timeout)) => waiting.asking = true,
+                        // Not the answer, or the source could not ask its service about it: the same may be
+                        // brought again, or another.
+                        Err(_) => waiting.take_another(),
                     }
                 }
             }
