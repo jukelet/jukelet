@@ -49,7 +49,8 @@ person: while a surface shows the screen that asks for a profile's PIN, the comm
 the assistant why. It looks at the screen just before each press, so a person who opens the PIN screen in that moment is
 not seen. A sleep timer counts the time since someone pressed a key on the station's device, so what an assistant does
 there does not put it off; while the music fades out, a press, a volume or a scene ends the fade, and the sleep timer
-counts its whole time again from then.
+counts its whole time again from then. A stop at a set time of day whose fade is ended that way, or by a press on the
+device, does not come back: the music plays on until something else stops it.
 
 A private profile stays private: the command calls it `private` where the node names it, says of what it plays only that
 it plays or is paused, on the keys of a surface too, and answers nothing about a profile that no station offers, its
