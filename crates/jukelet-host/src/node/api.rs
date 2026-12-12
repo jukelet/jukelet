@@ -53,9 +53,9 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// What the API says in place of a private profile to a caller that may not be told of it: the neutral value of C-04,
-/// which the station's devices show too.
-const PRIVATE: &str = "private";
+/// What the API says in place of a private profile to a caller that may not be told of it, and what an integration is
+/// told: the neutral value of C-04, which the station's devices show too.
+pub(super) const PRIVATE: &str = "private";
 
 impl Node {
     /// `surface.press`: a key of a surface was pressed by a client that sees its screen, with a gesture. What it leads

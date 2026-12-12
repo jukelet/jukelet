@@ -10,9 +10,10 @@
 //! profile that asks for its PIN is answered so too. A private profile is not shown: a switch to one is answered as one
 //! to a profile the household does not have (`validation`, `not-selectable`), and `station.profile` of a station whose
 //! active profile is private, `playback.now-playing` of an output that plays a private profile's session or has such a
-//! station, and a switch of such a station are all answered the same, `permission` with the reason `not-shown`. An
-//! input that is not the operation's is answered `validation` with the reason `malformed`. A request made while as many
-//! of the instance's requests wait as the host keeps is answered `unavailable` with the reason `too-many-requests`.
+//! station, a switch of such a station and a press on a surface whose screen it is shown as `private` are all
+//! answered the same, `permission` with the reason `not-shown`. An input that is not the operation's is answered
+//! `validation` with the reason `malformed`. A request made while as many of the instance's requests wait as the host
+//! keeps is answered `unavailable` with the reason `too-many-requests`.
 
 use alloc::string::String;
 

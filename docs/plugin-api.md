@@ -818,35 +818,47 @@ be in the output's lists.
 An integration (F-ACT-12) has no devices: it follows what the node does and asks the node to act, through the
 application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host calls it on the node's thread only.
 
-- **What it is handed.** Each event of the API's stream (`surface-changed`, `playback-changed`, `profile-changed`),
-  as the JSON a client of the stream gets. A new instance is first handed the event the node last reported of each
-  surface, output and station, so that it starts from the state a client that subscribes now would have; then every
-  change, in order. An event of a kind it does not know is passed over.
+- **What it is handed.** The events of the API's stream (`surface-changed`, `playback-changed`, `profile-changed`), as
+  the JSON a client of the stream gets, except for what they show of a private profile (below). A new instance is first
+  handed what it is shown of each surface, output and station, so that it starts from the state a client that subscribes
+  now would have; then each of them again whenever what it is shown of it changes, as the node is at the end of a
+  step. A change it is not shown hands it nothing, and two changes of one thing in one step reach it as the
+  second: it cannot rely on a state that lasted less than a step, as a key that lit and cleared or an item that became
+  audible and ended or was paused at once, which a client of the stream is told of. An event of a kind it does not know
+  is passed over.
 - **What it asks.** `command` and `query` take an operation's name and its input as JSON and return the request's
   number at once. The node performs the request at its next step and hands the answer to `answered`: the output as
   JSON (`null` for a command that returns nothing) or the API's error as JSON. Each request is answered once, at a
   later call than the one that asked; an answer to a number it does not know is passed over.
 - **What it may ask.** Whoever reaches the integration's service reaches what it asks, as anyone with access to a home
   automation system's broker. The node therefore allows an integration only `surface.press` on a surface that does not
-  ask for a PIN, `playback.stop`, `station.switch-profile` between public profiles that ask for no PIN, and the queries
-  `node.overview`, `station.mode`, `station.profile` and `playback.now-playing`; it performs them as the household's
-  profile, which may not make a private profile active, lift a restriction or view history (ADR 0013). Every other name,
-  an operation of the API or not, also one the API adds later, is refused with `permission` and the reason
-  `not-for-integrations` until it is allowed here, and so is a switch to a profile that asks for its PIN; an
-  input that is not the operation's is refused with `validation` and `malformed`. ADR 0023's principal of a plugin, with
-  the commands granted to it, replaces this list. The audit trail names an integration by its key. No other press
-  makes a private profile active: no key, gesture or scene of the configuration switches to one, and no station offers
-  one among its profiles.
+  ask for a PIN and that it is shown, `playback.stop`, `station.switch-profile` between public profiles that ask for no
+  PIN, and the queries `node.overview`, `station.mode`, `station.profile` and `playback.now-playing`; it performs them
+  as the household's profile, which may not make a private profile active, lift a restriction or view history
+  (ADR 0013). Every other name, an operation of the API or not, also one the API adds later, is refused with
+  `permission` and the reason `not-for-integrations` until it is allowed here, and so is a switch to a profile
+  that asks for its PIN; an input that is not the operation's is refused with `validation` and `malformed`. ADR 0023's
+  principal of a plugin, with the commands granted to it, replaces this list. The audit trail names an
+  integration by its key. No other press makes a private profile active: no key, gesture or scene of the configuration
+  switches to one, and no station offers one among its profiles.
 - **What it is not shown.** A private profile (`visibility: private`; a user who owns a profile does not make it
-  private) is not shown to an integration. A switch to one is answered as one to a profile the household does not have
-  (`validation`, `not-selectable`). `station.profile` of a station whose active profile is private,
-  `playback.now-playing` of an output that has such a station or plays a private profile's session, also after its
-  station left the profile, and a switch of such a station are answered alike, `permission` with the reason `not-shown`,
-  whichever profile, station or output it is: "not shown".
-- **What it is not kept from.** The events it is handed are not filtered: a private profile that becomes active,
-  and what plays while it is, reach every integration as they reach a client of the stream. An integration that
-  passes the node's state on, as the MQTT plugin does to a broker, leaves out what names a private profile
-  (NF-PRIV-1) until the host does.
+  private) is not shown to an integration: it is told that someone listens, and not who or to what (C-04).
+  - `profile-changed` names it `private`, also when it becomes active; the event of the return names the default
+    profile and nothing else.
+  - `playback-changed` of an output that has a station in a private profile, or that plays a private profile's
+    session, also after its station left the profile, says how it plays (`starting`, `playing`, `paused`, or nothing),
+    with the item `itm_00000000000000000000000000`, the title and the owner `private` and no stream.
+  - `surface-changed` of a surface whose station is in a private profile or whose output is not shown, or that asks
+    for a private profile's PIN, shows the screen `private` on one page, with as many keys, each without image
+    (`tile` empty), label or state. What the keys would show of the profile's library, of what plays, of favourites,
+    progress, series or limits is left out with them.
+  - A switch to a private profile is answered as one to a profile the household does not have (`validation`,
+    `not-selectable`). `station.profile` of a station whose active profile is private, `playback.now-playing` of an
+    output it is not shown, a switch of such a station and a press on a surface it is not shown are answered alike,
+    `permission` with the reason `not-shown`, whichever profile, station, output or surface it is.
+
+  Every kind of event has its rule in the host, which does not build without one for a kind the stream adds. An
+  integration that passes the node's state on, as the MQTT plugin does to a broker, passes on what it is handed.
 - **How much it may ask.** The node performs at most 16 of an instance's requests at a step and keeps at most 64
   waiting; one asked while 64 wait is answered `unavailable` with the reason `too-many-requests`.
 - **Its turn.** `poll` is called at every step of the node, many times a second, after what changed was handed and
@@ -856,7 +868,7 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   each `{ secret: <name> }` replaced by the secret before the instance is made.
 - **A panic** in any call, or while the instance is made, is contained as for the other kinds: the log says so once,
   the instance is let go, and what it asked and was not performed is dropped. It is made anew after a wait as they
-  are, and given up as they are; the instance made anew is handed the state the node last reported first, and
+  are, and given up as they are; the instance made anew is handed what it is shown of the node's state first, and
   `node.overview` lists the instance under `failed` with the kind `integration` meanwhile.
 
 The suite `jukelet_sdk::integration::check` hands an integration the events of each kind and one of an unknown

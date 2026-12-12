@@ -1203,9 +1203,10 @@ pub struct Node {
     /// of the API took them.
     handed: usize,
     unhanded: Vec<stream::Event>,
-    /// The state the node last reported of each surface, output and station, in the order they were first reported,
-    /// which a new integration is handed first.
+    /// The state the node last reported of each surface, output and station, in the order they were first reported.
     reported: Vec<(jukelet_api::stream::Topic, stream::Event)>,
+    /// What the integrations were shown last of each of them, which a new integration is handed first.
+    shown_to_integrations: Vec<integrations::ShownToIntegrations>,
     /// Whether the integrations are being stepped.
     integrating: bool,
     events: Vec<Event>,
@@ -1525,6 +1526,7 @@ impl Node {
             handed: 0,
             unhanded: Vec::new(),
             reported: Vec::new(),
+            shown_to_integrations: Vec::new(),
             integrating: false,
             events: Vec::new(),
             log: Log::of(log),

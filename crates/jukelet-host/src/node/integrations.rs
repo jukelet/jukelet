@@ -1,10 +1,15 @@
 //! The integrations of the configuration (F-ACT-12, contract 0.17): plugins that follow what the node does and ask it
 //! to act through the application API.
 //!
-//! The node hands each instance every change of the API's stream, after the state it last reported of every
-//! surface, output and station, and performs what it asks at the next step, as [`Caller::integration`], answering
-//! each request once. It does all of it on its own thread, in [`Node::pump`], where it also gives each instance its
-//! turn ([`Integration::poll`]).
+//! The node hands each instance what it is shown of every surface, output and station, first as it is and then each
+//! time it changes, and performs what it asks at the next step, as [`Caller::integration`], answering each request
+//! once. It does all of it on its own thread, in [`Node::pump`], where it also gives each instance its turn
+//! ([`Integration::poll`]).
+//!
+//! An integration is shown the events of the API's stream, but nothing of a private profile (F-PRF-3, NF-PRIV-1,
+//! C-04): whoever reaches its service, as anyone with access to a home automation system's broker, would otherwise
+//! see it. In place of the profile, of what its session plays and of what the station's keys show while it listens,
+//! it is told `private`, and how the session plays, so that it shows that someone listens and not who or to what.
 //!
 //! An integration is made by [`Node::integrate`], with the secrets its settings name filled in from the identity
 //! data: at the start, again once the program gives the node its identity data, and after the configuration
@@ -12,13 +17,18 @@
 //! failed, by a panic in a call or while it was made, is made anew after a wait, as a source, an output or a surface
 //! is ([`Node::make_anew`]).
 
+use super::api::PRIVATE;
 use super::contain::{self, Contained};
-use super::{Fuse, Node, Plugins, Settings, unavailable};
+use super::{Fuse, Node, Plugins, Settings, output_key, unavailable};
 use crate::identity::Identity;
 use jukelet_api::Kind;
+use jukelet_api::playback::{Now, Playing};
+use jukelet_api::station::{Named, Profiles};
 use jukelet_api::stream::{Event, Topic};
+use jukelet_api::surface::{Key, Live, Shown};
 use jukelet_core::config::PluginInstance;
 use jukelet_domain::id::ConfigKey;
+use jukelet_domain::screen::ScreenId;
 use jukelet_plugin_api::host_api::HostApi;
 use jukelet_plugin_api::integration::Integration;
 use std::cell::RefCell;
@@ -200,6 +210,81 @@ fn topic(event: &Event) -> Topic {
     }
 }
 
+/// What the integrations were shown last of a surface, output or station, and how it was judged
+/// ([`Node::as_reported`]).
+pub(super) struct ShownToIntegrations {
+    topic: Topic,
+    as_reported: Option<bool>,
+    event: Event,
+}
+
+/// The item an integration is told a session plays when it is not shown which: the identifier of 128 zero bits. An
+/// item's identifier is a hash (A-8), which gives this one no item but by a chance of one in 2^128, so that the event
+/// keeps its form and names no item.
+const NO_ITEM: &str = "itm_00000000000000000000000000";
+
+/// The key `private`, which the configuration lets no profile have: what an integration is told in place of a private
+/// profile, of the title of what its session plays and of the screen a surface shows while one listens (C-04).
+fn private() -> ConfigKey {
+    PRIVATE.parse().expect("`private` is a valid key")
+}
+
+/// What an integration is shown of a session it may not see: how it plays, and nothing of what or whose it is.
+fn private_now(now: &Now) -> Now {
+    // Every field is named, so that one the API adds is withheld or shown here by a decision, not by default.
+    let Now {
+        item: _,
+        title: _,
+        state,
+        owner: _,
+        stream: _,
+    } = now;
+    Now {
+        item: NO_ITEM.parse().expect("an item's identifier"),
+        title: PRIVATE.into(),
+        state: *state,
+        owner: Some(private()),
+        stream: None,
+    }
+}
+
+/// What an integration is shown of a surface whose station it may not see: a screen named `private` with as many keys,
+/// each without image, label or state, on one page. What the keys show of the profile's library, of what plays, of
+/// its favourites, progress, series and limits, and of a PIN asked for, is left out with them.
+fn private_screen(screen: &Shown) -> Shown {
+    let Shown {
+        screen: _,
+        name: _,
+        rows,
+        columns,
+        page: _,
+        pages: _,
+        keys,
+        long_press_ms,
+        double_press_ms,
+    } = screen;
+    let key = Key {
+        tile: String::new(),
+        label: String::new(),
+        live: Live::Idle,
+        text: String::new(),
+        double_press: false,
+        artwork_as_given: false,
+        refused: None,
+    };
+    Shown {
+        screen: ScreenId::Library(private()),
+        name: PRIVATE.into(),
+        rows: *rows,
+        columns: *columns,
+        page: 0,
+        pages: 1,
+        keys: vec![key; keys.len()],
+        long_press_ms: *long_press_ms,
+        double_press_ms: *double_press_ms,
+    }
+}
+
 impl Node {
     /// Makes each integration of the configuration that has no instance, or whose instance the configuration changed,
     /// and drops those it no longer has. One that cannot be made, as one whose settings name a secret that is not set
@@ -297,30 +382,36 @@ impl Node {
             .chain(self.changes[self.handed..].iter().cloned())
             .collect();
         self.handed = self.changes.len();
-        for event in &fresh {
-            let of = topic(event);
+        let mut topics = Vec::with_capacity(fresh.len());
+        for event in fresh {
+            let of = topic(&event);
             match self.reported.iter_mut().find(|(topic, _)| *topic == of) {
-                Some((_, last)) => *last = event.clone(),
-                None => self.reported.push((of, event.clone())),
+                Some((_, last)) => *last = event,
+                None => self.reported.push((of.clone(), event)),
             }
+            topics.push(of);
         }
         if self.integrations.is_empty() {
+            // Nothing is judged for no integration: what one made later is shown is judged anew from the node's
+            // state, and not taken from what was shown before the changes since.
+            self.shown_to_integrations.clear();
             return;
         }
+        let changed = self.show_integrations(&topics);
         let as_json = |event: &Event| serde_json::to_string(event).unwrap_or_default();
         for made in self.integrations.values_mut() {
-            let handed = match made.started {
-                true => &fresh[..],
-                false => {
-                    made.started = true;
-                    for (_, event) in &self.reported {
+            match made.started {
+                true => {
+                    for event in &changed {
                         made.plugin.changed(as_json(event));
                     }
-                    &[]
                 }
-            };
-            for event in handed {
-                made.plugin.changed(as_json(event));
+                false => {
+                    made.started = true;
+                    for shown in &self.shown_to_integrations {
+                        made.plugin.changed(as_json(&shown.event));
+                    }
+                }
             }
             made.plugin.poll();
         }
@@ -376,6 +467,174 @@ impl Node {
                 }
             }
         }
+    }
+
+    /// Brings what the integrations are shown of each surface, output and station in step with the node, and returns
+    /// what changed in it, in the order the node first reported each; `fresh` are those the node reported again since
+    /// the last call.
+    ///
+    /// Each is shown as the node last reported it, judged by the node as it is now, so that what was reported in
+    /// between, which may have been judged otherwise, is never handed. An integration is handed a change only when
+    /// what it is shown changes: one that is not shown, such as another title in a private session, hands nothing, so
+    /// that it learns no more from how many events it is handed and when than from the events themselves. Each is
+    /// judged again at every step, which costs a few lookups; what it is shown is made again only when the node
+    /// reported it again or it is judged otherwise.
+    fn show_integrations(&mut self, fresh: &[Topic]) -> Vec<Event> {
+        let mut changed = Vec::new();
+        let mut before = std::mem::take(&mut self.shown_to_integrations);
+        let mut shown = Vec::with_capacity(self.reported.len());
+        for (topic, event) in &self.reported {
+            let as_reported = self.as_reported(event);
+            let last = (before.iter().position(|last| last.topic == *topic))
+                .map(|at| before.swap_remove(at));
+            let now = match last {
+                Some(last) if last.as_reported == as_reported && !fresh.contains(topic) => last,
+                last => {
+                    let last = last.map(|last| last.event);
+                    let now = self.shown_to_integration(event, as_reported, last.as_ref());
+                    if last.as_ref() != Some(&now) {
+                        changed.push(now.clone());
+                    }
+                    ShownToIntegrations {
+                        topic: topic.clone(),
+                        as_reported,
+                        event: now,
+                    }
+                }
+            };
+            shown.push(now);
+        }
+        self.shown_to_integrations = shown;
+        changed
+    }
+
+    /// Whether an integration is shown `event`, the state the node reported last of a surface, output or station, as
+    /// it is (`Some(true)`) or in its private form (`Some(false)`); nothing for a surface whose station the node does
+    /// not know. Every kind of event has its rule here and in [`shown_to_integration`](Self::shown_to_integration).
+    fn as_reported(&self, event: &Event) -> Option<bool> {
+        match event {
+            Event::SurfaceChanged { surface, screen } => self.surface_shown(surface, screen),
+            Event::PlaybackChanged { playing } => {
+                Some(self.playback_shown(&playing.output, playing.now.as_ref()))
+            }
+            Event::ProfileChanged { profiles } => {
+                let mut keys = [&profiles.active.key, &profiles.default]
+                    .into_iter()
+                    .chain(profiles.selectable.iter().map(|profile| &profile.key));
+                Some(!keys.any(|key| self.may_be_private(key)))
+            }
+        }
+    }
+
+    /// What an integration is shown of `event`, the state the node reported last of a surface, output or station,
+    /// judged [`as_reported`](Self::as_reported); `before` is what it was shown of it last.
+    fn shown_to_integration(
+        &self,
+        event: &Event,
+        as_reported: Option<bool>,
+        before: Option<&Event>,
+    ) -> Event {
+        if as_reported == Some(true) {
+            return event.clone();
+        }
+        match event {
+            Event::SurfaceChanged { surface, screen } => match (as_reported, before) {
+                // A surface that is not attached shows nothing new: what was shown of it stays.
+                (None, Some(before)) => before.clone(),
+                _ => Event::SurfaceChanged {
+                    surface: surface.clone(),
+                    screen: private_screen(screen),
+                },
+            },
+            Event::PlaybackChanged { playing } => {
+                let Playing { output, now } = playing;
+                Event::PlaybackChanged {
+                    playing: Playing {
+                        output: output.clone(),
+                        now: now.as_ref().map(private_now),
+                    },
+                }
+            }
+            Event::ProfileChanged { profiles } => {
+                let Profiles {
+                    station,
+                    active,
+                    default,
+                    selectable,
+                } = profiles;
+                // No station offers a private profile or starts with one (F-PRF-3); were it among them, it would not
+                // be named either.
+                Event::ProfileChanged {
+                    profiles: Profiles {
+                        station: station.clone(),
+                        active: match self.may_be_private(&active.key) {
+                            true => Named {
+                                key: private(),
+                                name: PRIVATE.into(),
+                            },
+                            false => active.clone(),
+                        },
+                        default: match self.may_be_private(default) {
+                            true => private(),
+                            false => default.clone(),
+                        },
+                        selectable: (selectable.iter())
+                            .filter(|profile| !self.may_be_private(&profile.key))
+                            .cloned()
+                            .collect(),
+                    },
+                }
+            }
+        }
+    }
+
+    /// Whether an integration is shown what the output `output` plays, which is `now`: not while a station on the
+    /// output has a private profile active, nor while it plays a private profile's session, also once its station has
+    /// left the profile, which does not stop the session, nor while its owner is one the household no longer has
+    /// ([`may_be_private`](Self::may_be_private)). The owner `now` names and the one the core knows now are both asked,
+    /// so that neither one reported before nor one an answer names otherwise is shown.
+    pub(super) fn playback_shown(&self, output: &ConfigKey, now: Option<&Now>) -> bool {
+        let private_there = (self.config.stations.iter())
+            .filter(|station| output_key(&station.output, &station.device).as_ref() == Some(output))
+            .any(|station| self.private_active(&station.key));
+        let session = self.core.session(output).map(|session| session.owner);
+        let mut owners = (now.and_then(|now| now.owner.as_ref()))
+            .into_iter()
+            .chain(&session);
+        !private_there && !owners.any(|owner| self.may_be_private(owner))
+    }
+
+    /// Whether an integration is shown what the surface `surface` shows, which is `screen`: not while it asks for the
+    /// PIN of a private profile, nor while its station has a private profile active or what the station's output plays
+    /// is not shown. A name that devices of several stations' surfaces have, as virtual surfaces may, is shown only
+    /// when every one of them would be. Nothing is said of a surface that is not attached, whose station the node does
+    /// not know.
+    pub(super) fn surface_shown(&self, surface: &ConfigKey, screen: &Shown) -> Option<bool> {
+        if let ScreenId::Pin(profile) = &screen.screen
+            && self.may_be_private(profile)
+        {
+            return Some(false);
+        }
+        let name = surface.to_string();
+        let mut stations = (self.surfaces.values())
+            .filter(|instance| instance.devices.contains_key(&name))
+            .map(|instance| &instance.station)
+            .peekable();
+        stations.peek()?;
+        let shown = |key: &ConfigKey| {
+            let Some(station) = (self.config.stations.iter()).find(|station| station.key == *key)
+            else {
+                return false;
+            };
+            let output = output_key(&station.output, &station.device);
+            let now = (output.as_ref())
+                .and_then(|output| self.playing.get(output))
+                .and_then(Option::as_ref);
+            let output_shown =
+                (output.as_ref()).is_none_or(|output| self.playback_shown(output, now));
+            !self.private_active(key) && output_shown
+        };
+        Some(stations.all(shown))
     }
 
     /// Keeps the changes the integrations were not handed yet, as the clients of the API take them.

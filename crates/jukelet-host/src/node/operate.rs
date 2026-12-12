@@ -2,7 +2,7 @@
 //! the plugin contract (contract 0.17). The HTTP server reads each operation's input itself, from a command's body or
 //! a query's parameters; both end in the same methods of the node.
 
-use super::{Node, api, output_key};
+use super::{Node, api};
 use crate::caller::Caller;
 use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::audit;
@@ -67,7 +67,8 @@ impl Node {
     /// returns nothing, or the API's error. A name that is not one of [`FOR_INTEGRATIONS`] is refused with
     /// `permission`, and so is a switch to a profile that asks for a PIN. A private profile is not shown: a switch to
     /// one is refused as one to a profile the household does not have, and a station whose active profile is private,
-    /// or an output that plays a private profile's session, is answered [`not_shown`].
+    /// an output that plays a private profile's session and a surface whose screen the integration is not shown
+    /// ([`surface_shown`](Self::surface_shown)) are answered [`not_shown`].
     pub fn operate_for_integration(
         &mut self,
         integration: &ConfigKey,
@@ -89,20 +90,23 @@ impl Node {
                 // `@pin/<profile>`; where the node cannot say what the surface shows, nothing is pressed on it. No
                 // other key makes a private profile active: the configuration lets no key, gesture or scene switch to
                 // one, and the station's profiles do not offer one (F-PRF-3).
-                let shows = (self.screen(
+                let shows = self.screen(
                     &caller,
                     &Screen {
                         surface: press.surface.clone(),
                     },
-                ))
-                .map(|shown| shown.screen);
-                match shows {
-                    Ok(ScreenId::Pin(_)) => Err(not_for_integrations(format!(
+                )?;
+                // A surface whose screen the integration is not shown, as while its station listens as a private
+                // profile, is not pressed either: the press would act for that profile.
+                if self.surface_shown(&press.surface, &shows) != Some(true) {
+                    return Err(not_shown());
+                }
+                match shows.screen {
+                    ScreenId::Pin(_) => Err(not_for_integrations(format!(
                         "the surface '{}' asks for a PIN, and an integration may not press its keys",
                         press.surface
                     ))),
-                    Ok(_) => self.press(&caller, &press).map(json),
-                    Err(error) => Err(error),
+                    _ => self.press(&caller, &press).map(json),
                 }
             }
             (Kind::Command, SwitchProfile::NAME) => {
@@ -138,20 +142,9 @@ impl Node {
             (Kind::Query, NowPlaying::NAME) => {
                 let query: NowPlaying = read(input)?;
                 let playing = self.now_playing(&caller, &query)?;
-                // A private profile's session plays on after its station has left the profile: its owner is checked
-                // apart from the profiles active on the output's stations. The core says whose it is: the answer names
-                // a private owner `private` to a caller that may not see it.
-                let owner = self
-                    .core
-                    .session(&query.output)
-                    .map(|session| session.owner);
-                let private_there = (self.config.stations.iter())
-                    .filter(|station| {
-                        output_key(&station.output, &station.device).as_ref() == Some(&query.output)
-                    })
-                    .any(|station| self.private_active(&station.key));
-                // An owner the household no longer has counts as private: nothing says it was not.
-                if private_there || owner.is_some_and(|owner| self.may_be_private(&owner)) {
+                // A private profile's session plays on after its station has left the profile, and an owner the
+                // household no longer has counts as private: the rule of what an integration is shown says both.
+                if !self.playback_shown(&query.output, playing.now.as_ref()) {
                     return Err(not_shown());
                 }
                 Ok(json(playing))
@@ -161,7 +154,7 @@ impl Node {
     }
 
     /// Whether the active profile of the station `station` is private.
-    fn private_active(&self, station: &ConfigKey) -> bool {
+    pub(super) fn private_active(&self, station: &ConfigKey) -> bool {
         (self.core.active_profile(station)).is_some_and(|profile| profile.private)
     }
 
