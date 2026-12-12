@@ -36,11 +36,13 @@ pub fn run(
     // No other node and no restore uses the state folder while this node runs, which ends when this function does.
     let _held =
         (state.map(crate::backup::hold_for_a_node).transpose()).map_err(|reason| vec![reason])?;
-    // A damaged state database is replaced before the node opens it.
-    let replaced = (state.map(|state| crate::snapshots::at_start(state, SystemTime::now())))
+    // A damaged state database is replaced before the node opens it, and the node says so until someone deletes what
+    // says it.
+    let replaced_now = (state.map(|state| crate::snapshots::at_start(state, SystemTime::now())))
         .transpose()
         .map_err(|reason| vec![reason])?
         .flatten();
+    let replaced = state.and_then(crate::snapshots::replaced);
     let ending = crate::listen_for_the_end();
     let (server, console) = start(
         files,
@@ -52,7 +54,8 @@ pub fn run(
         replaced,
     )?;
     // Stopped when this function ends, after the node and before the lock is let go.
-    let _snapshots = state.map(crate::snapshots::Keeper::start);
+    let _snapshots =
+        state.map(|state| crate::snapshots::Keeper::start(state, replaced_now.is_some()));
     ending.serving();
     let media = server.media_address().map(|media| media.to_string());
     let hooks = server.hooks_address().map(|hooks| hooks.to_string());
@@ -121,8 +124,8 @@ fn banner(
 /// machine's clock, and never trusts it with `untrusted_clock` (ADR 0018). Its users are kept with the identity data of
 /// `state`, or in memory. The packs the household imported are read from the folder `packs` in `state`, each in its
 /// folder, as the layer of packs. What the node had to say on the console when it started comes with the server, for whoever
-/// started the program: the setup code of a node without users. `replaced` says how the state database was replaced
-/// before, when it was found damaged, for `node.overview`.
+/// started the program: the setup code of a node without users. `replaced` says how the state database was last
+/// replaced, when it was found damaged, for `node.overview`.
 pub fn start(
     files: &Path,
     state: Option<&Path>,

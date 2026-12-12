@@ -1038,8 +1038,9 @@ export interface components {
              */
             sources: components["schemas"]["SourceDetails"][];
             /**
-             * @description How the node replaced its state database at its start, when SQLite's check found it damaged (ADR 0006); none
-             *     when the node started from it.
+             * @description How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as
+             *     the file `state-replaced.json` in its state folder says until someone deletes it; none when there is no such
+             *     file.
              */
             "state-replaced"?: components["schemas"]["StateReplaced"] | null;
             /**
@@ -2123,11 +2124,14 @@ export interface components {
         };
         /** @description The state of what is playing. */
         State: ("playing" | "paused") | "starting";
-        /** @description A damaged state database that the node replaced at its start, as `node.overview` says it. */
+        /** @description A damaged state database that the node replaced at a start, as `node.overview` says it. */
         StateReplaced: {
             /** @description What SQLite's check found wrong with the state database. */
             damage: string;
-            /** @description The name of the file in the state folder under which the node kept the damaged database. */
+            /**
+             * @description The name of the file in the state folder under which the node kept the damaged database, with its log beside
+             *     it, named as it with `-wal` after, when it had one.
+             */
             "kept-as": string;
             /**
              * @description The name of the automatic snapshot, in the folder `backups` of the state folder, that the node started from;

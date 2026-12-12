@@ -1184,7 +1184,7 @@ pub struct Node {
     setup: users::Setup,
     /// Lines for the console of the program that runs the node, as the setup code.
     console: Vec<String>,
-    /// How the program replaced the state database it found damaged at the start, for `node.overview`.
+    /// How the program last replaced the state database it found damaged at a start, for `node.overview`.
     state_replaced: Option<jukelet_api::node::StateReplaced>,
 }
 
@@ -1769,7 +1769,7 @@ impl Node {
         self.pump();
     }
 
-    /// Tells the node that the program replaced its state database at the start, as SQLite's check found it damaged
+    /// Tells the node that the program replaced its state database at a start, as SQLite's check found it damaged
     /// (ADR 0006), so that `node.overview` says so to whoever looks after the node.
     pub fn say_state_replaced(&mut self, replaced: jukelet_api::node::StateReplaced) {
         self.state_replaced = Some(replaced);

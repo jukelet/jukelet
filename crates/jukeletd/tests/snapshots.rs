@@ -57,8 +57,9 @@ impl Drop for Running {
     }
 }
 
-/// Starts `jukeletd run` with the configuration `file` and the state folder `state`, and waits until it serves.
-/// Returns the program, the address it serves at, and what it said in its log until then.
+/// Starts `jukeletd run` with the configuration `file` and the state folder `state`, and waits until it serves and has
+/// said in its log that no one is set up yet, which it says once it looked at its state. Returns the program, the
+/// address it serves at, and what it said in its log until then.
 fn start(file: &Path, state: &Path) -> (Running, String, String) {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
         .args(["run", "--port", "0", "--state"])
@@ -86,8 +87,8 @@ fn start(file: &Path, state: &Path) -> (Running, String, String) {
     let address = (line.trim().strip_prefix("Jukelet is running at http://"))
         .unwrap_or_else(|| panic!("{line:?}"))
         .to_owned();
-    // What the program says before it serves is written before it says that it serves, but may be read later.
-    std::thread::sleep(Duration::from_millis(300));
+    let set_up = || said.lock().unwrap().contains("No one is set up yet.");
+    assert!(within(20, set_up), "{}", said.lock().unwrap());
     let said = said.lock().unwrap().clone();
     (program, address, said)
 }
@@ -102,11 +103,13 @@ fn overview(address: &str) -> Value {
     serde_json::from_slice(&asked.stdout).unwrap()
 }
 
-/// The snapshots in the state folder `state`, by name.
+/// The snapshots in the state folder `state`, by name: not a snapshot still being written, nor what SQLite leaves
+/// beside one that was read.
 fn snapshots(state: &Path) -> Vec<String> {
     let mut names: Vec<String> = match std::fs::read_dir(state.join("backups")) {
         Ok(entries) => entries
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("state-") && name.ends_with(".db"))
             .collect(),
         Err(_) => Vec::new(),
     };
@@ -264,8 +267,24 @@ fn a_damaged_state_database_is_replaced_with_the_newest_snapshot_that_passes() {
         marked(&database).as_deref(),
         Some(&b"the older snapshot"[..])
     );
-    // The snapshots are as they were: the damaged one is not deleted.
-    assert!(newest.exists() && older.exists());
+    // The damaged snapshot is deleted, and the node takes a snapshot at once of what it started from.
+    assert!(!newest.exists() && older.exists());
+    assert!(
+        within(20, || snapshots(&state).len() == 2),
+        "{:?}",
+        snapshots(&state)
+    );
+
+    // The node says so until someone deletes what says it, also after it starts again.
+    let said_before = replaced.clone();
+    drop(_node);
+    let (node, address, said) = start(&file, &state);
+    assert!(!said.contains("is damaged"), "{said}");
+    assert_eq!(overview(&address)["state-replaced"], said_before);
+    drop(node);
+    std::fs::remove_file(state.join("state-replaced.json")).unwrap();
+    let (_node, address, _) = start(&file, &state);
+    assert!(overview(&address).get("state-replaced").is_none());
 }
 
 /// A damaged state database with no snapshot that passes the check is kept aside, and the node starts from a new state.
