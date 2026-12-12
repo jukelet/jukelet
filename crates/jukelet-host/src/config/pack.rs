@@ -28,6 +28,14 @@ pub const DOCUMENT_BYTES: u64 = 1 << 20;
 /// The most bytes all the files of a pack may have together, its pictures and recordings included: 256 MiB.
 pub const PACK_BYTES: u64 = 256 << 20;
 
+/// The most files a pack may have, its documents, pictures and recordings together: many times the tiles of a
+/// household's screens, each with a picture.
+pub const PACK_FILES: usize = 4096;
+
+/// How the folder that an import copies a pack into, in the folder of packs, begins, before the namespace of the pack:
+/// with a dot, so that no node reads it as a pack ([`super::Layers::read_with_packs`]).
+pub const IMPORTING: &str = ".import-";
+
 /// A pack that was read and checked.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
@@ -97,20 +105,15 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
     }
     let mut diagnostics = Vec::new();
     let mut found = Vec::new();
-    let mut bytes = 0;
+    let mut size = Size::default();
     files_below(
         folder,
         Path::new(""),
         &mut found,
-        &mut bytes,
+        &mut size,
         &mut diagnostics,
     );
-    if bytes > PACK_BYTES {
-        let message = format!(
-            "the pack's files have {bytes} bytes together, more than the {PACK_BYTES} a pack may have"
-        );
-        diagnostics.push(about(folder, message));
-    }
+    size.said(folder, &mut diagnostics);
     // Whether a document was missed, whose entities the rest would miss too.
     let mut unread = !diagnostics.is_empty();
     let manifest_found = found.iter().any(|path| path == Path::new(MANIFEST));
@@ -260,20 +263,15 @@ fn manifest_of(file: &mut File) -> Result<Manifest, Vec<Diagnostic>> {
 /// documents, in an order that is the same from run to run. A folder in which [`check`] finds a file that does not
 /// belong to a pack, as a link, is an error, with each such file.
 pub(super) fn files(folder: &Path) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-    let (mut found, mut bytes, mut diagnostics) = (Vec::new(), 0, Vec::new());
+    let (mut found, mut size, mut diagnostics) = (Vec::new(), Size::default(), Vec::new());
     files_below(
         folder,
         Path::new(""),
         &mut found,
-        &mut bytes,
+        &mut size,
         &mut diagnostics,
     );
-    if bytes > PACK_BYTES {
-        let message = format!(
-            "the pack's files have {bytes} bytes together, more than the {PACK_BYTES} a pack may have"
-        );
-        diagnostics.push(about(folder, message));
-    }
+    size.said(folder, &mut diagnostics);
     found.sort();
     match diagnostics.is_empty() {
         true => Ok(found),
@@ -295,14 +293,40 @@ pub(super) fn manifest(name: &str, text: &str) -> Result<Manifest, Vec<Diagnosti
     })
 }
 
+/// How much a pack has: its files and their bytes.
+#[derive(Debug, Default)]
+struct Size {
+    files: usize,
+    bytes: u64,
+}
+
+impl Size {
+    /// Says, of the pack in `folder`, where it has more than a pack may.
+    fn said(&self, folder: &Path, diagnostics: &mut Vec<Diagnostic>) {
+        let Size { files, bytes } = *self;
+        if files > PACK_FILES {
+            let message =
+                format!("the pack has {files} files, more than the {PACK_FILES} a pack may have");
+            diagnostics.push(about(folder, message));
+        }
+        if bytes > PACK_BYTES {
+            let message = format!(
+                "the pack's files have {bytes} bytes together, more than the {PACK_BYTES} a pack may have"
+            );
+            diagnostics.push(about(folder, message));
+        }
+    }
+}
+
 /// Finds the files below `inside`, a folder of the pack at `folder` given by its path inside it, without following a
-/// link: the documents, by their paths inside the folder, and the bytes of every file. A link, a file that is neither a
-/// file nor a folder, a document larger than [`DOCUMENT_BYTES`] and a folder that cannot be read are diagnostics.
+/// link: the documents, by their paths inside the folder, and how many files there are with how many bytes. A link, a
+/// file that is neither a file nor a folder, a document larger than [`DOCUMENT_BYTES`] and a folder that cannot be
+/// read are diagnostics.
 fn files_below(
     folder: &Path,
     inside: &Path,
     documents: &mut Vec<PathBuf>,
-    bytes: &mut u64,
+    size: &mut Size,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
     let at = folder.join(inside);
@@ -334,14 +358,15 @@ fn files_below(
                 "a link, which a pack does not have: everything of a pack is in its folder".into();
             diagnostics.push(about(&shown, message));
         } else if kind.is_dir() {
-            files_below(folder, &path, documents, bytes, diagnostics);
+            files_below(folder, &path, documents, size, diagnostics);
         } else if !kind.is_file() {
             let message = "neither a file nor a folder, which is all a pack has".into();
             diagnostics.push(about(&shown, message));
         } else if names > 1 {
             diagnostics.push(about(&shown, ANOTHER_NAME.into()));
         } else {
-            *bytes = bytes.saturating_add(length);
+            size.files += 1;
+            size.bytes = size.bytes.saturating_add(length);
             let document = (path.extension())
                 .is_some_and(|extension| extension == "yaml" || extension == "yml");
             if document && length > DOCUMENT_BYTES {
@@ -395,4 +420,170 @@ fn read_document(folder: &Path, inside: &Path) -> Result<String, String> {
         ));
     }
     String::from_utf8(bytes).map_err(|_| "the file is not text in UTF-8".into())
+}
+
+/// Copies the pack in `folder`, which was read and checked as `checked`, into the folder of packs `packs`, in its
+/// namespace, and returns where it stands there. The copy is written into a folder of its own whose name starts with
+/// [`IMPORTING`], which no node reads as a pack, made durable, and then given the pack's name in one step: a node sees
+/// the pack whole or not at all, and an import that stops on the way leaves only that folder, which the next import of
+/// the pack takes away. A pack that is there already is not replaced.
+///
+/// Only what a node reads of a pack is copied: every file and folder whose name does not start with a dot. A pack comes
+/// from someone else, and it may change while it is copied, so each file is looked at again as it is copied: a link, a
+/// file with another name too, anything that is neither a file nor a folder, more than [`PACK_FILES`] files and more
+/// than [`PACK_BYTES`] bytes together end the copy, and nothing is put in place. So does a copy that is not the pack as
+/// it was checked: what was shown of it is what is imported.
+pub fn install(folder: &Path, packs: &Path, checked: &Checked) -> Result<PathBuf, String> {
+    let namespace = &checked.manifest.namespace;
+    let at = packs.join(namespace.as_str());
+    if std::fs::symlink_metadata(&at).is_ok() {
+        return Err(format!(
+            "{} is there already: an import does not replace a pack",
+            at.display()
+        ));
+    }
+    let failed = |what: &str, path: &Path, error: std::io::Error| {
+        format!("{what} {}: {error}", path.display())
+    };
+    std::fs::create_dir_all(packs)
+        .map_err(|error| failed("the folder of packs cannot be made:", packs, error))?;
+    let copy = packs.join(format!("{IMPORTING}{namespace}"));
+    take_away(&copy).map_err(|error| {
+        failed(
+            "what an earlier import left cannot be taken away:",
+            &copy,
+            error,
+        )
+    })?;
+    std::fs::create_dir(&copy)
+        .map_err(|error| failed("the copy cannot be made in", &copy, error))?;
+    let copied = copy_below(folder, Path::new(""), &copy, &mut Size::default())
+        .and_then(|()| match check(&copy) {
+            Ok(copied) if copied == *checked => Ok(()),
+            _ => Err(format!(
+                "{}: the pack changed while it was copied; import it again to see what it is now",
+                folder.display()
+            )),
+        })
+        .and_then(|()| {
+            sync(&copy).map_err(|error| failed("the copy cannot be kept in", &copy, error))
+        })
+        .and_then(|()| {
+            std::fs::rename(&copy, &at)
+                .map_err(|error| failed("the copy cannot be put in place at", &at, error))
+        })
+        .and_then(|()| {
+            sync(packs).map_err(|error| failed("the pack cannot be kept in", packs, error))
+        });
+    match copied {
+        Ok(()) => Ok(at),
+        Err(problem) => {
+            let _ = take_away(&copy);
+            Err(problem)
+        }
+    }
+}
+
+/// Takes the pack of `namespace` out of the folder of packs `packs` again, as an import that cannot be finished does:
+/// it is first given the name of the folder an import copies into, which no node reads, in one step, and then taken
+/// away, so that a node sees it go whole.
+pub fn withdraw(packs: &Path, namespace: &Slug) -> Result<(), String> {
+    let at = packs.join(namespace.as_str());
+    let aside = packs.join(format!("{IMPORTING}{namespace}"));
+    let failed =
+        |error: std::io::Error| format!("{} cannot be taken out again: {error}", at.display());
+    take_away(&aside).map_err(failed)?;
+    std::fs::rename(&at, &aside).map_err(failed)?;
+    take_away(&aside).map_err(failed)
+}
+
+/// Takes away what stands at `path`, a folder with all in it or anything else, without following a link; nothing
+/// there is no error.
+fn take_away(path: &Path) -> std::io::Result<()> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(metadata) if metadata.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+    }
+}
+
+/// Makes durable what the folder `folder` names, where the system does that by syncing the folder.
+fn sync(folder: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(folder)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = folder;
+    Ok(())
+}
+
+/// Copies the files and folders below `inside`, a folder of the pack at `folder` given by its path inside it, to the
+/// same paths below `to`, as [`install`] says, with `size` what was copied before.
+fn copy_below(folder: &Path, inside: &Path, to: &Path, size: &mut Size) -> Result<(), String> {
+    let at = folder.join(inside);
+    let unreadable = |error| format!("{}: the folder cannot be read: {error}", at.display());
+    let mut entries = (std::fs::read_dir(&at))
+        .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
+        .map_err(unreadable)?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = inside.join(entry.file_name());
+        let shown = folder.join(&path).display().to_string();
+        let target = to.join(&path);
+        // What the entry is itself: a link is not followed.
+        let kind = (entry.file_type())
+            .map_err(|error| format!("{shown}: the file cannot be read: {error}"))?;
+        if kind.is_symlink() {
+            return Err(format!(
+                "{shown}: a link, which a pack does not have: everything of a pack is in its folder"
+            ));
+        } else if kind.is_dir() {
+            std::fs::create_dir(&target)
+                .map_err(|error| format!("{}: {error}", target.display()))?;
+            copy_below(folder, &path, to, size)?;
+            sync(&target).map_err(|error| format!("{}: {error}", target.display()))?;
+        } else if !kind.is_file() {
+            return Err(format!(
+                "{shown}: neither a file nor a folder, which is all a pack has"
+            ));
+        } else {
+            let opened =
+                open_below(folder, &path).map_err(|problem| format!("{shown}: {problem}"))?;
+            let metadata = (opened.metadata())
+                .map_err(|error| format!("{shown}: the file cannot be read: {error}"))?;
+            if !metadata.is_file() {
+                return Err(format!("{shown}: it is not a file"));
+            }
+            if names(&metadata) > 1 {
+                return Err(format!("{shown}: {ANOTHER_NAME}"));
+            }
+            size.files += 1;
+            if size.files > PACK_FILES {
+                return Err(format!(
+                    "{}: the pack has more than the {PACK_FILES} files a pack may have",
+                    folder.display()
+                ));
+            }
+            // The file may grow while it is copied; no more than what the pack may still have is taken.
+            let left = PACK_BYTES - size.bytes;
+            let mut written = std::fs::File::create_new(&target)
+                .map_err(|error| format!("{}: {error}", target.display()))?;
+            let copied = std::io::copy(&mut opened.take(left + 1), &mut written)
+                .map_err(|error| format!("{shown}: the file cannot be copied: {error}"))?;
+            if copied > left {
+                return Err(format!(
+                    "{}: the pack's files have more than the {PACK_BYTES} bytes a pack may have",
+                    folder.display()
+                ));
+            }
+            size.bytes += copied;
+            written
+                .sync_all()
+                .map_err(|error| format!("{}: {error}", target.display()))?;
+        }
+    }
+    Ok(())
 }

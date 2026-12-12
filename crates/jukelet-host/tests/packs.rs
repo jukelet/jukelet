@@ -1329,3 +1329,131 @@ fn a_pack_that_comes_is_seen_by_the_watcher() {
             .contains_key(&key("classic-tales/stories"))
     );
 }
+
+/// A pack as someone hands it over, outside the node's state folder, in a folder of any name.
+fn handed_over(folder: &Path, documents: &[(&str, &str)]) -> PathBuf {
+    let handed = folder.join("downloads/classic-tales-1.0.0");
+    for (name, text) in documents {
+        let path = handed.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    handed
+}
+
+#[test]
+fn an_imported_pack_is_put_in_place_whole_and_never_read_on_the_way() {
+    let folder = folder("installed", ALONE);
+    let packs = folder.join("state/packs");
+    let handed = handed_over(
+        &folder,
+        &[
+            ("pack.yaml", MANIFEST),
+            ("screens/stories.yaml", STORIES),
+            ("icons/wolf.png", "a picture"),
+            (".git/HEAD", "what the author's tools keep"),
+        ],
+    );
+    // A whole pack in the folder an import copies into, as one that stopped on the way leaves it, is no pack.
+    pack(
+        &folder,
+        ".import-classic-tales",
+        &[("pack.yaml", MANIFEST), ("stories.yaml", STORIES)],
+    );
+    let running = read(&folder).unwrap().running().unwrap();
+    assert!(running.left_out.is_empty() && running.notes.is_empty());
+    let checked = jukelet_host::config::pack::check(&handed).unwrap();
+    assert!(
+        !running
+            .config
+            .screens
+            .contains_key(&key("classic-tales/stories"))
+    );
+
+    let at = jukelet_host::config::pack::install(&handed, &packs, &checked).unwrap();
+    assert_eq!(at, packs.join("classic-tales"));
+    let mut names: Vec<String> = std::fs::read_dir(&packs)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["classic-tales"]);
+    assert_eq!(
+        std::fs::read_to_string(at.join("icons/wolf.png")).unwrap(),
+        "a picture"
+    );
+    assert_eq!(
+        std::fs::read_to_string(at.join("screens/stories.yaml")).unwrap(),
+        STORIES
+    );
+    assert!(!at.join(".git").exists());
+    let config = read(&folder).unwrap().config().unwrap();
+    assert!(config.screens.contains_key(&key("classic-tales/stories")));
+
+    // A pack that is there is not replaced.
+    let again = jukelet_host::config::pack::install(&handed, &packs, &checked).unwrap_err();
+    assert_eq!(
+        again,
+        format!(
+            "{} is there already: an import does not replace a pack",
+            packs.join("classic-tales").display()
+        )
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pack_that_cannot_be_copied_whole_is_not_put_in_place() {
+    let folder = folder("not-installed", ALONE);
+    let packs = folder.join("state/packs");
+    let handed = handed_over(
+        &folder,
+        &[("pack.yaml", MANIFEST), ("stories.yaml", STORIES)],
+    );
+    let checked = jukelet_host::config::pack::check(&handed).unwrap();
+    // The pack changes after it was checked: a document, and then a link.
+    std::fs::write(
+        handed.join("stories.yaml"),
+        STORIES.replace("Stories", "Others"),
+    )
+    .unwrap();
+    let refused = jukelet_host::config::pack::install(&handed, &packs, &checked).unwrap_err();
+    assert_eq!(
+        refused,
+        format!(
+            "{}: the pack changed while it was copied; import it again to see what it is now",
+            handed.display()
+        )
+    );
+    assert_eq!(std::fs::read_dir(&packs).unwrap().count(), 0);
+    std::fs::write(handed.join("stories.yaml"), STORIES).unwrap();
+    std::fs::write(folder.join("secret.txt"), "the household's").unwrap();
+    std::os::unix::fs::symlink(folder.join("secret.txt"), handed.join("zz-secret.png")).unwrap();
+    let refused = jukelet_host::config::pack::install(&handed, &packs, &checked).unwrap_err();
+    assert!(
+        refused.ends_with("zz-secret.png: a link, which a pack does not have: everything of a pack is in its folder"),
+        "{refused}"
+    );
+    assert_eq!(std::fs::read_dir(&packs).unwrap().count(), 0);
+}
+
+#[test]
+fn a_pack_of_more_files_than_a_pack_may_have_is_refused() {
+    let folder = folder("many-files", ALONE);
+    let handed = handed_over(
+        &folder,
+        &[("pack.yaml", MANIFEST), ("stories.yaml", STORIES)],
+    );
+    std::fs::create_dir_all(handed.join("icons")).unwrap();
+    for number in 0..jukelet_host::config::pack::PACK_FILES {
+        std::fs::write(handed.join(format!("icons/{number}.png")), "").unwrap();
+    }
+    let refused = jukelet_host::config::pack::check(&handed).unwrap_err();
+    assert_eq!(
+        said(&refused),
+        [format!(
+            "{}: the pack has 4098 files, more than the 4096 a pack may have",
+            handed.display()
+        )]
+    );
+}
