@@ -1,4 +1,5 @@
-//! The history of what each profile listened to (ADR 0017, F-STAT-1, F-STAT-2, F-STAT-6): the recorder.
+//! The history of what each profile listened to (ADR 0017, F-STAT-1, F-STAT-2, F-STAT-3, F-STAT-6): the recorder,
+//! and the fold that makes totals of what it recorded.
 //!
 //! The recorder follows the sessions of Jukelet's outputs after each step, as the counters do. A session's owner whose
 //! history is kept ([`Profile::history`](crate::profile::Profile::history)) gets two entries in its journal,
@@ -19,6 +20,12 @@
 //! also that of a profile the configuration no longer has, to keep it only as long as the household says and to
 //! delete it (F-STAT-5). A history the host erased ([`Recorder::erased`]) is not written again: a session of it that
 //! plays on is recorded no further, not even its end.
+//!
+//! The totals ([`Day`]) count, for each profile and household date, the plays that started on it and the time they
+//! were heard, of all of them and of each item, artist and series. [`fold`] makes them of a journal's entries in their
+//! order, from where the record [`Folded`] says the last fold stopped; it reads and writes nothing itself, so that the
+//! host folds a part at a time, keeps the totals with that record in one batch, and makes them again from the
+//! journal.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -379,4 +386,243 @@ fn append(owner: &ConfigKey, session: RecordId, now: Option<&Now>, what: What) -
         journal: journal(owner),
         entry: serde_json::to_vec(&entry).expect("an entry of history is written as JSON"),
     }
+}
+
+// The totals.
+
+/// The version of the totals of a day and of the record of a fold that [`fold`] writes.
+pub const TOTALS_VERSION: u32 = 1;
+
+/// How many items, artists and series each the totals of one profile's day name at most. A play of one more counts to
+/// the day's [`Other`] of its kind, so that a day's record stays small however much is played; a row stays whole, as
+/// what counts to it after the limit is reached still counts to it.
+pub const NAMED_A_DAY: usize = 100;
+
+/// Plays and the time they were heard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Count {
+    /// The plays that started.
+    #[serde(default)]
+    pub plays: u64,
+    /// How long they were heard, in milliseconds, as the ends of the plays say; a play whose end was lost counts none.
+    #[serde(default)]
+    pub heard_ms: u64,
+}
+
+/// The totals of the plays of a profile that started on one household date (ADR 0017's rollup of a day): all of
+/// them, and those of each item, artist and series.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Day {
+    /// The form of the record: [`TOTALS_VERSION`].
+    pub version: u32,
+    /// Every play of the day.
+    #[serde(flatten)]
+    pub all: Count,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub items: BTreeMap<ItemId, Count>,
+    /// The plays of an item inside an artist, by the artist.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub artists: BTreeMap<ItemId, Count>,
+    /// The plays of an entry of a series, by the series.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub series: BTreeMap<ConfigKey, Count>,
+    /// The plays of the items, artists and series that the day met after it had named [`NAMED_A_DAY`] of their kind.
+    #[serde(default)]
+    pub other: Other,
+}
+
+/// The plays that count to no row of their kind in a day's totals.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Other {
+    #[serde(default)]
+    pub items: Count,
+    #[serde(default)]
+    pub artists: Count,
+    #[serde(default)]
+    pub series: Count,
+}
+
+/// How far the totals of a profile's history are made: the position of the last entry folded into them, and the plays
+/// whose start was folded and whose end was not yet. It is kept in the batch of the totals it made, so that each entry
+/// counts once whatever stops the node, and nothing before it is needed again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Folded {
+    /// The form of the record: [`TOTALS_VERSION`].
+    pub version: u32,
+    /// The position of the last entry folded; 0 before the first.
+    pub position: u64,
+    /// The plays whose start was folded and whose end was not, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open: Vec<Opened>,
+}
+
+/// A play whose start was folded, with what its end counts to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub struct Opened {
+    pub session: RecordId,
+    pub output: ConfigKey,
+    /// The household date it started on, as ISO 8601 writes it.
+    pub date: String,
+    pub item: ItemId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artist: Option<ItemId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub series: Option<ConfigKey>,
+}
+
+impl Opened {
+    /// The household date it started on.
+    pub fn date(&self) -> Option<Date> {
+        self.date.parse().ok()
+    }
+}
+
+/// What a fold met besides the totals: the days whose totals it changed, and for the day index the first position of
+/// the starts of each date and the positions of the starts without a date.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Folding {
+    pub changed: BTreeSet<Date>,
+    pub first: BTreeMap<Date, u64>,
+    pub undated: Vec<u64>,
+}
+
+/// The dates whose totals a fold of `entries` after `folded` changes, which the caller reads before it folds: those of
+/// the starts among them, and those of the plays whose end they may hold.
+pub fn dates(folded: &Folded, entries: &[(u64, Entry)]) -> BTreeSet<Date> {
+    let started = (entries.iter()).filter_map(|(_, entry)| match &entry.what {
+        What::Started { date, .. } => date.as_deref().and_then(|date| date.parse().ok()),
+        What::Ended { .. } => None,
+    });
+    (folded.open.iter())
+        .filter_map(Opened::date)
+        .chain(started)
+        .collect()
+}
+
+/// Folds `entries`, which follow `folded`'s position in a profile's journal, in their order, into the totals `days`,
+/// which hold every date [`dates`] gives that has totals already; `through` is the position of the last entry read,
+/// which may be one that could not be read and is not among them.
+///
+/// A play counts to the household date it started on, with its item, artist and series, when its start is folded, and
+/// its heard time when its end is, on whatever date that comes. Its end is found by its session, as `history.list`
+/// pairs them, wherever it comes: but one session plays on a speaker at a time, so a play still open when a later start
+/// comes on the same speaker has lost its end, as after a power cut, and counts no heard time. A play without a date,
+/// from before the node read its clock, counts to no day, as no period of `history.list` has it.
+pub fn fold(
+    folded: &mut Folded,
+    days: &mut BTreeMap<Date, Day>,
+    entries: &[(u64, Entry)],
+    through: u64,
+) -> Folding {
+    let mut folding = Folding::default();
+    for (position, entry) in entries {
+        match &entry.what {
+            What::Started {
+                item,
+                output,
+                date,
+                artist,
+                series,
+                ..
+            } => {
+                (folded.open).retain(|open| open.output != *output);
+                let Some(date) = date.as_deref().and_then(|date| date.parse::<Date>().ok()) else {
+                    folding.undated.push(*position);
+                    continue;
+                };
+                folding.first.entry(date).or_insert(*position);
+                folding.changed.insert(date);
+                let day = days.entry(date).or_default();
+                count(day, *item, *artist, series.as_ref(), true, |count| {
+                    count.plays = count.plays.saturating_add(1);
+                });
+                folded.open.push(Opened {
+                    session: entry.session,
+                    output: output.clone(),
+                    date: alloc::format!("{date}"),
+                    item: *item,
+                    artist: *artist,
+                    series: series.clone(),
+                });
+            }
+            What::Ended { heard_ms, .. } => {
+                let Some(at) = (folded.open.iter()).position(|open| open.session == entry.session)
+                else {
+                    continue;
+                };
+                let open = folded.open.remove(at);
+                let Some(date) = open.date() else {
+                    continue;
+                };
+                folding.changed.insert(date);
+                let day = days.entry(date).or_default();
+                count(
+                    day,
+                    open.item,
+                    open.artist,
+                    open.series.as_ref(),
+                    false,
+                    |count| count.heard_ms = count.heard_ms.saturating_add(*heard_ms),
+                );
+            }
+        }
+    }
+    folded.version = TOTALS_VERSION;
+    folded.position = folded.position.max(through);
+    for date in &folding.changed {
+        if let Some(day) = days.get_mut(date) {
+            day.version = TOTALS_VERSION;
+        }
+    }
+    folding
+}
+
+/// Adds to the day's totals with `add`: to all of them, and to the rows of the item, its artist and its series. A start
+/// (`starting`) gives a row to one the day has not named while it names fewer than [`NAMED_A_DAY`] of its kind; past
+/// that, and for an end whose start found no row, it adds to the day's other plays of the kind.
+fn count(
+    day: &mut Day,
+    item: ItemId,
+    artist: Option<ItemId>,
+    series: Option<&ConfigKey>,
+    starting: bool,
+    add: impl Fn(&mut Count),
+) {
+    add(&mut day.all);
+    add(row(&mut day.items, &mut day.other.items, &item, starting));
+    if let Some(artist) = artist {
+        add(row(
+            &mut day.artists,
+            &mut day.other.artists,
+            &artist,
+            starting,
+        ));
+    }
+    if let Some(series) = series {
+        add(row(
+            &mut day.series,
+            &mut day.other.series,
+            series,
+            starting,
+        ));
+    }
+}
+
+/// The row of `key` among `named`, made by a start while there is room, or else `other`.
+fn row<'a, K: Ord + Clone>(
+    named: &'a mut BTreeMap<K, Count>,
+    other: &'a mut Count,
+    key: &K,
+    starting: bool,
+) -> &'a mut Count {
+    let room = starting && named.len() < NAMED_A_DAY;
+    if named.contains_key(key) || room {
+        return named.entry(key.clone()).or_default();
+    }
+    other
 }
