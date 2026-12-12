@@ -128,6 +128,12 @@ pub trait Store {
     /// deletion a person asked for (F-STAT-5, NF-PRIV-1), not for each batch. A store keeps nothing about a purge
     /// it did not finish: the caller keeps that it owes one, in the batch of the deletion, and purges again.
     fn purge(&mut self) -> Result<Purge, StoreError>;
+
+    /// How many bytes the store takes on its medium, for a caller that weighs what a purge would cost, which grows
+    /// with it; nothing from a store that cannot say, as one in memory.
+    fn size(&self) -> Result<Option<u64>, StoreError> {
+        Ok(None)
+    }
 }
 
 /// Checks the names of a batch, so that an implementation can refuse it before it changes anything.
