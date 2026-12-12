@@ -61,6 +61,9 @@ pub(crate) struct Tracing {
     /// Nothing before the node was asked to apply the change; then the entry's position, or nothing inside when the
     /// trail could not have it.
     pub(crate) written: Option<Option<u64>>,
+    /// Why the node refused the change when it was first asked to apply it, before writing the entry, for what the
+    /// change itself does: a token's change after which a key sends a request that no key sent.
+    pub(crate) refused: Option<jukelet_api::error::Error>,
 }
 
 /// Who a caller is, as the trail names it: its user and the token it calls with, its integration, or the node's own

@@ -1979,6 +1979,76 @@ pub struct Config {
     pub configuration_history: bool,
 }
 
+impl Config {
+    /// The HTTP requests that a press of a key can send: those its key sends, by what it stands for or by a step of
+    /// its list, a scene's steps included, and those that the rules a press on its placement sets off send, whatever
+    /// their conditions and modes say then.
+    pub fn requests_on_keys(&self) -> BTreeSet<ConfigKey> {
+        fn target(done: &Target, found: &mut BTreeSet<ConfigKey>) {
+            match done {
+                Target::Command(Command::Request(request)) => {
+                    found.insert(request.clone());
+                }
+                Target::Steps(steps) => {
+                    for step in steps {
+                        if let Step::Do(done) = step {
+                            target(done, found);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn actions(done: &[RuleAction], found: &mut BTreeSet<ConfigKey>) {
+            for action in done {
+                match action {
+                    RuleAction::Command(Command::Request(request)) => {
+                        found.insert(request.clone());
+                    }
+                    RuleAction::Scene { steps, .. } => actions(steps, found),
+                    _ => {}
+                }
+            }
+        }
+        fn bound(gestures: &Gestures<Target>) -> impl Iterator<Item = &Target> {
+            [
+                &gestures.press,
+                &gestures.long_press,
+                &gestures.double_press,
+            ]
+            .into_iter()
+            .flatten()
+        }
+        let mut found = BTreeSet::new();
+        for screen in self.screens.values() {
+            for placement in screen.placements() {
+                for done in placement.target.iter().chain(bound(&placement.gestures)) {
+                    target(done, &mut found);
+                }
+            }
+        }
+        let slots = (self.screens.values())
+            .flat_map(Screen::slots)
+            .chain(&self.household_slots);
+        for slot in slots {
+            for done in bound(&slot.gestures) {
+                target(done, &mut found);
+            }
+        }
+        for (_, rule) in self.rules.triggered() {
+            let Some(Trigger::Press { screen, placement }) = &rule.trigger else {
+                continue;
+            };
+            let placed = (self.screens.get(screen))
+                .is_some_and(|on| on.placements().iter().any(|at| at.key == *placement));
+            if placed {
+                actions(&rule.actions, &mut found);
+            }
+        }
+        found
+    }
+}
+
 /// The household's switches of history and statistics, and how long history is kept (F-STAT-1, F-STAT-5, ADR 0017).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HistorySettings {

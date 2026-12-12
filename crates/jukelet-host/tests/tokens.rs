@@ -391,6 +391,117 @@ rules:
     assert_eq!(active(&node), "mia");
 }
 
+/// A person writes the household's HTTP requests, and puts on a key those a press may send. A token's change of the
+/// screens has no key send a request that no key sent, by itself, by a step of its list or by a scene: a person
+/// confirms that first, and nothing of the change is made. A request a key sends already, a token puts on another.
+#[test]
+fn a_token_s_change_has_no_key_send_a_request_that_no_key_sent() {
+    use jukelet_api::config::{Change, Edit};
+    use jukelet_host::config::Layers;
+    use jukelet_host::config::editor::Editor;
+    let document = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+profiles:
+  mia: { name: Mia, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 }, label: Sam }
+      bell: { order: 20, label: Bell, gestures: { press: { action: http.request, with: { request: doorbell } } } }
+http-requests:
+  doorbell: { method: POST, url: "http://192.0.2.10/ring" }
+  heating: { method: POST, url: "http://192.0.2.11/down" }
+scenes:
+  warm:
+    steps:
+      - { do: http.request, with: { request: heating } }
+rules:
+  night:
+    scope: household
+    when: { time: "22:00" }
+    then: [{ do: scene.run, with: { scene: warm } }]
+"#;
+    let folder = folder("key-requests");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), document).unwrap();
+    let editor = Editor::new(&folder);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let token = with_token(
+        Role::Administrator,
+        None,
+        &[],
+        &[],
+        &[Scope::Administration],
+        None,
+    )
+    .unwrap();
+    let key = |name: &str, gestures: Value| Change {
+        edits: vec![Edit::Set {
+            path: ["screens", "stories", "placements", name]
+                .map(String::from)
+                .to_vec(),
+            value: json!({ "order": 30, "label": name, "gestures": gestures }),
+        }],
+        session: None,
+        description: None,
+    };
+    let ring = |request: &str| json!({ "press": { "action": "http.request", "with": { "request": request } } });
+    let listed = |request: &str| {
+        json!({ "long-press": [
+            { "do": "volume.set", "with": { "percent": 20 } },
+            { "do": "http.request", "with": { "request": request } },
+        ] })
+    };
+    let warm = json!({ "press": { "action": "scene.run", "with": { "scene": "warm" } } });
+    for (name, gestures) in [
+        ("heat", ring("heating")),
+        ("night", listed("heating")),
+        ("warm", warm.clone()),
+    ] {
+        let refused = node
+            .change_configuration(&token, &key(name, gestures))
+            .unwrap_err();
+        assert_eq!(
+            refused.reason.as_deref(),
+            Some("confirmation-needed"),
+            "{name}: {}",
+            refused.message
+        );
+        assert!(refused.message.contains("'heating'"), "{}", refused.message);
+        let written = std::fs::read_to_string(folder.join("home.yaml")).unwrap();
+        assert_eq!(written, document, "{name}");
+    }
+    // The doorbell is on a key: the token puts it on another, and binds scenes and plays as before.
+    assert_eq!(
+        node.change_configuration(&token, &key("ring", ring("doorbell"))),
+        Ok(())
+    );
+    // A person puts the heating on a key, and the token then binds the scene that sends it.
+    assert_eq!(
+        node.change_configuration(&Caller::local(), &key("heat", ring("heating"))),
+        Ok(())
+    );
+    assert_eq!(
+        node.change_configuration(&token, &key("warm", warm)),
+        Ok(())
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[test]
 fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
     let every = [Scope::Read, Scope::Control, Scope::Administration];

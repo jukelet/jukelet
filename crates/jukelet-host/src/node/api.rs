@@ -796,9 +796,14 @@ impl Node {
             caller: caller.clone(),
             what: what.clone(),
             written: None,
+            refused: None,
         });
         let changed = make(self);
-        let written = self.tracing.take().and_then(|tracing| tracing.written);
+        let tracing = self.tracing.take();
+        if let Some(refused) = (tracing.as_ref()).and_then(|tracing| tracing.refused.clone()) {
+            return Err(refused);
+        }
+        let written = tracing.and_then(|tracing| tracing.written);
         match (changed, written) {
             (Ok(()), Some(Some(_))) => Ok(()),
             // Refused before the node was asked to run it, as a change that is not valid: nothing to trace.

@@ -119,7 +119,9 @@ confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.s
 `node.clear-state-replaced`, `config.history`, `config.revert`, `config.restore`, `config.history-delete`, and an edit
 of the configuration other than of its `screens`, `templates`, `series`, `collections`, `trees`, `items`, `behaviours`
 and `cards`: rules, limits, modes, scenes and profiles can lift a restriction that binds a listener, and the rest is the
-node's. The user makes these signed in.
+node's. So is a change after which a key sends one of the household's HTTP requests that no key sent before, by itself,
+by a step of its list or by a scene: a person writes the requests and puts on a key those a press may send. The user
+makes these signed in.
 
 `token.list` gives the caller's own tokens, or every user's to one that may administer the node; `token.revoke` ends one
 at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role
