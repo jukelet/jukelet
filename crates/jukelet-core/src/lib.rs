@@ -414,6 +414,17 @@ pub enum Input {
         reason: String,
         writes: Vec<storage::Write>,
     },
+    /// The host erased history of `profile` from its journal ([`history::journal`]): of the plays that started on the
+    /// household dates from `from` to `to`, both in it and either open, or all of it without either (F-STAT-5). The
+    /// sessions of the profile that play now and that the erasure holds are recorded no further, not even their ends,
+    /// so that nothing erased is written again. `gone` says that the record naming the profile in
+    /// [`history::PROFILES`] went in the same batch.
+    HistoryErased {
+        profile: ConfigKey,
+        from: Option<time::Date>,
+        to: Option<time::Date>,
+        gone: bool,
+    },
     /// The incoming webhook `hook` was called with its token (F-ACT-4, D45): the rules it triggers fire, on each
     /// station they bind.
     WebhookCalled { hook: Slug },
@@ -7703,6 +7714,14 @@ impl Core {
                     })
                     .collect(),
                 mode::COLLECTION => self.restore_modes(records),
+                history::PROFILES => (self.history.restore(records).into_iter())
+                    .map(|key| {
+                        Output::Event(Event::StateNotRead {
+                            collection: collection.clone(),
+                            key,
+                        })
+                    })
+                    .collect(),
                 counter::COLLECTION => (self.counters.restore(records).into_iter())
                     .map(|key| {
                         Output::Event(Event::StateNotRead {
@@ -7901,6 +7920,15 @@ impl Core {
                 }
                 self.history.not_kept(&writes);
                 vec![Output::Event(Event::StateNotKept { reason })]
+            }
+            Input::HistoryErased {
+                profile,
+                from,
+                to,
+                gone,
+            } => {
+                self.history.erased(&profile, from, to, gone);
+                Vec::new()
             }
             Input::PinChecked {
                 profile,
@@ -9536,6 +9564,7 @@ pub const RESTORED: &[&str] = &[
     time::COLLECTION,
     counter::COLLECTION,
     identifiers::COLLECTION,
+    history::PROFILES,
 ];
 
 /// The collection of what wrong PINs did: a record `lockout/<station>` for each station, the count of wrong PINs in a
