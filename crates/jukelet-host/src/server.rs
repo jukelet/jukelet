@@ -443,6 +443,7 @@ impl Server {
         let ended = Arc::new(AtomicBool::new(false));
         let watchdog = watch::watchdog(watch.clone(), ended.clone());
         let watched = watch.clone();
+        let told = clock.clone();
         let node = std::thread::spawn(move || {
             // The watchdog ends with the node, also with one that panicked.
             let _ending = Ending(ended);
@@ -450,7 +451,7 @@ impl Server {
             match start(&media_base) {
                 Ok((node, tick)) => {
                     let _ = started.send(Ok(node.users()));
-                    run(node, tick, &inbox, &outbox);
+                    run(node, tick, &inbox, &outbox, &told);
                 }
                 Err(problems) => drop(started.send(Err(problems))),
             };
@@ -629,6 +630,7 @@ fn run(
     mut tick: Tick,
     inbox: &mpsc::Receiver<Ask>,
     outbox: &broadcast::Sender<Message>,
+    clock: &AccessClock,
 ) {
     // The changes of the start are the state a first subscription gets as its snapshot.
     node.take_changes();
@@ -656,6 +658,8 @@ fn run(
         let now = Instant::now();
         node.advance(now - before);
         before = now;
+        // Tokens are judged by the node's time, which the guard does not read from the node's thread.
+        clock.tell(node.token_time());
         tick(&mut node);
         node.pump();
         // The core's events are for the tests and, later, the journal; nothing reads them here, and a list
@@ -2046,7 +2050,7 @@ async fn moved(moves: &mut Option<tokio::sync::watch::Receiver<u64>>) {
 /// with has not ended nor been revoked, its user is one still, and it makes the same caller now.
 async fn may_go_on(api: &Api, caller: &Caller, looked_at: &LookedAt) -> bool {
     let users = api.access.users.clone();
-    let now = api.access.clock.unix();
+    let (now, token_now) = (api.access.clock.unix(), api.access.clock.token_now());
     let (session, bearer, caller) = (
         looked_at.session.clone(),
         looked_at.bearer.clone(),
@@ -2055,7 +2059,7 @@ async fn may_go_on(api: &Api, caller: &Caller, looked_at: &LookedAt) -> bool {
     let looked = tokio::task::spawn_blocking(move || {
         let session_on =
             session.is_none_or(|token| matches!(users.session(&token, now), Ok(Some(_))));
-        let token_on = bearer.is_none_or(|secret| match users.token(&secret, now) {
+        let token_on = bearer.is_none_or(|secret| match users.token(&secret, token_now) {
             Ok(Some(carried)) => (carried.user.caller())
                 .and_then(|made| made.with_token(&carried.name, &carried.limit))
                 .is_ok_and(|made| made == caller),

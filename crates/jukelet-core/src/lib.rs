@@ -3653,6 +3653,13 @@ impl Core {
         self.clock.now()
     }
 
+    /// The last trusted time moved on by running time, in milliseconds since 1970 in UTC, if the time service ever had
+    /// a trusted time (ADR 0033): while the time is uncertain, the reported time may be ahead of it, as on a board
+    /// whose clock is set ahead.
+    pub fn trusted_ms(&self) -> Option<u64> {
+        self.clock.trusted_ms()
+    }
+
     /// The node's identifier, as [`Input::NodeIdentified`] gave it; node 0 before.
     pub fn node(&self) -> NodeId {
         self.identifiers.node()

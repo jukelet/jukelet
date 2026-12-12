@@ -32,7 +32,7 @@
 use super::Node;
 use crate::caller::Caller;
 use crate::setup::{SetupCode, WRONG_ENTRIES};
-use crate::users::{Refused, Trace, User, Users, Wanted};
+use crate::users::{Refused, TokenTime, Trace, User, Users, Wanted};
 use jukelet_api::audit::Audited;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::setup::{FinishSetup, SetupNeeded, SetupStatus, ShowSetupCode};
@@ -405,12 +405,12 @@ impl Node {
                 reason: Some("no-such-profile".into()),
             });
         }
-        let now = self.stamp().0 / 1000;
+        let at = self.token_time();
         let wanted = Wanted {
             name: &make.name,
             scopes: &make.scopes,
             profiles: make.profiles.as_deref(),
-            expires: now.saturating_add(u64::from(days) * 24 * 60 * 60),
+            expires: at.now.saturating_add(u64::from(days) * 24 * 60 * 60),
         };
         let made = Audited::TokenMade {
             user: user.clone(),
@@ -433,7 +433,7 @@ impl Node {
             expires: crate::node::utc(wanted.expires.saturating_mul(1000)),
         };
         let (token, secret) = self.traced(caller, made, |users, trace| {
-            users.make_token_traced(&user, &wanted, now, trace)
+            users.make_token_traced(&user, &wanted, at, trace)
         })?;
         self.log
             .push(format!("the user '{user}' made the token '{}'", token.name));
@@ -444,7 +444,7 @@ impl Node {
     /// administer the node.
     pub fn list_tokens(&mut self, caller: &Caller) -> Result<TokenList, Error> {
         crate::permissions::check::<ListTokens>(caller, None)?;
-        let now = self.stamp().0 / 1000;
+        let now = self.token_time().now;
         let tokens = match (caller.grants().administer, caller.user_name()) {
             (true, _) => self.users.tokens(None, now),
             (false, Some(user)) => self.users.tokens(Some(user), now),
@@ -476,6 +476,20 @@ impl Node {
             revoke.name
         ));
         Ok(())
+    }
+
+    /// The time tokens are judged by ([`TokenTime`]): the time service's, when it is trusted; while it is uncertain, the
+    /// last trusted time moved on by the time the node ran, where it had one, as a clock set ahead makes the time it
+    /// reports ahead too (ADR 0033), and else the time it reports. A node without a clock judges by the system's, which
+    /// it takes as trusted: it has nothing better.
+    pub fn token_time(&self) -> TokenTime {
+        match self.core.now() {
+            Some(now) if now.confidence == jukelet_core::time::Confidence::Trusted => {
+                TokenTime::trusted(now.unix_ms / 1000)
+            }
+            Some(now) => TokenTime::uncertain(self.core.trusted_ms().unwrap_or(now.unix_ms) / 1000),
+            None => TokenTime::trusted(self.stamp().0 / 1000),
+        }
     }
 
     /// Counts that `caller` calls the command `operation` with its token, before the command is checked and read;
