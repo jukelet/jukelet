@@ -10,9 +10,10 @@
 //! A caller who has not signed in is refused as not signed in (`authentication`, `not-signed-in`) for every operation
 //! not open to anyone; any other caller who lacks a grant is refused as not permitted (`permission`), with the grant
 //! it lacks as the reason. A caller that calls with a token is refused, too, what a person confirms first (ADR 0023):
-//! the operations that say so ([`jukelet_api::ByToken::Confirmed`]) and an edit of the configuration that needs the
-//! permission to administer the node (`permission`, `confirmation-needed`). The node cannot ask for a confirmation
-//! yet, so such a call is made signed in.
+//! the operations that say so ([`jukelet_api::ByToken::Confirmed`]) and an edit of the configuration outside what the
+//! surfaces show and what their keys do (`permission`, `confirmation-needed`): rules, limits, modes and scenes can lift
+//! a standing restriction, profiles carry their own (a volume, a PIN, whether they are private), and the rest is the
+//! node's. The node cannot ask for a confirmation yet, so such a call is made signed in.
 
 use crate::caller::{Caller, ProfileScope};
 use jukelet_api::config::Edit;
@@ -294,7 +295,8 @@ pub fn may_edit(
                 format!("an edit of {} needs {what}", at()),
             ));
         }
-        if section(first) == Section::Node && caller.token().is_some() {
+        // A token edits what the surfaces show and what their keys do; a person confirms the rest first.
+        if section(first) != Section::Screens && caller.token().is_some() {
             return Err(confirmation_needed(&format!("an edit of {}", at())));
         }
     }

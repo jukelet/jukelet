@@ -262,19 +262,50 @@ fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
             "{name}"
         );
     }
-    // An edit of the configuration that needs the permission to administer the node is one too; screens are not.
+    // A token edits what the surfaces show and what their keys do. An edit of what binds a listener, rules, limits,
+    // modes, scenes and profiles, is one a person confirms first, and so is an edit of the node's settings.
     let edit = |path: &[&str]| {
         let path: Vec<String> = path.iter().map(|part| (*part).to_owned()).collect();
         vec![jukelet_api::config::Edit::Drop { path }]
     };
-    let screens = permissions::may_edit(&token, &edit(&["screens", "stories"]), |_| false);
-    assert!(screens.is_ok(), "{screens:?}");
-    let plugins = permissions::may_edit(&token, &edit(&["plugins", "catalogue"]), |_| false);
+    for first in [
+        "screens",
+        "templates",
+        "series",
+        "collections",
+        "trees",
+        "items",
+        "behaviours",
+        "cards",
+    ] {
+        let edited = permissions::may_edit(&token, &edit(&[first, "one"]), |_| false);
+        assert!(edited.is_ok(), "{first}: {edited:?}");
+    }
+    for first in [
+        "rules",
+        "rule-templates",
+        "modes",
+        "scenes",
+        "profiles",
+        "plugins",
+        "stations",
+        "household",
+    ] {
+        let edited = permissions::may_edit(&token, &edit(&[first, "one"]), |_| false);
+        assert_eq!(
+            edited.unwrap_err().reason.as_deref(),
+            Some("confirmation-needed"),
+            "{first}"
+        );
+        let signed_in = permissions::may_edit(&signed_in, &edit(&[first, "one"]), |_| false);
+        assert!(signed_in.is_ok(), "{first}: {signed_in:?}");
+    }
+    // The whole configuration at once, too.
+    let whole = permissions::may_edit(&token, &edit(&[]), |_| false);
     assert_eq!(
-        plugins.unwrap_err().reason.as_deref(),
+        whole.unwrap_err().reason.as_deref(),
         Some("confirmation-needed")
     );
-    assert!(permissions::may_edit(&signed_in, &edit(&["plugins", "catalogue"]), |_| false).is_ok());
 }
 
 #[test]
