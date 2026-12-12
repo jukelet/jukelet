@@ -6468,9 +6468,9 @@ impl Core {
 
     /// The first tracks of the artist `artist`, entered to play with `key` on `surface` of the station `s`, were
     /// listed: the first that the station's output plays starts, or one drawn now where `core.next` says `shuffle` for
-    /// the artist, and the others follow as `core.next` says. Unless `core.next` says `none`, the tracks of the
-    /// artist's albums are asked for once it plays, and follow when they come: a press is answered by what one album
-    /// holds, not by all of them. The artist's list of albums is not touched; where `and_list` says so it is asked for
+    /// the artist, and the others follow as `core.next` says. Where it says `container`, `shuffle` or `artist`, the
+    /// tracks of the artist's albums are asked for once it plays, and follow when they come: a press is answered by
+    /// its first tracks, not by all of them. The artist's list of albums is not touched; where `and_list` says so it is asked for
     /// once a track was asked to play. An artist none of whose tracks plays marks the key.
     #[allow(clippy::too_many_arguments)]
     fn play_artist(
@@ -6512,11 +6512,14 @@ impl Core {
             shuffled: next == SHUFFLE,
         };
         // `core.next: artist` on an artist is the artist itself, not that of the track's album.
-        let among = if next == ARTIST { "" } else { next };
+        let among = if next == ARTIST { CONTAINER } else { next };
+        // The words that mean every track of the artist wait for the others; `group` and `series` keep to what the
+        // press listed, and `none` to the one track.
+        let whole = [CONTAINER, SHUFFLE, ARTIST].contains(&next);
         let queue = (self.queue_among(s, first, among, tracks)).map(|queue| Queue {
             resumes,
-            artist: queue.goes_on,
-            named: queue.goes_on.then_some(named),
+            artist: whole,
+            named: whole.then_some(named),
             ..queue
         });
         let mut outputs = self.start(s, surface, key, first, from.clone(), queue);

@@ -1366,12 +1366,17 @@ impl Playback {
         Some((following, played))
     }
 
-    /// The artist that `output`'s session waits for with a queue that holds `item`, if a press named one.
+    /// The artist that `output`'s session waits for with a queue that holds `item`, if a press named one, or else the
+    /// one the item last asked for there waits for: an answer that comes after the session ended is that queue's.
     pub(crate) fn awaited(&self, output: &ConfigKey, item: ItemId) -> Option<Awaited> {
-        let queue = self.session(output)?.queue.as_ref()?;
-        (queue.artist && queue.items.contains(&item))
-            .then_some(queue.named)
-            .flatten()
+        let of = |queue: &Option<Queue>| {
+            (queue.as_ref())
+                .filter(|queue| queue.artist && queue.items.contains(&item))
+                .and_then(|queue| queue.named)
+        };
+        (self.session(output))
+            .and_then(|session| of(&session.queue))
+            .or_else(|| of(&self.last.get(output)?.queue))
     }
 
     /// Puts `items` after the item of `output`'s session as its queue, where the session's queue waits for an artist's
