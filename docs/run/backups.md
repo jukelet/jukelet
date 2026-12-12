@@ -125,6 +125,18 @@ sudo systemctl start jukelet
 
 `restore` checks both copies before it puts them back; `managed.yaml` is put back as a plain file.
 
+A copy taken before a [history](history.md) was deleted still holds what was deleted. `restore` deletes it again:
+before it replaces `state.db`, it reads there which histories were deleted, and deletes again in the copy each one that
+the copy does not know of. It says which, or that it found none, and the node wipes the deleted plays from the file and
+replaces its own snapshots when it starts, as after any deletion. There is no way to put a copy back without that: a
+deletion cannot be undone. It has limits:
+
+- `state.db` knows a deletion from its audit trail, which keeps 90 days. A history deleted longer ago comes back with
+  an older copy: delete it again.
+- A copy taken of another node is put back with nothing deleted again in it, and `restore` says so.
+- Where there is no `state.db`, or it cannot be read, the copy is put back all the same, and `restore` says that it
+  could not look for deletions: delete again what was deleted since the copy was taken.
+
 A release reads the state of the releases before it, but not always the other way round. Since 0.6 a running timer,
 as a sleep timer, is kept in a way that 0.5 does not read: going back to 0.5, or putting back a copy taken by 0.6,
 loses the timers that were running.
