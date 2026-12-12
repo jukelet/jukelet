@@ -12,8 +12,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+schemars = { workspace = true, optional = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+
+[features]
+# The JSON Schema of the identifiers that configuration documents write (F-CFG-2). Off by default, so that a device
+# that only reads configuration does not carry it.
+schema = ["dep:schemars"]

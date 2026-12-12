@@ -8,8 +8,12 @@ mod digits;
 mod item;
 mod key;
 mod record;
+#[cfg(feature = "schema")]
+mod schema;
 mod text;
 
 pub use item::{ItemId, ParseItemIdError};
 pub use key::{ConfigKey, ParseKeyError, Slug};
 pub use record::{NodeId, ParseRecordIdError, RecordId, RecordKind};
+#[cfg(feature = "schema")]
+pub use schema::{CONFIG_KEY_PATTERN, ITEM_ID_PATTERN, SLUG_PATTERN};
