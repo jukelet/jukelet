@@ -23,7 +23,7 @@ On 2026-12-11 (`main` at `2a6a8cea`) the documents under `docs/` are these:
 | `roadmap.md`, `risks.md` | 946 | Stay in Project. Done milestones are shortened after 1.0; the risks are re-read and re-dated before 1.0 (an exit criterion) |
 | `install.md` | 287 | Stays, in Run |
 | `config-schema.md` | 2,388 | Changes. Its section 10 (schema 1 as built, about 1,840 lines with 105 decision numbers) gives way to the reference generated from the JSON Schema (C2); what is left is design |
-| `plugin-api.md` | 819 | Changes. The draft WIT gives way to the contract in `crates/jukelet-plugin-api/wit/` and its generated reference; the rest becomes the guide of Extend |
+| `plugin-api.md` | 819 | Changes. The draft WIT gives way to the contract in `crates/jukelet-plugin-api/wit/` and its generated reference; the rest becomes the guide of Extend. Section 14 still names plan rows and decisions in its paragraph on the contract's versions and in its table, which a page of the site does not: they go with that rewrite |
 | `plan-0.1.md` to `plan-0.6.md`, `plan-browser-demo.md` | about 3,300 | Go, after what they know has moved (A2 to A7) |
 | `open-questions.md`, `bootstrap-prompt.md` | 465 | Go after the revision of `requirements.md` (E2) |
 | `README.md` | 90 | Becomes the front page of the site (E2) |
