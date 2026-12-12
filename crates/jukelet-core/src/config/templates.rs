@@ -87,6 +87,12 @@ impl Kind {
         ("words", Kind::Words),
     ];
 
+    /// The kinds as a parameter's `type` writes them.
+    #[cfg(feature = "schema")]
+    fn names() -> impl Iterator<Item = &'static str> {
+        Kind::ALL.iter().map(|(name, _)| *name)
+    }
+
     fn named(name: &str) -> Option<Kind> {
         (Kind::ALL.iter()).find_map(|(written, kind)| (*written == name).then_some(*kind))
     }
@@ -157,6 +163,12 @@ impl Kind {
             }
         }
     }
+}
+
+/// What a parameter's `type` may say, for the configuration's JSON Schema.
+#[cfg(feature = "schema")]
+pub(super) fn parameter_types() -> impl Iterator<Item = &'static str> {
+    Kind::names()
 }
 
 /// A parameter of a template, as it was read.

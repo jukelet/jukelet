@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 jukelet-domain = { workspace = true }
+schemars = { workspace = true, optional = true }
 semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -25,10 +26,17 @@ serde_path_to_error = { workspace = true }
 [features]
 # The contract suite of the storage port, for the tests of every implementation (ADR 0006).
 storage-suite = []
+# The JSON Schema of the configuration document, `config::schema` (F-CFG-2). Off by default, so that a device that only
+# reads configuration does not carry it; the host's tests turn it on.
+schema = ["dep:schemars", "jukelet-domain/schema"]
 
 [[test]]
 name = "storage"
 required-features = ["storage-suite"]
+
+[[test]]
+name = "schema"
+required-features = ["schema"]
 
 # Benchmarks print their own table and check the budgets of docs/architecture/performance-budgets.md.
 [[bench]]

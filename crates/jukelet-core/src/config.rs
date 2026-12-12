@@ -18,7 +18,12 @@
 
 pub mod layers;
 pub mod pack;
+#[cfg(feature = "schema")]
+mod schema;
 pub mod templates;
+
+#[cfg(feature = "schema")]
+pub use schema::schema;
 
 use core::num::NonZeroU16;
 
@@ -64,9 +69,11 @@ pub const SCHEMA: u32 = 1;
 /// A configuration document, as written: the version of the schema it is written in, and sections, most of them maps
 /// from the keys of entities to the entities.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Document {
     /// The version of the schema the document is written in.
+    #[cfg_attr(feature = "schema", schemars(extend("const" = SCHEMA)))]
     pub schema: u32,
     #[serde(default)]
     pub sources: BTreeMap<ConfigKey, SourceInstance>,
@@ -101,11 +108,19 @@ pub struct Document {
     /// from a template of `rule-templates`, with `template` and `with`.
     // The model reads a rule made from a template as `templates::expand` made it.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "BTreeMap<ConfigKey, schema::WrittenRule>")
+    )]
     pub rules: BTreeMap<ConfigKey, RuleDocument>,
     /// Rule templates: rules with holes, each with its `parameters` and its `rule`, which a rule of `rules` names with
     /// `template` and fills with `with`.
     // `templates::expand` reads and checks them before the model reads the rules.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "BTreeMap<ConfigKey, schema::RuleTemplate>")
+    )]
     pub rule_templates: BTreeMap<String, serde_json::Value>,
     /// Trees the household arranges itself, which placements explore (F-EXP-3).
     #[serde(default)]
@@ -127,6 +142,7 @@ pub struct Document {
 /// A mode as written: its name, the screens a station shows while it is active there, the first of them its
 /// home, its behaviour values, written as the household's are, and its own rules, which bind only where it is active.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ModeDocument {
     pub name: String,
@@ -138,11 +154,16 @@ pub struct ModeDocument {
     /// The mode's own rules, written as the household's are, which bind only where the mode is active.
     // A mode's rule made from a template is here as `templates::expand` made it.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(with = "BTreeMap<ConfigKey, schema::WrittenRule>")
+    )]
     pub rules: BTreeMap<ConfigKey, RuleDocument>,
 }
 
 /// A scene as written: its steps, in order (F-ACT-5).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SceneDocument {
     pub steps: Vec<SceneStepDocument>,
@@ -151,19 +172,23 @@ pub struct SceneDocument {
 /// A step of a scene as written: an action that a rule does, as `{ do: volume.set, with: { percent: 20 } }`, or
 /// `scene.run` with the scene it runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SceneStepDocument {
     #[serde(rename = "do")]
     pub action: String,
     #[serde(default)]
     pub with: Option<RuleWithDocument>,
-    // Read only to be refused with the reason: a step does not wait for what fails later (ADR 0035).
+    // Read only to be refused with the reason: a step does not wait for what fails later (ADR 0035). Not in the
+    // schema, which refuses it as an unknown key.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
     pub on_error: Option<serde_json::Value>,
 }
 
 /// A tree as written: its roots, each a node with its child nodes below it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct TreeDocument {
     pub roots: Vec<TreeNodeDocument>,
@@ -172,6 +197,7 @@ pub struct TreeDocument {
 /// A node of a tree as written: a key unique in its tree, a name, and at least one of its child nodes, the items it
 /// lists and the nodes of sources' trees whose entries it lists with them, in `order`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct TreeNodeDocument {
     pub key: String,
@@ -202,6 +228,7 @@ impl TreeDocument {
 /// trigger what it does when the trigger fires.
 // A rule written with `template` is made into one of these before it is read (`templates`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RuleDocument {
     /// `household`, or one of `{ profile: … }`, `{ station: … }` and `{ output: <output>/<device> }`.
@@ -232,6 +259,7 @@ pub struct RuleDocument {
 /// A rule's trigger as written: exactly one of `time`, `inactivity`, `playback`, `press`, `profile`, `timer` and
 /// `webhook`, with the fields that go with it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct TriggerDocument {
     /// The household's time of day, as `HH:MM`.
@@ -272,6 +300,7 @@ pub struct TriggerDocument {
 
 /// A counter as written: its name, unique in the household, its window, and what it counts.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct CounterDocument {
     pub name: String,
@@ -288,6 +317,7 @@ pub struct CounterDocument {
 /// What a counter counts: the items, with every entry listed through them, and the item types, as `play: deny`
 /// selects them, and whether items that start by themselves count.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct CountsDocument {
     #[serde(default)]
@@ -301,6 +331,7 @@ pub struct CountsDocument {
 
 /// A rule's scope as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum ScopeDocument {
     /// `household`.
@@ -310,6 +341,7 @@ pub enum ScopeDocument {
 
 /// A scope that names a profile, a station or an output: exactly one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct NamedScopeDocument {
     #[serde(default)]
@@ -323,6 +355,7 @@ pub struct NamedScopeDocument {
 
 /// A condition as written: exactly one of its fields.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ConditionDocument {
     #[serde(default)]
@@ -353,6 +386,7 @@ pub struct ConditionDocument {
 /// An effect of a rule as written: a standing restriction (`restrict`) and the feedback shown when it bites, or for a
 /// rule with a trigger a one-off action (`do`) and what it is done with (`with`); F-RULE-7 in data.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct EffectDocument {
     #[serde(default)]
@@ -370,6 +404,7 @@ pub struct EffectDocument {
 /// What a rule's action is done with, as written.
 // Numbers are read wide, so that one out of range is refused with the range.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RuleWithDocument {
     /// The volume `volume.set` sets, in per cent.
@@ -416,6 +451,7 @@ pub struct RuleWithDocument {
 /// A restriction as written: one key, `play`, `volume.max`, `explore` or `unlock`; for `play` the items and types it
 /// selects, for `explore` the nodes, and for `unlock` the keys of series.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RestrictDocument {
     #[serde(default)]
@@ -453,6 +489,7 @@ pub struct RestrictDocument {
 
 /// The value of `play`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum PlayDocument {
     Deny,
@@ -460,6 +497,7 @@ pub enum PlayDocument {
 
 /// What a restriction shows and says when it bites (F-RULE-5).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FeedbackDocument {
     /// `limit`, `lock` or `max`.
@@ -471,6 +509,7 @@ pub struct FeedbackDocument {
 
 /// A collection as written: its name, and either the items it lists (`static`) or the rule that makes them (`smart`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct CollectionDocument {
     pub name: String,
@@ -487,6 +526,7 @@ pub struct CollectionDocument {
 /// The rule of a smart collection: one of `latest-children-of`, `random-of` and `favourites-of`, and for the first two
 /// how many entries it takes.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SmartDocument {
     #[serde(default)]
@@ -502,6 +542,7 @@ pub struct SmartDocument {
 
 /// A series as written: its name, the recipe it is made by, and the corrections by hand.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SeriesDocument {
     pub name: String,
@@ -512,6 +553,7 @@ pub struct SeriesDocument {
 
 /// The container a series is made from, at its source, and how its entries are ordered.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RecipeDocument {
     pub from: SourceReference,
@@ -524,6 +566,7 @@ pub struct RecipeDocument {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum OrderDocument {
     Source,
@@ -535,6 +578,7 @@ pub enum OrderDocument {
 /// A correction of a series' list as written: `{ hide: … }`, `{ rename: …, name: … }` or `{ move: …, after: … }`,
 /// each naming entries by identifier or at their source.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum CorrectionDocument {
     Hide(HideDocument),
@@ -543,12 +587,14 @@ pub enum CorrectionDocument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HideDocument {
     pub hide: ItemReference,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RenameDocument {
     pub rename: ItemReference,
@@ -556,6 +602,7 @@ pub struct RenameDocument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct MoveDocument {
     #[serde(rename = "move")]
@@ -571,6 +618,7 @@ pub struct MoveDocument {
 pub type BehavioursDocument = serde_json::Map<String, serde_json::Value>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HouseholdDocument {
     /// The template of every screen that does not choose its own. Profiles, which come between the household and
@@ -619,6 +667,7 @@ pub struct HouseholdDocument {
 
 /// How long the node keeps history, as written: `90d`, `3y`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RetentionDocument {
     /// How long the records of what was listened to, and of interactions, are kept, or `none` to keep them only until
@@ -632,6 +681,7 @@ pub struct RetentionDocument {
 
 /// The household's times of the gestures, as written: `600ms`, `1s`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct GestureTimesDocument {
     /// How long a key is held before its press is a long one, from 300 ms to 2 s; 600 ms without it.
@@ -644,6 +694,7 @@ pub struct GestureTimesDocument {
 
 /// What a key does for a press, a long and a double press (F-ACT-7, F-ACT-15): one action, or a list of steps.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct GesturesDocument {
     #[serde(default)]
@@ -694,6 +745,7 @@ impl<'de> Deserialize<'de> for BindingDocument {
 
 /// One action of a gesture, as a placement writes its own.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct OneActionDocument {
     pub action: ActionDocument,
@@ -703,6 +755,7 @@ pub struct OneActionDocument {
 
 /// A step of a list, as rules and scenes write their steps: `{ do: volume.set, with: { percent: 20 } }`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct StepDocument {
     #[serde(rename = "do")]
@@ -714,6 +767,7 @@ pub struct StepDocument {
 /// The arguments of a gesture's action or step, as written: those of a placement's own action, and those of the
 /// actions a rule does too.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct GestureWithDocument {
     #[serde(default)]
@@ -749,6 +803,7 @@ pub struct GestureWithDocument {
 /// The household's words for a number, as written: a form for each plural category of the language, with `{left}` for
 /// the number.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FormsDocument {
     #[serde(default)]
@@ -814,6 +869,7 @@ impl GestureWithDocument {
 
 /// The household's rule for a finished item, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FinishedRuleDocument {
     /// The share of the item listened to, above 0 and at most 1, as in `0.9`.
@@ -827,6 +883,7 @@ pub struct FinishedRuleDocument {
 /// A layout template: fixed slots, each at an anchor, that hold their keys on every page of every screen that has
 /// the template.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct TemplateDocument {
     #[serde(default)]
@@ -835,6 +892,7 @@ pub struct TemplateDocument {
 
 /// A slot holds an `action` or a `widget`, exactly one of the two.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SlotDocument {
     /// Where the slot is: a corner, as `top-left`, or a row and a column, as `row 1, last` or `row -1, column -3`,
@@ -865,6 +923,7 @@ pub struct SlotDocument {
 /// `playback.play-pause`.
 // Read wide, so that any whole number out of range is refused with the range rather than with the width of a type.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct WithDocument {
     #[serde(default)]
@@ -881,6 +940,7 @@ pub struct WithDocument {
 
 /// What the key of play and pause plays again, as written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum ReplayDocument {
     Always,
@@ -965,6 +1025,7 @@ fn volume_set(
 
 /// The volume settings of a profile, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct VolumeDocument {
     /// The highest volume a press on the volume keys of a station with the profile asks for, in per cent (F-RULE-3).
@@ -1102,6 +1163,7 @@ fn profile_switch(
 
 /// A widget, as written (F-ACT-6): a tile that shows something that changes by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum WidgetDocument {
     /// What the station's output plays of Jukelet's.
     #[serde(rename = "now-playing")]
@@ -1122,6 +1184,7 @@ impl WidgetDocument {
 
 /// What a slot of a layout template does, as written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum SlotActionDocument {
     #[serde(rename = "nav.back")]
     Back,
@@ -1195,6 +1258,7 @@ impl<'de> Deserialize<'de> for TemplateChoice {
 /// An instance of a source plugin: its plugin and settings, and how many requests exploration may make of it a second
 /// (A-6).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SourceInstance {
     pub plugin: Slug,
@@ -1221,6 +1285,7 @@ pub struct SourceInstance {
 
 /// A change at its service that the household allows a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SourcePermission {
     /// To mark an item as a favourite of an account and to take the mark away (`set-favourite`), where a profile
@@ -1242,6 +1307,7 @@ impl SourceInstance {
 /// An account at a source's service, as written: what people call it. Its sign-in is not configuration: the plugin
 /// keeps it, and says whether the account is signed in.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct AccountDocument {
     /// The account's name for people, as "Kids"; its key without it.
@@ -1259,6 +1325,7 @@ fn requests_per_second() -> NonZeroU16 {
 /// An instance of an output plugin, as written: the plugin and its settings, and the accounts its devices play
 /// sources' items with where they play a service with an account of their own.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct OutputDocument {
     pub plugin: Slug,
@@ -1275,6 +1342,7 @@ pub struct OutputDocument {
 
 /// An instance of an output plugin.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PluginInstance {
     pub plugin: Slug,
@@ -1284,6 +1352,7 @@ pub struct PluginInstance {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct StationDocument {
     /// The control surfaces of the station: an instance of a surface plugin each, with every device it reports.
@@ -1320,6 +1389,7 @@ pub struct StationDocument {
 
 /// A lockout after wrong PINs, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PinLockoutDocument {
     /// Wrong PINs in a row, from 1 to 20.
@@ -1335,6 +1405,7 @@ pub struct PinLockoutDocument {
 // Read as wide numbers, so that any whole number out of range is refused with the range rather than with the width of
 // a type.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ShiftDocument {
     #[serde(default)]
@@ -1344,6 +1415,7 @@ pub struct ShiftDocument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct DimDocument {
     /// How long without a press: a whole number and `s`, `m` or `h`, as in `90s` or `2m`.
@@ -1353,6 +1425,7 @@ pub struct DimDocument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ProfileDocument {
     pub name: String,
@@ -1413,6 +1486,7 @@ pub struct ProfileDocument {
 
 /// What a profile may do in exploration, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ExplorationDocument {
     /// Whether the profile may pin what it finds to a screen of the library: a long press on an item's tile in
@@ -1461,6 +1535,7 @@ impl<'de> Deserialize<'de> for AttachedScreenDocument {
 
 /// A screen attached to a profile with the placements the profile does without on it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct OverriddenScreenDocument {
     pub screen: ConfigKey,
@@ -1470,6 +1545,7 @@ pub struct OverriddenScreenDocument {
 
 /// Whether a profile is offered on stations, as written (F-PRF-3, ADR 0013).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Visibility {
     /// Offered on the stations that list it.
@@ -1481,6 +1557,7 @@ pub enum Visibility {
 
 /// How a profile is switched to on a device, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SwitchDocument {
     /// `required`: a device asks for the profile's PIN, which is not configuration but set with `jukeletd pin` and
@@ -1491,6 +1568,7 @@ pub struct SwitchDocument {
 
 /// Whether a profile has a PIN, as written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum PinDocument {
     Required,
@@ -1498,6 +1576,7 @@ pub enum PinDocument {
 
 /// The return of a station to its default profile, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ReturnDocument {
     /// How long nobody touches a surface of the station: a whole number and `s`, `m` or `h`, as in `30m` or `4h`.
@@ -1509,6 +1588,7 @@ pub struct ReturnDocument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ScreenDocument {
     pub name: String,
@@ -1531,6 +1611,7 @@ pub struct ScreenDocument {
 
 /// A screen's layout, as written: `automatic`, or `fixed` with a variant per grid.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct LayoutDocument {
     #[serde(default)]
@@ -1549,6 +1630,7 @@ pub struct LayoutDocument {
 
 /// Where a new tile goes on a screen (F-SCR-4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum NewPlacement {
     /// After the last placement of the screen.
@@ -1571,6 +1653,7 @@ pub fn new_order(rule: NewPlacement, orders: impl IntoIterator<Item = i32>) -> i
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum LayoutMode {
     #[default]
@@ -1583,6 +1666,7 @@ pub enum LayoutMode {
 /// node of a source's tree to `explore`, a bare `action`, or a `widget`, which shows its `label` and `icon` while it
 /// has nothing to show.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PlacementDocument {
     #[serde(default)]
@@ -1626,6 +1710,7 @@ pub struct PlacementDocument {
 
 /// The action of a placement or of a step, as written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum ActionDocument {
     #[serde(rename = "nav.back")]
     Back,
@@ -1705,6 +1790,7 @@ impl ActionDocument {
 
 /// An item, by its Jukelet identifier or by where a source has it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum ItemReference {
     Identifier(ItemId),
@@ -1712,6 +1798,7 @@ pub enum ItemReference {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SourceReference {
     pub source: ConfigKey,
@@ -1727,6 +1814,7 @@ pub struct SourceReference {
 /// while the picture cannot be had (F-TILE-1). Both are fields of one map, so that a higher layer turns an emoji
 /// into a picture with one value, and dropping that value brings the emoji back (ADR 0005).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct IconDocument {
     #[serde(default)]

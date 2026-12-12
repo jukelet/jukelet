@@ -1,0 +1,189 @@
+//! The JSON Schema of a configuration document (F-CFG-2, ADR 0005).
+//!
+//! It is derived from the types a document is read into, so that what the schema allows and what the program reads
+//! cannot drift apart: a section, a field or a word that the types know is in the schema, and one they refuse is not.
+//! It describes the shape of the **effective** document, the merge of the layers, as it is before the rules made from
+//! templates take the place of the rules that name them. What [`super::validate`] checks beyond the shape
+//! (references between entities, ranges, times written as text, a field that needs another) is not in it, and
+//! neither are the values of behaviours and the settings of plugins, which the node knows only when it runs.
+//! `schemas/config.json` at the root of the repository is this function's output, and a test keeps it in step.
+
+use super::templates::parameter_types;
+use super::{
+    AttachedScreenDocument, BindingDocument, Document, OneActionDocument, OverriddenScreenDocument,
+};
+use super::{RuleDocument, ScopeDocument, StepDocument, TemplateChoice};
+use alloc::borrow::Cow;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::vec::Vec;
+use jukelet_domain::id::{ConfigKey, Slug};
+use schemars::generate::SchemaSettings;
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde_json::{Map, Value};
+
+/// The title of the schema.
+const TITLE: &str = "Jukelet configuration document";
+
+/// The JSON Schema, draft 2020-12, of a configuration document of the schema version this program reads
+/// ([`super::SCHEMA`]).
+#[must_use]
+pub fn schema() -> Value {
+    let generator = SchemaSettings::draft2020_12().into_generator();
+    let mut schema = generator.into_root_schema_for::<Document>();
+    schema.insert("title".into(), TITLE.into());
+    let mut schema = schema.to_value();
+    without_null_defaults(&mut schema);
+    schema
+}
+
+/// Takes `"default": null` out of every schema in `value`. A field that may be left out has it from its type, and it
+/// says no more than leaving the field out does; an editor would offer to write `null`.
+fn without_null_defaults(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            if map.get("default") == Some(&Value::Null) {
+                map.remove("default");
+            }
+            map.values_mut().for_each(without_null_defaults);
+        }
+        Value::Array(values) => values.iter_mut().for_each(without_null_defaults),
+        _ => {}
+    }
+}
+
+impl JsonSchema for BindingDocument {
+    fn schema_name() -> Cow<'static, str> {
+        "BindingDocument".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let one = generator.subschema_for::<OneActionDocument>();
+        let steps = generator.subschema_for::<Vec<StepDocument>>();
+        json_schema!({
+            "description": "What a key does: one action, as `{ action: volume.step, with: { by: 5 } }`, or a list \
+                            of steps, as `[{ do: volume.set, with: { percent: 20 } }, { do: tile.default }]`.",
+            "anyOf": [one, steps],
+        })
+    }
+}
+
+impl JsonSchema for TemplateChoice {
+    fn schema_name() -> Cow<'static, str> {
+        "TemplateChoice".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let key = generator.subschema_for::<ConfigKey>();
+        json_schema!({
+            "description": "The key of a layout template, or `false` for none at all.",
+            "anyOf": [key, { "const": false }],
+        })
+    }
+}
+
+impl JsonSchema for AttachedScreenDocument {
+    fn schema_name() -> Cow<'static, str> {
+        "AttachedScreenDocument".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let key = generator.subschema_for::<ConfigKey>();
+        let overridden = generator.subschema_for::<OverriddenScreenDocument>();
+        json_schema!({
+            "description": "A screen of the profile: the screen's key, or `{ screen, hidden-placements }` with the \
+                            keys of the screen's placements the profile does without.",
+            "anyOf": [key, overridden],
+        })
+    }
+}
+
+/// A rule as a document writes it: the rule itself, or a rule made from a template. The model never reads the second:
+/// the rules templates make take their place before it reads the document.
+pub(super) struct WrittenRule;
+
+impl JsonSchema for WrittenRule {
+    fn schema_name() -> Cow<'static, str> {
+        "WrittenRule".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let rule = generator.subschema_for::<RuleDocument>();
+        let made = generator.subschema_for::<TemplatedRule>();
+        json_schema!({ "anyOf": [rule, made] })
+    }
+}
+
+/// A rule made from a template of `rule-templates`: the template, the values of its parameters and the rule's own
+/// scope. Everything else the rule says is the template's.
+// The shape `templates::expand` reads; only the schema uses this type.
+#[derive(JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[allow(dead_code, reason = "a shape for the schema, never made")]
+struct TemplatedRule {
+    /// `household`, or one of `{ profile: … }`, `{ station: … }` and `{ output: <output>/<device> }`.
+    scope: ScopeDocument,
+    /// The name of the template, a key of `rule-templates`.
+    template: ConfigKey,
+    /// The values of the template's parameters, by their names.
+    #[serde(default)]
+    with: Map<String, Value>,
+}
+
+/// A rule template: a rule with holes, and the parameters whose values fill them. A hole is a whole value of the rule
+/// that is `$` and a parameter's name, or `$rule`, the key of the rule made from the template.
+// The shape `templates::expand` reads; only the schema uses this type.
+#[derive(JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[allow(dead_code, reason = "a shape for the schema, never made")]
+pub(super) struct RuleTemplate {
+    /// The parameters, by their names, which are not `rule`.
+    #[serde(default)]
+    parameters: BTreeMap<Slug, TemplateParameter>,
+    /// A rule as `rules` writes one, without `scope`, whose values may be holes.
+    rule: Map<String, Value>,
+}
+
+/// A parameter of a rule template.
+// The shape `templates::expand` reads; only the schema uses this type.
+#[derive(JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[allow(dead_code, reason = "a shape for the schema, never made")]
+struct TemplateParameter {
+    /// What the parameter takes.
+    #[serde(rename = "type")]
+    kind: ParameterType,
+    /// The value a rule that gives none fills the holes with.
+    #[serde(default)]
+    default: Option<Value>,
+    /// Whether a rule may leave the parameter out: a field or an entry of a list that is its hole is then left out of
+    /// the rule made. An optional parameter has no default.
+    #[serde(default)]
+    optional: Option<bool>,
+    /// For a number and a duration: the least value a rule may give.
+    #[serde(default)]
+    min: Option<Value>,
+    /// For a number and a duration: the greatest value a rule may give.
+    #[serde(default)]
+    max: Option<Value>,
+}
+
+/// What a parameter of a rule template takes, as its `type` says.
+struct ParameterType;
+
+impl JsonSchema for ParameterType {
+    fn schema_name() -> Cow<'static, str> {
+        "ParameterType".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        let names: Vec<&str> = parameter_types().collect();
+        json_schema!({
+            "description": "What the parameter takes: `number`, a whole number; `duration`, a time as `90s`, `20m` or \
+                            `2h`; `time`, a time of day as `HH:MM`; an item, a list of items, item types or days; a \
+                            profile's key, another key, or words by language.",
+            "type": "string",
+            "enum": names,
+        })
+    }
+}

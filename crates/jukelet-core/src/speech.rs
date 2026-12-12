@@ -30,6 +30,7 @@ pub const LANGUAGE: &str = "{language}";
 
 /// The section `speech` as written.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SpeechDocument {
     /// The voices, by their keys, which a profile's and the household's `voice` name.
@@ -42,6 +43,7 @@ pub struct SpeechDocument {
 
 /// A recording as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RecordingDocument {
     /// The language of the text, as a tag of a language the node's messages are written in (`pl`, `pl-PL`, `en`).
@@ -54,6 +56,7 @@ pub struct RecordingDocument {
 
 /// A voice as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct VoiceDocument {
     /// The program and its arguments, run without a shell.

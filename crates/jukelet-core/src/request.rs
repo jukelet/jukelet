@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 /// A request as written.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RequestDocument {
     pub method: String,
@@ -23,6 +24,7 @@ pub struct RequestDocument {
 
 /// A value of a request as written: text, or `{ secret: <name> }`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(untagged)]
 pub enum ValueDocument {
     Text(String),
@@ -31,6 +33,7 @@ pub enum ValueDocument {
 
 /// A secret named in a request.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SecretDocument {
     pub secret: String,
