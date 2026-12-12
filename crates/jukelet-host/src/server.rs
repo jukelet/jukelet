@@ -1948,29 +1948,50 @@ async fn stream(
     if let Some(refused) = needs_a_caller(&caller, "the stream") {
         return refused;
     }
-    upgrade.on_upgrade(move |socket| follow(api, caller, asked.token, socket))
+    // Taken before the stream is answered, so that no move of a held clock after the answer is missed.
+    let looked_at = LookedAt {
+        session: asked.token,
+        bearer: asked.bearer,
+        moves: api.access.clock.moves(),
+    };
+    upgrade.on_upgrade(move |socket| follow(api, caller, looked_at, socket))
 }
 
-/// How often the stream of a session asks whether the session has ended.
+/// How often the stream of a session or a token asks whether it may go on.
 const SESSION_LOOKED_AT: Duration = Duration::from_secs(60);
 
-/// One client of the stream, asking as `caller`, in the session of `token` if it has one: its subscription decides
-/// which changes it is sent. The stream of a session is closed once the session ends.
-async fn follow(api: Api, caller: Caller, token: Option<String>, mut socket: WebSocket) {
+/// What a stream asks about now and then: the session it was opened in, and the secret of the token it was opened with.
+struct LookedAt {
+    session: Option<String>,
+    bearer: Option<String>,
+    /// Each move of a held clock, at which it looks at once; none for the system's.
+    moves: Option<tokio::sync::watch::Receiver<u64>>,
+}
+
+/// One client of the stream, asking as `caller`: its subscription decides which changes it is sent. The stream of a
+/// session is closed once the session ends. The stream of a token is closed once the token ends, is revoked or its user
+/// is taken away, and once the caller the token makes is another than the one it was opened as, as when its user's role
+/// or acting profile changed: what it was sent, and the state it is sent after it falls behind, are what its caller may
+/// see, which a client that opens it again is given anew.
+async fn follow(api: Api, caller: Caller, mut looked_at: LookedAt, mut socket: WebSocket) {
     let mut changes = api.changes.subscribe();
     let mut topics: Vec<Topic> = Vec::new();
     // Changes up to this position are already in the snapshot the client got.
     let mut seen = 0;
     let mut look = tokio::time::interval(SESSION_LOOKED_AT);
     look.tick().await;
+    let mut moves = looked_at.moves.take();
+    let looks = looked_at.session.is_some() || looked_at.bearer.is_some();
     loop {
         tokio::select! {
-            _ = look.tick(), if token.is_some() => {
-                let users = api.access.users.clone();
-                let token = token.clone().unwrap_or_default();
-                let now = api.access.clock.unix();
-                let alive = tokio::task::spawn_blocking(move || users.session(&token, now)).await;
-                if !matches!(alive, Ok(Ok(Some(_)))) {
+            _ = look.tick(), if looks => {
+                if !may_go_on(&api, &caller, &looked_at).await {
+                    let _ = socket.send(Frame::Close(None)).await;
+                    return;
+                }
+            },
+            () = moved(&mut moves), if looks => {
+                if !may_go_on(&api, &caller, &looked_at).await {
                     let _ = socket.send(Frame::Close(None)).await;
                     return;
                 }
@@ -2013,6 +2034,41 @@ async fn follow(api: Api, caller: Caller, token: Option<String>, mut socket: Web
             },
         }
     }
+}
+
+/// Waits for the next move of a held clock; for ever for the system's.
+async fn moved(moves: &mut Option<tokio::sync::watch::Receiver<u64>>) {
+    let still = match moves {
+        Some(moves) => moves.changed().await.is_ok(),
+        None => false,
+    };
+    if !still {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// Whether the stream of `caller` may go on: the session it was opened in has not ended, and the token it was opened
+/// with has not ended nor been revoked, its user is one still, and it makes the same caller now.
+async fn may_go_on(api: &Api, caller: &Caller, looked_at: &LookedAt) -> bool {
+    let users = api.access.users.clone();
+    let now = api.access.clock.unix();
+    let (session, bearer, caller) = (
+        looked_at.session.clone(),
+        looked_at.bearer.clone(),
+        caller.clone(),
+    );
+    let looked = tokio::task::spawn_blocking(move || {
+        let session_on =
+            session.is_none_or(|token| matches!(users.session(&token, now), Ok(Some(_))));
+        let token_on = bearer.is_none_or(|secret| match users.token(&secret, now) {
+            Ok(Some(carried)) => (carried.user.caller())
+                .and_then(|made| made.with_token(&carried.name, &carried.limit))
+                .is_ok_and(|made| made == caller),
+            _ => false,
+        });
+        session_on && token_on
+    });
+    looked.await.unwrap_or(false)
 }
 
 /// Sends the current state of the topics as `caller` may see it, as messages at the position the state was read at.

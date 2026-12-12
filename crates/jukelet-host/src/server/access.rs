@@ -41,9 +41,17 @@ pub enum Local {
 
 /// The clock by which the API counts failed sign-ins, how long a try waits for another to be checked, and the time
 /// sessions and browsers were last used: the system's, or one that stands still until it is moved, so that a test says
-/// what time it is rather than waiting for it.
+/// what time it is rather than waiting for it. A stream looks at once at whether it may go on each time a held clock is
+/// moved, as it does now and then by the system's.
 #[derive(Debug, Clone, Default)]
-pub struct AccessClock(Option<Arc<Mutex<Held>>>);
+pub struct AccessClock(Option<Arc<HeldClock>>);
+
+/// A clock a test holds: the time it stands at, and how many times it was moved.
+#[derive(Debug)]
+struct HeldClock {
+    at: Mutex<Held>,
+    moved: tokio::sync::watch::Sender<u64>,
+}
 
 /// The time a held clock stands at.
 #[derive(Debug, Clone, Copy)]
@@ -65,32 +73,43 @@ impl AccessClock {
             instant: Instant::now(),
             unix: unix.unwrap_or_else(system_now),
         };
-        Self(Some(Arc::new(Mutex::new(held))))
+        Self(Some(Arc::new(HeldClock {
+            at: Mutex::new(held),
+            moved: tokio::sync::watch::channel(0).0,
+        })))
     }
 
     /// Moves a held clock on by `by`; the system's goes on by itself.
     pub fn advance(&self, by: Duration) {
-        if let Some(held) = &self.0 {
-            let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
-            held.instant += by;
-            held.unix += by.as_secs();
+        if let Some(clock) = &self.0 {
+            {
+                let mut held = clock.at.lock().unwrap_or_else(PoisonError::into_inner);
+                held.instant += by;
+                held.unix += by.as_secs();
+            }
+            clock.moved.send_modify(|moves| *moves += 1);
         }
+    }
+
+    /// The time a held clock stands at; none for the system's.
+    fn standing(&self) -> Option<Held> {
+        (self.0.as_ref()).map(|clock| *clock.at.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// The time now, as the throttle counts it.
     pub(super) fn instant(&self) -> Instant {
-        match &self.0 {
-            Some(held) => held.lock().unwrap_or_else(PoisonError::into_inner).instant,
-            None => Instant::now(),
-        }
+        self.standing()
+            .map_or_else(Instant::now, |held| held.instant)
     }
 
     /// The time now, in seconds since 1970, as sessions are kept.
     pub fn unix(&self) -> u64 {
-        match &self.0 {
-            Some(held) => held.lock().unwrap_or_else(PoisonError::into_inner).unix,
-            None => system_now(),
-        }
+        self.standing().map_or_else(system_now, |held| held.unix)
+    }
+
+    /// Each move of a held clock, from now on; none for the system's.
+    pub(super) fn moves(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        (self.0.as_ref()).map(|clock| clock.moved.subscribe())
     }
 }
 
@@ -150,6 +169,9 @@ pub(super) struct Asked {
     pub(super) token: Option<String>,
     /// The user of that session, or of the token the request carries.
     pub(super) user: Option<crate::users::User>,
+    /// The secret of the token the request carries, if it carries one that the node knows, so that a stream opened with
+    /// it ends once the token or its user no longer allow it.
+    pub(super) bearer: Option<String>,
     /// The token of the browser's cookie, which names it as one a user signed in on; sent with the sign-in only.
     pub(super) device: Option<String>,
     /// Whether the page that asks was loaded over HTTPS, as its `Origin` or its session says, so that a cookie is set
@@ -246,13 +268,13 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
     // Pages and their files are anyone's; the API and media need a caller, found from a token or a session.
     let path = request.uri().path();
     let needs_caller = path.starts_with("/api/") || path.starts_with("/media/");
-    let (token, token_user) = match needs_caller {
+    let (token, token_user, bearer) = match needs_caller {
         true => match token_caller(&api, request.headers(), from).await {
-            Ok(Some((caller, user))) => (Some(caller), Some(user)),
-            Ok(None) => (None, None),
+            Ok(Some((caller, user, secret))) => (Some(caller), Some(user), Some(secret)),
+            Ok(None) => (None, None, None),
             Err(refused) => return *refused,
         },
-        false => (None, None),
+        false => (None, None, None),
     };
     let cookie = cookie(request.headers()).filter(|_| token.is_none());
     let session = match (&cookie, needs_caller) {
@@ -321,6 +343,7 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         from,
         token: session.as_ref().and(cookie.clone()),
         user: session.map(|session| session.user).or(token_user),
+        bearer,
         device,
         secure,
         this_machine,
@@ -361,7 +384,7 @@ async fn token_caller(
     api: &Api,
     headers: &HeaderMap,
     from: IpAddr,
-) -> Result<Option<(Caller, crate::users::User)>, Box<Response>> {
+) -> Result<Option<(Caller, crate::users::User, String)>, Box<Response>> {
     let header = (headers.get(AUTHORIZATION)).and_then(|value| value.to_str().ok());
     let Some(secret) = header.and_then(bearer) else {
         return Ok(None);
@@ -374,7 +397,10 @@ async fn token_caller(
     let users = api.access.users.clone();
     let secret = secret.to_owned();
     let now = api.access.clock.unix();
-    let found = tokio::task::spawn_blocking(move || users.token(&secret, now)).await;
+    let found = {
+        let secret = secret.clone();
+        tokio::task::spawn_blocking(move || users.token(&secret, now)).await
+    };
     let carried = match found {
         Ok(Ok(Some(carried))) => carried,
         Ok(Ok(None)) => {
@@ -410,7 +436,7 @@ async fn token_caller(
         reason: Some("token-cannot-act".into()),
     };
     match caller {
-        Ok(caller) => Ok(Some((caller, user))),
+        Ok(caller) => Ok(Some((caller, user, secret))),
         Err(cannot) => Err(Box::new(super::respond(&cannot_act(cannot)))),
     }
 }

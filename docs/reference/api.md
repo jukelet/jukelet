@@ -109,6 +109,9 @@ one at once. A token ends when it expires, when it is revoked, and when its user
 leaves it. A user has 32 tokens at most. The audit trail has each token made and revoked, and each command a token
 calls, before the node checks it.
 
+A stream opened with a token is closed within a minute once the token ends or is revoked, once its user is taken away,
+and once its user's role or acting profile changes: the program opens it again, and is sent what it may see now.
+
 ## Refusals
 
 | Status | Reason | Why |
