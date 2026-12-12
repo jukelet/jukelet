@@ -62,9 +62,7 @@ fn leaves_out(left_out: &[LeftOut]) -> (Vec<Diagnostic>, String) {
     if !others.is_empty() {
         what.push(format!("read no pack from {}", others.join(", ")));
     }
-    let problems = (left_out.iter())
-        .flat_map(|left_out| left_out.problems.clone())
-        .collect();
+    let problems = left_out.iter().flat_map(LeftOut::said).collect();
     (
         problems,
         format!("a node would {} and run the rest", what.join(", ")),

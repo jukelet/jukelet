@@ -278,6 +278,127 @@ fn a_household_that_names_what_a_pack_left_out_defines_is_told_which_pack() {
     );
 }
 
+/// A household's own document that overrides a pack's screen, where only the keys that lead to the problem name the
+/// pack, is told which pack too.
+#[test]
+fn a_household_that_overrides_what_a_pack_left_out_defines_is_told_which_pack() {
+    let household =
+        format!("{ALONE}  broken/fine:\n    placements:\n      wolf: {{ label: The fox }}\n");
+    let folder = folder("overrides-left-out", &household);
+    broken(&folder);
+    let problems = said(&read(&folder).unwrap().running().unwrap_err());
+    let home_yaml = folder.join("home/home.yaml");
+    assert_eq!(
+        problems[1..],
+        [format!(
+            "{}:10:3: screens.broken/fine: missing field `name`; it is of the pack 'broken', which is left out, as \
+             it fails its checks",
+            home_yaml.display()
+        )]
+    );
+}
+
+/// The pack `broken` with a placement and a mode of its own, which the panel changed.
+const MANAGED: &str = "\
+schema: 1
+screens:
+  broken/fine:
+    placements:
+      wolf: { label: The fox }
+modes:
+  broken/quiet: { name: Calm }
+";
+
+/// What the panel changed of a pack that is left out is left out with it, in every section, and the file is as it was:
+/// once the pack passes its checks again, the change is applied again.
+#[test]
+fn what_the_panel_changed_of_a_pack_left_out_is_left_out_with_it() {
+    let folder = folder("managed-left-out", ALONE);
+    let fine = "\
+schema: 1
+screens:
+  fine:
+    name: Fine
+    placements:
+      wolf: { order: 10, label: The wolf }
+modes:
+  quiet: { name: Quiet }
+";
+    pack(
+        &folder,
+        "broken",
+        &[
+            ("pack.yaml", &MANIFEST.replace("classic-tales", "broken")),
+            ("fine.yaml", fine),
+            (
+                "screens.yaml",
+                BROKEN.replace("  fine: { name: Fine }\n", "").as_str(),
+            ),
+        ],
+    );
+    let managed_yaml = folder.join("state/managed.yaml");
+    std::fs::write(&managed_yaml, MANAGED).unwrap();
+
+    let layers = read(&folder).unwrap();
+    let running = layers
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    assert!(running.config.screens.contains_key(&key("music")));
+    assert!(!running.config.screens.contains_key(&key("broken/fine")));
+    assert!(
+        running
+            .config
+            .modes
+            .iter()
+            .all(|mode| mode.key != key("broken/quiet"))
+    );
+    let not_applied = |line: u32, column: u32, path: &str| {
+        format!(
+            "{}:{line}:{column}: {path}: the pack 'broken' is left out, and what was changed for it in the panel is \
+             not applied until it is back",
+            managed_yaml.display()
+        )
+    };
+    let mut managed = said(&running.left_out[0].managed);
+    managed.sort();
+    assert_eq!(
+        managed,
+        [
+            not_applied(3, 3, "screens.broken/fine"),
+            not_applied(7, 3, "modes.broken/quiet"),
+        ]
+    );
+    let lines = running.left_out[0].lines();
+    assert!(
+        lines.contains(&format!("  {}", not_applied(3, 3, "screens.broken/fine"))),
+        "{lines:#?}"
+    );
+    // A check of the configuration says it among the problems.
+    let problems = said(&layers.config().unwrap_err());
+    assert!(
+        problems.contains(&not_applied(7, 3, "modes.broken/quiet")),
+        "{problems:#?}"
+    );
+    assert_eq!(std::fs::read_to_string(&managed_yaml).unwrap(), MANAGED);
+
+    // The pack passes its checks again, and what the panel changed is applied again.
+    std::fs::remove_file(folder.join("state/packs/broken/screens.yaml")).unwrap();
+    let layers = read(&folder).unwrap();
+    let config = layers.config().map_err(|problems| said(&problems)).unwrap();
+    let quiet = config
+        .modes
+        .iter()
+        .find(|mode| mode.key == key("broken/quiet"));
+    assert_eq!(quiet.map(|mode| mode.name.as_str()), Some("Calm"));
+    let effective = layers.effective().unwrap();
+    let document = serde_json::Value::Object(effective.document().clone());
+    assert_eq!(
+        document["screens"]["broken/fine"]["placements"]["wolf"]["label"],
+        "The fox"
+    );
+}
+
 #[test]
 fn what_is_no_pack_in_the_folder_of_packs_is_left_out_and_said() {
     let folder = folder("no-pack", ALONE);
