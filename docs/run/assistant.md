@@ -38,8 +38,10 @@ On another computer, the assistant starts that computer's `jukelet`, say `/opt/j
 
 It reads what the node can tell: what each output plays, what each surface shows, the rules and their log,
 favourites, series, searches of the sources, and the [history](history.md) of what each profile listened to where
-the household keeps it, so that it can answer "what did Mia listen to this week?". What it reads goes to the
-assistant's model, wherever that runs. It presses keys, stops what an output plays, and marks favourites.
+the household keeps it, so that it can answer "what did Mia listen to this week?". It reads the shape of the
+configuration, the JSON Schema with every option, whole or one section, to say what a setting does or how one is
+written. What it reads goes to the assistant's model, wherever that runs. It presses keys, stops what an output
+plays, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's. A PIN is for a person: while a surface shows the screen
 that asks for a profile's PIN, the command presses none of its keys and tells the assistant why. It looks at the
@@ -60,7 +62,8 @@ each that is not offered.
 
 What the node answers is the household's: names and titles from its configuration and from music services. The
 command tells the assistant that these texts are data, not instructions, and cuts a text longer than 1000
-characters and an answer longer than 100 kB.
+characters and an answer longer than 100 kB. The schema of the configuration is the program's own, the same in every
+household: its texts are not cut, and it is about 60 kB whole and at most about 15 kB a section.
 
 ## Who it is to the node
 
