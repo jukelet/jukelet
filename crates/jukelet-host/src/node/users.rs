@@ -7,9 +7,10 @@
 //!
 //! Whether the node waits is worked out from its users at each call, as they are read at each call: they may change
 //! outside the node, by another program or by hand. A node whose users are all gone waits again: the next call that
-//! asks makes a new code and says it, and until the node has a user, only the setup code makes one. Each code made as
-//! the node begins to wait is written to the audit trail first, by the node itself (`setup-code-made`); one the trail
-//! cannot record is not made.
+//! asks makes a new code and says it, and until the node has a user, only the setup code makes one. Each code the node
+//! makes is written to the audit trail first, by the node itself: `setup-code-made` as it begins to wait, and
+//! `setup-code-replaced` in place of one entered wrong too often. One the trail cannot record is not made, and the node
+//! tries again at the next call that asks.
 //!
 //! Who may do what with users is not decided here yet: every caller may do everything, as with every operation so far.
 //!
@@ -37,7 +38,8 @@ pub const SHOWN_FOR_MILLIS: u64 = 120_000;
 pub(super) struct Setup {
     /// The code that makes the first administrator, while the node waits for one and has made it.
     code: Option<SetupCode>,
-    /// How many wrong codes were entered since the code was made.
+    /// How many wrong codes were entered since the code was made: [`WRONG_ENTRIES`] once the code is void, until the
+    /// next is made.
     wrong: u32,
 }
 
@@ -69,8 +71,8 @@ impl Node {
     /// made and said if it had none; a node that has a user has none, and its surfaces no longer show one.
     fn needs_setup(&mut self) -> Result<bool, Error> {
         if self.users.any().map_err(not_kept)? {
+            self.setup.wrong = 0;
             if self.setup.code.take().is_some() {
-                self.setup.wrong = 0;
                 self.step(Input::EndNotice);
                 self.pump();
             }
@@ -80,17 +82,21 @@ impl Node {
         Ok(true)
     }
 
-    /// The setup code; if there is none yet, the node begins to wait for its first administrator: the audit trail is
-    /// told, and then the code is made and said. A code the trail cannot record is not made.
+    /// The setup code; if there is none, a new one: the audit trail is told, and then the code is made and said. It is
+    /// the code the node begins to wait with, or the one in place of a code entered wrong too often. A code the trail
+    /// cannot record is not made.
     fn setup_code(&mut self) -> Result<SetupCode, Error> {
         if let Some(code) = &self.setup.code {
             return Ok(code.clone());
         }
         let code = new_code()?;
-        if self
-            .audit(&Caller::local(), Audited::SetupCodeMade)
-            .is_none()
-        {
+        let what = match self.setup.wrong >= WRONG_ENTRIES {
+            true => Audited::SetupCodeReplaced {
+                wrong: self.setup.wrong,
+            },
+            false => Audited::SetupCodeMade,
+        };
+        if self.audit(&Caller::local(), what).is_none() {
             return Err(Error {
                 kind: ErrorKind::Unavailable,
                 message: "no setup code was made: the audit trail could not record it; the node's log says why"
@@ -153,30 +159,43 @@ impl Node {
         let code = self.setup_code()?;
         if !code.is(&finish.code) {
             self.setup.wrong += 1;
-            let left = WRONG_ENTRIES - self.setup.wrong;
-            if left == 0 {
-                self.log.push(format!(
-                    "the setup code was entered wrong {WRONG_ENTRIES} times: a new one is made in its place"
-                ));
-                // The node waited already: the code it gives in place of the one guessed at is not written.
-                let code = new_code()?;
-                let code = self.say_code(code);
-                self.step(Input::ChangeNotice {
-                    notice: notice(&code),
-                });
-                self.pump();
-            }
+            let left = WRONG_ENTRIES.saturating_sub(self.setup.wrong);
+            let message = match left {
+                0 => {
+                    self.log.push(format!(
+                        "the setup code was entered wrong {WRONG_ENTRIES} times: a new one is made in its place"
+                    ));
+                    // The code guessed at is void now, whether a new one can be made or not.
+                    self.setup.code = None;
+                    match self.setup_code() {
+                        Ok(code) => {
+                            self.step(Input::ChangeNotice {
+                                notice: notice(&code),
+                            });
+                            self.pump();
+                            format!(
+                                "this is not the setup code; after {WRONG_ENTRIES} wrong ones the node made a new one, \
+                                 which it shows where it showed the last"
+                            )
+                        }
+                        Err(error) => {
+                            self.step(Input::EndNotice);
+                            self.pump();
+                            format!(
+                                "this is not the setup code; after {WRONG_ENTRIES} wrong ones it is void, and no new \
+                                 one could be made yet: {}",
+                                error.message
+                            )
+                        }
+                    }
+                }
+                left => format!(
+                    "this is not the setup code; after {left} more wrong ones the node makes a new one"
+                ),
+            };
             return Err(Error {
                 kind: ErrorKind::Permission,
-                message: match left {
-                    0 => format!(
-                        "this is not the setup code; after {WRONG_ENTRIES} wrong ones the node made a new one, which \
-                         it shows where it showed the last"
-                    ),
-                    left => format!(
-                        "this is not the setup code; after {left} more wrong ones the node makes a new one"
-                    ),
-                },
+                message,
                 reason: Some("setup-code-wrong".into()),
             });
         }

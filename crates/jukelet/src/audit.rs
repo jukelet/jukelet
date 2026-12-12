@@ -91,6 +91,9 @@ fn what(what: &Audited) -> String {
             format!("set the node up with the setup code: {user} is its first administrator")
         }
         Audited::SetupCodeMade => "made a setup code, as the node has no user".into(),
+        Audited::SetupCodeReplaced { wrong } => {
+            format!("made a new setup code, as the last was entered wrong {wrong} times")
+        }
         Audited::UserCreated { user, role } => {
             format!("created the user {user} as {}", role_name(*role))
         }
@@ -194,6 +197,7 @@ mod tests {
             Audited::UserRemoved { user: "bob".into() },
             Audited::UsersNotChanged { entry: 7 },
             Audited::SetupCodeMade,
+            Audited::SetupCodeReplaced { wrong: 5 },
         ]
         .iter()
         .map(what)
@@ -208,6 +212,7 @@ mod tests {
                 "took the user bob away",
                 "the change of the users of entry 7 was not made after all",
                 "made a setup code, as the node has no user",
+                "made a new setup code, as the last was entered wrong 5 times",
             ]
         );
     }

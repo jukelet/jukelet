@@ -811,6 +811,11 @@ export interface components {
             kind: "setup-code-made";
         } | {
             /** @constant */
+            kind: "setup-code-replaced";
+            /** Format: uint32 */
+            wrong: number;
+        } | {
+            /** @constant */
             kind: "user-created";
             role: components["schemas"]["Role"];
             user: string;
