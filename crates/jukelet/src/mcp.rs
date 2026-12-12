@@ -486,7 +486,8 @@ impl Server {
                     json!([{ "uri": uri, "mimeType": "application/json", "text": texts(operation, &answer) }]),
                 );
                 if era == Era::Modern {
-                    // What the node answers is the household's and changes at any time.
+                    // No answer is kept: most are the household's and change at any time, and the schema of the
+                    // configuration, the same in every household, changes when the node's program is updated.
                     cacheable(&mut result, "private", 0);
                 }
                 answered(id, era, result)
