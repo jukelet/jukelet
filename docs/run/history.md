@@ -65,9 +65,36 @@ the next play that has one, and stays while none follows it. With `detail: none`
 present day only: it is meant to keep nothing but totals made of them, and the node makes no totals yet. The history
 of a profile taken out of the configuration is erased the same way, until nothing is left of it.
 
-## Who may read it
+## Deleting it
+
+```sh
+jukelet history delete --profile mia --yes
+```
+
+deletes the profile's whole history. With `--from` and `--to` it deletes only the plays that started on those days;
+plays without a day go only with the whole history. `--yes` says that you mean it: a deletion cannot be undone. The
+history of a profile taken out of the configuration can be deleted the same way.
+
+- A play of the profile that is playing then, and is among what is deleted, is noted no further, not even its end.
+- The audit trail notes who deleted which history, and of which days.
+- The node's own snapshots in `backups/` are replaced within seconds with one taken after the deletion.
+- The node wipes the deleted plays from `state.db` once nothing plays and nobody has pressed a key for half a minute.
+  A `state.db` larger than 256 MiB is wiped when the node next starts.
+
+A deletion does not reach:
+
+- backups made with `jukeletd backup`, and exports made with `jukeletd export` or `jukelet history export`, before it:
+  delete those too;
+- the `state-damaged-…` files the node kept after finding `state.db` damaged;
+- the audit trail, which names settings and users, and may so name the profile;
+- the end of a play noted hundreds of plays after its start, when `--from` and `--to` are given: it says when a play
+  ended and how long it was heard, not what played;
+- what the file system or the memory card keeps of the places where the data was.
+
+## Who may read and delete it
 
 The node answers only requests from the machine it runs on. Whoever uses that machine reads every profile's history,
-private profiles included, with the commands above. An [AI assistant](assistant.md) connected to the node reads the
-history of every profile that a station offers, and none of a private profile's: it is told the same as for a profile
-the household does not have.
+private profiles included, with the commands above. Whoever may correct a profile's progress and counters may delete
+its history; today that is whoever uses the node's machine. An [AI assistant](assistant.md) connected to the node reads
+the history of every profile that a station offers, and none of a private profile's: it is told the same as for a
+profile the household does not have. It deletes no history.

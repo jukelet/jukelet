@@ -1,10 +1,12 @@
-//! `jukelet history list` and `jukelet history export`: what a profile listened to on a running node (ADR 0017,
-//! F-STAT-5), read through the query `history.list` page by page, oldest first. `list` prints a line a play; `export`
-//! writes every play of the period as CSV or as JSON, the plays as the API writes them.
+//! `jukelet history list`, `jukelet history export` and `jukelet history delete`: what a profile listened to on a
+//! running node (ADR 0017, F-STAT-5, NF-PRIV-1), read through the query `history.list` page by page, oldest first.
+//! `list` prints a line a play; `export` writes every play of the period as CSV or as JSON, the plays as the API
+//! writes them. `delete` deletes the plays of the period, or the whole history, through the command `history.delete`
+//! part by part, and says what still holds them.
 
 use crate::Said;
-use crate::status::read;
-use jukelet_api::history::{Listened, Origin, Play, Recording};
+use crate::status::{command, read};
+use jukelet_api::history::{Deleted, Listened, Origin, Play, Recording};
 use jukelet_api::rules::Confidence;
 use std::fmt::Write;
 
@@ -63,6 +65,78 @@ pub fn export(asked: &Asked, format: Format) -> Said {
     Said {
         out,
         notes,
+        ..Said::default()
+    }
+}
+
+/// What a deletion of history does not reach, for the person who asked for it.
+const NOT_DELETED: &str = "\
+jukelet: The audit trail of the node keeps that the history was deleted, and by whom. The backups made with
+jukeletd backup and the exports made before still hold what was deleted, as do copies of the state that the
+file system or the memory card keeps; delete those too where they should not.
+";
+
+pub fn delete(asked: &Asked) -> Said {
+    let mut entries = 0;
+    let mut after: Option<u64> = None;
+    loop {
+        let mut body = serde_json::json!({ "profile": asked.profile });
+        for (name, value) in [("from", &asked.from), ("to", &asked.to)] {
+            if let Some(value) = value {
+                body[name] = value.as_str().into();
+            }
+        }
+        if let Some(after) = after {
+            body["after"] = after.into();
+        }
+        let part = (command(&asked.node, "history.delete", &body)).and_then(|answer| {
+            serde_json::from_value::<Deleted>(answer).map_err(|error| {
+                format!("the node answered history.delete with what is not a deletion: {error}")
+            })
+        });
+        let part = match part {
+            Ok(part) => part,
+            // What the parts before deleted stays deleted.
+            Err(problem) if entries > 0 => {
+                return failed(&format!(
+                    "{problem}; {entries} entries of the history of {} were deleted before, the rest was not",
+                    asked.profile
+                ));
+            }
+            Err(problem) => return failed(&problem),
+        };
+        entries += part.entries;
+        match part.more_after {
+            // A node that answers a position it was already asked after would be asked the same for ever.
+            Some(more) if after.is_some_and(|after| more <= after) => {
+                let after = after.unwrap_or_default();
+                return failed(&format!(
+                    "the node answered history.delete after {after} with more after {more}, which does not read on"
+                ));
+            }
+            Some(more) => after = Some(more),
+            None => break,
+        }
+    }
+    let period = match (&asked.from, &asked.to) {
+        (None, None) => String::new(),
+        (Some(from), None) => format!(" from {from} on"),
+        (None, Some(to)) => format!(" up to {to}"),
+        (Some(from), Some(to)) => format!(" from {from} to {to}"),
+    };
+    let out = match entries {
+        0 => format!(
+            "The history of {}{period} had nothing to delete.\n",
+            asked.profile
+        ),
+        entries => format!(
+            "The history of {}{period} is deleted: {entries} entries, a start and an end of each play.\n",
+            asked.profile
+        ),
+    };
+    Said {
+        out,
+        notes: NOT_DELETED.into(),
         ..Said::default()
     }
 }

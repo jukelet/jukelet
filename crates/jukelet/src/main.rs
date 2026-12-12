@@ -10,7 +10,8 @@
 //! and walks through the registration of a household's Spotify app. `jukelet pack check` reads a content pack in a
 //! folder and says whether it may be imported (F-COL-2).
 //! `jukelet audit log` prints who changed what on the node (ADR 0023). `jukelet history list` prints what a profile
-//! listened to, and `jukelet history export` writes it as CSV or JSON (F-STAT-5). `jukelet mcp` serves the node's API
+//! listened to, `jukelet history export` writes it as CSV or JSON, and `jukelet history delete` deletes it (F-STAT-5,
+//! NF-PRIV-1). `jukelet mcp` serves the node's API
 //! to an AI assistant on the same machine over the Model Context Protocol (F-MCP-6).
 
 mod accounts;
@@ -45,6 +46,7 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
        jukelet history list --profile <profile> [--from <date>] [--to <date>] [--node <host:port>]
        jukelet history export --profile <profile> --format csv|json [--from <date>] [--to <date>]
                               [--node <host:port>]
+       jukelet history delete --profile <profile> [--from <date>] [--to <date>] --yes [--node <host:port>]
        jukelet accounts notices [--node <host:port>]
        jukelet accounts sign-in <source> <account> [--node <host:port>]
        jukelet accounts sign-out <source> <account> [--node <host:port>]
@@ -86,6 +88,9 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
                  only the plays that started on those household dates (as 2026-12-03), both included.
   history export Write what a profile listened to as CSV or JSON, every play of the period, to standard
                  output, for a spreadsheet or another program.
+  history delete Delete what a profile listened to on a running node: the plays that started on the dates
+                 of --from and --to, or the whole history without them. It cannot be undone, and --yes says
+                 so. Backups and exports made before still hold it.
   accounts notices
                  List what a running node has to say about the accounts of its sources: which are not signed
                  in, which sign-ins run out soon, which are not kept.
@@ -157,6 +162,7 @@ enum Command {
     },
     HistoryList(history::Asked),
     HistoryExport(history::Asked, history::Format),
+    HistoryDelete(history::Asked),
     ResetCounter {
         counter: String,
         profile: String,
@@ -466,16 +472,12 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             Ok(Command::AuditLog { node })
         }
         Some("history") => {
-            let export = match arguments.next() {
-                Some("list") => false,
-                Some("export") => true,
+            let (command, export, delete) = match arguments.next() {
+                Some("list") => ("history list", false, false),
+                Some("export") => ("history export", true, false),
+                Some("delete") => ("history delete", false, true),
                 Some(other) => return Err(format!("there is no command 'history {other}'")),
-                None => return Err("history needs one of: list, export".into()),
-            };
-            let command = if export {
-                "history export"
-            } else {
-                "history list"
+                None => return Err("history needs one of: list, export, delete".into()),
             };
             let mut asked = history::Asked {
                 profile: String::new(),
@@ -483,7 +485,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 to: None,
                 node: "127.0.0.1:7878".into(),
             };
-            let (mut profile, mut format) = (None, None);
+            let (mut profile, mut format, mut sure) = (None, None, false);
             while let Some(argument) = arguments.next() {
                 let mut value = || {
                     (arguments.next())
@@ -495,6 +497,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     "--profile" => profile = Some(value()?),
                     "--from" => asked.from = Some(value()?),
                     "--to" => asked.to = Some(value()?),
+                    "--yes" if delete => sure = true,
                     "--format" if export => {
                         format = Some(match value()?.as_str() {
                             "csv" => history::Format::Csv,
@@ -506,12 +509,19 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 }
             }
             asked.profile = profile.ok_or(format!("{command} needs --profile"))?;
-            match export {
-                true => Ok(Command::HistoryExport(
+            if delete && !sure {
+                return Err(format!(
+                    "history delete deletes the history of {} for good, and needs --yes to say so",
+                    asked.profile
+                ));
+            }
+            match (export, delete) {
+                (true, _) => Ok(Command::HistoryExport(
                     asked,
                     format.ok_or("history export needs --format csv or --format json")?,
                 )),
-                false => Ok(Command::HistoryList(asked)),
+                (_, true) => Ok(Command::HistoryDelete(asked)),
+                _ => Ok(Command::HistoryList(asked)),
             }
         }
         Some("config") => {
@@ -650,6 +660,7 @@ fn main() -> ExitCode {
         Ok(Command::AuditLog { node }) => audit::log(&node),
         Ok(Command::HistoryList(asked)) => history::list(&asked),
         Ok(Command::HistoryExport(asked, format)) => history::export(&asked, format),
+        Ok(Command::HistoryDelete(asked)) => history::delete(&asked),
         Ok(Command::Notices { node }) => accounts::notices(&node),
         Ok(Command::SignIn {
             source,
