@@ -2221,7 +2221,7 @@
           ]
         },
         "limit": {
-          "default": 10,
+          "description": "How many entries `latest-children-of` and `random-of` list; 10 without it. `favourites-of` lists every\nfavourite and takes none.",
           "format": "uint",
           "maximum": 100,
           "minimum": 1,

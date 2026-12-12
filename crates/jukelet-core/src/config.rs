@@ -568,8 +568,12 @@ pub struct SmartDocument {
     /// A profile, or `profile` for the active profile of the station where the collection is pressed.
     #[serde(default)]
     pub favourites_of: Option<ConfigKey>,
+    /// How many entries `latest-children-of` and `random-of` list; 10 without it. `favourites-of` lists every
+    /// favourite and takes none.
+    // No default in the schema: the value the node takes without it, `collection::LIMIT`, is refused with
+    // `favourites-of`.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = collection::MOST), extend("default" = collection::LIMIT)))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = collection::MOST)))]
     pub limit: Option<usize>,
 }
 
