@@ -180,6 +180,41 @@ impl Settings {
         Ok(())
     }
 
+    /// The settings as the configuration writes them, after the host filled in the secret of `password`:
+    /// `broker` (`mqtt://<host>` or `mqtt://<host>:<port>`), and the optional `user`, `password`, `base` and
+    /// `discovery`. They are
+    /// checked as [`Settings::check`] checks them; the message names the setting at fault.
+    pub fn read(written: &serde_json::Map<String, serde_json::Value>) -> Result<Settings, String> {
+        const KNOWN: [&str; 5] = ["broker", "user", "password", "base", "discovery"];
+        if let Some(unknown) = written.keys().find(|key| !KNOWN.contains(&key.as_str())) {
+            return Err(format!(
+                "unknown setting `{unknown}`; the settings are {}",
+                KNOWN.join(", ")
+            ));
+        }
+        let text = |name: &str| -> Result<Option<String>, String> {
+            match written.get(name) {
+                None => Ok(None),
+                Some(serde_json::Value::String(value)) => Ok(Some(value.clone())),
+                Some(_) => Err(format!("`{name}` is a text")),
+            }
+        };
+        let broker = text("broker")?
+            .ok_or("`broker` is missing: it names the broker, as `mqtt://broker.example`")?;
+        let mut settings =
+            Settings::new(Broker::parse(&broker).map_err(|reason| format!("`broker`: {reason}"))?);
+        settings.user = text("user")?;
+        settings.password = text("password")?.map(Password::new);
+        if let Some(base) = text("base")? {
+            settings.base = base;
+        }
+        if let Some(discovery) = text("discovery")? {
+            settings.discovery = discovery;
+        }
+        settings.check()?;
+        Ok(settings)
+    }
+
     /// The client's identifier at the broker: the base topic.
     pub fn client_id(&self) -> &str {
         &self.base
@@ -336,5 +371,58 @@ mod tests {
         let shown = format!("{settings:?}");
         assert!(!shown.contains("made-up-secret"), "{shown}");
         assert!(shown.contains("Password(…)"), "{shown}");
+    }
+
+    fn read(written: serde_json::Value) -> Result<Settings, String> {
+        Settings::read(written.as_object().unwrap())
+    }
+
+    #[test]
+    fn settings_are_read_as_the_configuration_writes_them() {
+        let written = read(serde_json::json!({
+            "broker": "mqtt://broker.example:1884",
+            "user": "jukelet",
+            "password": "made-up-secret",
+            "base": "home/jukelet",
+            "discovery": "ha",
+        }));
+        let mut settings = Settings::new(broker("broker.example", 1884));
+        settings.user = Some("jukelet".into());
+        settings.password = Some(Password::new("made-up-secret"));
+        settings.base = "home/jukelet".into();
+        settings.discovery = "ha".into();
+        assert_eq!(written, Ok(settings));
+
+        let only_a_broker = read(serde_json::json!({ "broker": "mqtt://broker.example" }));
+        assert_eq!(
+            only_a_broker,
+            Ok(Settings::new(broker("broker.example", PORT)))
+        );
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_refused_by_name() {
+        let refused = |written: serde_json::Value, part: &str| {
+            let error = read(written).unwrap_err();
+            assert!(error.contains(part), "{error}");
+        };
+        refused(serde_json::json!({}), "`broker` is missing");
+        refused(serde_json::json!({ "broker": 1883 }), "`broker` is a text");
+        refused(
+            serde_json::json!({ "broker": "broker.example" }),
+            "`broker`: 'broker.example' cannot name a broker",
+        );
+        refused(
+            serde_json::json!({ "broker": "mqtt://broker.example", "port": 1883 }),
+            "unknown setting `port`",
+        );
+        refused(
+            serde_json::json!({ "broker": "mqtt://broker.example", "password": "made-up-secret" }),
+            "`password` needs a `user`",
+        );
+        refused(
+            serde_json::json!({ "broker": "mqtt://broker.example", "base": "#" }),
+            "`base`",
+        );
     }
 }

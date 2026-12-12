@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 rumqttc = { workspace = true }
+serde_json = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 bytes = { workspace = true }
