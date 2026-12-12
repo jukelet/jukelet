@@ -20,8 +20,8 @@ A problem with the configuration, a source or a device is logged with its reason
 ## When a plugin fails
 
 A plugin that fails, by a fault in its code, is set aside, and the log says which one, in which call, and what it
-said. The node goes on without it: the items of a source show as unavailable, and the devices of an output or a
-surface count as gone.
+said. The node goes on without it: the items of a source show as unavailable, the devices of an output or a surface
+count as gone, and an integration is told nothing until it is back; what it asked and was not done yet is dropped.
 
 The node starts the plugin again after a second, and waits twice as long after each failure that follows within ten
 minutes, up to five minutes. After five failures within ten minutes it gives up until the node is restarted or the

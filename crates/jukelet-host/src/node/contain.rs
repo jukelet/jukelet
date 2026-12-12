@@ -5,13 +5,13 @@
 //! devices of an output or a surface detach, and the items of a source are unavailable. An instance that panics while
 //! it is made fails the same way, and the node runs without it.
 //!
-//! The node makes a source, an output or a surface that failed anew after a wait ([`Node::make_anew`]): a second at
-//! first, twice as long after each failure that follows within ten minutes, up to five minutes. One that failed five
-//! times within ten minutes is not made anew until the node starts again or the configuration changes it, as it would
-//! only fail again; [`Node::overview`] names it, as it names one that waits. An integration that failed is not made
-//! anew, nor named there, until the node starts again or the configuration changes it. The devices of an output that were left playing what
-//! Jukelet played when it failed are stopped by the instance made anew as soon as it finds them: nothing else stops a
-//! stream that goes on while the node takes the speaker for silent.
+//! The node makes a source, an output, a surface or an integration that failed anew after a wait
+//! ([`Node::make_anew`]): a second at first, twice as long after each failure that follows within ten minutes, up to
+//! five minutes. One that failed five times within ten minutes is not made anew until the node starts again or the
+//! configuration changes it, as it would only fail again; [`Node::overview`] names it, as it names one that waits.
+//! The devices of an output that were left playing what Jukelet played when it failed are stopped by the instance made
+//! anew as soon as it finds them: nothing else stops a stream that goes on while the node takes the speaker for
+//! silent.
 //!
 //! Why nothing more: a panic stops a call wherever it is, and what the instance holds may be half changed, as a queue
 //! of requests with one taken and its answer not yet kept. Called again, the instance would work on that, and could
@@ -587,6 +587,7 @@ pub(super) enum Named {
     Source(ConfigKey),
     Output(usize),
     Surface(usize),
+    Integration(ConfigKey),
 }
 
 /// The failures of an instance and when it is made anew. It is kept until the instance has run for [`WINDOW`] without
@@ -689,13 +690,14 @@ impl Node {
             .filter_map(|(key, made)| Some((key.clone(), made.plugin.take_failure()?)))
             .collect();
         // An integration has nothing the node must take for gone: what it asked and was not performed is dropped
-        // with it. It is not made anew after a wait, as the instances below are, and `node.overview` does not name
-        // it: it stays as it is until the node starts again or the configuration changes it.
-        for (key, Failure { call, said }) in integrations {
+        // with it, unanswered, and the instance made anew is handed the state the node last reported, as a new one is.
+        for (key, failure) in integrations {
+            let next = self.note_failure(Named::Integration(key.clone()), &failure);
             let plugin = &self.integrations[&key].instance.plugin;
             self.log.push(format!(
-                "integration '{key}' (plugin '{plugin}') panicked in {call}: {said}. It is asked nothing more until \
-                 the node starts again or the configuration changes it"
+                "integration '{key}' (plugin '{plugin}') {}. {}, and it is told nothing meanwhile",
+                failure.happened(),
+                what_follows(next)
             ));
         }
         for (key, failure) in sources {
@@ -892,6 +894,7 @@ impl Node {
                 Named::Source(key) => self.make_source_anew(key, plugins),
                 Named::Output(number) => self.make_output_anew(number, plugins),
                 Named::Surface(number) => self.make_surface_anew(number, plugins),
+                Named::Integration(key) => self.make_integration_anew(key, plugins),
             }
         }
     }
@@ -982,6 +985,26 @@ impl Node {
         }
     }
 
+    /// Makes an integration anew in place of one that failed. It is handed the state the node last reported first, as a
+    /// new one is, and then what changes; it was told nothing while it was down.
+    fn make_integration_anew(&mut self, key: ConfigKey, plugins: &dyn Plugins) {
+        let Some(before) = (self.integrations.get(&key)).filter(|made| made.plugin.failed()) else {
+            return;
+        };
+        let instance = before.instance.clone();
+        let what = format!("integration '{key}' (plugin '{}')", instance.plugin);
+        match self.new_integration(&key, &instance, plugins) {
+            Ok(made) => {
+                let failed = made.plugin.failed();
+                self.integrations.insert(key, made);
+                if !failed {
+                    self.log.push(format!("{what} was made anew"));
+                }
+            }
+            Err(unmade) => self.not_made_anew(Named::Integration(key), &what, unmade.reason()),
+        }
+    }
+
     /// Says in the log, as the configuration lets an instance go, a failure of it that was not said yet and a panic
     /// as it is dropped.
     pub(super) fn let_go_of<P: ?Sized>(&mut self, what: &str, plugin: &mut Contained<P>) {
@@ -1024,6 +1047,17 @@ impl Node {
                         output.key.to_string(),
                         None,
                         &output.instance.plugin,
+                    )
+                }
+                Named::Integration(key) => {
+                    let Some(made) = self.integrations.get(key) else {
+                        continue;
+                    };
+                    (
+                        InstanceKind::Integration,
+                        key.to_string(),
+                        None,
+                        &made.instance.plugin,
                     )
                 }
                 Named::Surface(number) => {

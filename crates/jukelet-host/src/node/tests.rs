@@ -6,6 +6,7 @@ use crate::caller::Caller;
 use crate::config::parse;
 use jukelet_api::Kind;
 use jukelet_api::error::ErrorKind;
+use jukelet_api::node::{FailedInstance, InstanceKind};
 use jukelet_api::surface::Screen;
 use jukelet_domain::tile::Live;
 use jukelet_plugin_api::output::Device as Speaker;
@@ -42,6 +43,8 @@ struct Simulated {
     bridge: RefCell<Option<Made>>,
     /// How many turns the eager integration was given.
     turns: Rc<std::cell::Cell<u32>>,
+    /// Whether the simulated integration panics as it is made.
+    breaking: std::cell::Cell<bool>,
 }
 
 /// An integration that asks the node to switch the profile at every turn.
@@ -162,6 +165,9 @@ impl Plugins for Simulated {
         }
         if plugin.as_str() != "simulated-integration" {
             return Err(format!("no integration '{plugin}' here"));
+        }
+        if self.breaking.get() {
+            panic!("the bridge is broken");
         }
         let bridge = Rc::new(RefCell::new(SimulatedIntegration::new(host)));
         let faults = Faults::new();
@@ -1892,6 +1898,145 @@ fn an_integration_that_panics_is_let_go() {
     let calls = faults.calls();
     node.pump();
     assert_eq!(faults.calls(), calls, "it is asked nothing more");
+}
+
+/// Lets `time` pass, and has the node make anew what failed and is due, as the program that runs it does.
+fn wait_and_make_anew(node: &mut Node, plugins: &Simulated, time: Duration) {
+    node.advance(time);
+    node.make_anew(plugins);
+    node.pump();
+}
+
+/// The hand on the faults of the integration the node was handed last.
+fn bridge_faults(plugins: &Simulated) -> Faults {
+    plugins.bridge.borrow().as_ref().unwrap().2.clone()
+}
+
+/// An integration that panics is made anew after a wait, as a source, an output or a surface is, and `node.overview`
+/// lists it meanwhile. The instance made anew is handed the state the node last reported, as a new one is.
+#[test]
+fn an_integration_that_panics_is_made_anew_after_a_wait() {
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    node.take_lines();
+    let first = plugins.bridge();
+    bridge_faults(&plugins).arm("integration.poll", Fault::Panic);
+    // It panics in its turn at a step, and the node says so at the next.
+    node.pump();
+    node.pump();
+    assert_eq!(
+        node.take_lines(),
+        [
+            "integration 'bridge' (plugin 'simulated-integration') panicked in integration.poll: made to panic in \
+             integration.poll. It is made anew in 1 s, and it is told nothing meanwhile"
+        ]
+    );
+    assert_eq!(
+        node.overview(&Caller::local()).failed,
+        [FailedInstance {
+            kind: InstanceKind::Integration,
+            name: "bridge".into(),
+            station: None,
+            plugin: "simulated-integration".into(),
+            failure: "panicked in integration.poll: made to panic in integration.poll".into(),
+            failures: 1,
+            again_in_s: Some(1),
+        }]
+    );
+
+    // Not before its wait is over.
+    wait_and_make_anew(&mut node, &plugins, Duration::from_millis(999));
+    assert!(Rc::ptr_eq(&plugins.bridge(), &first));
+    assert_eq!(node.take_lines(), Vec::<String>::new());
+
+    wait_and_make_anew(&mut node, &plugins, Duration::from_millis(1));
+    assert_eq!(
+        node.take_lines(),
+        ["integration 'bridge' (plugin 'simulated-integration') was made anew"]
+    );
+    let second = plugins.bridge();
+    assert!(!Rc::ptr_eq(&second, &first), "a new instance");
+    let handed = second.borrow_mut().take_changes();
+    assert!(
+        (handed.iter()).any(|event| event.contains("surface-changed")),
+        "{handed:?}"
+    );
+    assert_eq!(node.overview(&Caller::local()).failed, []);
+    // It acts for the household again.
+    second.borrow_mut().send(
+        Kind::Command,
+        "station.switch-profile",
+        r#"{"station":"home","profile":"everyone"}"#,
+    );
+    node.pump();
+    let answers = second.borrow_mut().take_answers();
+    assert!(matches!(answers.as_slice(), [(_, _, Ok(_))]), "{answers:?}");
+}
+
+/// An integration that keeps failing, also as it is made, waits longer each time and is given up at its fifth failure
+/// within ten minutes, until the configuration changes it.
+#[test]
+fn an_integration_that_keeps_failing_is_given_up() {
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    bridge_faults(&plugins).arm("integration.poll", Fault::Panic);
+    node.pump();
+    node.pump();
+    node.take_lines();
+    plugins.breaking.set(true);
+    for (waited, next) in [(1, 2), (2, 4), (4, 8)] {
+        wait_and_make_anew(&mut node, &plugins, Duration::from_secs(waited));
+        assert_eq!(
+            node.take_lines(),
+            [format!(
+                "integration 'bridge' (plugin 'simulated-integration') panicked while it was made: the bridge is \
+                 broken. It is made anew in {next} s, and it is told nothing meanwhile"
+            )],
+            "after {waited} s"
+        );
+    }
+    wait_and_make_anew(&mut node, &plugins, Duration::from_secs(8));
+    let lines = node.take_lines();
+    assert!(
+        matches!(lines.as_slice(), [line] if line.contains("It failed 5 times within 10 minutes and is not made anew")),
+        "{lines:?}"
+    );
+    let failed = node.overview(&Caller::local()).failed;
+    assert!(
+        matches!(
+            failed.as_slice(),
+            [FailedInstance {
+                kind: InstanceKind::Integration,
+                failures: 5,
+                again_in_s: None,
+                ..
+            }]
+        ),
+        "{failed:?}"
+    );
+
+    // Given up, it is not made anew as time goes by, also once it could be.
+    plugins.breaking.set(false);
+    let before = plugins.bridge();
+    wait_and_make_anew(&mut node, &plugins, Duration::from_secs(15 * 60));
+    assert!(Rc::ptr_eq(&plugins.bridge(), &before));
+
+    // A change elsewhere in the configuration leaves it given up.
+    let elsewhere = bridged("") + "  other: { plugin: eager-integration }\n";
+    let elsewhere = parse(&elsewhere, "home.yaml").unwrap();
+    assert_eq!(node.apply(&elsewhere, &plugins), Ok(true));
+    assert!(Rc::ptr_eq(&plugins.bridge(), &before));
+    assert_eq!(node.overview(&Caller::local()).failed, failed);
+
+    // A change of its settings makes it anew, and its failures count from none.
+    let changed = parse(&bridged(", settings: { again: true }"), "home.yaml").unwrap();
+    assert_eq!(node.apply(&changed, &plugins), Ok(true));
+    assert!(!Rc::ptr_eq(&plugins.bridge(), &before));
+    assert_eq!(node.overview(&Caller::local()).failed, []);
 }
 
 /// An integration that asks at every turn is given one turn at each step, though what it asks steps the node too.

@@ -1397,7 +1397,7 @@ export interface components {
          * @description What a plugin instance is to the node.
          * @enum {string}
          */
-        InstanceKind: "source" | "output" | "surface";
+        InstanceKind: "source" | "output" | "surface" | "integration";
         /**
          * @description An interaction the station blocked: its position in the journal; when, as the time service had it, in UTC as RFC
          *     3339 writes it, with the confidence of that time, which is missing for the system's time before the node read a
