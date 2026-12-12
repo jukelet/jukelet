@@ -84,8 +84,10 @@ fn table(name: &str) -> &'static str {
         // The program's own schema of the configuration, which names nothing of the household.
         | "config.schema" => "yyyyay",
         // The profile the call names is checked once it is read.
-        "series.entries" | "profile.favourites" | "rules.explain" | "history.list" => "yyyyay",
-        "surface.press" | "playback.stop" | "station.switch-profile" | "favourite.set" => "yyypay",
+        "series.entries" | "rules.explain" | "history.list" => "yyyyay",
+        "surface.press" | "playback.stop" | "station.switch-profile" => "yyypay",
+        // Favourites are read by whoever may mark them: the profile the call names is checked once it is read.
+        "favourite.set" | "profile.favourites" => "yyypay",
         "series.refresh" => "yyypap",
         "progress.finish" | "series.restart" | "series.step-back" | "counters.reset" => "yyypap",
         "station.start-mode" | "station.stop-mode" => "yyypap",
@@ -528,12 +530,12 @@ fn what_a_profile_did_is_seen_only_by_those_who_may_view_its_history() {
             .map(|(kind, reason, _)| (*kind, reason.as_str()))
             .collect();
         let unknown = (ErrorKind::Validation, "no-such-profile");
-        // A guest, who may not control playback, is refused a mark before the profile is looked at.
-        let mark = match other == &guest {
+        // A guest, who may not control playback, is refused favourites before the profile is looked at.
+        let favourites = match other == &guest {
             true => (ErrorKind::Permission, "control-needed"),
             false => unknown,
         };
-        assert_eq!(reasons, [unknown, unknown, unknown, mark]);
+        assert_eq!(reasons, [favourites, unknown, unknown, favourites]);
         // The rules on a station explain the counters of its active profile, the household's here: a call that names
         // no profile is refused without naming it.
         let error = node.explain_rules(other, &input(json!({}))).unwrap_err();
@@ -546,6 +548,65 @@ fn what_a_profile_did_is_seen_only_by_those_who_may_view_its_history() {
     // The list of a series is what a screen shows: a guest reads it without a profile.
     let list = json!({ "series": "sam" });
     assert!(node.series_entries(&guest, &input(list)).is_ok());
+}
+
+/// Whether an operation that names a profile lets `caller` have it as the operation declares: by its permission, and
+/// for the profile by the part of the permission that the profile decides, as the API's reference says.
+fn declared(caller: &Caller, name: &str, permission: Permission, profile: &str) -> bool {
+    let profile = profile.parse().unwrap();
+    let named = match permission {
+        Permission::ViewProfile => permissions::may_view(caller, &profile),
+        Permission::ControlProfile => permissions::may_act_as(caller, &profile),
+        other => panic!("'{name}' needs {other:?}, which no profile decides"),
+    };
+    permissions::permit(caller, name, permission, Some(false)).is_ok() && named
+}
+
+#[test]
+fn favourites_are_read_and_marked_by_the_callers_their_permission_names() {
+    use jukelet_api::Operation;
+    use jukelet_api::favourite::{Favourites, SetFavourite};
+    // `max` is public and permitted to no one; `leo` is private and `eve`'s own, which she may activate and not view.
+    let document = HOUSEHOLD.replacen(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  max: { name: Max, home: stories }\n  \
+         leo: { name: Leo, home: stories, visibility: private }\n",
+        1,
+    );
+    let mut home = household(&document);
+    home.node.use_users(Users::in_memory());
+    let node = &mut home.node;
+    let eve = Caller::user(
+        "eve",
+        Role::Member,
+        None,
+        profiles(&["leo"]),
+        BTreeSet::new(),
+    )
+    .unwrap();
+    let item = "itm_01hq3v8k2m9x7c4t6b5n0d1f2g";
+    let mut read_own = false;
+    for (who, caller) in
+        (WHO.iter().map(|who| (format!("{who:?}"), caller(*who)))).chain([("eve".to_owned(), eve)])
+    {
+        for profile in ["family", "max", "leo"] {
+            let read = node.favourites(&caller, &input(json!({ "profile": profile })));
+            let may = declared(&caller, Favourites::NAME, Favourites::PERMISSION, profile);
+            assert_eq!(read.is_ok(), may, "{who} reads {profile}: {read:?}");
+            read_own |= who == "eve" && profile == "leo" && may;
+            let mark = json!({ "profile": profile, "item": item, "favourite": false });
+            let marked = node.set_favourite(&caller, &input(mark));
+            let may = declared(
+                &caller,
+                SetFavourite::NAME,
+                SetFavourite::PERMISSION,
+                profile,
+            );
+            assert_eq!(marked.is_ok(), may, "{who} marks {profile}: {marked:?}");
+        }
+    }
+    // The owner of a private profile, who may not view its history, reads its favourites all the same.
+    assert!(read_own);
 }
 
 /// The hash of a password, as the identity data keep one: any will do for a user that never signs in here.
