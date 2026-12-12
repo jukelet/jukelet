@@ -28,15 +28,23 @@
 //! identifier, which F-NODE-3 does not allow: records of both may then have the same identifier. Neither the restore
 //! nor the node can tell; giving a restored node a new identifier is not built.
 //!
+//! A copy taken before a person deleted a history holds what was deleted. Before a restore replaces the state database,
+//! it reads the deletions of history that the audit trail there notes, and makes again in the copy those its own trail
+//! does not, before the copy is put in place ([`jukelet_host::history::redo`]); where that database cannot be read, as
+//! one that is not there or is of a schema this program does not know, the copy is put back all the same and the
+//! restore says that deletions could not be looked for, since a restore is the way back from a lost or damaged
+//! database. A restore that cannot make a deletion again puts nothing back.
+//!
 //! A backup takes no lock, so it may run while a restore does. The restore first moves every commit of the old
 //! database's log into its file ([`storage::checkpoint`]), which waits for a copy that reads the log, so a backup
 //! copies the old database or the restored one, whole either way. On Windows a file that a backup holds open cannot be
 //! taken away or replaced, and the restore stops with the old database whole.
 
 use crate::run::STATE_DATABASE;
+use jukelet_host::history::redo::{Deletion, Noted, Redone};
 use jukelet_host::identity::{IDENTITY, Identity};
-use jukelet_host::storage;
 use jukelet_host::storage::lock::{Held, NotHeld, hold};
+use jukelet_host::storage::{self, SqliteStore};
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
@@ -163,8 +171,9 @@ pub fn back_up(
 /// Puts back into the state folder `state` what [`back_up`] copied: the state database from the file `from`, the
 /// identity data from the file `identity`, either or both, each replacing what the folder has. Refused while a node
 /// runs on the folder, and while a replacement of a damaged state database that a node began is not finished, as its
-/// copy has the name that a restore writes its own to; both copies are checked before anything is replaced. Returns
-/// what to tell the person who asked.
+/// copy has the name that a restore writes its own to; both copies are checked before anything is replaced. The
+/// deletions of history that the state database replaced notes and the copy does not are made again in the copy.
+/// Returns what to tell the person who asked.
 pub fn restore(
     state: &Path,
     from: Option<&Path>,
@@ -209,24 +218,33 @@ pub fn restore(
                 .map_err(|reason| format!("'{}' cannot be restored: {reason}", identity.display()))
         })
         .transpose()?;
+    // Read before anything is replaced.
+    let noted = from.map(|_| noted(&state.join(STATE_DATABASE)));
 
     let mut said = Vec::new();
-    if let Some(from) = from {
-        put_back_database(state, from, |copy, database| {
-            std::fs::rename(copy, database)
-        })?;
+    if let (Some(from), Some(noted)) = (from, noted) {
+        // Where they could not be read, none is made again, and that is said.
+        let none = Noted::default();
+        let redone = put_back_database(
+            state,
+            from,
+            noted.as_ref().unwrap_or(&none),
+            |copy, database| std::fs::rename(copy, database),
+        )?;
         said.push(format!(
             "The state database of '{}' is now that of '{}'.",
             state.display(),
             from.display()
         ));
+        said.extend(deletions_told(noted.map(|_| redone)));
     }
     if let (Some(identity), Some(copy)) = (identity, copy) {
         Identity::put_back(state, copy).map_err(|reason| {
-            // What was put back before is said too: the folder is not as it was.
-            let done = said.first().map_or(String::new(), |done| {
-                format!("{}, but ", done.trim_end_matches('.'))
-            });
+            // What was put back before is said too, with the deletions made again in it: the folder is not as it was.
+            let done = match said.is_empty() {
+                true => String::new(),
+                false => format!("{}, but ", said.join(" ").trim_end_matches('.')),
+            };
             format!("{done}the identity data cannot be put back: {reason}")
         })?;
         said.push(format!(
@@ -238,20 +256,95 @@ pub fn restore(
     Ok(said)
 }
 
+/// The deletions of history that the state database at `database` notes, or why they cannot be read.
+fn noted(database: &Path) -> Result<Noted, String> {
+    match std::fs::symlink_metadata(database) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err("there was no state database in the folder".into());
+        }
+        _ => {}
+    }
+    Noted::read(database)
+        .map_err(|error| format!("the state database it replaced could not be read: {error}"))
+}
+
+/// What to tell of the deletions of history noted in the state database replaced: what became of them, or why they
+/// could not be read.
+fn deletions_told(redone: Result<Redone, String>) -> Vec<String> {
+    let deletions = |count: usize| match count {
+        1 => "the deletion of history noted in that database's audit trail was".to_owned(),
+        count => {
+            format!("the {count} deletions of history noted in that database's audit trail were")
+        }
+    };
+    match redone {
+        Err(reason) => vec![format!(
+            "Deletions of history made after the copy was taken could not be looked for: {reason}. Delete again any \
+             history deleted since."
+        )],
+        Ok(Redone::OtherNode(count)) => vec![format!(
+            "The copy was taken of another node than the state database it replaced, or one of them names no node, \
+             so {} not made again in it.",
+            deletions(count)
+        )],
+        Ok(Redone::Made(made)) if made.is_empty() => vec![
+            "No history was deleted after the copy was taken, as far as the audit trail of the state database it \
+             replaced tells; the trail keeps the last 90 days."
+                .to_owned(),
+        ],
+        Ok(Redone::Made(made)) => {
+            let mut told: Vec<String> = (made.iter())
+                .map(|(deletion, erased)| match erased {
+                    0 => format!(
+                        "{}, deleted after the copy was taken, had nothing left to delete in it.",
+                        history_of(deletion)
+                    ),
+                    erased => format!(
+                        "{}, deleted after the copy was taken, is deleted again: {erased} entries.",
+                        history_of(deletion)
+                    ),
+                })
+                .collect();
+            if made.iter().any(|(_, erased)| *erased > 0) {
+                told.push(
+                    "The node wipes what was deleted from the state database, and replaces its own snapshots, when \
+                     it starts."
+                        .to_owned(),
+                );
+            }
+            told
+        }
+    }
+}
+
+/// The history a deletion deleted, as a sentence names it.
+fn history_of(deletion: &Deletion) -> String {
+    let profile = &deletion.profile;
+    match (&deletion.from, &deletion.to) {
+        (None, None) => format!("The whole history of {profile}"),
+        (Some(from), None) => format!("The history of {profile} from {from} on"),
+        (None, Some(to)) => format!("The history of {profile} up to {to}"),
+        (Some(from), Some(to)) => format!("The history of {profile} from {from} to {to}"),
+    }
+}
+
 /// Replaces the state database of the folder `state` with a copy of the database `from`, while no node runs on it;
-/// `rename` puts the copy in place, as the system renames files.
+/// `rename` puts the copy in place, as the system renames files. The deletions `noted` in the database replaced are made
+/// again in the copy first, as [`Noted::redo`] says; what became of them is returned.
 ///
-/// The copy is written beside the database and made durable first. Then every commit of the old database's log is
-/// moved into its file, so that the file alone is the old database. Then the log and the other files SQLite keeps
-/// beside the database are taken away, since SQLite would play a log left there into the copy, which is another
-/// database, and then the copy is renamed into place. A failure or a power cut at any step leaves the old database
-/// whole or the copy in its place. An old database that cannot be read, so that its log cannot be moved into it, is
-/// left as it is: what its log holds is not thrown away without being asked.
+/// The copy is written beside the database, the deletions are made in it, and it is made durable first. Then every
+/// commit of the old database's log is moved into its file, so that the file alone is the old database. Then the log
+/// and the other files SQLite keeps beside the database are taken away, since SQLite would play a log left there into
+/// the copy, which is another database, and then the copy is renamed into place. A failure or a power cut at any step
+/// leaves the old database whole or the copy, with the deletions made, in its place. An old database that cannot be
+/// read, so that its log cannot be moved into it, is left as it is: what its log holds is not thrown away without being
+/// asked.
 fn put_back_database(
     state: &Path,
     from: &Path,
+    noted: &Noted,
     rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
-) -> Result<(), String> {
+) -> Result<Redone, String> {
     let database = state.join(STATE_DATABASE);
     let cannot = |reason: String| {
         format!(
@@ -263,6 +356,13 @@ fn put_back_database(
     remove(&copy).map_err(|error| cannot(error.to_string()))?;
     let replaced = (|| {
         storage::copy(from, &copy).map_err(|error| error.to_string())?;
+        let redone = SqliteStore::open(&copy)
+            .and_then(|mut store| noted.redo(&mut store))
+            .map_err(|error| {
+                format!(
+                    "the deletions of history made after the copy was taken cannot be made again in it: {error}"
+                )
+            })?;
         storage::mark_restored(&copy)
             .map_err(|error| format!("the copy cannot be marked as restored: {error}"))?;
         if database.exists() {
@@ -277,7 +377,8 @@ fn put_back_database(
             remove(&beside(&database, kept_beside)).map_err(|error| error.to_string())?;
         }
         rename(&copy, &database).map_err(|error| error.to_string())?;
-        sync_folder(&database).map_err(|error| error.to_string())
+        sync_folder(&database).map_err(|error| error.to_string())?;
+        Ok(redone)
     })();
     if replaced.is_err() {
         let _ = std::fs::remove_file(&copy);
@@ -393,7 +494,6 @@ pub(crate) fn sync_folder(path: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jukelet_host::storage::SqliteStore;
 
     /// A folder of one test, made empty.
     fn folder(name: &str) -> PathBuf {
@@ -455,14 +555,14 @@ mod tests {
         let copy = folder.join("copy.db");
         database(&copy, "copy");
 
-        let failed = put_back_database(&state, &copy, |_, _| {
+        let failed = put_back_database(&state, &copy, &Noted::default(), |_, _| {
             Err(std::io::Error::other("refused by the test"))
         });
         assert!(failed.unwrap_err().contains("refused by the test"));
         assert!(!beside(&old, ".restored").exists());
         assert_eq!(marker(&old), "in-the-log");
 
-        put_back_database(&state, &copy, |copy, database| {
+        put_back_database(&state, &copy, &Noted::default(), |copy, database| {
             std::fs::rename(copy, database)
         })
         .unwrap();
@@ -478,7 +578,7 @@ mod tests {
         std::fs::create_dir_all(&state).unwrap();
         let copy = folder.join("copy.db");
         database(&copy, "copy");
-        put_back_database(&state, &copy, |copy, database| {
+        put_back_database(&state, &copy, &Noted::default(), |copy, database| {
             std::fs::rename(copy, database)
         })
         .unwrap();

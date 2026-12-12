@@ -115,11 +115,13 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--mad
                  copy them as files; the cache and the sounds of speech are made again.
   restore        Put back what backup copied: the state database from the file of --from, the
                  identity data from the file of --identity. Each is checked first and replaces what
-                 the folder has. Refused while a node runs on the folder: a node holds the folder's
-                 lock, state.lock, while it runs, and the system lets it go when the node ends, also
-                 when it crashes. Refused too where the folder cannot be locked, as on NFS without
-                 its lock manager; a node runs there without the lock. Run it as the user the node
-                 runs as, who must own what it puts back.
+                 the folder has. A history deleted after the copy was taken is deleted again in it,
+                 where the audit trail of the state database it replaces notes the deletion (the
+                 trail keeps 90 days); it says which. Refused while a node runs on the folder: a
+                 node holds the folder's lock, state.lock, while it runs, and the system lets it go
+                 when the node ends, also when it crashes. Refused too where the folder cannot be
+                 locked, as on NFS without its lock manager; a node runs there without the lock. Run
+                 it as the user the node runs as, who must own what it puts back.
   export         Write the state of a node's state folder into a new file as JSON, also while the node
                  runs: every record and every journal of the state database as they were at one
                  moment, with the versions of its schema and of the format, readable only by the user
