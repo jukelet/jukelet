@@ -10,18 +10,20 @@ does, the trail says who asked for a change and what it changed.
 | The configuration was changed | Something was changed in the WebUI or through the API. The entry names each setting changed, not the value it was given. |
 | The change was not made after all | A change of the configuration or of the users was written to the trail and could then not be put into effect; it stayed as it was. |
 | An account was signed in or out | An account of a source, such as a music service, was signed in or signed out. |
+| A setup code was made | The node had no user: at a start before it was set up, or after all its users were taken away. Whoever enters the code makes its first administrator. |
 | The node was set up | Its first administrator was made with the setup code. |
-| A user was made, given a role, given a new password or taken away | Someone changed the node's users. |
+| A user was made, given a role, given a new password or taken away | Someone changed the node's users, in the WebUI, through the API or with `jukeletd user password`. |
 
 Each entry says when, and who asked: *this machine* while nobody signs in, as the node answers requests from the
-machine it runs on only, and the user once people sign in.
+machine it runs on only, and the user once people sign in. A setup code is made by the node itself, and
+`jukeletd user password` is run on the machine: both are *this machine*.
 
 It never holds a password, the setup code, a value of the configuration or anything a person brought back from a
 music service's sign-in. It does name settings by their keys, and a profile's key is often a child's name, and it
 names users. These names stay in the trail as long as their entries do, also after the profile or the user is gone.
 
-It does not record what is done outside the node: an edit of the configuration's files, or the commands of `jukeletd`
-such as `jukeletd user password`.
+It does not record an edit of the configuration's files, nor the commands of `jukeletd` other than
+`jukeletd user password`.
 
 ## Reading it
 
@@ -53,5 +55,6 @@ folder keeps it only while it runs.
 ## When it cannot be written
 
 If the trail cannot be written, as when the state folder's disk is full, the log says why. A change of the
-configuration or of the users is then not made. A sign-in or a sign-out has already happened at its service by
-then: it stays, and the answer says that the trail lacks it.
+configuration or of the users is then not made, `jukeletd user password` changes nothing, and a node without users
+makes no setup code until it can write it. A sign-in or a sign-out has already happened at its service by then: it
+stays, and the answer says that the trail lacks it.
