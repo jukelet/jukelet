@@ -64,7 +64,11 @@ pub enum Rule {
     AboutActive,
     /// `surface.press`: a press acts as a finger's on the device, for the active profile of the surface's station. It
     /// is not made while that is a private profile, for which it would play with its account, count against its limits
-    /// and go to its history.
+    /// and go to its history. The active profiles are read before the press is sent, so a switch to a private profile
+    /// in the moment between the two makes the press act for it. That is accepted: only a caller of the API with the
+    /// grant makes a private profile active, the press is then one that a person at the device could make as well, and
+    /// its answer tells the assistant nothing of the profile. Closing the moment would take a press that the node makes
+    /// only while a given profile is active, which the API does not have.
     Press,
     /// `surface.screen`: the keys of a surface. While its station listens as a private profile, which the surface
     /// shows the screens of, it is not asked. While the station's output plays a private profile's session, the keys
