@@ -281,11 +281,13 @@ fn requests_that_another_site_makes_a_browser_send_are_refused() {
         &[&format!("Host: evil.example:{port}")],
         "",
     ));
+    // A local name at another port: only `localhost` and loopback addresses, which no other site's page can make a
+    // browser send, may come with any port, as through a tunnel.
     refused(request(
         at,
         "GET",
         screen,
-        &[&format!("Host: 127.0.0.1:{}", port.wrapping_add(1))],
+        &[&format!("Host: jukelet.lan:{}", port.wrapping_add(1))],
         "",
     ));
     // The stream is guarded the same way, before it becomes a WebSocket.

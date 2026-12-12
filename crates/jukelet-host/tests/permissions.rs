@@ -751,9 +751,10 @@ fn every_operation_is_refused_over_http_as_the_table_says() {
     }
 }
 
-/// A request from this machine is a program of the machine only under a name or an address of the machine itself. One
-/// under another name was passed on by something that serves others, as a reverse proxy that keeps the name its
-/// clients asked for, and signs in.
+/// A request from this machine is a program of the machine only under `localhost` or an address of loopback, at any
+/// port, as the CLI and the MCP bridge send what `--node` names: on the machine, or through a tunnel to another port.
+/// One under another name, the machine's own name too, was passed on by something that serves others, as a reverse
+/// proxy that keeps the name its clients asked for, and signs in.
 #[test]
 fn a_request_from_this_machine_under_another_name_signs_in() {
     let (server, _console) = serve_with(users_of_the_household(), Local::Trusted);
@@ -763,14 +764,24 @@ fn a_request_from_this_machine_under_another_name_signs_in() {
         let host = format!("Host: {host}");
         request(at, "GET", "/api/v1/queries/user.list", &[&host], "")
     };
-    for machine in [format!("127.0.0.1:{port}"), format!("localhost:{port}")] {
+    for machine in [
+        "127.0.0.1:7878".to_owned(),
+        "localhost:7878".to_owned(),
+        "[::1]:7878".to_owned(),
+        "127.0.1.1:7878".to_owned(),
+        "127.0.0.1:17878".to_owned(),
+        format!("127.0.0.1:{port}"),
+    ] {
         assert_eq!(users(&machine).status, 200, "{machine}");
     }
-    let proxied = users(&format!("jukelet.lan:{port}"));
-    assert_eq!(
-        (proxied.status, proxied.json()["reason"].as_str()),
-        (401, Some("not-signed-in"))
-    );
+    for proxied in [format!("pi:{port}"), format!("jukelet.lan:{port}")] {
+        let answer = users(&proxied);
+        assert_eq!(
+            (answer.status, answer.json()["reason"].as_str()),
+            (401, Some("not-signed-in")),
+            "{proxied}"
+        );
+    }
     // A command too, with the page's own origin, as a browser behind such a proxy sends it.
     let host = format!("Host: jukelet.lan:{port}");
     let origin = format!("Origin: http://jukelet.lan:{port}");
