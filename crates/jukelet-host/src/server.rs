@@ -1118,14 +1118,11 @@ async fn command(
             ),
         },
         SetPassword::NAME => match serde_json::from_slice::<SetPassword>(&body) {
-            Ok(set) => {
-                let call = |reply| Call::User(UserCall::SetPassword(set, reply));
-                answer(&api, caller, call).await.into_response_or_error()
-            }
+            Ok(set) => sessions::set_password(&api, caller, &asked, set).await,
             Err(_) => failure(
                 ErrorKind::Validation,
                 "malformed",
-                "the command takes `name` and `password`, each a text",
+                "the command takes `name` and `password`, each a text, and `current-password` for one's own",
             ),
         },
         // What a body that cannot be read says is not passed on: it may hold what a person brought back.

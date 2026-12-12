@@ -65,7 +65,7 @@
           },
           {
             "const": "authentication",
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed:\n`not-signed-in`, `sign-in-failed`.",
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed, or a\npassword the caller gave to prove who it is: `not-signed-in`, `sign-in-failed`, `current-password-wrong`.",
             "type": "string"
           },
           {

@@ -17,6 +17,7 @@ use axum::response::{IntoResponse, Json, Response};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::session::{Session, SessionCaller, SessionSignIn};
 use jukelet_api::setup::FinishSetup;
+use jukelet_api::user::SetPassword;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
@@ -361,6 +362,43 @@ pub(super) async fn finish_setup(
             drop(checking);
             respond(&error)
         }
+    }
+}
+
+/// `user.set-password`, as the node answers it. A user who sets its own password gives the one it has, which the node
+/// checks; the try is counted as a sign-in's is, for the name and the sender, so that whoever has a browser left signed
+/// in guesses at the password no faster there than by signing in, and a right one starts the name's count again.
+pub(super) async fn set_password(
+    api: &Api,
+    caller: Caller,
+    asked: &Asked,
+    set: SetPassword,
+) -> Response {
+    let own = caller.user_name() == Some(set.name.as_str()) && set.current_password.is_some();
+    let tried = counted(&set.name, asked.from, None);
+    let checking = match own {
+        true => match begin(api, &tried).await {
+            Ok(checking) => Some(checking),
+            Err(wait) => return access::throttled(wait),
+        },
+        false => None,
+    };
+    let set = answer(api, caller, |reply| {
+        Call::User(UserCall::SetPassword(set, reply))
+    })
+    .await;
+    if let Some(checking) = checking {
+        match &set {
+            Ok(_) => throttle(api).succeeded(&tried[0]),
+            Err(error) if error.reason.as_deref() == Some("current-password-wrong") => {
+                checking.failed(true);
+            }
+            Err(_) => {}
+        }
+    }
+    match set {
+        Ok(set) => Json(set).into_response(),
+        Err(error) => respond(&error),
     }
 }
 

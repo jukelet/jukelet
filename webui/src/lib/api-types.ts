@@ -2233,8 +2233,15 @@ export interface components {
          * @description `user.set-password`: gives a user a new password in place of the one it had. Refused with `validation` for a name
          *     that is no user's (`no-such-user`) or a password that breaks the rules (`invalid-password`). A password that is
          *     lost is not replaced this way, but on the device (`jukeletd user password`).
+         *
+         *     A user who sets its own password, an administrator too, gives the one it has in `current-password`, so that whoever
+         *     has its session, as a browser left signed in, cannot take the user over: refused with `validation` without it
+         *     (`current-password-needed`) and with `authentication` for a wrong one (`current-password-wrong`), which is counted
+         *     as a failed sign-in is. An administrator who sets another user's password does not give one.
          */
         SetPassword: {
+            /** @description The password the user has now, when it sets its own. */
+            "current-password"?: string | null;
             name: string;
             /** @description 8 to 128 characters, any characters. */
             password: string;
