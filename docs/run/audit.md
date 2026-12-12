@@ -11,6 +11,7 @@ does, the trail says who asked for a change and what it changed.
 | The change was not made after all | A change of the configuration or of the users was written to the trail and could then not be put into effect; it stayed as it was. |
 | An account was signed in or out | An account of a source, such as a music service, was signed in or signed out. |
 | A setup code was made | The node had no user: at a start before it was set up, or after all its users were taken away. Whoever enters the code makes its first administrator. |
+| A new setup code was made | The code was entered wrong five times, which made it void, and the node made a new one in its place. |
 | The node was set up | Its first administrator was made with the setup code. |
 | A user was made, given a role, given a new password or taken away | Someone changed the node's users, in the WebUI, through the API or with `jukeletd user password`. |
 
@@ -54,7 +55,10 @@ folder keeps it only while it runs.
 
 ## When it cannot be written
 
-If the trail cannot be written, as when the state folder's disk is full, the log says why. A change of the
-configuration or of the users is then not made, `jukeletd user password` changes nothing, and a node without users
-makes no setup code until it can write it. A sign-in or a sign-out has already happened at its service by then: it
-stays, and the answer says that the trail lacks it.
+If the trail cannot be written, as when the state folder's disk is full, the log says why, once. A change of the
+configuration or of the users is then not made, and `jukeletd user password` changes nothing. A sign-in or a
+sign-out has already happened at its service by then: it stays, and the answer says that the trail lacks it.
+
+A node without users makes no setup code then, and a code entered wrong five times is void with no new one in its
+place. To set the node up, free space on the disk, or let the user the node runs as write to its state folder. The
+next time the setup page asks, the node makes a code and says it in its log and on its console, as at a start.
