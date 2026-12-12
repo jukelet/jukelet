@@ -211,7 +211,9 @@ pub fn back_up(
 
 /// Puts back into the state folder `state` what [`back_up`] copied: the state database from the file `from`, the
 /// identity data from the file `identity`, either or both, each replacing what the folder has. Refused while a node
-/// runs on the folder; both copies are checked before anything is replaced. Returns what to tell the person who asked.
+/// runs on the folder, and while a replacement of a damaged state database that a node began is not finished, as its
+/// copy has the name that a restore writes its own to; both copies are checked before anything is replaced. Returns
+/// what to tell the person who asked.
 pub fn restore(
     state: &Path,
     from: Option<&Path>,
@@ -236,6 +238,16 @@ pub fn restore(
         }
         Err(NotHeld::Failed(reason)) => return Err(reason),
     };
+    let replacing = state.join(crate::snapshots::REPLACING);
+    if std::fs::symlink_metadata(&replacing).is_ok() {
+        return Err(format!(
+            "a node began to replace the damaged state database of '{}' and did not finish, as '{}' says; nothing is \
+             put back. Start the node once, which finishes it, and restore again; or, if the node cannot finish it, \
+             delete that file and restore again",
+            state.display(),
+            replacing.display()
+        ));
+    }
     if let Some(from) = from {
         storage::check(from)
             .map_err(|error| format!("'{}' cannot be restored: {error}", from.display()))?;
@@ -543,6 +555,34 @@ mod tests {
         );
         assert_eq!(kept(&copy), None);
         assert_eq!(marker(&restored), "copy");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A replacement of a damaged state database that a node began and did not finish keeps its copy under the name a
+    /// restore writes to: a restore is refused until the node finishes it, and changes nothing.
+    #[test]
+    fn a_restore_waits_for_a_replacement_a_node_did_not_finish() {
+        let folder = folder("replacing");
+        let state = folder.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let database_path = state.join(STATE_DATABASE);
+        database(&database_path, "in place");
+        let copy = beside(&database_path, ".restored");
+        database(&copy, "the replacement's copy");
+        let replacing = state.join(crate::snapshots::REPLACING);
+        std::fs::write(&replacing, "{}").unwrap();
+        let from = folder.join("from.db");
+        database(&from, "from a backup");
+
+        let refused = restore(&state, Some(&from), None).unwrap_err();
+        assert!(refused.contains("Start the node once"), "{refused}");
+        assert_eq!(marker(&database_path), "in place");
+        assert_eq!(marker(&copy), "the replacement's copy");
+        assert!(replacing.exists());
+
+        std::fs::remove_file(&replacing).unwrap();
+        restore(&state, Some(&from), None).unwrap();
+        assert_eq!(marker(&database_path), "from a backup");
         let _ = std::fs::remove_dir_all(&folder);
     }
 
