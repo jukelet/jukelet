@@ -544,6 +544,96 @@ fn a_rule_set_off_by_what_plays_plays_for_the_active_profile_where_a_press_start
     }
 }
 
+/// A press on play and pause goes on with what is paused and changes neither whose it is nor what set it off (ADR 0014,
+/// ADR 0043): a rule set off by its end plays for the station's active profile where a press started it, and for the
+/// household's profile where a user of the remote did. So it is where the output holds it paused and is told to go on,
+/// and where the output let go of it while it was paused and the press plays it again from where it was.
+#[test]
+fn a_press_that_resumes_what_is_paused_keeps_what_set_it_off() {
+    const PAD: SurfaceId = SurfaceId(2);
+    let mut document = document(json!({ "after-song": {
+        "scope": "household",
+        "when": { "playback": "ended", "items": [SONG] },
+        "then": [ { "do": "play", "with": { "item": STORY } } ]
+    } }));
+    document["screens"]["home"]["placements"]["pause"] =
+        json!({ "order": 6, "action": "playback.play-pause" });
+    let config = validated(document);
+    let at = |core: &mut Core, play: PlayId, elapsed_ms: u64| {
+        core.step(Input::PositionChanged {
+            output: output(),
+            play,
+            elapsed_ms,
+            duration_ms: Some(600_000),
+        })
+    };
+    // A pad of sixteen keys shows the whole screen: its sixth key is play and pause.
+    let play_pause = |core: &mut Core| {
+        core.step(Input::KeyPressed {
+            surface: PAD,
+            key: 5,
+        })
+    };
+    type Plays = fn(&mut Core) -> Vec<Output>;
+    let starts: [(&str, Plays, &str); 2] = [
+        ("a key", |core| press(core, SONG_KEY), "mia"),
+        (
+            "a user of the remote",
+            |core| remote(core, Some("mia"), SONG),
+            "household",
+        ),
+    ];
+    for (started, plays, owner) in starts {
+        for let_go in [false, true] {
+            let mut core = start(&config);
+            core.step(Input::SurfaceAttached {
+                surface: PAD,
+                grid: Grid::new(4, 4).unwrap(),
+                name: "pad".into(),
+                station: key("hall"),
+            });
+            let asked = plays(&mut core);
+            let (song, _) = heard(&mut core, asked);
+            at(&mut core, song, 100_000);
+            let paused = play_pause(&mut core);
+            assert!(
+                paused.contains(&Output::Effect(Effect::Pause { output: output() })),
+                "{started}: {paused:?}"
+            );
+            transport(&mut core, song, Transport::Paused);
+            let song = match let_go {
+                true => {
+                    transport(&mut core, song, Transport::Stopped);
+                    let again = play_pause(&mut core);
+                    heard(&mut core, again).0
+                }
+                false => {
+                    let resumed = play_pause(&mut core);
+                    assert!(
+                        resumed.contains(&Output::Effect(Effect::Resume { output: output() })),
+                        "{started}: {resumed:?}"
+                    );
+                    transport(&mut core, song, Transport::Playing);
+                    song
+                }
+            };
+            at(&mut core, song, 600_000);
+            let ended = transport(&mut core, song, Transport::Stopped);
+            heard(&mut core, ended);
+            assert_eq!(
+                whose(&core),
+                Some((
+                    key(owner),
+                    SessionOrigin::Rule {
+                        rule: key("after-song")
+                    }
+                )),
+                "{started}, let go: {let_go}"
+            );
+        }
+    }
+}
+
 /// A switch of profile that a person makes at the station, also one that waits for the PIN entered there to be checked,
 /// sets off rules that play for the profile switched to; one made through the API sets them off for the household's
 /// profile (ADR 0043).
