@@ -336,7 +336,7 @@
       "properties": {
         "after-inactivity": {
           "description": "How long without a press: a whole number and `s`, `m` or `h`, as in `90s` or `2m`.",
-          "pattern": "^[0-9]*[1-9][0-9]*[smh]$",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
           "type": "string"
         },
         "to": {
@@ -527,7 +527,7 @@
       "description": "The arguments of a gesture's action or step, as written: those of a placement's own action, and those of the\nactions a rule does too.",
       "properties": {
         "after": {
-          "pattern": "^[0-9]*[1-9][0-9]*[smh]$",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
           "type": [
             "string",
             "null"
@@ -1100,7 +1100,7 @@
         },
         "for": {
           "description": "How long: a whole number and `s`, `m` or `h`, as in `5m`.",
-          "pattern": "^[0-9]*[1-9][0-9]*[smh]$",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
           "type": "string"
         }
       },
@@ -1639,7 +1639,7 @@
         "detail": {
           "default": "90d",
           "description": "How long the records of what was listened to, and of interactions, are kept, or `none` to keep them only until\nthe totals are made of them; 90 days without it.",
-          "pattern": "^(none|[0-9]*[1-9][0-9]*[dy])$",
+          "pattern": "^(none|0*[1-9][0-9]*[dy])$",
           "type": [
             "string",
             "null"
@@ -1648,7 +1648,7 @@
         "totals": {
           "default": "3y",
           "description": "How long the totals made of them are kept, at least as long as `detail`; 3 years without it.",
-          "pattern": "^[0-9]*[1-9][0-9]*[dy]$",
+          "pattern": "^0*[1-9][0-9]*[dy]$",
           "type": [
             "string",
             "null"
@@ -1663,7 +1663,7 @@
       "properties": {
         "after-inactivity": {
           "description": "How long nobody touches a surface of the station: a whole number and `s`, `m` or `h`, as in `30m` or `4h`.",
-          "pattern": "^[0-9]*[1-9][0-9]*[smh]$",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
           "type": "string"
         },
         "stay-while-own-session-plays": {
@@ -1789,7 +1789,7 @@
       "properties": {
         "after": {
           "description": "How long after `timer.start` the timer runs out, as `20m`.",
-          "pattern": "^[0-9]*[1-9][0-9]*[smh]$",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
           "type": [
             "string",
             "null"
@@ -1818,7 +1818,7 @@
         },
         "for": {
           "description": "How long after it starts a mode that `mode.start` starts ends by itself, as `2h`.",
-          "pattern": "^[0-9]*[1-9][0-9]*[smh]$",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
           "type": [
             "string",
             "null"
@@ -2656,7 +2656,7 @@
         },
         "inactivity": {
           "description": "How long nobody pressed a key of a station while its output played, as `20m`.",
-          "pattern": "^[0-9]*[1-9][0-9]*[smh]$",
+          "pattern": "^0*[1-9][0-9]*[smh]$",
           "type": [
             "string",
             "null"
