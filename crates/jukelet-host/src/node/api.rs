@@ -11,6 +11,7 @@
 use super::Node;
 use crate::audit;
 use crate::caller::Caller;
+use crate::config::schema;
 use crate::history::read::{self as history_read, NotAPeriod, Period};
 use jukelet_api::account::{
     BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
@@ -18,7 +19,7 @@ use jukelet_api::account::{
 };
 use jukelet_api::audit::{Audited, Entry as Audit, Log as AuditLog, Trail};
 use jukelet_api::behaviour::{Explain, Explained, Found};
-use jukelet_api::config::{Change, Overridden};
+use jukelet_api::config::{Change, Overridden, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::history::{List as HistoryList, Listened, Recording};
@@ -528,6 +529,23 @@ impl Node {
         let overridden = configuration.overrides(self);
         self.configuration = Some(configuration);
         overridden
+    }
+
+    /// `config.schema`: the JSON Schema of the configuration as this program reads it, whole or one section. It is
+    /// the program's, the same whatever the household's configuration says, and also without a managed layer.
+    pub fn config_schema(
+        &self,
+        _caller: &Caller,
+        query: &ConfigSchema,
+    ) -> Result<serde_json::Value, Error> {
+        match &query.section {
+            None => Ok(schema::whole().clone()),
+            Some(section) => schema::section(section).map_err(|refused| Error {
+                kind: ErrorKind::Validation,
+                message: refused.to_string(),
+                reason: Some("no-such-section".into()),
+            }),
+        }
     }
 
     /// `station.profile`: the active profile of a station, and those that can be chosen there.

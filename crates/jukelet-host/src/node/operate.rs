@@ -7,7 +7,7 @@ use crate::caller::Caller;
 use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::audit;
 use jukelet_api::behaviour::Explain;
-use jukelet_api::config::{Change, Overrides};
+use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::history;
@@ -219,6 +219,7 @@ impl Node {
                 read::<Overrides>(input)?;
                 self.overrides(caller).map(json)
             }
+            (Kind::Query, ConfigSchema::NAME) => self.config_schema(caller, &read(input)?),
             (Kind::Query, Explain::NAME) => self.explain(caller, &read(input)?).map(json),
             (Kind::Query, rules::Explain::NAME) => {
                 self.explain_rules(caller, &read(input)?).map(json)

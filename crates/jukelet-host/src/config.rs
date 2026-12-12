@@ -7,6 +7,7 @@
 
 pub mod managed;
 pub mod pack;
+pub mod schema;
 pub mod watch;
 
 pub use jukelet_core::config::Config;

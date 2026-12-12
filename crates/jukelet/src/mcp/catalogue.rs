@@ -25,6 +25,11 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
         "the value of a behaviour and where it comes from",
     ),
     (
+        "config.schema",
+        "the shape of the configuration the node reads, with its options: its program's, naming nothing of the \
+         household",
+    ),
+    (
         "history.list",
         "what a profile listened to, for a profile a station offers: never a private profile's",
     ),

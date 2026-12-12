@@ -1149,3 +1149,88 @@ rules:
         .check(&document)
         .unwrap_or_else(|problems| panic!("the schema allows it: {problems}"));
 }
+
+/// What `config.schema` answers is what the core generates: the text the programs carry is the schema of their build.
+#[test]
+fn the_schema_the_node_answers_is_the_one_the_core_generates() {
+    assert_eq!(jukelet_host::config::schema::whole(), &schema());
+}
+
+/// The schema of each section alone, as `config.schema` answers it for one section, compiled each as a schema of its
+/// own: one that referred to a definition it does not carry would not compile.
+struct Sections {
+    schemas: boon::Schemas,
+    sections: Vec<(&'static str, boon::SchemaIndex)>,
+}
+
+impl Sections {
+    fn new() -> Self {
+        let mut schemas = boon::Schemas::new();
+        let mut compiler = boon::Compiler::new();
+        let sections = (jukelet_host::config::schema::sections().into_iter())
+            .map(|name| {
+                let at = format!("file:///jukelet/sections/{name}.json");
+                let section = jukelet_host::config::schema::section(name).unwrap();
+                compiler.add_resource(&at, section).unwrap();
+                let index = (compiler.compile(&at, &mut schemas))
+                    .unwrap_or_else(|error| panic!("the section {name} compiles alone: {error:#}"));
+                (name, index)
+            })
+            .collect();
+        Sections { schemas, sections }
+    }
+
+    /// What the schemas of the sections find wrong with the sections of a document, each with its own.
+    fn check(&self, document: &Value) -> Result<(), String> {
+        for (name, value) in document.as_object().into_iter().flatten() {
+            let Some((_, index)) = self.sections.iter().find(|(section, _)| section == name) else {
+                return Err(format!("no section {name}"));
+            };
+            (self.schemas.validate(value, *index)).map_err(|error| format!("{name}: {error:#}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// Each section's schema alone judges its section of a document as the whole schema judges the document: in the
+/// documents the repository ships, and in the documents with times, periods, anchors and numbers that the node reads
+/// and that it refuses, whose fields lie in many sections.
+#[test]
+fn each_sections_schema_judges_its_section_as_the_whole_does() {
+    let whole = Compiled::new();
+    let sections = Sections::new();
+    let mut documents: Vec<Value> = (shipped().iter()).map(|(_, text)| data(text)).collect();
+    for Written {
+        case,
+        takes,
+        refuses,
+        ..
+    } in written()
+    {
+        for text in takes.iter().chain(&refuses) {
+            documents.push(household(filled(&case, &json!(text))));
+        }
+    }
+    for Ranged {
+        case,
+        takes,
+        refuses,
+        ..
+    } in ranged()
+    {
+        for number in takes.iter().chain(&refuses) {
+            documents.push(household(filled(&case, number)));
+        }
+    }
+    let mut allowed = 0;
+    for document in &documents {
+        let (by_whole, by_sections) = (whole.check(document), sections.check(document));
+        assert_eq!(
+            by_whole.is_ok(),
+            by_sections.is_ok(),
+            "{document}: the whole: {by_whole:?}; the sections: {by_sections:?}"
+        );
+        allowed += usize::from(by_whole.is_ok());
+    }
+    assert!(0 < allowed && allowed < documents.len(), "{allowed}");
+}
