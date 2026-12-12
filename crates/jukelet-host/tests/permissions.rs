@@ -1110,6 +1110,67 @@ fn a_browser_signs_in_and_out_and_its_session_is_its_cookie() {
 }
 
 #[test]
+fn a_page_that_does_not_know_the_session_of_its_browser_signs_in() {
+    let (server, _) = serve_signing_in(users_of_the_household());
+    let at = server.address();
+    // One tab signed in; another, opened before, has the browser's cookie and not the token of its session.
+    let first = signed_in(at, "bob");
+    let cookie = format!("Cookie: jukelet-session={}", first.cookie);
+    let origin = format!("Origin: http://{at}");
+    let content = "Content-Type: application/json";
+    let ada = json!({ "name": "ada", "password": "made-up password" }).to_string();
+    let sign_in = "/api/v1/commands/session.sign-in";
+    let again = request(at, "POST", sign_in, &[&cookie, &origin, content], &ada);
+    assert_eq!(
+        (again.status, again.json()["user"].clone()),
+        (200, json!("ada")),
+        "{}",
+        again.json()
+    );
+    // The browser holds one session at a time: the one the other tab began ended.
+    let before = request(at, "GET", "/api/v1/queries/session.status", &[&cookie], "");
+    assert_eq!(before.json()["caller"], json!("nobody"));
+    let (now, _) = set_cookie(&again).unwrap();
+    let cookie = format!("Cookie: jukelet-session={now}");
+    // Still only from the node's own page.
+    let reason = |reply: Reply| (reply.status, reply.json()["reason"].clone());
+    for (headers, refused) in [
+        (vec![cookie.as_str(), content], json!("anti-forgery")),
+        (
+            vec![cookie.as_str(), "Origin: http://evil.example", content],
+            json!("foreign-origin"),
+        ),
+    ] {
+        assert_eq!(
+            reason(request(at, "POST", sign_in, &headers, &ada)),
+            (403, refused)
+        );
+    }
+    // The end of the setup is let through as well: the node says that it has its users.
+    let setup = json!({ "code": "0000-0000", "name": "eve", "password": "made-up password" });
+    let finish = "/api/v1/commands/setup.finish";
+    let finished = request(
+        at,
+        "POST",
+        finish,
+        &[&cookie, &origin, content],
+        &setup.to_string(),
+    );
+    assert_eq!(reason(finished), (409, json!("setup-done")));
+    // Any other command of the session needs its token.
+    let stop = json!({ "output": "browser/tab" }).to_string();
+    let stopped = request(
+        at,
+        "POST",
+        "/api/v1/commands/playback.stop",
+        &[&cookie, &origin, content],
+        &stop,
+    );
+    assert_eq!(reason(stopped), (403, json!("anti-forgery")));
+    server.stop();
+}
+
+#[test]
 fn a_name_that_fails_to_sign_in_again_and_again_waits_longer_each_time() {
     let clock = AccessClock::held(None);
     let (server, _) = serve_with(users_of_the_household(), Local::SignsIn, clock.clone());
