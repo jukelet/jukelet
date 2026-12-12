@@ -4,8 +4,9 @@
 //! `<check>` or `<check>.<base64url of the origin>`; the check is random, so that nobody who did not see the address
 //! of the sign-in can answer it.
 //!
-//! The node keeps, for each account, the sign-in begun last, for [`WAITS`]. An answer given with a state is taken
-//! once: the first answer is the one handed to the source, and another one with the same state is refused.
+//! The node keeps, for each account, the sign-in begun last, for [`WAITS`], and for as long again at most while its
+//! source asks its service about an answer. An answer given with a state is taken once: the first answer is the one
+//! handed to the source, and another one with the same state is refused.
 
 use jukelet_domain::id::ConfigKey;
 use std::time::Duration;
@@ -170,7 +171,8 @@ pub(super) struct Waiting {
     until: Duration,
     /// The answer given with the state, once one was.
     answer: Option<String>,
-    /// Whether the source is asking its service about an answer: it is called again past [`WAITS`].
+    /// Whether the source is asking its service about an answer: it is called again past [`WAITS`], for as long
+    /// again at most, as a service that has not answered by then will not.
     pub(super) asking: bool,
     /// Whether the sign-in signed the account in: an answer brought again is told so, and changes nothing.
     pub(super) signed_in: bool,
@@ -265,9 +267,10 @@ impl Waiting {
         &self.source == source && self.account == account
     }
 
-    /// Whether the sign-in still takes an answer: within its time, or while its source asks its service.
+    /// Whether the sign-in still takes an answer: within its time, or while its source asks its service, for as
+    /// long again at most.
     fn live(&self, now: Duration) -> bool {
-        now < self.until || self.asking
+        now < self.until || (self.asking && now < self.until + WAITS)
     }
 
     /// The answer it took is not the answer: it takes another.
@@ -466,6 +469,18 @@ mod tests {
         sign_ins.answered("check-4", "code=d", now).unwrap().asking = true;
         assert!(sign_ins.answered("check-4", "code=d", later).is_ok());
         assert!(sign_ins.of_account((&music, "family"), later).is_some());
+        // For as long again at most: a service that has not answered by then will not.
+        let last = later + WAITS - Duration::from_secs(1);
+        assert!(sign_ins.of_account((&music, "family"), last).is_some());
+        assert!(
+            sign_ins
+                .of_account((&music, "family"), later + WAITS)
+                .is_none()
+        );
+        assert_eq!(
+            sign_ins.answered("check-4", "code=d", later + WAITS).err(),
+            Some(NotTaken::NotBegun)
+        );
 
         // Ended, it is gone.
         sign_ins.end((&music, "family"));

@@ -103,8 +103,9 @@ impl Operation for FinishSignIn {
 /// service's refusal. The node finds the sign-in by its state, so the page need not know which account it is for.
 ///
 /// Answered and refused as `account.sign-in.finish` is, and the source and the account are named in the answer. A
-/// state of no sign-in that waits, or of one begun more than ten minutes before, is refused with `conflict`
-/// (`not-begun`); a state that has been answered with another code is refused with `conflict` (`answered`), so that
+/// state of no sign-in that waits, or of one begun more than ten minutes before (twenty while its source asks its
+/// service about an answer), is refused with `conflict` (`not-begun`); a state that has been answered with another
+/// code is refused with `conflict` (`answered`), so that
 /// the first answer is the one that counts; the service's refusal, as when the person did not agree, with
 /// `permission` (`refused-by-service`). Refused with `validation` (`malformed`) unless it has exactly one of `code`
 /// and `error`.
