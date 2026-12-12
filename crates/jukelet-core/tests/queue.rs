@@ -872,12 +872,18 @@ fn an_artist_plays_from_its_first_tracks_and_the_others_follow_when_they_come() 
     assert_eq!(asked(&ends(&mut core, play)), None);
 }
 
-/// An artist whose `core.next` says `none` plays one track, and nothing more is asked of its source.
+/// The albums of an artist that come after its session ended are still its queue's: played again, the item goes on
+/// through them in an order drawn when they came, as `core.next: shuffle` says for the artist.
 #[test]
-fn an_artist_that_goes_on_with_nothing_asks_for_no_albums() {
+fn the_albums_of_an_artist_that_come_after_its_session_ended_are_shuffled_too() {
     let config = with_keys(json!({
-        "behaviours": { "artist": { "core.on-enter": "play", "core.next": "none" } }
+        "templates": { "player": { "slots": {
+            "toggle": { "anchor": "row -1, column 2", "action": "playback.play-pause" }
+        } } },
+        "behaviours": { "artist": { "core.on-enter": "play", "core.next": "shuffle" } }
     }));
+    // The key of play and pause is the second of the last of the three rows, as its slot says.
+    let toggle = 11;
     let mut setup = setup(&config);
     setup.items[1].item_type = Some(ItemType::Artist);
     let mut core = attached(Core::new(setup));
@@ -885,16 +891,77 @@ fn an_artist_that_goes_on_with_nothing_asks_for_no_albums() {
     let outputs = core.step(Input::EntriesListed {
         surface: DECK,
         item: id(FOLDER),
-        entries: vec![item_of(ZEBRA, "Zebra"), item_of(APPLE, "apple")],
+        entries: vec![item_of(ZEBRA, "Zebra")],
         released: Default::default(),
     });
     let (play, _, _) = asked(&outputs).expect("the artist plays");
-    assert!(
-        !(effects(&outputs).iter()).any(|effect| matches!(effect, Effect::ListArtist { .. })),
-        "{outputs:?}"
-    );
     report(&mut core, play, Transport::Playing);
-    assert_eq!(asked(&ends(&mut core, play)), None);
+    core.step(Input::StopRequested {
+        output: key("speaker"),
+    });
+    report(&mut core, play, Transport::Stopped);
+
+    let others: Vec<String> = (11..18)
+        .map(|n| format!("itm_000000000000000000000000{n}"))
+        .collect();
+    let mut listed = vec![item_of(ZEBRA, "Zebra")];
+    listed.extend(others.iter().map(|other| item_of(other, other)));
+    let in_order: Vec<ItemId> = listed.iter().map(|item| item.id).collect();
+    core.step(Input::ArtistListed {
+        output: key("speaker"),
+        item: id(ZEBRA),
+        entries: listed,
+    });
+
+    let (mut play, item, _) = asked(&core.step(press(toggle))).expect("Zebra plays again");
+    let mut played = vec![item];
+    report(&mut core, play, Transport::Playing);
+    while let Some((next, item, _)) = asked(&ends(&mut core, play)) {
+        played.push(item);
+        report(&mut core, next, Transport::Playing);
+        play = next;
+    }
+    assert_eq!(played[0], id(ZEBRA));
+    assert_ne!(played, in_order, "the order the source listed them in");
+    let (mut sorted, mut all) = (played.clone(), in_order);
+    sorted.sort();
+    all.sort();
+    assert_eq!(sorted, all);
+}
+
+/// An artist whose `core.next` says `none` plays one track, and one whose `core.next` says `group` keeps to the
+/// tracks the press listed: nothing more is asked of its source for either.
+#[test]
+fn an_artist_that_does_not_go_on_with_all_its_tracks_asks_for_no_albums() {
+    for (next, follows) in [("none", None), ("group", Some(id(APPLE)))] {
+        let config = with_keys(json!({
+            "behaviours": { "artist": { "core.on-enter": "play", "core.next": next } }
+        }));
+        let mut setup = setup(&config);
+        setup.items[1].item_type = Some(ItemType::Artist);
+        let mut core = attached(Core::new(setup));
+        core.step(press(1));
+        let outputs = core.step(Input::EntriesListed {
+            surface: DECK,
+            item: id(FOLDER),
+            entries: vec![item_of(ZEBRA, "Zebra"), item_of(APPLE, "apple")],
+            released: Default::default(),
+        });
+        let (play, _, _) = asked(&outputs).expect("the artist plays");
+        assert!(
+            !(effects(&outputs).iter()).any(|effect| matches!(effect, Effect::ListArtist { .. })),
+            "{next}: {outputs:?}"
+        );
+        report(&mut core, play, Transport::Playing);
+        // An answer nobody asked for changes nothing.
+        core.step(Input::ArtistListed {
+            output: key("speaker"),
+            item: id(ZEBRA),
+            entries: vec![item_of(ZEBRA, "Zebra"), item_of(MANGO, "Mango")],
+        });
+        let after = asked(&ends(&mut core, play)).map(|(_, item, _)| item);
+        assert_eq!(after, follows, "{next}");
+    }
 }
 
 #[test]
