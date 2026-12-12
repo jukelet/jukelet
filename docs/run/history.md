@@ -104,8 +104,10 @@ node erase by that date.
 jukelet history delete --profile mia --yes
 ```
 
-deletes the profile's whole history. With `--from` and `--to` it deletes only the plays that started on those days;
-plays without a day go only with the whole history. `--yes` says that you mean it: a deletion cannot be undone. The
+deletes the profile's whole history, its totals with it. With `--from` and `--to` it deletes only the plays that
+started on those days, and the totals of those days, also where the plays are no longer kept; plays without a day go
+only with the whole history. It says how many entries, a start and an end of each play, and how many days' totals it
+deleted. `--yes` says that you mean it: a deletion cannot be undone. The
 history of a profile taken out of the configuration can be deleted the same way.
 
 - A play of the profile that is playing then, and is among what is deleted, is noted no further, not even its end.

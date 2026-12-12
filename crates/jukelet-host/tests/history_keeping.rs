@@ -942,7 +942,7 @@ fn the_name_of_a_history_goes_once_it_is_empty_and_its_profile_is_gone() {
 }
 
 /// The name of a history whose profile is gone stays while totals of it are kept: a play dated ahead that an old play
-/// follows goes with it, and the totals of both days stay, as the household keeps them.
+/// follows goes with it, and the totals of both days stay, as the household keeps them, until the history is deleted.
 #[test]
 fn the_name_of_a_history_stays_while_its_totals_are_kept() {
     let store = Shared::default();
@@ -970,10 +970,30 @@ fn the_name_of_a_history_stays_while_its_totals_are_kept() {
             .keys("history-profiles")
             .contains(&"ghost".to_string())
     );
+
+    let answer = deleted(&mut home.node, &delete("ghost", None, None, None));
+    assert_eq!(
+        answer,
+        Deleted {
+            entries: 0,
+            days: Some(2),
+            more_after: None
+        }
+    );
+    assert!(
+        !store
+            .keys("history-profiles")
+            .contains(&"ghost".to_string())
+    );
+    assert!(store.keys("history-totals/ghost").is_empty());
+    assert!(store.keys("history-days/ghost").is_empty());
+    assert!(store.get("history-folded", "ghost").unwrap().is_none());
+    assert_eq!(store.keys("purge-owed"), ["history"]);
 }
 
-/// A whole history goes in one part, with its name; the trail says who deleted it, and the batch owes a purge and new
-/// snapshots. The node purges once no key moved and nothing sounded for 30 s, and the record of the purge goes.
+/// A whole history goes in one part, with its totals, its day index, the record of its fold and its name; the trail
+/// says who deleted it, and the batch owes a purge and new snapshots. The node purges once no key moved and nothing
+/// sounded for 30 s, and the record of the purge goes.
 #[test]
 fn a_whole_history_goes_with_its_name_and_owes_a_purge_and_new_snapshots() {
     let store = Shared::default();
@@ -982,16 +1002,25 @@ fn a_whole_history_goes_with_its_name_and_owes_a_purge_and_new_snapshots() {
         &[play(1, Some("2026-12-02")), play(2, Some("2026-12-03"))].concat(),
     );
     let mut home = start("whole", HOME, &store);
+    assert_eq!(
+        store.keys("history-totals/mia"),
+        ["2026-12-02", "2026-12-03"]
+    );
     let answer = deleted(&mut home.node, &delete("mia", None, None, None));
     assert_eq!(
         answer,
         Deleted {
             entries: 4,
+            days: Some(2),
             more_after: None
         }
     );
     assert!(titles(&mut home.node, "mia").is_empty());
     assert!(store.keys("history-profiles").is_empty());
+    for collection in ["history-totals/mia", "history-days/mia"] {
+        assert!(store.keys(collection).is_empty(), "{collection}");
+    }
+    assert!(store.get("history-folded", "mia").unwrap().is_none());
     assert_eq!(store.keys("purge-owed"), ["history"]);
     let snapshots = store.keys("snapshots-owed");
     assert!(

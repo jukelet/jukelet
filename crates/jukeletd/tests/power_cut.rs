@@ -503,7 +503,7 @@ fn a_deletion_cut_off_before_its_purge_is_purged_at_the_next_start() {
         "history.delete",
         r#"{"profile":"everyone","from":"2026-12-05","to":"2026-12-06"}"#,
     );
-    assert_eq!(deleted, r#"{"entries":96}"#);
+    assert_eq!(deleted, r#"{"days":2,"entries":96}"#);
     program.0.kill().expect("the program is killed");
     program.0.wait().unwrap();
     disk.cut();
