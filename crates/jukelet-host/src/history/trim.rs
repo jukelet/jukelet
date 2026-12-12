@@ -96,7 +96,8 @@ pub(crate) struct Jump {
 }
 
 /// A deletion of history that the audit trail has, and that a further part goes on from: who asked for it, what it
-/// deletes, and the position the node answered to go on after. A part that asks for anything else is audited anew.
+/// deletes, the position the node answered to go on after, and when, in the node's running time. A part that asks for
+/// anything else, or more than [`GOES_ON_WITHIN`] later, is audited anew.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Deleting {
     pub(crate) caller: crate::caller::Caller,
@@ -104,7 +105,13 @@ pub(crate) struct Deleting {
     pub(crate) from: Option<String>,
     pub(crate) to: Option<String>,
     pub(crate) after: u64,
+    pub(crate) answered: Duration,
 }
+
+/// How long after a part of a deletion the next part may go on from it without an entry of its own in the audit trail.
+/// A client asks for the parts one after another; a part asked later is audited anew, so that a deletion left half-way
+/// and taken up hours later is said again, with what was recorded since.
+pub(crate) const GOES_ON_WITHIN: Duration = Duration::from_secs(60);
 
 /// A purge that the node owes.
 #[derive(Debug, Default)]

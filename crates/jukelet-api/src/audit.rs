@@ -145,7 +145,8 @@ pub enum Audited {
     },
     /// A profile's history was deleted (`history.delete`): of the plays that started on the household dates from
     /// `from` to `to`, or all of it without them; never what it held. Written in the batch of the deletion's first
-    /// part, so that a deletion the trail cannot record is not made.
+    /// part, so that a deletion the trail cannot record is not made. It marks where a deletion began, which is made in
+    /// parts: one left half-way keeps it, and a part asked more than a minute after the one before has its own.
     HistoryDeleted {
         #[schemars(with = "String")]
         profile: ConfigKey,

@@ -1042,14 +1042,14 @@ impl Node {
         let mut batch = Vec::new();
         let mut audited = None;
         let goes_on = (delete.after).is_some_and(|after| {
-            self.keeping.deleting.as_ref()
-                == Some(&history_trim::Deleting {
-                    caller: caller.clone(),
-                    profile: profile.clone(),
-                    from: delete.from.clone(),
-                    to: delete.to.clone(),
-                    after,
-                })
+            self.keeping.deleting.as_ref().is_some_and(|last| {
+                last.caller == *caller
+                    && last.profile == *profile
+                    && last.from == delete.from
+                    && last.to == delete.to
+                    && last.after == after
+                    && self.running.saturating_sub(last.answered) <= history_trim::GOES_ON_WITHIN
+            })
         });
         if !goes_on {
             let what = Audited::HistoryDeleted {
@@ -1110,6 +1110,7 @@ impl Node {
             from: delete.from.clone(),
             to: delete.to.clone(),
             after,
+            answered: self.running,
         });
         Ok(Deleted {
             entries: part.entries,

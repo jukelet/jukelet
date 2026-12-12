@@ -1627,10 +1627,10 @@ export interface components {
          *     answers where to go on, and the next call asks with `after`. Each part is written to the store in one batch, with
          *     its entry in the audit trail (the profile and the period, never what was deleted), that a purge is owed, and that
          *     the automatic snapshots taken before it are to be replaced. A part that goes on from the call before it, by the same
-         *     caller, after the position that call answered, needs no entry of its own; every other call has one. The node
-         *     purges once it is idle, or at its next start for a large database; until then what was deleted may be read back
-         *     from the database file. Backups and exports made before keep what they hold: whoever deletes a history deletes
-         *     those too.
+         *     caller, after the position that call answered, within a minute, needs no entry of its own; every other call has
+         *     one. The node purges once it is idle, or at its next start for a large database; until then what was deleted may be
+         *     read back from the database file. Backups and exports made before keep what they hold: whoever deletes a history
+         *     deletes those too.
          *
          *     Whoever may correct the profile's progress and counters may delete its history: an administrator, a member, or a
          *     program on the node's machine, of a profile whose history it may view or a private profile of its own. Any other
