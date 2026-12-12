@@ -183,20 +183,23 @@ alongside A4–A6.
   manifest whatever the folder is called. Reason: two folders could then hold one pack, whose entities would be defined
   twice, and an import or an update finds the pack by its namespace without reading every manifest. Put to the owner,
   built as recommended in B2.
-- **D361**, **A pack that fails its checks:** decided by the owner on 2026-12-12. A node leaves the pack out, whole,
-  and runs the rest: it starts, and it applies a change of the files, without the pack. A pack fails its checks when
+- **D361**, **A pack that fails its checks:** decided by the owner on 2026-12-12. A node leaves the pack out, whole, and
+  runs the rest: it starts, and it applies a change of the files, without the pack. A pack fails its checks when
   `jukelet pack check` would refuse it, when its folder is misnamed or cannot be read, when a document of it is not
   valid YAML, and when its namespace is the key of a household's source or tree (D365); a file or a link in the folder
-  of packs is left out too. The log says what is left out and why, with the file and the line in the pack, when the node
-  starts and whenever the files change; `jukelet config check` and `jukelet pack check` report it as a problem and exit
-  with 1, so only a running node is lenient. A household's document that names what a pack left out defines is a
-  problem that names the pack, and it still refuses the configuration: at the start the node does not start, and on a
-  change it runs on as it was. Leaving out the household's profile, placement or rule instead would change what the
-  household wrote, and a profile without its home screen takes its stations with it. Built first, and recommended
-  then: a pack that fails refuses the configuration, as a broken document of the household's does, so that a
-  configuration is applied whole or not at all (S-25); a node that starts again with such a pack did not start, as it
-  keeps no last good configuration. Not built: a WebUI panel that lists the packs left out, open work beside row M8 of
-  `plan-0.5.md`; `node.overview` has no place for what is wrong with the configuration.
+  of packs is passed over too, as no pack. What the managed layer says of an entity in the pack's namespace, as the
+  panel's change of one of its tiles, is left out with it, the file as it is, and named in the pack's notice; it is
+  applied again once the pack passes its checks (found by the review's re-check). The log says what is left out and why,
+  with the file and the line in the pack, when the node starts and whenever the files change; `jukelet config check` and
+  `jukelet pack check` report it as a problem and exit with 1, so only a running node is lenient. A household's document
+  that names what a pack left out defines is a problem that names the pack, by its message or the keys that lead to it,
+  and it still refuses the configuration: at the start the node does not start, and on a change it runs on as it was.
+  Leaving out the household's profile, placement or rule instead would change what the household wrote, and a profile
+  without its home screen takes its stations with it. Built first, and recommended then: a pack that fails refuses the
+  configuration, as a broken document of the household's does, so that a configuration is applied whole or not at all
+  (S-25); a node that starts again with such a pack did not start, as it keeps no last good configuration. Not built: a
+  WebUI panel that lists the packs left out, open work beside row M8 of `plan-0.5.md`; `node.overview` has no place for
+  what is wrong with the configuration.
 - **D362**, **Exploring a pack's tree:** a placement explores a pack's tree as `<ns>/<tree>` and a node of it as
   `<ns>/<tree>/<node>`; where the first word names neither a source nor a tree, the first two are the tree's key. The
   other choice is a map, `explore: { tree, node }`. Reason: `explore` stays one text as the household writes it, and a
