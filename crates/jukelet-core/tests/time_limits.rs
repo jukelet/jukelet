@@ -153,6 +153,7 @@ fn setup(config: &Config) -> Setup {
         finished_rule: config.finished_rule,
         gestures: config.gestures,
         rules: config.rules.clone(),
+        scenes: config.scenes.clone(),
         ..Default::default()
     }
 }
@@ -534,6 +535,58 @@ fn every_press_starts_a_sleep_timer_from_the_last_press_again() {
     let outputs = clock(&mut core, NOON + 19 * 60_000, true);
     assert!(fade_started(&outputs), "{outputs:?}");
     assert!(stopped(&go_by(&mut core, 5_000)));
+}
+
+/// A volume set or a scene run through the API does first what a press on the station does: the sleep timer that
+/// every press starts again starts again from then, so that what plays stops that long after it, as after a press.
+#[test]
+fn the_api_starts_a_sleep_timer_from_the_last_press_again_as_a_press_does() {
+    let rules = json!({
+        "sleep": {
+            "scope": "household",
+            "when": { "press": "home/wolf" },
+            "then": [ {
+                "do": "playback.stop",
+                "with": { "after": "10m", "from": "last-press", "fade": "5s" }
+            } ]
+        }
+    });
+    let mut document = document(rules);
+    document["scenes"] =
+        json!({ "softer": { "steps": [ { "do": "volume.set", "with": { "percent": 20 } } ] } });
+    let config =
+        validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
+    let asked = [
+        Input::SetVolume {
+            output: output(),
+            percent: 20,
+        },
+        Input::RunScene {
+            station: key("hall"),
+            scene: key("softer"),
+            user: None,
+        },
+    ];
+    for asked in asked {
+        let mut core = start(&config);
+        playing(&mut core, WOLF_KEY);
+        clock(&mut core, NOON + 9 * 60_000, true);
+        let outputs = core.step(asked);
+        assert!(
+            event(
+                &outputs,
+                |event| matches!(event, Event::TimerStarted { deadline_ms, .. }
+                if *deadline_ms == NOON + 19 * 60_000)
+            ),
+            "the timer starts again: {outputs:?}"
+        );
+        answer(&mut core, &outputs);
+        let outputs = clock(&mut core, NOON + 11 * 60_000, true);
+        assert!(!fade_started(&outputs) && !stopped(&outputs), "{outputs:?}");
+        let outputs = clock(&mut core, NOON + 19 * 60_000, true);
+        assert!(fade_started(&outputs), "{outputs:?}");
+        assert!(stopped(&go_by(&mut core, 5_000)));
+    }
 }
 
 /// What is wrong with a limit of time or a fade is said where it is written.

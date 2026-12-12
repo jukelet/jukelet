@@ -133,6 +133,9 @@ pub struct Setup {
     pub trees: Vec<tree::TreeSetup>,
     /// The modes (F-PRF-13, D157), which rules and the API start on a station.
     pub modes: Vec<mode::Mode>,
+    /// The scenes by their keys (F-ACT-5): the actions of each one's steps, which the API runs on a station
+    /// ([`Input::RunScene`]).
+    pub scenes: BTreeMap<ConfigKey, Vec<rules::Action>>,
     /// For each output instance that names any, the account at a source's service that its devices play the source's
     /// items with where they play the service with an account of their own (F-OUT-6, contract 0.15): by the instance,
     /// then by the source. Without one, the account the configuration gives the source for nobody in particular.
@@ -388,6 +391,20 @@ pub enum Input {
     },
     /// End the mode active on a station, as a rule's `mode.stop` does; nothing if none is.
     StopMode { station: ConfigKey },
+    /// A user of the remote asked for the volume of `output` (`playback.set-volume`): it is set as a `volume.set` key
+    /// of the station that plays on the output sets it, within that station's ceiling, after what a press of one of the
+    /// station's keys does first: a fade that yields to a press ends, and the timers a press starts again start again.
+    /// An output on which no station plays changes nothing ([`Event::VolumeRefused`]).
+    SetVolume { output: ConfigKey, percent: u8 },
+    /// A user of the remote asked for a scene to run on `station` (`scene.run`): its steps run as a key of the station
+    /// that runs the scene runs them, refused as a whole if one would be ([`Event::SceneRefused`]). What it plays
+    /// belongs to the station's active profile and starts a session of the user's, by the name the node knows the user
+    /// by; none for whoever asks without one.
+    RunScene {
+        station: ConfigKey,
+        scene: ConfigKey,
+        user: Option<String>,
+    },
     /// Someone asked for this profile to be the active profile of `station` (F-PRF-2). If it is one of the station's
     /// selectable profiles and not the active one, it becomes active and every surface of the station goes to its home
     /// ([`Event::ProfileSwitched`]); if it is not selectable, or the setup has no such station, nothing changes
@@ -1012,6 +1029,14 @@ pub enum Event {
         surface: SurfaceId,
         step: usize,
     },
+    /// A scene that the API asked to run on a station was refused as a whole, since its step at `step`, counted from 0
+    /// with the steps of the scenes it runs in their places, would be refused: no step ran. The step's own refusal
+    /// comes before it; a step that no key runs ([`Core::not_for_a_key`]) comes with none.
+    SceneRefused {
+        station: ConfigKey,
+        scene: ConfigKey,
+        step: usize,
+    },
     /// `volume.set` asked for more than the station's ceiling, and the volume is set to the ceiling (ADR 0009): the
     /// key is marked as refused, as a volume key at the ceiling is, and a list of steps goes on. Without a surface, a
     /// rule's action asked (D101).
@@ -1524,6 +1549,8 @@ pub struct Core {
     timers: timer::Timers,
     /// The modes of the configuration, by their keys (D157).
     mode_setups: BTreeMap<ConfigKey, mode::Mode>,
+    /// The scenes of the configuration, by their keys (F-ACT-5).
+    scenes: BTreeMap<ConfigKey, Vec<rules::Action>>,
     /// The mode active on each station that has one, and its end (D158).
     modes: mode::Modes,
     /// What happened in the step that may set off rules' triggers, for its end (D100), with how many rules in a row
@@ -1966,6 +1993,7 @@ impl Core {
             schedules: schedule::Schedules::default(),
             timers: timer::Timers::default(),
             mode_setups: by_mode(setup.modes),
+            scenes: setup.scenes,
             modes: mode::Modes::default(),
             occurred: Vec::new(),
             chain: playback::Cause::default(),
@@ -8303,6 +8331,7 @@ impl Core {
                     rules,
                     trees,
                     modes,
+                    scenes,
                     output_accounts,
                     history,
                 } = *setup;
@@ -8312,6 +8341,7 @@ impl Core {
                 self.counters.set(counters_of(&rules));
                 self.rules = rules;
                 self.mode_setups = by_mode(modes);
+                self.scenes = scenes;
                 self.trees = by_key(trees);
                 let writes = self.series.set(series);
                 self.pending.extend(writes);
@@ -8385,6 +8415,12 @@ impl Core {
                 Some(s) => self.stop_mode(s, None, ModeEnding::Stopped),
                 None => Vec::new(),
             },
+            Input::SetVolume { output, percent } => self.set_volume(&output, percent),
+            Input::RunScene {
+                station,
+                scene,
+                user,
+            } => self.run_scene(station, scene, user),
             Input::OutputAttached { output, accepts } => {
                 self.volumes.attach(output.clone());
                 self.playback.attach(output, accepts)
@@ -9163,9 +9199,16 @@ impl Core {
     /// A key of `surface` went down: the fade of its station's output ends, and the timers that a press starts again
     /// start again (D133, D134), whatever the press then does, a refused one too.
     fn pressing(&mut self, surface: SurfaceId) -> Vec<Output> {
-        let Some(s) = self.station_of(surface) else {
-            return Vec::new();
-        };
+        match self.station_of(surface) {
+            Some(s) => self.pressing_at(s),
+            None => Vec::new(),
+        }
+    }
+
+    /// The station `s` is acted on as at a press of one of its keys, also by the API: the fade of its output that
+    /// yields to a press ends, and the timers that a press starts again start again, so that a sleep timer whose fade
+    /// ended still stops what plays later.
+    fn pressing_at(&mut self, s: usize) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let station = self.stations[s].key.clone();
         let mut outputs = Vec::new();
@@ -9690,6 +9733,170 @@ enum LongPress {
     AsAPress,
     Nothing,
     SpeakName,
+}
+
+/// Why a key of a station would not run a step of a scene, which [`Input::RunScene`] refuses before any step runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotForAKey {
+    /// The step starts or stops a mode, which a press does not.
+    Mode,
+    /// The step switches the profile before the last step, and every step of a press acts for one profile.
+    SwitchBeforeLast,
+    /// The step switches to a profile that asks for its PIN on a device (F-PRF-4), where nobody enters it.
+    Pin,
+    /// The step switches the profile, and the station's active profile keeps its devices from switching away from it
+    /// (F-PRF-3).
+    Held,
+}
+
+/// What the API asks of playback and scenes on its own (F-ACT-5, F-ACT-12): the volume of an output and a scene run on
+/// a station, each checked as a key of the station is, for the station's active profile.
+impl Core {
+    /// The volume of `output` in per cent, as the output last reported it; none while it has reported none.
+    pub fn volume(&self, output: &ConfigKey) -> Option<u8> {
+        self.volumes.known(output)
+    }
+
+    /// The station that plays on `output`; none for an output on which no station plays.
+    pub fn station_of_output(&self, output: &ConfigKey) -> Option<&ConfigKey> {
+        (self.stations.iter())
+            .find(|station| station.output == *output)
+            .map(|station| &station.key)
+    }
+
+    /// The steps of the scene `scene`, with the scenes it runs in their places; none for a scene the setup does not
+    /// have.
+    pub fn scene(&self, scene: &ConfigKey) -> Option<&[rules::Action]> {
+        self.scenes.get(scene).map(Vec::as_slice)
+    }
+
+    /// The step, counted from 0 as the scene's steps are with those of the scenes it runs in their places, at which a
+    /// key of `station` would not run a scene of these `steps` now, and why; none if a key would run every step, and
+    /// for a station the setup does not have.
+    pub fn not_for_a_key(
+        &self,
+        station: &ConfigKey,
+        steps: &[rules::Action],
+    ) -> Option<(usize, NotForAKey)> {
+        let station = &self.stations[self.station(station)?];
+        let steps = flat(steps);
+        let last = steps.len().saturating_sub(1);
+        steps.iter().enumerate().find_map(|(index, step)| {
+            let why = match step {
+                rules::Action::StartMode { .. } | rules::Action::StopMode(_) => NotForAKey::Mode,
+                rules::Action::SwitchProfile(_) if index < last => NotForAKey::SwitchBeforeLast,
+                rules::Action::SwitchProfile(_) if station.holds_devices() => NotForAKey::Held,
+                rules::Action::SwitchProfile(profile)
+                    if *profile != station.active
+                        && station
+                            .profiles
+                            .get(profile)
+                            .is_some_and(|chosen| chosen.pin) =>
+                {
+                    NotForAKey::Pin
+                }
+                _ => return None,
+            };
+            Some((index, why))
+        })
+    }
+
+    /// The volume of `output` set to `percent` for a user of the remote ([`Input::SetVolume`]): as a `volume.set` key
+    /// of the station on the output does, after what a press of one of its keys does first ([`Self::pressing_at`]).
+    fn set_volume(&mut self, output: &ConfigKey, percent: u8) -> Vec<Output> {
+        let Some(s) = (self.stations.iter()).position(|station| station.output == *output) else {
+            return vec![Output::Event(Event::VolumeRefused {
+                surface: None,
+                output: output.clone(),
+                reason: VolumeRefusal::OutputUnavailable,
+                rule: None,
+            })];
+        };
+        let mut outputs = self.pressing_at(s);
+        outputs.extend(self.volumes.set(None, output, percent));
+        outputs
+    }
+
+    /// The scene `scene` run on `station` for a user of the remote ([`Input::RunScene`]). A scene with a step that a key
+    /// would not run ([`not_for_a_key`](Self::not_for_a_key)) is refused before any step. Otherwise its steps are first
+    /// run on a copy of the core, as a key's list of steps is: if one would be refused, nothing of any step happens,
+    /// and the scene is refused with that step's refusal. What a press of one of the station's keys does first is done
+    /// first ([`Self::pressing_at`]), on the copy too: a scene that was refused leaves a fade going and the timers as
+    /// they were. A ceiling is no refusal: the volume goes as far as it allows.
+    fn run_scene(
+        &mut self,
+        station: ConfigKey,
+        scene: ConfigKey,
+        user: Option<String>,
+    ) -> Vec<Output> {
+        let (Some(s), Some(steps)) = (self.station(&station), self.scenes.get(&scene)) else {
+            return Vec::new();
+        };
+        let steps: Vec<rules::Action> = flat(steps).into_iter().cloned().collect();
+        let refused = |step| {
+            Output::Event(Event::SceneRefused {
+                station: station.clone(),
+                scene: scene.clone(),
+                step,
+            })
+        };
+        if let Some((step, _)) = self.not_for_a_key(&station, &steps) {
+            return vec![refused(step)];
+        }
+        let mut trial = self.clone();
+        let mut outputs = trial.pressing_at(s);
+        for (index, step) in steps.iter().enumerate() {
+            let done = trial.scene_step(s, step, &user);
+            if done.iter().any(refuses) {
+                let mut refusals: Vec<Output> = done.into_iter().filter(refuses).collect();
+                refusals.push(refused(index));
+                return refusals;
+            }
+            outputs.extend(done);
+        }
+        *self = trial;
+        outputs
+    }
+
+    /// One step of a scene the API runs on the station `s`, as a key of the station does it: for its active profile,
+    /// within its ceiling. `run_scene` has the scenes it runs in their places and refuses the steps no key runs.
+    fn scene_step(&mut self, s: usize, step: &rules::Action, user: &Option<String>) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        match step {
+            rules::Action::VolumeSet(percent) => self.volumes.set(None, &output, *percent),
+            rules::Action::VolumeStep(by) => self.volumes.step(None, &output, *by),
+            rules::Action::Play(item) => {
+                let active = self.stations[s].active.clone();
+                // What the profile plays or paused here, or let go of while paused, goes on from where it is, as after
+                // a press.
+                let start_ms = (self.playback.here(&output, *item, &active))
+                    .or_else(|| self.playback.left(&output, *item, &active))
+                    .unwrap_or_else(|| self.start_of(s, &active, *item, None, None));
+                let origin = SessionOrigin::User {
+                    user: user.clone().unwrap_or_default(),
+                };
+                let whose = Whose::new(active.clone(), origin);
+                self.play(s, None, *item, None, &active, whose, start_ms, None)
+            }
+            rules::Action::SwitchProfile(profile) => {
+                self.switch_profile(s, profile.clone(), Switch::Asked)
+            }
+            rules::Action::Command(command) => self.command(s, None, command),
+            rules::Action::Scene { .. }
+            | rules::Action::StartMode { .. }
+            | rules::Action::StopMode(_) => Vec::new(),
+        }
+    }
+}
+
+/// The steps of a list, with the steps of the scenes it runs in their places, as a key runs them.
+fn flat(steps: &[rules::Action]) -> Vec<&rules::Action> {
+    (steps.iter())
+        .flat_map(|step| match step {
+            rules::Action::Scene { steps, .. } => flat(steps),
+            step => vec![step],
+        })
+        .collect()
 }
 
 /// Whether an output of a step says that the step was refused, which refuses its whole list (ADR 0009). A volume key
