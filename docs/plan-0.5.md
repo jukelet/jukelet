@@ -111,8 +111,8 @@ that would have to go against a recommendation or an accepted ADR still stops an
 
 A decision number names one decision in the whole project. D235 to D252 belong to rows of [`plan-0.4.md`](plan-0.4.md)
 that were open on 2026-12-11. This plan has D253 to D297, D311 to D313, D315, D316, D318, D370 to D389, D391, D400
-to D408, D410 and D450 to D455; [`plan-0.6.md`](plan-0.6.md) has D298 to D310. A new one takes the number after the
-highest in all of `docs/plan-*.md`.
+to D408, D410, D450 to D455 and D495 to D498; [`plan-0.6.md`](plan-0.6.md) has D298 to D310. A new one takes the
+number after the highest in all of `docs/plan-*.md`.
 
 ### Stage P
 
@@ -409,7 +409,7 @@ There is one false positive: "D5" in a melody at `crates/jukelet-web/tests/deck.
 | M5 | `schemas.yml`, run only when `schemas/**` changes; both CLIs pinned; a `redocly.yaml` that turns off `security-defined` and the 4XX rule until sign-in exists. **Needs** – | no | built (2026-12-11): `.github/workflows/schemas.yml` runs on pull requests that change `schemas/**`, `tools/schemas/**` or the workflow, and lints both documents with `@redocly/cli` 2.90.0 and `@asyncapi/cli` 6.3.1, pinned in `tools/schemas/package.json` and by its lockfile. `tools/schemas/redocly.yaml` turns off `security-defined` and `operation-4xx-response` until sign-in exists, and `no-empty-servers` too: each node's address is its own, and OpenAPI reads a missing `servers` as `/`; that was chosen over adding `servers`, so that this row changes no generated file while other rows regenerate them. Known warnings, which stay: 18 of `no-unused-components`, 16 of them the inputs of queries, whose fields the document spells out as parameters of the address, and `Message` and `Subscribe`, the event stream's, kept so that a client generated from the document has their types; one of `no-illogical-composition-keywords`, the `oneOf` of `BringBack`, whose enum has one way to finish a sign-in so far. AsyncAPI notes that version 3.1.0 exists. |
 | M6a–f | Remove the references by area: core (749), host (256), plugins (140), the small crates (≈100), `jukelet-api` (36; regenerates `schemas/*.json` and `api-types.ts`), tools, `Cargo.toml` and `ci.yml` | no | not started |
 | M7 | A seconds-long grep in the `check` job that fails on new references | no | not started |
-| M8 | The WebUI shows the plugin instances that failed (`failed` of `node.overview`: what happened, how often, when the instance is made anew) and gives a way back from a browser. Open work left by M2: an instance given up comes back only when the node starts again or its own settings change; reloading an unchanged configuration makes nothing anew, and no page shows `failed`. Open work beside it, left by D361 of `plan-0.6.md`: the packs a node leaves out because they fail their checks, each with what is wrong with it, are said only in the log and by `jukelet config check`; no page shows them, and `node.overview` has no place for them. Changed by J2 (2026-12-12): the same page shows `state-replaced` of `node.overview`, how the node replaced a damaged state database (what the check said, the files kept, the snapshot it started from or a new state), and gives a way to clear it from a browser; that needs a command that deletes `state-replaced.json`; until then deleting the file clears it at the next start. **Serves** F-PLG-4. **Files** `webui/src/`, `crates/jukelet-host/src/node/contain.rs`. **Needs** M2 | no | not started |
+| M8 | The WebUI shows the plugin instances that failed (`failed` of `node.overview`: what happened, how often, when the instance is made anew) and gives a way back from a browser. Open work left by M2: an instance given up comes back only when the node starts again or its own settings change; reloading an unchanged configuration makes nothing anew, and no page shows `failed`. Open work beside it, left by D361 of `plan-0.6.md`: the packs a node leaves out because they fail their checks, each with what is wrong with it, are said only in the log and by `jukelet config check`; no page shows them, and `node.overview` has no place for them. Changed by J2 (2026-12-12): the same page shows `state-replaced` of `node.overview`, how the node replaced a damaged state database (what the check said, the files kept, the snapshot it started from or a new state), and gives a way to clear it from a browser; that needs a command that deletes `state-replaced.json`; until then deleting the file clears it at the next start. **Serves** F-PLG-4. **Files** `webui/src/`, `crates/jukelet-host/src/node/contain.rs`. **Needs** M2 | no | built (2026-12-12): a box "Needs attention" at the top of the WebUI's page, shown only while `node.overview` says something, says in words for the household each plugin instance that failed, how the node replaced a damaged state database and which copies it could not make, with what to do, and the node's own words under "Details" (D497). "Try again" sends `plugin.restart`, which makes an instance that waits or was given up anew at the node's next step and forgets its failures, written to the audit trail first (D495): as designed, each press so buys up to five more restarts at the short waits before the instance is given up again, and each press is in the trail; the button does nothing more while its call runs; "Remove notice" sends `node.clear-state-replaced`, which deletes `state-replaced.json` and nothing else, written to the audit trail first (D496). A damaged database is no longer kept under a name that a file has already (D498), the open point of the follow-ups of J2. The page `docs/use/needs-attention.md` has a picture made by the end-to-end tests. Both commands need the permission to administer the node (ADR 0023), as they change what the node runs and delete a file of its state: the node checks it first, the table of permissions and the API's reference name it, and the WebUI offers the box's buttons only to a caller who administers the node, telling anyone else who can. Left out: the packs a node leaves out are still not shown; a later field of `node.overview` takes them from `Running::left_out`, with `Running::notes` (#255) for what the node says of the packs it runs. Not verified: a real plugin that fails, and the box in a browser against a node that really has something to show: the end-to-end tests give the page's view of the overview a failed instance, a repair and a copy not made, and send the commands to the demo, which has none; the picture is not compared in CI |
 
 **Can run in parallel:** M5 with everything. The M6 rows with each other.
 
@@ -437,6 +437,37 @@ There is one false positive: "D5" in a melody at `crates/jukelet-web/tests/deck.
 - **D410**, **When the watchdog names a call that holds the node:** after 1 s, once per call, and once more when it
   returns. Reason: ten times the press-feedback budget (100 ms), so that a call that holds presses back is named and
   an ordinary one is not. Not measured on a Raspberry Pi. Built in M3.
+- **D495**, **A way back for a plugin instance that failed** (M8): the command `plugin.restart` names an instance as
+  `failed` of `node.overview` names it (kind, name, and the station of a surface). The node makes it anew at its next
+  step, whether it waits for that or was given up, and forgets its failures, as a change of its settings does: one
+  more failure then makes it wait a second, not give it up again. An instance that does not fail now is refused with
+  `conflict` (`not-failed`), which a page that showed it a moment before meets when it came back by itself. The audit
+  trail gets `plugin-restarted` (who, and the instance as the command names it) before the node makes it anew, and
+  a restart the trail cannot record is refused with `unavailable` (`not-audited`) and changes nothing: the command
+  changes what the node does and is meant for administrators, as `node.clear-state-replaced` is (D496). Not offered
+  to assistants. Reason: once what made it fail is put
+  right, it can be tried again without starting the node again, which a household cannot do from a browser. **Put to
+  the owner, built as recommended.**
+- **D496**, **Clearing `state-replaced`** (M8): `node.clear-state-replaced` takes no fields; the program hands the
+  node a way to delete `state-replaced.json` of its state folder and nothing else, and a folder under that name is
+  left and refused. The audit trail gets `state-replaced-cleared` before the file is deleted, nothing is deleted when
+  it cannot, and a deletion that then fails is followed by `state-replaced-not-cleared` with the entry's position,
+  as for users. A file that is gone already is cleared; a node that says no replacement answers that it is done,
+  writes nothing and deletes nothing, so a second page that asks again meets no error. The damaged database stays.
+  Not offered to assistants. Reason: no caller can name another file, and the trail says who cleared it, as F-MCP-5
+  asks of every change. **Put to the owner, built as recommended.**
+- **D497**, **How the WebUI shows what needs attention** (M8): one box at the top of the page, there only while the
+  overview says something, so the page claims nothing when all is well; each part says what happened and what to do
+  in the household's words, without file names, with the node's own words under "Details" for whoever helps. The page
+  asks again every 15 s and after each action. In English, as the whole WebUI is. Its picture in the documentation is
+  made by the end-to-end tests with `JUKELET_UPDATE_SCREENS=1`, in English, UTC and the light theme, and is not
+  compared in CI, as browsers draw text differently on each system. **Put to the owner, built as recommended.**
+- **D498**, **A damaged database whose name is taken** (the open point of J2's follow-ups): it is kept under the
+  first of its name with `-2`, `-3` and so on after the moment that no file has, neither as itself nor with `-wal`,
+  `-shm` or `-journal` after it; after 100 taken names the replacement is refused and the node does not start.
+  Reason: once no number is left every damaged database is kept under the highest one, and a file left by an earlier
+  replacement could hold the name; keeping a file under a name that is taken did nothing, and the damaged database
+  was then lost. **Put to the owner, built as recommended.**
 
 **Cannot be verified without real devices:**
 - a real Stream Deck or Sonos call that hangs;
