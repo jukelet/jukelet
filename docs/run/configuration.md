@@ -42,8 +42,9 @@ the node that applies it.
 
 An editor of YAML that knows JSON Schema, as VS Code with its YAML extension, checks and completes a file with the
 schema: save what `jukelet config schema --node …` prints and name the file in the editor's settings. The node's
-schema is the one that counts where `jukelet` and the node are of different versions. Write times of day in quotes,
-as `"20:00"`: an editor that reads YAML 1.1 takes `20:00` without them for a number.
+schema is the one that counts where `jukelet` and the node are of different versions, and `jukelet` says so when they
+are. Write times of day in quotes, as `"20:00"`: an editor that reads YAML 1.1 takes `20:00` without them for a
+number.
 
 ## Packs
 

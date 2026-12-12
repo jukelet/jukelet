@@ -1075,17 +1075,23 @@ fn config_schema_prints_this_programs_schema_or_a_nodes() {
     );
     assert!(problems.contains("rules"), "{problems}");
 
-    // A node of another build, whose schema differs from this program's.
+    // A node whose schema differs from this program's: the whole of another version, and a section of this program's
+    // version, which a node never answers beside the other but which shows when the note is left out.
+    let ours = env!("CARGO_PKG_VERSION");
     let node = answering(&[
         (
             "/api/v1/queries/config.schema",
             "200 OK",
-            r#"{"title":"the node's whole"}"#,
+            r#"{"title":"the node's whole","x-jukelet-version":"0.0.1-other"}"#,
         ),
         (
             "/api/v1/queries/config.schema?section=rules",
             "200 OK",
-            r#"{"description":"the node's rules"}"#,
+            concat!(
+                r#"{"description":"the node's rules","x-jukelet-version":""#,
+                env!("CARGO_PKG_VERSION"),
+                r#""}"#
+            ),
         ),
         (
             "/api/v1/queries/config.schema?section=cards",
@@ -1094,12 +1100,20 @@ fn config_schema_prints_this_programs_schema_or_a_nodes() {
         ),
     ]);
     let (code, out, problems) = jukelet(here, &["config", "schema", "--node", &node]);
-    assert_eq!((code, problems.as_str()), (Some(0), ""));
-    assert_eq!(out, "{\n  \"title\": \"the node's whole\"\n}\n");
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        problems,
+        format!(
+            "jukelet: the node runs Jukelet 0.0.1-other and this program is of {ours}; the schema is the node's\n"
+        )
+    );
+    let whole: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(whole["title"], "the node's whole");
     let arguments = ["config", "schema", "--section", "rules", "--node", &node];
     let (code, out, problems) = jukelet(here, &arguments);
     assert_eq!((code, problems.as_str()), (Some(0), ""));
-    assert_eq!(out, "{\n  \"description\": \"the node's rules\"\n}\n");
+    let rules: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(rules["description"], "the node's rules");
     let arguments = ["config", "schema", "--node", &node, "--section", "cards"];
     let (code, out, problems) = jukelet(here, &arguments);
     assert_eq!((code, out.as_str()), (Some(1), ""));
