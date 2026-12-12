@@ -1112,11 +1112,18 @@ profiles:
   the relay page takes it (`origin-not-the-page`, `origin-not-local`). The relay page then sends the browser to
   `<origin>/accounts/finish`, which the node serves as the WebUI, and the page completes the sign-in with
   `account.sign-in.complete`, which takes the state and the code, or the service's `error`. Without an origin the
-  relay page shows the address to copy, and `account.sign-in.finish` takes it. Both answer `pending` while the source
-  asks its service, and then who signed in or a typed refusal (`not-the-answer`, `not-begun`, `answered`,
-  `refused-by-service`, `unreachable`); a code without its state is not the answer. A begun sign-in waits ten minutes
-  for its answer, longer only while the source asks its service, and the first answer that comes for it is the only
-  one taken. The node keeps begun sign-ins in memory only and writes nothing that was brought back to its log.
+  relay page shows the address to copy, and `account.sign-in.finish` takes it, whole, as it takes an address of the
+  household's own that a source's `redirect` names. Both answer `pending` while the source asks its service, and then
+  who signed in or a typed refusal (`not-the-answer`, `not-begun`, `answered`, `refused-by-service`, `unreachable`); a
+  code without its state is not the answer. A begun sign-in waits ten minutes for its answer, and ten more at most while
+  the source asks its service. The first answer that comes for it, by either command, is the only one taken, until the
+  source finds it not to be the answer or cannot ask its service about it. The node keeps begun sign-ins in memory only
+  and writes nothing that was brought back to its log.
+- `node.overview` names for each source with accounts the address its service sends a sign-in back to (`redirect`,
+  contract 0.18's `redirect-address`, D358). The WebUI shows it as the Redirect URI to register. Where it is not the
+  relay page, and where the WebUI is open at an address that the relay page does not count as local
+  (`origin-not-local`), the WebUI begins the sign-in without an origin, opens the service's page in a tab of its own
+  and takes the address the browser ended at, pasted back.
   `jukelet accounts sign-in <source> <account>` does both steps and reads the pasted address from the terminal, not
   from the command line, so that it stays out of the shell's history.
 - Beginning a sign-in ends the one begun before for the account: what was brought back for the earlier one is refused
