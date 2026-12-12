@@ -236,6 +236,12 @@ pub struct SourceDetails {
     /// The plugin that runs it, as the configuration names it: what the source's service asks of a household, as an
     /// app of its own at the service, depends on it.
     pub plugin: String,
+    /// The address its service sends a browser back to once a person agreed to a sign-in, as the household registers
+    /// it with its app at the service (OAuth's redirect URI), if the source says. Where it is the project's relay
+    /// page, `https://auth.jukelet.org/callback`, the relay page sends the browser on to the node's page that began
+    /// the sign-in; anywhere else, the person copies the address the browser ended at for `account.sign-in.finish`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect: Option<String>,
     /// Its accounts, in the order of their keys.
     pub accounts: Vec<AccountDetails>,
     /// Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is

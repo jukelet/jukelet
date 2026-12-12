@@ -449,6 +449,7 @@ fn the_overview_of_a_node() {
         sources: vec![jukelet_api::node::SourceDetails {
             source: "stream".parse().unwrap(),
             plugin: "spotify".into(),
+            redirect: Some("https://auth.jukelet.org/callback".into()),
             accounts: vec![jukelet_api::node::AccountDetails {
                 account: "kids".into(),
                 label: "The children's".into(),
@@ -518,6 +519,7 @@ fn the_overview_of_a_node() {
             "sources": [{
                 "source": "stream",
                 "plugin": "spotify",
+                "redirect": "https://auth.jukelet.org/callback",
                 "accounts": [
                     {
                         "account": "kids", "label": "The children's", "default": true, "signed-in": false,

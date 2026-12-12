@@ -1171,6 +1171,8 @@ pub struct Node {
     /// What each source last said of an account beside whether it is signed in: when its sign-in runs out, in
     /// seconds since 1970, and why it is not kept (contract 0.10). Only what a notice is made of is kept.
     accounts_said: BTreeMap<ConfigKey, BTreeMap<Slug, AccountSaid>>,
+    /// The redirect address each source with accounts last said, as `node.overview` names it.
+    redirects: BTreeMap<ConfigKey, String>,
     /// How long until the sources are asked for their accounts again.
     accounts_in: Duration,
     /// Whether a source answered that it needs a sign-in since the sources were asked for their accounts: they are
@@ -1514,6 +1516,7 @@ impl Node {
             listed_for: BTreeMap::new(),
             accounts: BTreeMap::new(),
             accounts_said: BTreeMap::new(),
+            redirects: BTreeMap::new(),
             accounts_in: ACCOUNTS_EVERY,
             accounts_now: false,
             accounts_unsaid: BTreeMap::new(),
@@ -3883,6 +3886,9 @@ impl Node {
         self.accounts_unsaid.retain(|key, _| configured(key));
         self.accounts_unknown.retain(|key, _| configured(key));
         self.refusing.retain(|key| configured(key));
+        self.redirects.retain(|key, _| {
+            (self.config.sources.get(key)).is_some_and(|source| !source.accounts.is_empty())
+        });
         let mut now = BTreeMap::new();
         let mut said_now = BTreeMap::new();
         let mut back = false;
@@ -3896,6 +3902,16 @@ impl Node {
             let Some(instance) = self.sources.get_mut(key) else {
                 continue;
             };
+            // The redirect address is the source's to say, from its settings; one it cannot say now stays as it was.
+            match instance.plugin.redirect_address() {
+                Ok(Some(redirect)) => {
+                    self.redirects.insert(key.clone(), redirect);
+                }
+                Ok(None) => {
+                    self.redirects.remove(key);
+                }
+                Err(_) => {}
+            }
             let before = self.accounts.get(key);
             let states = match instance.plugin.accounts() {
                 Ok(states) => states,

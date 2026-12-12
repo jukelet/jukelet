@@ -2590,6 +2590,13 @@ export interface components {
             /**
              * @description Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is
              *     signed out, the tiles of all its items show "authorisation needed", whoever listens: the source has no
+            /**
+             * @description The address its service sends a browser back to once a person agreed to a sign-in, as the household registers
+             *     it with its app at the service (OAuth's redirect URI), if the source says. Where it is the project's relay
+             *     page, `https://auth.jukelet.org/callback`, the relay page sends the browser on to the node's page that began
+             *     the sign-in; anywhere else, the person copies the address the browser ended at for `account.sign-in.finish`.
+             */
+            redirect?: string | null;
              *     accounts in the configuration, or reports as signed in an account that its service refuses.
              */
             refuses: boolean;

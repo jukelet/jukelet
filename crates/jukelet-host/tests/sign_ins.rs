@@ -342,6 +342,22 @@ fn only_an_administrator_completes_a_sign_in() {
     );
 }
 
+#[test]
+fn the_overview_names_where_a_sources_service_sends_a_sign_in_back() {
+    let (node, _plugins) = node();
+    let overview = node.overview(&Caller::local()).unwrap();
+    let redirects: Vec<(String, Option<String>)> = (overview.sources.iter())
+        .map(|source| (source.source.to_string(), source.redirect.clone()))
+        .collect();
+    assert_eq!(
+        redirects,
+        [(
+            "streaming".to_owned(),
+            Some("https://sign-in.example/back".to_owned())
+        )]
+    );
+}
+
 /// A server whose node has the streaming source; requests come from this machine, as the guard lets through.
 fn serve() -> Server {
     Server::start("127.0.0.1:0".parse().unwrap(), |_media| {

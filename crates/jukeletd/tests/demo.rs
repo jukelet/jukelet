@@ -269,7 +269,10 @@ fn the_made_up_service_signs_an_account_in_from_a_page_of_the_demo() {
     let (status, overview) = request(&demo.address, "GET", "/api/v1/queries/node.overview", "");
     assert_eq!(status, 200, "{overview}");
     assert!(
-        overview.contains("\"plugin\":\"spotify\",\"refuses\":false,\"source\":\"music\"")
+        overview.contains(
+            "\"plugin\":\"spotify\",\"redirect\":\"https://auth.jukelet.org/callback\",\"refuses\":false,\
+             \"source\":\"music\""
+        )
             && overview.contains("\"account\":\"family\"")
             && overview.contains("\"signed-in\":false"),
         "{overview}"
