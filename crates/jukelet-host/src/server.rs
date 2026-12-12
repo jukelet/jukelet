@@ -43,7 +43,6 @@ use crate::users::Users as KeptUsers;
 use crate::watch::{self, Watch};
 use access::{Access, Asked, Network};
 use axum::Router;
-use axum::body::Bytes;
 use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
 use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::header::{
@@ -903,16 +902,41 @@ pub(crate) fn address_on_the_network() -> Option<std::net::IpAddr> {
     (is_local(address) && !address.is_loopback()).then_some(address)
 }
 
+/// The most bytes the body of a command has.
+const BODY_MOST: usize = 2 * 1024 * 1024;
+
+/// The most bytes the body of a command of signing in, of the setup or on users has: a name and a password or two.
+const SMALL_BODY_MOST: usize = 4 * 1024;
+
+/// The most bytes the body of the command `name` has.
+fn body_most(name: &str) -> usize {
+    match name.split_once('.') {
+        Some(("session" | "setup" | "user", _)) => SMALL_BODY_MOST,
+        _ => BODY_MOST,
+    }
+}
+
 async fn command(
     State(api): State<Api>,
     Extension(caller): Extension<Caller>,
     Extension(asked): Extension<Asked>,
     Path(name): Path<String>,
-    body: Bytes,
+    body: axum::body::Body,
 ) -> Response {
     if let Some(refused) = permitted(&api, &caller, &name, Kind::Command).await {
         return refused;
     }
+    // The body is read once the caller may call the command, and no further than it may be long.
+    let most = body_most(&name);
+    let Ok(body) = axum::body::to_bytes(body, most).await else {
+        return failure(
+            ErrorKind::Validation,
+            "too-large",
+            &format!(
+                "the body of `{name}` is read up to {most} bytes, and this one was not read whole"
+            ),
+        );
+    };
     match name.as_str() {
         SessionSignIn::NAME => sessions::sign_in(&api, &asked, &body).await,
         SessionSignOut::NAME => match serde_json::from_slice::<SessionSignOut>(&body) {

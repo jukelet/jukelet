@@ -865,6 +865,44 @@ fn a_browser_a_user_signed_in_on_signs_in_while_others_fail_for_its_name() {
 }
 
 #[test]
+fn a_name_no_user_can_have_fails_at_once_and_a_long_body_is_not_read() {
+    let (server, _) = serve_signing_in(users_of_the_household());
+    let at = server.address();
+    // A body longer than a name and a password is not read, from nobody nor from an administrator; nobody's is refused
+    // before it is read.
+    let ada = signed_in(at, "ada");
+    let long = sign_in(at, &"a".repeat(5000), "made-up password");
+    assert_eq!(
+        (long.status, long.json()["reason"].clone()),
+        (400, json!("too-large"))
+    );
+    let origin = format!("Origin: http://{at}");
+    let cookie = format!("Cookie: jukelet-session={}", ada.cookie);
+    let anti_forgery = format!("jukelet-anti-forgery: {}", ada.anti_forgery);
+    let body = json!({ "name": "dan", "role": "guest", "password": "x".repeat(5000) }).to_string();
+    let create = |headers: &[&str]| {
+        let mut headers = headers.to_vec();
+        headers.extend(["Content-Type: application/json", origin.as_str()]);
+        request(at, "POST", "/api/v1/commands/user.create", &headers, &body)
+    };
+    let by_ada = create(&[&cookie, &anti_forgery]);
+    assert_eq!(
+        (by_ada.status, by_ada.json()["reason"].clone()),
+        (400, json!("too-large"))
+    );
+    assert_eq!(create(&[]).status, 401);
+    // A name no user can have fails as a wrong password does, at once, and counts for the sender.
+    for _ in 0..6 {
+        let failed = sign_in(at, "Not a name!", "not the password");
+        assert_eq!(
+            (failed.status, failed.json()["reason"].clone()),
+            (401, json!("sign-in-failed"))
+        );
+    }
+    assert_eq!(sign_in(at, "bob", "made-up password").status, 429);
+}
+
+#[test]
 fn tries_made_at_once_wait_as_tries_made_one_after_another() {
     let (server, _) = serve_signing_in(users_of_the_household());
     let at = server.address();
