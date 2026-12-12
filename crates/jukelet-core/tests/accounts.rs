@@ -661,7 +661,10 @@ fn play_and_pause_plays_nothing_that_waits_for_a_sign_in() {
     // Mia plays the lullaby, and it is stopped: the key would play it again.
     let (play, _) = asked(&press(&mut core, key_of(&home, "Lullaby"))).unwrap();
     report(&mut core, play, Transport::Playing);
-    core.step(Input::StopRequested { output: output() });
+    core.step(Input::StopRequested {
+        output: output(),
+        user: jukelet_core::User::default(),
+    });
     report(&mut core, play, Transport::Stopped);
 
     core.step(signed_out(&["kids"]));
@@ -1464,4 +1467,67 @@ fn a_press_asks_for_the_account_of_the_station_it_is_made_at() {
             "{with_mode}: {here:?}"
         );
     }
+}
+
+/// The account the speaker is asked to stream the item with, as a step asked it.
+fn streams_with(outputs: &[Output]) -> Option<Option<Slug>> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { account, .. }) => Some(account.clone()),
+        _ => None,
+    })
+}
+
+/// What plays streams with the account of the profile it belongs to (F-SRC-10, ADR 0014), whoever acts: a user's play
+/// with that of the user's acting profile or of the household's profile, and a rule's play with that of its owner, not
+/// of the profile active on the station, whose rules it is checked against.
+#[test]
+fn what_plays_streams_with_its_owner_s_account_whoever_acts() {
+    let mut written = document();
+    written["screens"]["home"]["placements"]["louder"] =
+        json!({ "order": 6, "action": "volume.step", "with": { "by": 5 } });
+    written["screens"]["home"]["placements"]["quieter"] =
+        json!({ "order": 7, "action": "volume.step", "with": { "by": -5 } });
+    written["rules"] = json!({
+        "lullaby-of-the-household": {
+            "scope": "household",
+            "when": { "press": "home/louder" },
+            "then": [ { "do": "play", "with": { "item": LULLABY } } ]
+        },
+        "lullaby-for-mia": {
+            "scope": "household",
+            "when": { "press": "home/quieter" },
+            "then": [ { "do": "play", "with": { "item": LULLABY, "profile": "mia" } } ]
+        }
+    });
+    let config = config(written);
+    let (mut core, _) = start_on(setup(&config), 2);
+    core.step(signed_out(&[]));
+    let user = |profile: Option<&str>| jukelet_core::User {
+        name: Some("anna".into()),
+        profile: profile.map(key),
+    };
+    // Each play is made audible before the next, which a start still under way would drop.
+    let play = |core: &mut Core, profile: Option<&str>| {
+        let outputs = core.step(Input::PlayRequested {
+            output: output(),
+            item: id(LULLABY),
+            user: user(profile),
+        });
+        let (play, _) = asked(&outputs).expect("the user's play is asked for");
+        report(core, play, Transport::Playing);
+        streams_with(&outputs)
+    };
+    assert_eq!(play(&mut core, Some("mia")), Some(Some(slug("kids"))));
+    assert_eq!(play(&mut core, Some("dad")), Some(Some(slug("family"))));
+    assert_eq!(play(&mut core, None), Some(Some(slug("family"))));
+    // Mia is active. The household's rule plays the lullaby for the household's profile, which hears the service with
+    // the default account; the other plays it for Mia, with hers.
+    let rule = |core: &mut Core, key: usize| {
+        let outputs = press(core, key);
+        let (play, _) = asked(&outputs).expect("the rule's play is asked for");
+        report(core, play, Transport::Playing);
+        streams_with(&outputs)
+    };
+    assert_eq!(rule(&mut core, 5), Some(Some(slug("family"))));
+    assert_eq!(rule(&mut core, 6), Some(Some(slug("kids"))));
 }

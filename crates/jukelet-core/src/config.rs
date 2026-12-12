@@ -461,7 +461,7 @@ pub struct RuleWithDocument {
     /// The item `play` plays.
     #[serde(default)]
     pub item: Option<ItemReference>,
-    /// The profile `profile.switch` makes active.
+    /// The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9).
     #[serde(default)]
     pub profile: Option<ConfigKey>,
     /// The timer `timer.start` and `timer.cancel` act on.
@@ -2462,13 +2462,30 @@ fn switching_scene(at: &str, index: usize, problem: &mut impl FnMut(String, Stri
     );
 }
 
+/// What a rule does that a press does not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NotPressed {
+    /// It starts or stops a mode: the action's name.
+    Mode(&'static str),
+    /// It plays for this profile: a press plays for the station's active profile (ADR 0014).
+    PlaysFor(ConfigKey),
+}
+
 /// The steps of a press that do what a rule's action does (D126): a scene's steps in their order. A press does not
-/// start or stop a mode (D158): the name of such an action, if there is one.
-fn press_steps(action: RuleAction) -> Result<Vec<Step>, &'static str> {
+/// start or stop a mode (D158), and plays for no other profile than the station's active one (ADR 0014): what it would
+/// do of these, if one.
+fn press_steps(action: RuleAction) -> Result<Vec<Step>, NotPressed> {
     let target = match action {
         RuleAction::VolumeSet(percent) => Target::Action(Action::VolumeSet { percent }),
         RuleAction::VolumeStep(by) => Target::Action(Action::Volume { by }),
-        RuleAction::Play(item) => Target::Item(item),
+        RuleAction::Play {
+            item,
+            profile: None,
+        } => Target::Item(item),
+        RuleAction::Play {
+            profile: Some(profile),
+            ..
+        } => return Err(NotPressed::PlaysFor(profile)),
         RuleAction::SwitchProfile(profile) => Target::Profile(profile),
         RuleAction::Command(command) => Target::Command(command),
         RuleAction::Scene { steps, .. } => {
@@ -2478,7 +2495,9 @@ fn press_steps(action: RuleAction) -> Result<Vec<Step>, &'static str> {
             }
             return Ok(done);
         }
-        RuleAction::StartMode { .. } | RuleAction::StopMode(_) => return Err(action.name()),
+        RuleAction::StartMode { .. } | RuleAction::StopMode(_) => {
+            return Err(NotPressed::Mode(action.name()));
+        }
     };
     Ok(vec![Step::Do(target)])
 }
@@ -2549,11 +2568,31 @@ fn step(
         )?;
         let steps = match press_steps(done) {
             Ok(steps) => steps,
-            Err(action) => {
+            Err(NotPressed::Mode(action)) => {
                 problem(
                     format!("{at}.with.scene"),
                     format!(
                         "a press does not do `{action}`, which the scene does: a rule or the API starts and stops a mode"
+                    ),
+                );
+                return None;
+            }
+            Err(NotPressed::PlaysFor(profile)) if name == "play" => {
+                problem(
+                    format!("{at}.with.profile"),
+                    format!(
+                        "a press plays for the station's active profile, not for '{profile}': `profile` in `play` \
+                         is for rules"
+                    ),
+                );
+                return None;
+            }
+            Err(NotPressed::PlaysFor(profile)) => {
+                problem(
+                    format!("{at}.with.scene"),
+                    format!(
+                        "the scene plays for the profile '{profile}', which a press does not: a press plays for the \
+                         station's active profile"
                     ),
                 );
                 return None;
@@ -5242,7 +5281,7 @@ const RULE_ACTIONS: [(&str, &[&str], &[&str]); 11] = [
     ("volume.set", &["percent"], &[]),
     ("volume.step", &["by"], &[]),
     ("playback.stop", &[], &["after", "timer", "fade", "from"]),
-    ("play", &["item"], &[]),
+    ("play", &["item"], &["profile"]),
     ("profile.switch", &["profile"], &[]),
     ("timer.start", &["timer", "after"], &[]),
     ("timer.cancel", &["timer"], &[]),
@@ -5638,17 +5677,48 @@ fn rule_action(
                 from_press,
             }))
         }
+        // With `profile`, what plays belongs to that profile rather than to the rule's (F-SES-9). A private profile is
+        // refused: what plays for it goes into its history, and acting as a private profile is a grant of a user's that
+        // a rule has no way to hold (ADR 0013).
         "play" => {
-            let at = format!("{at}.with.item");
-            match with.item.as_ref()? {
-                ItemReference::Identifier(id) => Some(RuleAction::Play(*id)),
+            let profile = match &with.profile {
+                None => Some(None),
+                Some(profile) => match document.profiles.get(profile) {
+                    None => {
+                        problem(
+                            format!("{at}.with.profile"),
+                            format!("there is no profile '{profile}'"),
+                        );
+                        None
+                    }
+                    Some(written) if written.visibility == Visibility::Private => {
+                        problem(
+                            format!("{at}.with.profile"),
+                            format!(
+                                "the profile '{profile}' is private: a rule plays for it only as a rule written for \
+                                 it, on a station where it is active"
+                            ),
+                        );
+                        None
+                    }
+                    Some(_) => Some(Some(profile.clone())),
+                },
+            };
+            let item_at = format!("{at}.with.item");
+            let item = match with.item.as_ref()? {
+                ItemReference::Identifier(id) => Some(*id),
                 ItemReference::AtSource(reference) => {
-                    let item = at_source(document, &at, reference, problem)?;
-                    let id = item.id;
-                    items.entry(id).or_insert(item);
-                    Some(RuleAction::Play(id))
+                    at_source(document, &item_at, reference, problem).map(|item| {
+                        let id = item.id;
+                        items.entry(id).or_insert(item);
+                        id
+                    })
                 }
-            }
+            };
+            Some(RuleAction::Play {
+                item: item?,
+                profile: profile?,
+            })
         }
         "profile.switch" => {
             let profile = with.profile.clone()?;

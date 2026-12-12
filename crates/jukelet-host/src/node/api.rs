@@ -56,6 +56,17 @@ use std::path::{Path, PathBuf};
 /// which the station's devices show too.
 const PRIVATE: &str = "private";
 
+/// Who acts in a command of playback that `caller` asks the core for (ADR 0013): a user of the remote, by the name the
+/// node knows it by and the profile it acts as, which owns what it plays; whoever uses the API on this machine acts as
+/// the household's profile. Every such command takes who acts from here, so that how a caller becomes a user of the
+/// remote is decided in one place. A press on a surface is not such a command: the station acts, whoever presses.
+fn acting(caller: &Caller) -> jukelet_core::User {
+    jukelet_core::User {
+        name: caller.user_name().map(Into::into),
+        profile: caller.acting_profile().cloned(),
+    }
+}
+
 impl Node {
     /// `surface.press`: a key of a surface was pressed by a client that sees its screen, with a gesture. What it leads
     /// to shows on the surface and in [`take_changes`](Self::take_changes). A dimmed surface wakes and the key acts at
@@ -127,7 +138,7 @@ impl Node {
     /// `playback.stop`: stop what Jukelet plays on an output. Of an item the output made audible, the output
     /// reports when it has stopped, and that report is what changes the tiles and the stream; an item that is still
     /// starting is over at once, without a mark. Stopping a silent output succeeds and changes nothing.
-    pub fn stop(&mut self, _caller: &Caller, stop: &Stop) -> Result<(), Error> {
+    pub fn stop(&mut self, caller: &Caller, stop: &Stop) -> Result<(), Error> {
         if !self.playing.contains_key(&stop.output) {
             return Err(Error {
                 kind: ErrorKind::Unavailable,
@@ -137,6 +148,7 @@ impl Node {
         }
         self.step(Input::StopRequested {
             output: stop.output.clone(),
+            user: acting(caller),
         });
         self.pump();
         Ok(())
@@ -2018,6 +2030,7 @@ pub(super) fn key_refusal(refusal: &jukelet_core::Refusal) -> KeyRefusal {
             said.output = Some(output.clone());
             rules::RefusedBecause::AccountBusy
         }
+        Refusal::OwnerNotActive => rules::RefusedBecause::OwnerNotActive,
     };
     said
 }

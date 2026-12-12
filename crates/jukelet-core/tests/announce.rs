@@ -443,7 +443,10 @@ fn a_stop_meanwhile_ends_the_session() {
     let mut core = node(all());
     playing(&mut core, SONG, 30_000);
     let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
     assert_eq!(state(&core), None);
     let outputs = reported(&mut core, play, Transport::Stopped);
@@ -549,7 +552,10 @@ fn an_output_that_is_gone_or_declares_nothing_cannot_speak() {
 fn a_stop_asked_for_before_the_clip_is_not_undone() {
     let mut core = node(all());
     let song_play = playing(&mut core, SONG, 30_000);
-    core.step(Input::StopRequested { output: speaker() });
+    core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     let outputs = announce(&mut core, "now-playing", 1);
     let (play, strategy, _) = clip(&outputs).expect("the clip is handed over");
     assert_eq!(strategy, None);
@@ -573,7 +579,10 @@ fn a_stop_during_the_restore_stops_a_late_start_of_it() {
     let (play, ..) = clip(&announce(&mut core, "now-playing", 1)).unwrap();
     reported(&mut core, play, Transport::Playing);
     let (again, ..) = played(&reported(&mut core, play, Transport::Stopped)).unwrap();
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert!(effects(&outputs).contains(&&Effect::Stop { output: speaker() }));
     assert_eq!(state(&core), None);
     let outputs = reported(&mut core, again, Transport::Playing);
@@ -627,7 +636,10 @@ fn a_stop_over_an_overlay_lets_the_next_announcement_play() {
     let story_play = playing(&mut core, STORY, 0);
     let (overlay, ..) = clip(&announce(&mut core, "first", 1)).unwrap();
     assert_eq!(announce(&mut core, "second", 1), []);
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
     reported(&mut core, story_play, Transport::Stopped);
     let outputs = reported(&mut core, overlay, Transport::Stopped);
@@ -646,7 +658,10 @@ fn a_stop_while_only_a_clip_sounds_stops_it() {
     });
     let (play, ..) = clip(&announce(&mut core, "hello", 1)).unwrap();
     reported(&mut core, play, Transport::Playing);
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
     let outputs = reported(&mut core, play, Transport::Stopped);
     assert_eq!(events(&outputs), [&Event::Announced { output: speaker() }]);
@@ -996,7 +1011,10 @@ fn a_stop_during_a_clip_over_what_someone_else_plays_leaves_that_alone() {
     let (play, strategy, _) = clip(&announce(&mut core, "hello", 1)).unwrap();
     assert_eq!(strategy, Some(Strategy::Duck));
     reported(&mut core, play, Transport::Playing);
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(effects(&outputs), [&Effect::Stop { output: speaker() }]);
     reported(&mut core, play, Transport::Stopped);
     let outputs = core.step(Input::KeyPressed {

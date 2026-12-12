@@ -2752,6 +2752,11 @@
             "const": "account-busy",
             "description": "The item would stream with an account of its source that streams on another output, and one account of a\nservice streams in one place at a time (F-OUT-6).",
             "type": "string"
+          },
+          {
+            "const": "owner-not-active",
+            "description": "The rule plays for a private profile, and plays for one only on a station where it is active, which it no\nlonger is (F-PRF-3).",
+            "type": "string"
           }
         ]
       },

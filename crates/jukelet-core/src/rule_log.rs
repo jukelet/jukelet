@@ -151,6 +151,8 @@ pub enum Reason {
     NoAlarm,
     /// The account the item would stream with streams on another output (F-OUT-6).
     AccountBusy,
+    /// The rule plays for a private profile, which is no longer active on the station (F-PRF-3).
+    OwnerNotActive,
 }
 
 /// What a press asked for that a rule restricted.

@@ -450,18 +450,19 @@ fn only_a_caller_who_may_view_the_profile_reads_its_history() {
     assert_eq!(refused.reason.as_deref(), Some("no-such-profile"));
 }
 
-/// The household's profile, which owns what plays when nobody names a profile and which the configuration does not
-/// name, has a history as any profile has: whoever uses this machine reads it, and a member who is not permitted it is
+/// The household's profile, which owns what plays when nobody names a profile and which the node makes where the
+/// configuration names none, keeps no history (ADR 0014): whoever uses this machine is told that it is not recorded,
+/// with what its journal holds, as for a profile whose history is off, and a member who is not permitted it is
 /// answered as for a profile the household does not have.
 #[test]
-fn the_households_profile_has_a_history_too() {
+fn the_households_own_profile_keeps_no_history() {
     let mut node = node_with(
         "household",
         "household",
         &[started(1, "tab", Some("2026-12-03")), ended(1, 1_000)],
     );
     let listened = read(&mut node, &list("household"));
-    assert_eq!(listened.state, Recording::Recorded);
+    assert_eq!(listened.state, Recording::NotRecorded);
     assert_eq!(plays(&listened), [("Song 1".into(), Some(1_000))]);
     let permitted = BTreeSet::from(["mia".parse().unwrap()]);
     let member = Caller::user("mum", Role::Member, None, BTreeSet::new(), permitted).unwrap();

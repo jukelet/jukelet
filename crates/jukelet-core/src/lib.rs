@@ -105,9 +105,6 @@ pub struct Setup {
     /// of `profiles` or offered on a station, and otherwise the one the core makes ([`Profile::household`]). A key
     /// that is no profile of the household's counts as none.
     pub household_profile: Option<ConfigKey>,
-    /// The household's switches of history and statistics (ADR 0017), which the household's profile that the core
-    /// makes follows; off by default.
-    pub history: config::HistorySettings,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
     /// The transformers this node runs, in its order of preference (ADR 0015).
@@ -205,10 +202,40 @@ pub enum SessionOrigin {
         station: ConfigKey,
         surface: SurfaceId,
     },
-    /// A user of the remote, by the name the node knows the user by.
-    User { user: String },
+    /// A user of the remote, by the name the node knows the user by; none for whoever uses the API on the machine the
+    /// node runs on.
+    User { user: Option<String> },
     /// The action of a rule.
     Rule { rule: ConfigKey },
+}
+
+/// A user of the remote, who acts in a command of playback (ADR 0013): only the rules of the output and of the household
+/// bind it (F-SES-2), and what it plays belongs to its acting profile, or without one to the household's profile
+/// (F-SES-9, ADR 0014). The host decides who a caller acts as, and checks that it may control playback, before it asks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct User {
+    /// The name the node knows the user by; none for whoever uses the API on the machine the node runs on.
+    pub name: Option<String>,
+    /// The profile the user acts as; none for the household's profile. A profile the household does not have, as one
+    /// that the configuration has just lost, is taken for none.
+    pub profile: Option<ConfigKey>,
+}
+
+/// Whose restrictions bind a command on a station or on its output, and whose counts their conditions compare
+/// (F-SES-2): see [`rules::Acting`].
+#[derive(Debug, Clone, Copy)]
+enum Bound<'a> {
+    /// The profile active on the station, as a press or a rule's action acts for it, or the owner of a queue that
+    /// goes on by itself.
+    Profile(&'a ConfigKey),
+    /// A user of the remote, the owner of whose play is this profile.
+    User(&'a ConfigKey),
+}
+
+impl<'a> From<&'a ConfigKey> for Bound<'a> {
+    fn from(profile: &'a ConfigKey) -> Self {
+        Bound::Profile(profile)
+    }
 }
 
 /// A gesture on a key, as the core took it: what the host's log says of a press (NF-OBS-2).
@@ -299,8 +326,20 @@ pub enum Input {
     },
     /// Make an announcement heard on an output (ADR 0021): see [`announce`].
     Announce { request: announce::Request },
-    /// Someone asked for the output to stop what it plays. Stopping always works (invariant 4).
-    StopRequested { output: ConfigKey },
+    /// A user of the remote asked for `item` to play on `output` (ADR 0013). It takes over what plays there, as a press
+    /// does, and is refused as a press is by a rule that denies it, now only the output's and the household's (F-SES-2).
+    /// What it plays belongs to the user's acting profile, or to the household's profile (F-SES-9): it starts where
+    /// that profile left it as `core.resume` says, streams with that profile's account (F-SRC-10), counts for it
+    /// and goes into its history. While it plays, a limit's overrun holds it only where a rule of the output or the
+    /// household denies it. An output that no station plays on refuses it as one that is not attached.
+    PlayRequested {
+        output: ConfigKey,
+        item: ItemId,
+        user: User,
+    },
+    /// A user of the remote asked for the output to stop what it plays. Stopping always works (invariant 4), whoever
+    /// asks.
+    StopRequested { output: ConfigKey, user: User },
     /// The output reports its volume, in per cent: the one it was asked for, or one set elsewhere.
     VolumeChanged { output: ConfigKey, percent: u8 },
     /// The output did not take the volume it was asked for with [`Effect::SetVolume`], or is not there to.
@@ -1250,6 +1289,10 @@ pub enum Refusal {
         account: Slug,
         output: ConfigKey,
     },
+    /// A rule plays for a private profile only on a station where that profile is active (F-PRF-3), and another is
+    /// active there now: an action of the rule before it switched the station to another profile. The profile is not
+    /// named.
+    OwnerNotActive,
 }
 
 /// A side effect for the host to execute.
@@ -1904,12 +1947,8 @@ pub const ANSWER_WITHIN_MS: u64 = 10_000;
 
 impl Core {
     pub fn new(setup: Setup) -> Self {
-        let (profiles, household) = household_profiles(
-            setup.profiles,
-            setup.household_profile,
-            &setup.stations,
-            &setup.history,
-        );
+        let (profiles, household) =
+            household_profiles(setup.profiles, setup.household_profile, &setup.stations);
         let stations = (setup.stations.into_iter())
             .map(|station| Station::new(station, &setup.screens, &setup.behaviours))
             .collect();
@@ -2096,12 +2135,20 @@ impl Core {
         }
     }
 
-    /// The context of a command on the station `s` by `profile`, which rules are checked against.
-    fn facts<'a>(&'a self, s: usize, profile: &'a ConfigKey) -> rules::Facts<'a> {
+    /// The context of a command on the station `s`, or on its output, by `by`, which rules are checked against. A user's
+    /// command on the output sees the station's mode, as the output's rules do: a mode is active on the station that
+    /// plays there, and no two stations play on one output.
+    fn facts<'a, 'b: 'a>(&'a self, s: usize, by: impl Into<Bound<'b>>) -> rules::Facts<'a> {
         let station = &self.stations[s];
+        let acting = match by.into() {
+            Bound::Profile(profile) => rules::Acting::Station {
+                station: &station.key,
+                profile,
+            },
+            Bound::User(owner) => rules::Acting::User { owner },
+        };
         rules::Facts {
-            profile,
-            station: &station.key,
+            acting,
             output: &station.output,
             minute: (self.clock.now()).map(|now| rules::minute_of_day(now.unix_ms, now.offset_s)),
             counts: self.counters.today(self.clock.now().map(|now| now.date)),
@@ -2279,11 +2326,17 @@ impl Core {
     /// The rule that refuses to play `item` on the station `s` for `profile`, who acts there: the item as the node
     /// knows it, with the containers its source keeps it in (D99) and those it was listed through (D95); or else the
     /// `unlock` that keeps it, which passes over what a `play: deny` refuses (D155).
-    fn denial(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
+    fn denial<'b>(
+        &self,
+        s: usize,
+        by: impl Into<Bound<'b>>,
+        item: ItemId,
+    ) -> Option<rules::Denial> {
         if self.rules.is_empty() {
             return None;
         }
-        (self.play_denial(s, profile, item)).or_else(|| self.locked(s, profile, item))
+        let by = by.into();
+        (self.play_denial(s, by, item)).or_else(|| self.locked(s, by, item))
     }
 
     /// The rule `play: deny` that refuses `profile` everything that plays on the station `s` now.
@@ -2294,9 +2347,14 @@ impl Core {
         self.rules.denial_of_anything(&self.facts(s, profile))
     }
 
-    /// The rule `play: deny` that refuses to play `item` on the station `s` for `profile`.
-    fn play_denial(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
-        self.play_denial_in(&self.facts(s, profile), item)
+    /// The rule `play: deny` that refuses to play `item` on the station `s` for `by`.
+    fn play_denial<'b>(
+        &self,
+        s: usize,
+        by: impl Into<Bound<'b>>,
+        item: ItemId,
+    ) -> Option<rules::Denial> {
+        self.play_denial_in(&self.facts(s, by), item)
     }
 
     /// The rule `play: deny` that refuses to play `item` where `facts` hold.
@@ -2311,15 +2369,21 @@ impl Core {
         self.rules.denial(facts, &played)
     }
 
-    /// The rule `unlock` that keeps `item` from `profile` on the station `s` (F-PRG-3, D155): an entry of a series the
-    /// rule holds for, after the first entry the profile has not finished.
-    fn locked(&self, s: usize, profile: &ConfigKey, item: ItemId) -> Option<rules::Denial> {
+    /// The rule `unlock` that keeps `item` from `by` on the station `s` (F-PRG-3, D155): an entry of a series the
+    /// rule holds for, after the first entry the profile whose progress it reads has not finished.
+    fn locked<'b>(
+        &self,
+        s: usize,
+        by: impl Into<Bound<'b>>,
+        item: ItemId,
+    ) -> Option<rules::Denial> {
         if !self.series.has(item) {
             return None;
         }
-        let facts = self.facts(s, profile);
+        let by = by.into();
+        let facts = self.facts(s, by);
         (self.rules.unlocking(&facts).into_iter()).find_map(|(series, denial)| {
-            let unlocked = self.unlocked(s, profile, &series)?;
+            let unlocked = self.unlocked(s, by, &series)?;
             let at = (unlocked.entries.iter()).position(|entry| *entry == item)?;
             (at > unlocked.open && !unlocked.denied.contains(&item)).then_some(denial)
         })
@@ -2346,15 +2410,22 @@ impl Core {
         unlocked
     }
 
-    /// The entries of `series` that `profile` can play on the station `s`, in the series' order, and the place of the
-    /// last that `unlock` lets it play: the first it has not finished, or the last entry when it finished them all
-    /// (D155). An entry the station's output cannot play, the profile does not see or a `play: deny` keeps from it is
-    /// passed over, as "continue series" under `unlock` passes it over, so that it does not hold back those after it.
-    fn unlocked(&self, s: usize, profile: &ConfigKey, series: &ConfigKey) -> Option<Unlock> {
+    /// The entries of `series` that `by` can play on the station `s`, in the series' order, and the place of the last
+    /// that `unlock` lets it play: the first that the profile whose counts its rules compare has not finished, or the
+    /// last entry when it finished them all (D155). An entry the station's output cannot play, the profile does not see
+    /// or a `play: deny` keeps from `by` is passed over, as "continue series" under `unlock` passes it over, so that it
+    /// does not hold back those after it.
+    fn unlocked<'b>(
+        &self,
+        s: usize,
+        by: impl Into<Bound<'b>>,
+        series: &ConfigKey,
+    ) -> Option<Unlock> {
         let on = self.playback.on(&self.stations[s].output);
         let entries = self.series.playable(series)?;
         // The rules are asked once for each entry.
-        let facts = self.facts(s, profile);
+        let facts = self.facts(s, by);
+        let profile = facts.acting.counted();
         let denied: BTreeSet<ItemId> = (entries.iter())
             .filter(|entry| self.play_denial_in(&facts, **entry).is_some())
             .copied()
@@ -2393,22 +2464,22 @@ impl Core {
     }
 
     /// The command gate of playback (ADR 0009): `item` plays on the output of the station `s`, as [`Playback::play`]
-    /// says, unless a rule denies it to `actor`, the profile that acts, and then the press is refused with the rule and
-    /// its feedback. `whose` is the session that plays it: a new one of the actor, or for "oops", "next", "previous"
-    /// and a queue's next item the session that goes on, with its owner and the accounts it took.
+    /// says, unless a rule denies it to `by`, who acts (F-SES-2), and then the command is refused with the rule and its
+    /// feedback. `whose` is the session that plays it: a new one, or for "oops", "next", "previous" and a queue's next
+    /// item the session that goes on, with its owner and the accounts it took.
     #[allow(clippy::too_many_arguments)]
-    fn play(
+    fn play<'a>(
         &mut self,
         s: usize,
         surface: Option<SurfaceId>,
         item: ItemId,
         origin: Option<Origin>,
-        actor: &ConfigKey,
+        by: impl Into<Bound<'a>>,
         whose: Whose,
         start_ms: u64,
         queue: Option<Queue>,
     ) -> Vec<Output> {
-        if let Some(denial) = self.denial(s, actor, item) {
+        if let Some(denial) = self.denial(s, by, item) {
             return vec![Output::Event(Event::PlayRefused {
                 surface,
                 item,
@@ -2423,6 +2494,36 @@ impl Core {
             return refused;
         }
         (self.playback).play(&output, surface, item, origin, whose, start_ms, queue)
+    }
+
+    /// A user's play of `item` on `output` ([`Input::PlayRequested`]): checked for the user, who is bound only by the
+    /// rules of the output and of the household, and belonging to the user's acting profile, or to the household's
+    /// profile without one or with one the household does not have (F-SES-2, F-SES-9).
+    fn user_play(&mut self, output: ConfigKey, item: ItemId, user: User) -> Vec<Output> {
+        let Some(s) = self.stations_on(&output).first().copied() else {
+            return vec![Output::Event(Event::PlayRefused {
+                surface: None,
+                item,
+                reason: Refusal::OutputUnavailable { output },
+            })];
+        };
+        let owner = (user.profile)
+            .filter(|profile| self.profiles.contains_key(profile))
+            .unwrap_or_else(|| self.household.clone());
+        // An item the output already plays for the owner goes on from where it is, as after a press.
+        let start_ms = (self.playback.here(&output, item, &owner))
+            .unwrap_or_else(|| self.start_of(s, &owner, item, None, None));
+        let whose = Whose::new(owner.clone(), SessionOrigin::User { user: user.name });
+        self.play(
+            s,
+            None,
+            item,
+            None,
+            Bound::User(&owner),
+            whose,
+            start_ms,
+            None,
+        )
     }
 
     /// A new session of `owner` that a press on `surface` of the station `s` starts.
@@ -8269,10 +8370,9 @@ impl Core {
                     trees,
                     modes,
                     output_accounts,
-                    history,
                 } = *setup;
                 (self.profiles, self.household) =
-                    household_profiles(profiles, household_profile, &stations, &history);
+                    household_profiles(profiles, household_profile, &stations);
                 self.output_accounts = output_accounts;
                 self.counters.set(counters_of(&rules));
                 self.rules = rules;
@@ -8364,7 +8464,9 @@ impl Core {
                 .flat_map(|s| self.not_toggled(s, output.clone()))
                 .collect(),
             Input::OutputDeclared { output, accepts } => self.playback.declare(&output, accepts),
-            Input::StopRequested { output } => self.playback.stop(output),
+            // Stopping works whoever asks, so who asks does not matter to it.
+            Input::StopRequested { output, user: _ } => self.playback.stop(output),
+            Input::PlayRequested { output, item, user } => self.user_play(output, item, user),
             Input::OutputAnnounces { output, strategies } => {
                 self.playback.announces(&output, strategies);
                 Vec::new()
@@ -8482,9 +8584,22 @@ impl Core {
             })
             .collect();
         // What a limit denies that plays goes on for its overrun, then fades out and stops (D132); a fade whose output
-        // no longer plays is over.
+        // no longer plays is over. A user's session is held only to the rules that bind the user (F-SES-2), the others
+        // to those that bind the station's active profile, as a rule's action is.
+        let overrunning: Vec<rules::PlayDenials> = (denials.iter().enumerate())
+            .map(|(s, denials)| {
+                let session = self.playback.session(&self.stations[s].output);
+                match session {
+                    Some(session) if matches!(session.whose.origin, SessionOrigin::User { .. }) => {
+                        let facts = self.facts(s, Bound::User(&session.whose.owner));
+                        self.rules.play_denials(&facts)
+                    }
+                    _ => denials.clone(),
+                }
+            })
+            .collect();
         let mut settled = self.settle_fades();
-        settled.extend(self.settle_overruns(&denials));
+        settled.extend(self.settle_overruns(&overrunning));
         for output in settled {
             match output {
                 Output::Event(_) => events.push(output),
@@ -8866,6 +8981,11 @@ impl Core {
             return Vec::new();
         };
         let actions = rule.actions.clone();
+        // What the rule plays belongs to the profile it is written for, and else to the household's (F-SES-9).
+        let owner = match &rule.scope {
+            rules::Scope::Profile(profile) => profile.clone(),
+            _ => self.household.clone(),
+        };
         let (rule, station) = (rule.key.clone(), self.stations[s].key.clone());
         let mut outputs = vec![Output::Event(Event::RuleFired {
             rule: rule.clone(),
@@ -8883,7 +9003,7 @@ impl Core {
                     let mut done = Vec::new();
                     let steps = (steps.iter())
                         .map(|step| {
-                            let acted = self.rule_act(s, &rule, step);
+                            let acted = self.rule_act(s, &rule, &owner, step);
                             let outcome = action_outcome(step, &acted);
                             done.extend(acted);
                             rule_log::Step {
@@ -8894,7 +9014,7 @@ impl Core {
                         .collect();
                     (Some(scene.clone()), steps, done)
                 }
-                _ => (None, Vec::new(), self.rule_act(s, &rule, action)),
+                _ => (None, Vec::new(), self.rule_act(s, &rule, &owner, action)),
             };
             // A scene is refused if every step was, held if a step was, and done otherwise; its steps say which.
             let outcome = match scene {
@@ -8989,8 +9109,15 @@ impl Core {
     }
 
     /// A rule's action on the station `s`, for its active profile, through the command gate as a press's (D101): a
-    /// ceiling holds the volume, and what a rule denies does not play.
-    fn rule_act(&mut self, s: usize, rule: &ConfigKey, action: &rules::Action) -> Vec<Output> {
+    /// ceiling holds the volume, and what a rule denies does not play. What it plays belongs to `owner`, the profile the
+    /// rule is written for or the household's, unless the action names another (F-SES-9, ADR 0014).
+    fn rule_act(
+        &mut self,
+        s: usize,
+        rule: &ConfigKey,
+        owner: &ConfigKey,
+        action: &rules::Action,
+    ) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         match action {
             rules::Action::VolumeSet(percent) => self.volumes.set(None, &output, *percent),
@@ -8998,22 +9125,34 @@ impl Core {
             // An item whose source does not let it play by itself at a set time is refused to a chain of rules that
             // the clock set off, as far as the node knows the item's policy now (ADR 0015, D204). The chain is known
             // through what its requests start and stop on the outputs, as their sessions carry it.
-            rules::Action::Play(item) if self.chain.clock && self.no_alarm(*item) => {
+            rules::Action::Play { item, .. } if self.chain.clock && self.no_alarm(*item) => {
                 vec![Output::Event(Event::PlayRefused {
                     surface: None,
                     item: *item,
                     reason: Refusal::NoAlarm { rule: rule.clone() },
                 })]
             }
-            rules::Action::Play(item) => {
+            rules::Action::Play { item, profile } => {
+                let owner = profile.clone().unwrap_or_else(|| owner.clone());
                 let active = self.stations[s].active.clone();
-                // An item the output already plays goes on from where it is, as after a press.
+                // A rule written for a private profile fires only where that profile is active, and it plays for the
+                // profile only while it still is: an action before this one may have switched the station.
+                if owner != active && self.profiles.get(&owner).is_some_and(|known| known.private) {
+                    return vec![Output::Event(Event::PlayRefused {
+                        surface: None,
+                        item: *item,
+                        reason: Refusal::OwnerNotActive,
+                    })];
+                }
+                // An item the output already plays for the owner goes on from where it is, as after a press.
                 let output = self.stations[s].output.clone();
-                let start_ms = (self.playback.here(&output, *item, &active))
-                    .unwrap_or_else(|| self.start_of(s, &active, *item, None, None));
-                // The session is the rule's; it belongs to the profile active on the station.
+                let start_ms = (self.playback.here(&output, *item, &owner))
+                    .unwrap_or_else(|| self.start_of(s, &owner, *item, None, None));
+                // The session is the rule's and belongs to its owner, while the rules that bind it are those of the
+                // profile active on the station: that profile's limits and counts decide whether it starts, and
+                // what it plays counts for the owner.
                 let origin = SessionOrigin::Rule { rule: rule.clone() };
-                let whose = Whose::new(active.clone(), origin);
+                let whose = Whose::new(owner, origin);
                 self.play(s, None, *item, None, &active, whose, start_ms, None)
             }
             rules::Action::SwitchProfile(profile) => {
@@ -9022,7 +9161,7 @@ impl Core {
             rules::Action::Command(command) => self.command(s, Some(rule), command),
             // A scene is run step by step by the rule that fires (`fire`); one that is a step of none does nothing.
             rules::Action::Scene { steps, .. } => (steps.clone().iter())
-                .flat_map(|step| self.rule_act(s, rule, step))
+                .flat_map(|step| self.rule_act(s, rule, owner, step))
                 .collect(),
             rules::Action::StartMode { mode, end } => self.start_mode(s, mode.clone(), *end),
             rules::Action::StopMode(only) => self.stop_mode(s, only.as_ref(), ModeEnding::Stopped),
@@ -9282,6 +9421,7 @@ fn outcome(outputs: &[Output]) -> rule_log::Outcome {
                     // The item's policy refuses it, not a rule: the entry names the rule that fired.
                     Refusal::NoAlarm { .. } => (Reason::NoAlarm, None),
                     Refusal::AccountBusy { .. } => (Reason::AccountBusy, None),
+                    Refusal::OwnerNotActive => (Reason::OwnerNotActive, None),
                 };
                 return Outcome::Refused { reason, rule };
             }
@@ -9546,7 +9686,6 @@ fn household_profiles(
     mut profiles: BTreeMap<ConfigKey, Profile>,
     named: Option<ConfigKey>,
     stations: &[StationSetup],
-    history: &config::HistorySettings,
 ) -> (BTreeMap<ConfigKey, Profile>, ConfigKey) {
     for profile in stations
         .iter()
@@ -9557,11 +9696,9 @@ fn household_profiles(
     let household = match named.filter(|named| profiles.contains_key(named)) {
         Some(named) => named,
         None => {
-            let mut made = Profile::household();
-            // It keeps what the household keeps, as a profile that says nothing of it does.
-            if history.history {
-                made = made.keeping_history(history.statistics);
-            }
+            // It keeps no history and no statistics, also where the household keeps them (ADR 0014): what plays for
+            // nobody in particular is nobody's to look back on.
+            let made = Profile::household();
             let key = made.key.clone();
             profiles.entry(key.clone()).or_insert(made);
             key
