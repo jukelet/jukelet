@@ -63,6 +63,16 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
     ("surface.screen", "what a surface shows"),
 ];
 
+/// The queries whose answers are the program's own texts, the same in every household, with nothing from a
+/// configuration or a music service in them: their texts reach an assistant whole, where those of other answers are
+/// cut. Each is one of [`OFFERED_QUERIES`].
+pub const PROGRAMS_OWN: &[&str] = &["config.schema"];
+
+/// Whether an operation's answer is the program's own text, as [`PROGRAMS_OWN`] lists.
+pub fn programs_own(operation: &str) -> bool {
+    PROGRAMS_OWN.contains(&operation)
+}
+
 /// The commands an assistant may call, each with why it may.
 pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
     (
@@ -416,6 +426,31 @@ mod tests {
         {
             assert!(!reason.is_empty(), "{name} has no reason");
         }
+    }
+
+    /// The schema of the configuration is a resource whole and a template by section, and its texts are the
+    /// program's own.
+    #[test]
+    fn the_schema_of_the_configuration_is_read_whole_or_by_section() {
+        let tools = tools();
+        let uris: Vec<Value> = (resources(&tools).into_iter())
+            .map(|resource| resource["uri"].clone())
+            .collect();
+        assert!(
+            uris.contains(&json!("jukelet://queries/config.schema")),
+            "{uris:?}"
+        );
+        let templates: Vec<Value> = (resource_templates(&tools).into_iter())
+            .map(|template| template["uriTemplate"].clone())
+            .collect();
+        assert!(
+            templates.contains(&json!("jukelet://queries/config.schema{?section}")),
+            "{templates:?}"
+        );
+        for operation in PROGRAMS_OWN {
+            assert!(offered(operation, Kind::Query), "{operation}");
+        }
+        assert!(programs_own("config.schema") && !programs_own("node.overview"));
     }
 
     /// What an assistant is told of an operation names no decision or plan of the project, nor a row of one, which the
