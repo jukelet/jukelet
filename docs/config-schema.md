@@ -1296,13 +1296,16 @@ profiles:
 - Switching history off, for the household or for a profile, records nothing more from then on: what plays for the
   profile at that moment ends in its history then, with the time it was heard until then. What was recorded before
   stays. Switching it on records from the next item on; what plays at that moment is not recorded.
-- Nothing removes history yet, neither its periods nor a deletion: the periods below are read and checked, and apply
-  once the node trims history.
+- The node trims each profile's history to `retention.detail` once it knows the household date, and then every day it
+  runs, a bounded step at each tick: it erases the plays that started before the period, and a play without a date with
+  the next play that has one. A profile the configuration no longer has is trimmed the same way until its history is
+  empty. `totals` is read and checked; it applies once the node makes totals.
 - `retention.detail` and `retention.totals` are periods: a whole number above 0 and `d` for days or `y` for years, up
   to 100 years. A period of days keeps that many household dates, today among them; a period of years keeps the dates
   since the same date that many years before (the 1st of March for the 29th of February of a year without one).
-- `retention.detail: none` keeps the records only until the totals are made of them. Totals are kept at least as
-  long as detail; a year counts as 365¼ days where one period is in days and the other in years.
+- `retention.detail: none` keeps the records only until the totals are made of them; while the node makes no totals,
+  it keeps those of the present household date. Totals are kept at least as long as detail; a year counts as 365¼
+  days where one period is in days and the other in years.
 - Without `retention.detail`, detail is kept for 90 days on every device: the node does not know whether it runs as
   a full, a lite or an embedded node, for which ADR 0017 gives 90 days, 30 days and none.
 - The household's profile that the node makes, where `household.profile` names none, keeps what the household keeps,

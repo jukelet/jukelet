@@ -49,6 +49,22 @@ plays as JSON.
 - The shell makes the file, and whoever the umask lets read it can: usually everyone with an account on the machine.
   `umask 077` before the command keeps it to you.
 
+## How long it is kept
+
+The node keeps the plays of the last 90 days of the household, today among them, unless the household says otherwise:
+
+```yaml
+household:
+  history: true
+  retention:
+    detail: 30d   # or 2y; none keeps only today's
+```
+
+Once it knows the date, and then once a day, it erases the plays that started before. A play without a day goes with
+the next play that has one, and stays while none follows it. With `detail: none` the node keeps the plays of the
+present day only: it is meant to keep nothing but totals made of them, and the node makes no totals yet. The history
+of a profile taken out of the configuration is erased the same way, until nothing is left of it.
+
 ## Who may read it
 
 The node answers only requests from the machine it runs on. Whoever uses that machine reads every profile's history,

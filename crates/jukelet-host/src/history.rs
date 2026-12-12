@@ -2,3 +2,4 @@
 //! `history/<profile>`: how the node reads it.
 
 pub(crate) mod read;
+pub(crate) mod trim;
