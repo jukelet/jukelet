@@ -781,6 +781,42 @@ fn a_pack_names_no_whole_source() {
 }
 
 #[test]
+fn a_pack_names_no_shelf_of_an_account_s_library() {
+    // Every playlist, album or show the household's account keeps, however the shelf is written, and the library
+    // itself; a playlist of the service and a folder whose name only starts so are what they are.
+    let shelf = |uri: &str| json!({ "name": "Shelf", "recipe": { "from": { "source": "spotify", "uri": uri } } });
+    let pack = json!({
+        "schema": 1,
+        "series": {
+            "playlists": shelf("library/playlists"),
+            "albums": shelf("/library/albums"),
+            "shows": shelf("./library/shows/"),
+            "library": shelf("library"),
+            "path": { "name": "Path", "recipe": { "from": { "source": "spotify", "path": "library/audiobooks" } } },
+            "playlist": shelf("spotify:playlist:37i9dQZF1DX0XUsuxWHRQd"),
+            "libraries": shelf("libraries/old"),
+        },
+    });
+    let (refused, _) = checked_requiring(&[pack], &["spotify"]);
+    let message = "a pack names no shelf of an account's library (`library/…`): that is all that the household's \
+                   account keeps of a kind, as every playlist it follows";
+    let mut expected: Vec<String> = [
+        "series.albums.recipe.from.uri",
+        "series.library.recipe.from.uri",
+        "series.path.recipe.from.path",
+        "series.playlists.recipe.from.uri",
+        "series.shows.recipe.from.uri",
+    ]
+    .iter()
+    .map(|path| format!("0: {path}: {message}"))
+    .collect();
+    expected.sort();
+    let mut refused = refused;
+    refused.sort();
+    assert_eq!(refused, expected);
+}
+
+#[test]
 fn the_plugins_a_pack_names_are_bound_to_the_household_s_sources() {
     let mut pack = playing_from_sources().as_object().unwrap().clone();
     let named = |pack: &serde_json::Map<String, Value>| {

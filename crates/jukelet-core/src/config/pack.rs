@@ -454,7 +454,7 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                         nested(section, &mut value, &at, &mut problem);
                         behaviours(&value, &at, &mut problem);
                         actions(&value, &at, section == TEMPLATES, &mut problem);
-                        sources::whole(&value, &at, &mut problem);
+                        sources::too_wide(&value, &at, &mut problem);
                         if section == TEMPLATES {
                             holes_only(&value, &at, &mut problem);
                             source_holes(&value, &at, &mut problem);

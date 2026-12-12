@@ -2,11 +2,11 @@
 //!
 //! An item or a container at a source is written `{ source, path }` or `{ source, uri }`, and in a pack its `source`
 //! is the id of a plugin the manifest requires, as `podcasts`: the sources are the household's, and their keys are its
-//! own. The node puts the key of one of the household's sources of that plugin in its place ([`bind`]) when it reads the
-//! pack as a layer. That is all of a source a pack reaches: the items and the containers it writes, which may be any
-//! folder of the source but not the whole of it ([`whole`]). A source's tree is the household's library, its folders or
-//! the playlists of its account, so a pack explores only its own trees and a pack's tree lists no node of a source's
-//! ([`super::gather`] refuses its `from`).
+//! own. The node puts the key of one of the household's sources of that plugin in its place ([`bind`]) when it reads
+//! the pack as a layer. That is all of a source a pack reaches: the items and the containers it writes, which may be
+//! any folder of the source but neither the whole of it nor a shelf of an account's library ([`too_wide`]). A source's
+//! tree is the household's library, its folders or the playlists of its account, so a pack explores only its own trees
+//! and a pack's tree lists no node of a source's ([`super::gather`] refuses its `from`).
 //!
 //! A pack checked on its own has no sources: each plugin it requires stands for one of the household's while it is
 //! checked, under a key that no `explore` of the pack can name ([`stand_in`]).
@@ -83,50 +83,74 @@ pub fn named(document: &Map<String, Value>) -> BTreeMap<String, BTreeSet<String>
     named
 }
 
-/// The `source` of a map that is an item or a container at a source: a text that is no hole, beside a `path` or a `uri`.
+/// The `source` of a map that is an item or a container at a source: a text, no hole, beside a `path` or a `uri`.
 fn source_of(map: &Map<String, Value>) -> Option<&str> {
     let at_source = map.contains_key("path") || map.contains_key("uri");
     let source = map.get("source").and_then(Value::as_str)?;
     (at_source && templates::hole(source).is_none()).then_some(source)
 }
 
-/// Refuses the items and the containers at a source in `value`, written at `path`, whose `path` or `uri` names the
-/// whole source ([`is_whole`]): a pack names a folder or an item of a source, and the whole source is the household's
-/// library. A hole (`$name`) is the household's to fill.
-pub(super) fn whole(value: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
+/// Refuses the items and the containers at a source in `value`, written at `path`, whose `path` or `uri` reaches more
+/// than a pack may name of the household's source: the whole source ([`is_whole`]), which is the household's library,
+/// or a shelf of an account's library ([`is_shelf`]), which is all that the household's account keeps of a kind. A
+/// hole (`$name`) is the household's to fill.
+pub(super) fn too_wide(value: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
     match value {
         Value::Object(map) => {
             if source_of(map).is_some() {
                 for field in ["path", "uri"] {
-                    if let Some(name) = map.get(field).and_then(Value::as_str)
-                        && templates::hole(name).is_none()
-                        && is_whole(name)
-                    {
-                        let message = "a pack names a folder or an item of a source, not the whole source: that is \
-                                       the household's library";
-                        problem(format!("{path}.{field}"), message.into());
-                    }
+                    let Some(name) = map.get(field).and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let message = match templates::hole(name) {
+                        Some(_) => continue,
+                        None if is_whole(name) => {
+                            "a pack names a folder or an item of a source, not the whole source: that is the \
+                             household's library"
+                        }
+                        None if is_shelf(name) => {
+                            "a pack names no shelf of an account's library (`library/…`): that is all that the \
+                             household's account keeps of a kind, as every playlist it follows"
+                        }
+                        None => continue,
+                    };
+                    problem(format!("{path}.{field}"), message.into());
                 }
             }
             for (key, inner) in map {
-                whole(inner, &format!("{path}.{key}"), problem);
+                too_wide(inner, &format!("{path}.{key}"), problem);
             }
         }
         Value::Array(values) => {
             for (number, inner) in values.iter().enumerate() {
-                whole(inner, &format!("{path}.{number}"), problem);
+                too_wide(inner, &format!("{path}.{number}"), problem);
             }
         }
         _ => {}
     }
 }
 
+/// The first part of the identifier of a shelf of an account's library, as the contract with plugins names one:
+/// `library/playlists` is every playlist the account follows.
+const LIBRARY: &str = "library";
+
+/// The parts of `name`, as an item's or a container's `path` or `uri`, between its `/`, without spaces around them and
+/// without the empty ones and `.`, which stand for nothing.
+fn parts(name: &str) -> impl Iterator<Item = &str> {
+    name.split('/')
+        .map(str::trim)
+        .filter(|part| !part.is_empty() && *part != ".")
+}
+
+/// Whether `name` is a shelf of an account's library, or the library itself: its first part is [`LIBRARY`].
+fn is_shelf(name: &str) -> bool {
+    parts(name).next() == Some(LIBRARY)
+}
+
 /// Whether `name`, as an item's or a container's `path` or `uri`, is the whole of its source, however it is written:
 /// empty, spaces, `/`, `.`, `./` and the like, which have no part but empty ones, `.` and spaces between their `/`.
 fn is_whole(name: &str) -> bool {
-    name.split('/')
-        .map(str::trim)
-        .all(|part| part.is_empty() || part == ".")
+    parts(name).next().is_none()
 }
 
 /// Puts in a pack's document, in place of the plugin each item and container names in its `source`, the key of the
