@@ -240,7 +240,7 @@ pub fn restore(
         said.extend(deletions_told(noted.map(|_| redone)));
     }
     if let (Some(identity), Some(copy)) = (identity, copy) {
-        Identity::put_back(state, copy).map_err(|reason| {
+        let tokens = Identity::put_back(state, copy).map_err(|reason| {
             // What was put back before is said first, with the deletions made again in it: the folder is not as it
             // was.
             match said.is_empty() {
@@ -256,6 +256,13 @@ pub fn restore(
             state.display(),
             identity.display()
         ));
+        // A copy may be older than the tokens revoked since: none is put back, and the users make them again.
+        if tokens > 0 {
+            said.push(format!(
+                "The {tokens} tokens of programs in the copy were not put back: each user makes its programs' tokens \
+                 again."
+            ));
+        }
     }
     Ok(said)
 }

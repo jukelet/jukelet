@@ -143,6 +143,11 @@ copy back without that: a deletion cannot be undone. It has limits:
   the copy was taken. A `state.db` whose log cannot first be moved into the file, as a damaged one may not, is left as
   it is and nothing is put back: move it away with the files beside it named as it is, and restore again.
 
+The tokens that programs call the node with are not put back: an older copy would bring back tokens revoked since and
+lose those made since. Each user makes its programs' tokens again after a restore, and `restore` says how many the copy
+had. Users, passwords, PINs and sign-ins to services come back as the copy has them, and so do the sessions of the
+browsers that were signed in then: sign out of the browsers you no longer trust, or change the passwords.
+
 A release reads the state of the releases before it, but not always the other way round. Since 0.6 a running timer,
 as a sleep timer, is kept in a way that 0.5 does not read: going back to 0.5, or putting back a copy taken by 0.6,
 loses the timers that were running.
