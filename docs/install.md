@@ -193,9 +193,11 @@ surface for two minutes instead. Everyone else signs in with the name and the pa
 A browser stays signed in for 30 days after it was last used, until it signs out, or until its user's password or role
 changes.
 
-A program on the node's machine may do everything without signing in, when it asks for the node under the machine's
-own name, `localhost` or `127.0.0.1`: `jukelet status` there, or from another computer through SSH, which carries the
-port to the machine itself:
+A program on the node's machine may do everything without signing in, when it asks for the node at `localhost` or
+`127.0.0.1`: `jukelet status` there, or from another computer through SSH, which carries a port to the machine
+itself. On the device, use `localhost` or `127.0.0.1`, not the machine's name: under its name, as `--node pi:7878`, a
+program signs in as everyone does, though the name leads to the machine itself. The tunnel may use another port on
+the computer, as `--node 127.0.0.1:17878` after `ssh -L 17878:127.0.0.1:7878 pi`:
 
 ```sh
 ssh -L 7878:127.0.0.1:7878 pi

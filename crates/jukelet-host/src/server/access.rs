@@ -180,9 +180,9 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         let caller = session.user.caller().ok()?;
         Some((caller.in_session(session.hash.clone()), session))
     });
-    // A program of this machine asks for the node under a name or an address of the machine itself. A request from
-    // this machine under another name was passed on by something that serves others, as a reverse proxy: it signs in.
-    let machine = from.is_loopback() && loopback_host(host, access.port);
+    // A program of this machine asks for the node under `localhost` or an address of loopback. A request from this
+    // machine under another name was passed on by something that serves others, as a reverse proxy: it signs in.
+    let machine = from.is_loopback() && loopback_host(host);
     let (caller, session) = match session {
         Some((caller, session)) => (caller, Some(session)),
         None if machine && access.local == Local::Trusted => (Caller::local(), None),
@@ -343,11 +343,14 @@ pub(super) fn host_allowed(host: &str, port: u16, own: impl Fn(IpAddr) -> bool) 
             None => (host, None),
         },
     };
+    // A name of this machine itself may come with any port, as through a tunnel that carries another port of this
+    // machine, or of another, to the node's: no page of another site can make a browser send it.
     let port_matches = match given {
         Some(given) => {
-            given.parse::<u16>().is_ok_and(|given| given == port) && !given.starts_with('0')
+            (given.parse::<u16>()).is_ok_and(|given| given == port || loopback_name(name))
+                && !given.starts_with('0')
         }
-        None => port == 80,
+        None => port == 80 || loopback_name(name),
     };
     if !port_matches {
         return false;
@@ -382,21 +385,24 @@ pub(super) fn host_allowed(host: &str, port: u16, own: impl Fn(IpAddr) -> bool) 
     labels_valid && not_a_number && local_name && name.len() <= 253
 }
 
-/// Whether `host`, which [`host_allowed`] let through, names this machine itself at `port`: `localhost`, or an address
-/// of loopback. `Origin`, where a request has one, is `host` itself, so it names this machine too.
-pub(super) fn loopback_host(host: &str, port: u16) -> bool {
-    let (name, given) = match host.strip_prefix('[') {
-        Some(rest) => match rest.split_once("]:") {
-            Some((address, port)) => (address, port),
-            None => (rest.strip_suffix(']').unwrap_or(rest), "80"),
-        },
-        None => host.rsplit_once(':').unwrap_or((host, "80")),
+/// Whether `host`, which [`host_allowed`] let through, names this machine itself: `localhost`, or an address of
+/// loopback, at any port, as through a tunnel to another port. `Origin`, where a request has one, is `host` itself, so
+/// it names this machine too. The machine's own name is not one of them: on many systems it is an address of loopback
+/// too, but a reverse proxy that passes on the name its clients asked for would pass that name on as well.
+pub(super) fn loopback_host(host: &str) -> bool {
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split_once(']').map_or(rest, |(address, _)| address),
+        None => host.rsplit_once(':').map_or(host, |(name, _)| name),
     };
-    let loopback = name.eq_ignore_ascii_case("localhost")
+    loopback_name(name)
+}
+
+/// Whether `name`, the name or the address of `Host` without its port, is `localhost` or an address of loopback.
+fn loopback_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("localhost")
         || name
             .parse::<IpAddr>()
-            .is_ok_and(|address| address.is_loopback());
-    loopback && given.parse::<u16>().is_ok_and(|given| given == port)
+            .is_ok_and(|address| address.is_loopback())
 }
 
 /// Whether an address in `Host` is local by its form or one of this machine's.
@@ -883,29 +889,40 @@ mod tests {
     }
 
     #[test]
-    fn a_host_of_this_machine_is_localhost_or_an_address_of_loopback_at_the_port() {
+    fn a_host_of_this_machine_is_localhost_or_an_address_of_loopback_at_any_port() {
         for host in [
             "localhost:7878",
             "LOCALHOST:7878",
             "127.0.0.1:7878",
-            "127.1.2.3:7878",
+            "127.0.1.1:7878",
+            "127.0.0.1:17878",
             "[::1]:7878",
-        ] {
-            assert!(loopback_host(host, 7878), "{host}");
-        }
-        for host in [
-            "localhost:7879",
+            "[::1]:17878",
             "localhost",
+            "[::1]",
+        ] {
+            assert!(loopback_host(host), "{host}");
+            assert!(host_allowed(host, 7878, none), "{host}");
+        }
+        // The machine's own name is not taken for it, nor any other name or address.
+        for host in [
+            "pi:7878",
             "jukelet.lan:7878",
             "app.localhost:7878",
             "192.0.2.10:7878",
             "[2001:db8::1]:7878",
-            "[::1]",
         ] {
-            assert!(!loopback_host(host, 7878), "{host}");
+            assert!(!loopback_host(host), "{host}");
         }
-        assert!(loopback_host("localhost", 80));
-        assert!(loopback_host("[::1]", 80));
+        // Another name or address must come with the node's port.
+        for host in [
+            "pi:17878",
+            "jukelet.lan:17878",
+            "192.0.2.10:17878",
+            "localhost:07878",
+        ] {
+            assert!(!host_allowed(host, 7878, none), "{host}");
+        }
     }
 
     #[test]
@@ -930,9 +947,9 @@ mod tests {
             assert!(host_allowed(host, 7878, none), "{host}");
         }
         for host in [
-            // Another port, or none for a server that is not on port 80.
-            "127.0.0.1:7879",
-            "localhost",
+            // Another port, or none for a server that is not on port 80, for a name that is not of this machine itself.
+            "192.168.1.20:7879",
+            "jukelet",
             "jukelet:07878",
             // A name that public DNS gives out, as a page of another site that resolves its name to the node.
             "evil.example:7878",

@@ -20,18 +20,19 @@ flowchart LR
 
 - **A signed-in user** may do what its role grants (administrator, member or guest), as the table below says.
 - **A program on the node's own machine** that does not sign in may do everything: whoever has the machine has its
-  configuration and its identity data too. It asks under the machine's own name: `localhost`, or an address of
-  loopback, at the node's port. A request from the machine under another name, as one a reverse proxy passed on, signs
-  in. `jukeletd demo --require-sign-in` has every program sign in all the same.
+  configuration and its identity data too. It asks under `localhost` or an address of loopback, at any port, as
+  through a tunnel to another port. A request from the machine under another name, the machine's own name too, signs
+  in, as one a reverse proxy passed on must. `jukeletd demo --require-sign-in` has every program sign in all the
+  same.
 - **Anyone else** may only sign in and ask whom the node takes it for; while the node has no user, it may set it up
   with the setup code too. Everything else is refused with 401.
 
 The API answers only senders of the local network (loopback, link-local, or a network of one of the machine's
 interfaces), only under the machine's address or a local name (one without a dot, or ending in `.local`, `.lan`,
-`.home`, `.home.arpa`, `.internal`, `.localhost`) at the node's port, and never a request that a proxy passed on. The
-network of an interface counts only when the interface is up and is no tunnel or VPN (point-to-point, as WireGuard,
-Tailscale or `utun`), and only up to a prefix of /8 for IPv4 and /48 for IPv6. The node's log names these networks when
-it starts.
+`.home`, `.home.arpa`, `.internal`, `.localhost`) at the node's port, or under `localhost` or an address of loopback at
+any port, and never a request that a proxy passed on. The network of an interface counts only when the interface is up
+and is no tunnel or VPN (point-to-point, as WireGuard, Tailscale or `utun`), and only up to a prefix of /8 for IPv4 and
+/48 for IPv6. The node's log names these networks when it starts.
 
 ## Signing in
 
