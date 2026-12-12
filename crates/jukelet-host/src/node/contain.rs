@@ -517,6 +517,12 @@ impl Source for Contained<dyn Source> {
         self.ask("source.accounts", |source| source.accounts())
     }
 
+    fn redirect_address(&mut self) -> Result<Option<String>, PluginError> {
+        self.ask("source.redirect-address", |source| {
+            source.redirect_address()
+        })
+    }
+
     fn begin_auth(&mut self, account: AccountId, state: String) -> Result<AuthBegun, PluginError> {
         self.ask("source.begin-auth", |source| {
             source.begin_auth(account, state)

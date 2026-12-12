@@ -547,6 +547,28 @@ fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
         Ok(accounts),
         "a sign-in that was not finished leaves every account as it was"
     );
+    // The address the service sends a browser back to is the one the household registers with its app there.
+    let redirect = source.redirect_address();
+    match begins {
+        Some(true) => assert!(
+            redirect.as_ref().is_ok_and(|redirect| {
+                redirect.as_deref().is_some_and(|address| {
+                    ["https://", "http://"].iter().any(|scheme| {
+                        address
+                            .strip_prefix(scheme)
+                            .is_some_and(|rest| !rest.is_empty())
+                    }) && !address.contains(char::is_whitespace)
+                })
+            }),
+            "a source that begins sign-ins names the absolute address its service sends a browser back to: \
+             {redirect:?}"
+        ),
+        Some(false) | None => assert_eq!(
+            redirect,
+            Ok(None),
+            "a source that begins no sign-in names no address to send a browser back to"
+        ),
+    }
 }
 
 /// The containers the item is inside are items of the source that can be opened.

@@ -939,6 +939,11 @@ impl Source for SimulatedSource {
         self.accounts.states()
     }
 
+    /// The simulated service sends a browser back to [`BACK`], for a source with accounts.
+    fn redirect_address(&mut self) -> Result<Option<String>, Error> {
+        Ok((!self.accounts.states.borrow().is_empty()).then(|| BACK.to_owned()))
+    }
+
     fn begin_auth(&mut self, account: String, state: String) -> Result<AuthBegun, Error> {
         self.accounts.begin(&account, &state)
     }

@@ -283,6 +283,11 @@ impl Source for Accounts {
             .collect()
     }
 
+    /// The redirect address of the household's app, which every account of the source signs in with.
+    fn redirect_address(&mut self) -> Result<Option<String>, Error> {
+        Ok((self.accounts.first()).map(|(_, known)| known.client.app().redirect.clone()))
+    }
+
     fn begin_auth(&mut self, account: AccountId, state: String) -> Result<AuthBegun, Error> {
         let known = self.account(&account).ok_or(Error::NotFound)?;
         if !jukelet_plugin_api::sign_in::valid_state(&state) {

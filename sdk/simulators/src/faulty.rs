@@ -265,6 +265,11 @@ impl<P: Source + ?Sized> Source for Faulty<P> {
         self.plugin.accounts()
     }
 
+    fn redirect_address(&mut self) -> Result<Option<String>, Error> {
+        self.faults.strike("source.redirect-address");
+        self.plugin.redirect_address()
+    }
+
     fn begin_auth(&mut self, account: AccountId, state: String) -> Result<AuthBegun, Error> {
         self.faults.strike("source.begin-auth");
         self.plugin.begin_auth(account, state)
