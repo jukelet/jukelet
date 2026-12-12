@@ -1,6 +1,7 @@
 //! A linked plugin that panics is contained (F-PLG-4, ADR 0004): the node goes on with the others, takes what the
 //! instance had for gone, says so once and asks the instance nothing more. It makes the instance anew after a wait
-//! that grows as it keeps failing, and gives it up when it fails too often.
+//! that grows as it keeps failing, and gives it up when it fails too often. An instance on a thread of its own that does
+//! not answer a call within its deadline fails the same way (ADR 0042).
 
 mod common;
 
@@ -16,18 +17,22 @@ use jukelet_core::{Event, Refusal};
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
-use jukelet_host::node::{ACCOUNTS_EVERY, Fuse, KeptSignIn, KeptSignIns, Node, Plugins, Settings};
+use jukelet_host::node::{
+    ACCOUNTS_EVERY, Apart, Fuse, KeptSignIn, KeptSignIns, Node, Plugins, Settings,
+};
 use jukelet_host::server::{Server, Tick};
 use jukelet_plugin_api::host_events::HostEvents;
-use jukelet_plugin_api::output::Output;
+use jukelet_plugin_api::output::{AcceptedForms, Device as Speaker, Output};
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::surface::Surface;
-use jukelet_plugin_simulators::{Fault, Faults, Faulty, Node as Entry, SimulatedSource};
+use jukelet_plugin_api::surface::{Device as Deck, KeyGrid, Surface};
+use jukelet_plugin_simulators::{
+    Fault, Faults, Faulty, Node as Entry, SimulatedOutput, SimulatedSource, VirtualSurface,
+};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Two sources, an output and two surfaces of one station: the deck, and the surface in the hall.
 const HOUSE: &str = r#"
@@ -269,7 +274,7 @@ fn stops(faults: &Faults) -> usize {
 }
 
 /// Lets `time` pass, and has the node make anew what failed and is due, as the program that runs it does.
-fn wait(node: &mut Node, plugins: &Faulted, time: Duration) {
+fn wait(node: &mut Node, plugins: &dyn Plugins, time: Duration) {
     node.advance(time);
     node.make_anew(plugins);
     node.pump();
@@ -1495,4 +1500,338 @@ fn a_plugin_call_that_holds_the_node_is_named_and_the_api_still_answers() {
     // Each call that held the node is said once, and once more as it returns.
     assert_eq!(holding(&said).len(), returned(&said).len(), "{said:#?}");
     assert_eq!(said.len(), 2 * holding(&said).len(), "{said:#?}");
+}
+
+/// The deadline of the instances that [`Distant`] makes on threads of their own.
+const QUICK: Duration = Duration::from_millis(250);
+
+/// The plugins of the household as [`Faulted`] has them, but each instance made on a thread of its own and called with
+/// a deadline of [`QUICK`], as a program that runs a node makes them (ADR 0042).
+#[derive(Default)]
+struct Distant {
+    faults: RefCell<BTreeMap<String, Faults>>,
+}
+
+impl Distant {
+    /// The hand on the instances of this name, those made already and those still to be made.
+    fn faults(&self, name: &str) -> Faults {
+        (self.faults.borrow_mut().entry(name.to_owned()))
+            .or_default()
+            .clone()
+    }
+}
+
+impl Plugins for Distant {
+    fn source(&self, _: &Slug, _: &Settings) -> Result<Box<dyn Source>, String> {
+        unreachable!("the node makes a source with `fused_source`")
+    }
+
+    fn fused_source(
+        &self,
+        key: &ConfigKey,
+        _: &jukelet_host::config::SourceInstance,
+        _: &jukelet_host::http::Requests,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Source>, String> {
+        let faults = self.faults(&key.to_string());
+        let make = move || {
+            let source = Faulty::new(Box::new(catalogue()) as Box<dyn Source>, faults);
+            Ok(Box::new(source) as Box<dyn Source>)
+        };
+        Ok(Box::new(Apart::make_within(fuse, QUICK, make)?))
+    }
+
+    fn output(
+        &self,
+        _: &Slug,
+        _: &Settings,
+        _: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Output>, String> {
+        unreachable!("the node makes an output with `fused_output`")
+    }
+
+    fn surface(
+        &self,
+        _: &Slug,
+        _: &Settings,
+        _: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Surface>, String> {
+        unreachable!("the node makes a surface with `fused_surface`")
+    }
+
+    /// The browser's tab, as the other tests have it.
+    fn fused_output(
+        &self,
+        _: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Output>, String> {
+        let faults = self.faults(named(settings, "name", "output"));
+        let tab = Speaker {
+            id: "tab".into(),
+            name: "Browser tab".into(),
+            accepts: AcceptedForms {
+                http_schemes: vec!["http".into(), "https".into()],
+                ..AcceptedForms::default()
+            },
+            volume: false,
+            announce: Default::default(),
+            grouping: false,
+            coordinator: None,
+        };
+        let make = move || {
+            let output = SimulatedOutput::new(vec![tab], host);
+            Ok(
+                Box::new(Faulty::new(Box::new(output) as Box<dyn Output>, faults))
+                    as Box<dyn Output>,
+            )
+        };
+        Ok(Box::new(Apart::make_within(fuse, QUICK, make)?))
+    }
+
+    /// A deck of two rows of three keys, named by its setting `id`.
+    fn fused_surface(
+        &self,
+        _: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostEvents>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Surface>, String> {
+        let id = named(settings, "id", "deck").to_owned();
+        let faults = self.faults(&id);
+        let keys = KeyGrid {
+            rows: 2,
+            columns: 3,
+            image_width: 72,
+            image_height: 72,
+        };
+        let device = Deck {
+            id,
+            name: "Virtual deck".into(),
+            keys,
+        };
+        let make = move || {
+            let surface = VirtualSurface::new(vec![device], host);
+            Ok(
+                Box::new(Faulty::new(Box::new(surface) as Box<dyn Surface>, faults))
+                    as Box<dyn Surface>,
+            )
+        };
+        Ok(Box::new(Apart::make_within(fuse, QUICK, make)?))
+    }
+}
+
+fn start_distant(plugins: &Distant) -> Node {
+    let config = parse(HOUSE, "home.yaml").expect("the document is valid");
+    let mut node = Node::start(&config, plugins, None).expect("the node starts");
+    node.take_events();
+    node.take_log();
+    node
+}
+
+/// Waits until `done`, for at most a few seconds.
+fn until(done: impl Fn() -> bool) -> bool {
+    let began = Instant::now();
+    while !done() && began.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    done()
+}
+
+const DECK_UNANSWERED: &str = "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') did not \
+                               answer within 250 ms in surface.set-key-image. It is made anew in 1 s; until then its \
+                               devices count as gone";
+
+/// A surface on a thread of its own that does not answer holds the node for one deadline: it is then set aside as one
+/// that panicked is, the other surface takes presses at once, and it is made anew after its wait. What it answers
+/// later is dropped, and its thread lets it go once its call returns.
+#[test]
+fn a_surface_that_hangs_holds_the_node_for_one_deadline_and_is_set_aside() {
+    let plugins = Distant::default();
+    let mut node = start_distant(&plugins);
+    let deck = plugins.faults("deck");
+    let stall = QUICK * 4;
+    deck.arm("surface.set-key-image", Fault::Stall(stall));
+
+    // The press plays the item: its key shows that it starts, on both surfaces, and the deck does not answer.
+    let began = Instant::now();
+    let events = press(&mut node, "hall", 0);
+    let held = began.elapsed();
+    assert!(held >= QUICK && held < stall, "{held:?}");
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::SurfaceDetached { .. })),
+        "{events:?}"
+    );
+    let log = node.take_log();
+    assert_eq!(said(&log, DECK_UNANSWERED), 1, "{log:#?}");
+    assert_eq!(repeated(&log), Vec::<&String>::new());
+    let overview = node.overview(&Caller::local()).unwrap();
+    assert_eq!(overview.surfaces, [key("hall")]);
+    assert_eq!(
+        overview.failed,
+        [FailedInstance {
+            kind: InstanceKind::Surface,
+            name: "virtual-surface/0".into(),
+            station: Some(key("demo")),
+            plugin: "virtual-surface".into(),
+            failure: "did not answer within 250 ms in surface.set-key-image".into(),
+            failures: 1,
+            again_in_s: Some(1),
+        }]
+    );
+
+    // The hall answers at once.
+    let began = Instant::now();
+    let events = press(&mut node, "hall", 1);
+    assert!(began.elapsed() < QUICK, "{:?}", began.elapsed());
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
+
+    // The call returns late: its answer is dropped, and the thread lets the instance go. The node hears nothing of it.
+    let calls = deck.calls();
+    assert!(until(|| deck.dropped()), "the abandoned instance is let go");
+    assert_eq!(deck.calls(), [calls, vec!["drop".to_owned()]].concat());
+    node.pump();
+    assert_eq!(node.take_log(), Vec::<String>::new());
+
+    // Made anew once its wait is over, the deck shows the screen again and takes presses.
+    wait(&mut node, &plugins, Duration::from_secs(1));
+    let made =
+        "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') was made anew";
+    assert_eq!(node.take_log(), [made]);
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().surfaces,
+        [key("deck"), key("hall")]
+    );
+    let events = press(&mut node, "deck", 0);
+    assert!(
+        (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
+        "{events:?}"
+    );
+}
+
+/// An output on a thread of its own that does not answer a play is set aside as one that panicked in it: its device
+/// detaches, the press is refused, and the output made anew stops what the device may play on.
+#[test]
+fn an_output_that_hangs_in_a_play_is_set_aside() {
+    let plugins = Distant::default();
+    let mut node = start_distant(&plugins);
+    let browser = plugins.faults("browser");
+    browser.arm("output.play", Fault::Stall(QUICK * 4));
+
+    let began = Instant::now();
+    press(&mut node, "hall", 0);
+    assert!(began.elapsed() < QUICK * 4, "{:?}", began.elapsed());
+    let line = "output 'browser' (plugin 'simulated-output') did not answer within 250 ms in output.play. It is made \
+                anew in 1 s; until then its devices count as gone, and what Jukelet played on them, which may play \
+                on, is stopped when the output made anew finds them";
+    let log = node.take_log();
+    assert_eq!(said(&log, line), 1, "{log:#?}");
+    assert_eq!(node.overview(&Caller::local()).unwrap().outputs, []);
+
+    wait(&mut node, &plugins, Duration::from_secs(1));
+    let log = node.take_log();
+    let stopped =
+        "output 'browser': stopped what the device 'tab' was left playing when the output failed";
+    assert_eq!(said(&log, stopped), 1, "{log:#?}");
+    assert_eq!(stops(&browser), 1);
+}
+
+/// An instance that keeps not answering waits longer each time and is given up at its fifth failure within ten
+/// minutes, as one that keeps panicking is.
+#[test]
+fn a_surface_that_keeps_hanging_is_given_up() {
+    let plugins = Distant::default();
+    let mut node = start_distant(&plugins);
+    let deck = plugins.faults("deck");
+    deck.arm("surface.set-key-image", Fault::Stall(QUICK * 2));
+    press(&mut node, "hall", 0);
+    assert_eq!(said(&node.take_log(), DECK_UNANSWERED), 1);
+    // Each instance made anew is handed the screen, and does not answer it either.
+    for (failures, waited) in [(2, 1), (3, 2), (4, 4), (5, 8)] {
+        deck.arm("surface.set-key-image", Fault::Stall(QUICK * 2));
+        wait(&mut node, &plugins, Duration::from_secs(waited));
+        let failed = node.overview(&Caller::local()).unwrap().failed;
+        assert_eq!(failed.len(), 1, "{failed:#?}");
+        assert_eq!(failed[0].failures, failures);
+    }
+    let log = node.take_log();
+    let given_up = "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') did not answer within \
+                    250 ms in surface.set-key-image. It failed 5 times within 10 minutes and is not made anew until \
+                    the node starts again or the configuration changes it: its devices count as gone";
+    assert_eq!(said(&log, given_up), 1, "{log:#?}");
+    let failed = node.overview(&Caller::local()).unwrap().failed;
+    assert_eq!(failed[0].again_in_s, None);
+    wait(&mut node, &plugins, Duration::from_secs(60));
+    assert_eq!(node.take_log(), Vec::<String>::new(), "it is not made anew");
+}
+
+/// A panic on an instance's thread is contained as one on the node's thread.
+#[test]
+fn a_surface_on_its_thread_that_panics_is_set_aside_as_before() {
+    let plugins = Distant::default();
+    let mut node = start_distant(&plugins);
+    let deck = plugins.faults("deck");
+    deck.arm("surface.set-key-image", Fault::Panic);
+    press(&mut node, "hall", 0);
+    let line = "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') panicked in \
+                surface.set-key-image: made to panic in surface.set-key-image. It is made anew in 1 s; until then \
+                its devices count as gone";
+    assert_eq!(said(&node.take_log(), line), 1);
+    assert!(
+        deck.dropped(),
+        "the instance that panicked is dropped on its thread before the node goes on"
+    );
+    assert_eq!(text(&node, "hall", 1), "Radio");
+}
+
+/// Through the server: a press that meets a surface which does not answer is answered once the node has set the
+/// surface aside, within the time a request waits, and the API goes on answering.
+#[test]
+fn the_api_answers_once_a_surface_that_hangs_is_set_aside() {
+    let deck = Faults::new();
+    let handed = deck.clone();
+    let server = Server::start("127.0.0.1:0".parse().unwrap(), move |_media| {
+        let config = parse(HOUSE, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let plugins = Distant::default();
+        plugins.faults.borrow_mut().insert("deck".into(), handed);
+        let node = Node::start(&config, &plugins, None)?;
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts");
+    let at = server.address();
+    deck.arm(
+        "surface.set-key-image",
+        Fault::Stall(Duration::from_secs(30)),
+    );
+
+    let began = Instant::now();
+    let pressed = post(
+        at,
+        "/api/v1/commands/surface.press",
+        json!({ "surface": "hall", "key": 0 }),
+    );
+    assert_eq!((pressed.status, pressed.json()), (200, Value::Null));
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    let hall = get(at, "/api/v1/queries/surface.screen?surface=hall");
+    assert_eq!(hall.status, 200);
+    assert_eq!(hall.json()["keys"][1]["label"], "Radio");
+    let overview = get(at, "/api/v1/queries/node.overview").json();
+    assert_eq!(overview["surfaces"], json!(["hall"]));
+    assert_eq!(
+        overview["failed"][0]["failure"],
+        "did not answer within 250 ms in surface.set-key-image"
+    );
 }

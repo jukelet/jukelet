@@ -4,11 +4,14 @@
 //! it renders tiles and sends them to surfaces, and it hands play requests to outputs. [`Node::pump`] does
 //! that until nothing is left to do.
 //!
-//! This first node is single-threaded and synchronous: a plugin call runs to its end before the next thing
-//! happens. That is enough for simulators and for tests, which decide when time passes. A plugin that panics is
-//! contained at the boundary of its calls (the module `contain`, F-PLG-4); running effects concurrently, with
-//! deadlines, and containing a plugin that hangs come with the asynchronous runtime, in front of the same `pump`.
+//! The node runs on one thread and is synchronous: it waits for each plugin call before the next thing happens, and
+//! tests decide when time passes. A plugin that panics is contained at the boundary of its calls (the module
+//! `contain`, F-PLG-4). A program may make each instance on a thread of its own ([`Apart`], ADR 0042): the node then
+//! waits for a call of it no longer than its deadline, and an instance that does not answer in time fails as one that
+//! panicked does. One made in place, as a host without threads makes it, holds the node until a call that hangs
+//! returns.
 
+mod apart;
 mod api;
 mod contain;
 mod integrations;
@@ -18,6 +21,7 @@ mod operate;
 mod sign_ins;
 mod trace;
 mod users;
+pub use apart::{Apart, DEADLINE, Hand};
 pub use api::Media;
 use contain::Contained;
 pub use contain::Fuse;
@@ -146,9 +150,23 @@ pub trait Plugins {
         settings: &Settings,
         host: Box<dyn HostEvents>,
     ) -> Result<Box<dyn Surface>, String>;
+    /// The source the node makes, as [`source_of`](Self::source_of) makes it, with its `fuse` as for
+    /// [`fused_output`](Self::fused_output).
+    fn fused_source(
+        &self,
+        key: &ConfigKey,
+        instance: &config::SourceInstance,
+        requests: &crate::http::Requests,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Source>, String> {
+        let _ = fuse;
+        self.source_of(key, instance, requests)
+    }
     /// The output the node makes, as [`output`](Self::output) makes it. A program that also calls the instance
     /// itself, outside the node, as it polls the devices of its plugins, makes those calls through `fuse`
-    /// ([`Fuse::call`]), so that a panic in them is contained as one in the node's calls is (F-PLG-4).
+    /// ([`Fuse::call`]), so that a panic in them is contained as one in the node's calls is (F-PLG-4). A program that
+    /// makes the instance on a thread of its own hands `fuse` to [`Apart::make`] instead, and calls the instance
+    /// through the [`Hand`] that [`Apart::hand`] gives it (ADR 0042).
     fn fused_output(
         &self,
         plugin: &Slug,
@@ -1377,8 +1395,8 @@ impl Node {
         for (key, instance) in &config.sources {
             let requests = crate::http::Requests::default();
             let what = format!("source '{key}' (plugin '{}')", instance.plugin);
-            match contain::made(Fuse::default(), what, |_| {
-                plugins.source_of(key, instance, &requests)
+            match contain::made(Fuse::default(), what, |fuse| {
+                plugins.fused_source(key, instance, &requests, fuse)
             }) {
                 Ok(plugin) => {
                     let instance =
@@ -2314,8 +2332,8 @@ impl Node {
             }
             let requests = crate::http::Requests::default();
             let what = format!("source '{key}' (plugin '{}')", instance.plugin);
-            match contain::made(Fuse::default(), what, |_| {
-                plugins.source_of(key, instance, &requests)
+            match contain::made(Fuse::default(), what, |fuse| {
+                plugins.fused_source(key, instance, &requests, fuse)
             }) {
                 Ok(plugin) => {
                     let mut made =
