@@ -481,13 +481,19 @@ fn a_client_gets_only_what_it_subscribed_to() {
         &mut socket,
         &json!({ "topics": [{ "topic": "playback", "output": "browser/tab" }] }).to_string(),
     );
+    // The snapshot first: a press the stream sees before it takes the subscription is in the snapshot, not after it.
+    let mut events = vec![
+        next(&mut socket)["event"]["event"]
+            .as_str()
+            .unwrap()
+            .to_owned(),
+    ];
 
     post(
         at,
         "/api/v1/commands/surface.press",
         json!({ "surface": "deck", "key": 1 }),
     );
-    let mut events = Vec::new();
     while events.len() < 3 {
         events.push(
             next(&mut socket)["event"]["event"]
