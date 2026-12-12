@@ -108,11 +108,13 @@ of the configuration other than of its `screens`, `templates`, `series`, `collec
 and `cards`: rules, limits, modes, scenes and profiles can lift a restriction that binds a listener, and the rest is the
 node's. The user makes these signed in.
 
-`token.list` gives the caller's own tokens, or every user's to one that may administer the node; `token.revoke` ends
-one at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role
-leaves it. A user has 32 tokens at most. The audit trail has each token made and revoked, and the commands a token
-calls, refused ones too: one entry `token-used` for each token and command, with the number of calls since the first,
-written an hour after the first call, when the trail is read, and when the node stops.
+`token.list` gives the caller's own tokens, or every user's to one that may administer the node; `token.revoke` ends one
+at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role
+leaves it. When it expires is judged by the node's time: while the node's clock is not synchronised, by the last
+synchronised time moved on by the time the node ran, so a clock set ahead ends no token, and an expired token is kept
+until the clock is synchronised again. A user has 32 tokens at most. The audit trail has each token made and revoked,
+and the commands a token calls, refused ones too: one entry `token-used` for each token and command, with the number of
+calls since the first, written an hour after the first call, when the trail is read, and when the node stops.
 
 A stream opened with a token is closed within a minute once the token ends or is revoked, once its user is taken away,
 and once its user's role or acting profile changes: the program opens it again, and is sent what it may see now.

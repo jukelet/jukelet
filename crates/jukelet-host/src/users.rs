@@ -38,7 +38,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 mod tokens;
 
 pub(crate) use tokens::TokenRecord;
-pub use tokens::{Carried, TOKENS_PER_USER, Wanted, secret_form, valid_token_name};
+pub use tokens::{Carried, TOKENS_PER_USER, TokenTime, Wanted, secret_form, valid_token_name};
 
 /// The most characters a user's name has.
 pub const NAME_LENGTH: usize = 32;
@@ -391,9 +391,10 @@ fn token_form(token: &str) -> bool {
 
 /// Takes away the sessions that ended, those of a name that is no user's and those not used for [`SESSION_DAYS`] days,
 /// and forgets the browsers no user signed in on for [`DEVICE_DAYS`] days, and on each the names that are no user's. A
-/// clock that went back ends none.
+/// clock that went back ends none. Tokens are judged by the node's time, not by this clock: those of a name that is no
+/// user's are taken away, and the others are left to [`Users::make_token_traced`].
 fn prune(users: &BTreeMap<String, Record>, sessions: &mut Sessions, now: u64) {
-    tokens::prune_tokens(users, sessions, now);
+    tokens::forget_tokens_of_no_user(users, sessions);
     sessions.open.retain(|_, session| {
         users.contains_key(&session.user)
             && now.saturating_sub(session.used) < SESSION_DAYS * DAY_SECONDS

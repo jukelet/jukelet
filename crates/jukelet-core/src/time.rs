@@ -255,6 +255,17 @@ impl Clock {
         })
     }
 
+    /// The last trusted time moved on by running time, in milliseconds since 1970 in UTC, if the service ever had a
+    /// trusted time, since it started or in the time it kept: while the time is uncertain, the time it would not go
+    /// below when a trusted one comes, and which a reported time ahead of it may be wrong about.
+    pub(crate) fn trusted_ms(&self) -> Option<u64> {
+        let last = match (self.known, self.kept) {
+            (Some(known), _) => known.last,
+            (None, kept) => kept?,
+        };
+        last.trusted.then_some(last.counted_ms)
+    }
+
     /// The time the service would report for this reading, whatever its offset: the host takes the offset of the
     /// household's zone at this time, not at the system's, which may be far from it while the time is uncertain.
     pub(crate) fn time_for(&self, reading: &Reading) -> u64 {

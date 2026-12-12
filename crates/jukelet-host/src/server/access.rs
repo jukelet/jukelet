@@ -43,8 +43,15 @@ pub enum Local {
 /// sessions and browsers were last used: the system's, or one that stands still until it is moved, so that a test says
 /// what time it is rather than waiting for it. A stream looks at once at whether it may go on each time a held clock is
 /// moved, as it does now and then by the system's.
+///
+/// Tokens are judged by the node's time instead, as the node's thread tells it ([`AccessClock::tell`]), so that a
+/// system clock that jumps does not end them; a held clock judges them by its own time.
 #[derive(Debug, Clone, Default)]
-pub struct AccessClock(Option<Arc<HeldClock>>);
+pub struct AccessClock {
+    held: Option<Arc<HeldClock>>,
+    /// The node's time for tokens, in seconds since 1970, as its thread last told it, and when: none before.
+    told: Arc<Mutex<Option<(u64, Instant)>>>,
+}
 
 /// A clock a test holds: the time it stands at, and how many times it was moved.
 #[derive(Debug)]
@@ -63,7 +70,7 @@ struct Held {
 impl AccessClock {
     /// The system's clock.
     pub fn system() -> Self {
-        Self(None)
+        Self::default()
     }
 
     /// A clock that stands at the system's time now, in seconds since 1970 at `unix` where it is given, until
@@ -73,15 +80,18 @@ impl AccessClock {
             instant: Instant::now(),
             unix: unix.unwrap_or_else(system_now),
         };
-        Self(Some(Arc::new(HeldClock {
-            at: Mutex::new(held),
-            moved: tokio::sync::watch::channel(0).0,
-        })))
+        Self {
+            held: Some(Arc::new(HeldClock {
+                at: Mutex::new(held),
+                moved: tokio::sync::watch::channel(0).0,
+            })),
+            told: Arc::default(),
+        }
     }
 
     /// Moves a held clock on by `by`; the system's goes on by itself.
     pub fn advance(&self, by: Duration) {
-        if let Some(clock) = &self.0 {
+        if let Some(clock) = &self.held {
             {
                 let mut held = clock.at.lock().unwrap_or_else(PoisonError::into_inner);
                 held.instant += by;
@@ -93,7 +103,7 @@ impl AccessClock {
 
     /// The time a held clock stands at; none for the system's.
     fn standing(&self) -> Option<Held> {
-        (self.0.as_ref()).map(|clock| *clock.at.lock().unwrap_or_else(PoisonError::into_inner))
+        (self.held.as_ref()).map(|clock| *clock.at.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// The time now, as the throttle counts it.
@@ -109,7 +119,24 @@ impl AccessClock {
 
     /// Each move of a held clock, from now on; none for the system's.
     pub(super) fn moves(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
-        (self.0.as_ref()).map(|clock| clock.moved.subscribe())
+        (self.held.as_ref()).map(|clock| clock.moved.subscribe())
+    }
+
+    /// Tells the node's time for tokens, from the node's thread.
+    pub(super) fn tell(&self, at: crate::users::TokenTime) {
+        *self.told.lock().unwrap_or_else(PoisonError::into_inner) = Some((at.now, Instant::now()));
+    }
+
+    /// The time now, in seconds since 1970, as tokens are judged: the node's, moved on by the time since its thread
+    /// told it, or the held clock's; the system's before the node told any.
+    pub(super) fn token_now(&self) -> u64 {
+        if let Some(held) = self.standing() {
+            return held.unix;
+        }
+        match *self.told.lock().unwrap_or_else(PoisonError::into_inner) {
+            Some((now, told)) => now.saturating_add(told.elapsed().as_secs()),
+            None => system_now(),
+        }
     }
 }
 
@@ -396,7 +423,7 @@ async fn token_caller(
     }
     let users = api.access.users.clone();
     let secret = secret.to_owned();
-    let now = api.access.clock.unix();
+    let now = api.access.clock.token_now();
     let found = {
         let secret = secret.clone();
         tokio::task::spawn_blocking(move || users.token(&secret, now)).await
@@ -1470,5 +1497,22 @@ mod tests {
         throttle.failed(&link, now, false);
         assert_ne!(link, other_link);
         assert_eq!(throttle.wait(&other_link, now), None);
+    }
+
+    #[test]
+    fn tokens_are_judged_by_the_time_the_node_tells_not_by_the_system_s_clock() {
+        let clock = AccessClock::system();
+        // Before the node told any time, the system's.
+        let system = system_now();
+        assert!(clock.token_now().abs_diff(system) <= 1);
+        // A node whose time stands years before the system's clock, as when that clock jumped ahead.
+        clock.tell(crate::users::TokenTime::uncertain(1_000_000_000));
+        assert!(clock.token_now() <= 1_000_000_001);
+        // The throttle and the sessions go on by the system's clock.
+        assert!(clock.unix().abs_diff(system) <= 1);
+        // A clock a test holds judges tokens by its own time.
+        let held = AccessClock::held(Some(1_000));
+        held.tell(crate::users::TokenTime::trusted(5_000));
+        assert_eq!(held.token_now(), 1_000);
     }
 }

@@ -11,7 +11,7 @@ use jukelet_host::caller::{Access, Caller, Grants, Role};
 use jukelet_host::node::Node;
 use jukelet_host::permissions;
 use jukelet_host::server::{AccessClock, Listen, Local, Server, Tick};
-use jukelet_host::users::Users;
+use jukelet_host::users::{TokenTime, Users};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::net::SocketAddr;
@@ -473,14 +473,24 @@ fn a_token_ends_when_it_expires_and_when_its_user_is_taken_away() {
         expires,
     };
     let (_, secret) = users
-        .make_token_traced("bob", &wanted(2_000), 1_000, &mut || Ok(()))
+        .make_token_traced(
+            "bob",
+            &wanted(2_000),
+            TokenTime::trusted(1_000),
+            &mut || Ok(()),
+        )
         .unwrap();
     assert!(users.token(&secret, 1_999).unwrap().is_some());
     assert!(users.token(&secret, 2_000).unwrap().is_none());
     assert_eq!(users.tokens(None, 2_000).unwrap(), []);
     // A user taken away takes its tokens with it, also from a user made later under its name.
     let (_, secret) = users
-        .make_token_traced("bob", &wanted(u64::MAX), 2_000, &mut || Ok(()))
+        .make_token_traced(
+            "bob",
+            &wanted(u64::MAX),
+            TokenTime::trusted(2_000),
+            &mut || Ok(()),
+        )
         .unwrap();
     assert!(users.token(&secret, 2_500).unwrap().is_some());
     users.remove("bob").unwrap();
@@ -489,6 +499,149 @@ fn a_token_ends_when_it_expires_and_when_its_user_is_taken_away() {
         .unwrap();
     assert!(users.token(&secret, 2_500).unwrap().is_none());
     assert_eq!(users.tokens(None, 2_500).unwrap(), []);
+}
+
+#[test]
+fn a_token_that_ended_by_an_uncertain_time_is_refused_and_kept_until_a_trusted_one() {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let wanted = |name, expires| jukelet_host::users::Wanted {
+        name,
+        scopes: &[Scope::Read],
+        profiles: None,
+        expires,
+    };
+    let make = |name, expires, at| {
+        users.make_token_traced("ada", &wanted(name, expires), at, &mut || Ok(()))
+    };
+    let (_, secret) = make("assistant", 2_000, TokenTime::trusted(1_000)).unwrap();
+    // A time far ahead that the node does not trust: the token is refused, and making another keeps it.
+    let ahead = TokenTime::uncertain(1_000_000);
+    assert!(users.token(&secret, ahead.now).unwrap().is_none());
+    make("other", 2_000_000, ahead).unwrap();
+    assert_eq!(
+        make("assistant", 2_000_000, ahead).unwrap_err(),
+        jukelet_host::users::Refused::TokenExists
+    );
+    // The time comes back: the token was never ended, and works.
+    assert!(users.token(&secret, 1_500).unwrap().is_some());
+    // A trusted time after its end takes it away, and its name is free again.
+    make("third", 1_000_000, TokenTime::trusted(5_000)).unwrap();
+    assert!(users.token(&secret, 1_500).unwrap().is_none());
+    make("assistant", 1_000_000, TokenTime::trusted(5_000)).unwrap();
+}
+
+#[test]
+fn a_node_judges_tokens_by_its_time_and_takes_none_away_while_it_is_uncertain() {
+    use jukelet_host::clock::{Clock, WallClock};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    /// A clock a test sets, and says synchronised or not.
+    #[derive(Clone)]
+    struct Set(Arc<AtomicU64>, Arc<AtomicBool>);
+    impl Clock for Set {
+        fn read(&self) -> WallClock {
+            WallClock {
+                unix_ms: self.0.load(Ordering::Relaxed),
+                synchronised: self.1.load(Ordering::Relaxed),
+            }
+        }
+    }
+    const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+    // A day of December 2026, made up.
+    const START_MS: u64 = 1_797_000_000_000;
+    let clock = Set(
+        Arc::new(AtomicU64::new(START_MS)),
+        Arc::new(AtomicBool::new(true)),
+    );
+    let set = |at: u64, synchronised: bool| {
+        clock.0.store(at, Ordering::Relaxed);
+        clock.1.store(synchronised, Ordering::Relaxed);
+    };
+    let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let state = folder("node-time");
+    std::fs::create_dir_all(&state).unwrap();
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let start = || {
+        let store = jukelet_host::storage::SqliteStore::open(state.join("state.db")).unwrap();
+        let mut node =
+            Node::start_keeping(&state, Box::new(store), &config, &plugins, None).unwrap();
+        node.use_users(users.clone());
+        node.use_clock(Box::new(clock.clone()));
+        node.advance(jukelet_host::node::READ_CLOCK_EVERY);
+        node
+    };
+    let mut node = start();
+    assert_eq!(node.token_time(), TokenTime::trusted(START_MS / 1000));
+    let ada = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
+    let make = |node: &mut Node, name: &str, days: u32| {
+        let make =
+            serde_json::from_value(json!({ "name": name, "scopes": ["read"], "days": days }))
+                .unwrap();
+        node.make_token(&ada, &make)
+    };
+    let listed = |node: &mut Node| -> Vec<String> {
+        let list = node.list_tokens(&ada).unwrap();
+        list.tokens.into_iter().map(|token| token.name).collect()
+    };
+    let short = make(&mut node, "short", 1).unwrap().secret;
+    make(&mut node, "long", 30).unwrap();
+
+    // The clock loses its synchronisation and jumps two years ahead: the node's time goes on by the time it runs, and
+    // judges the tokens by the last trusted time.
+    set(START_MS + 730 * DAY_MS, false);
+    node.advance(jukelet_host::node::READ_CLOCK_EVERY);
+    let uncertain = node.token_time();
+    assert!(!uncertain.trusted);
+    assert!(uncertain.now < START_MS / 1000 + 60 * 60, "{uncertain:?}");
+    assert_eq!(listed(&mut node), ["long", "short"]);
+    // Two days later by the time it ran, the short token has ended: refused, and kept while the time is uncertain.
+    node.advance(std::time::Duration::from_secs(2 * 24 * 60 * 60));
+    let uncertain = node.token_time();
+    assert!(users.token(&short, uncertain.now).unwrap().is_none());
+    assert_eq!(listed(&mut node), ["long"]);
+    make(&mut node, "other", 30).unwrap();
+    let kept = make(&mut node, "short", 30).unwrap_err();
+    assert_eq!(
+        kept.reason.as_deref(),
+        Some("token-exists"),
+        "{}",
+        kept.message
+    );
+
+    // The clock is synchronised again, back at the true time: the ended token is taken away when a token is made.
+    set(START_MS + 2 * DAY_MS + 60 * 1000, true);
+    node.advance(jukelet_host::node::READ_CLOCK_EVERY);
+    assert!(node.token_time().trusted);
+    make(&mut node, "short", 30).unwrap();
+    assert_eq!(listed(&mut node), ["long", "other", "short"]);
+
+    // The node starts again with its clock three years ahead and not synchronised: it reports that time, and judges
+    // the tokens by the trusted time it kept, moved on by the time it runs. None has ended, and none is taken away.
+    node.shut_down();
+    drop(node);
+    set(START_MS + 3 * 365 * DAY_MS, false);
+    let mut node = start();
+    let reported = node.time().unwrap().unix_ms;
+    assert!(reported >= START_MS + 3 * 365 * DAY_MS, "{reported}");
+    let uncertain = node.token_time();
+    assert!(!uncertain.trusted);
+    assert!(
+        uncertain.now < (START_MS + 3 * DAY_MS) / 1000,
+        "{uncertain:?}"
+    );
+    make(&mut node, "fourth", 30).unwrap();
+    assert_eq!(listed(&mut node), ["fourth", "long", "other", "short"]);
+    let _ = std::fs::remove_dir_all(&state);
 }
 
 /// A server of the household on this machine that has every caller sign in or carry a token, as one of the local

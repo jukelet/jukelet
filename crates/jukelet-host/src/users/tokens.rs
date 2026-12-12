@@ -4,6 +4,10 @@
 //!
 //! A token is its user's: what it may do is worked out from the user as the user is when the token is used, so a user
 //! who loses a permission loses it in its tokens too, and a user taken away takes its tokens with it.
+//!
+//! Whether a token has ended is judged by the node's time ([`TokenTime`]), not by the system's clock: a board whose
+//! clock jumps ahead would otherwise find every token ended. A token that ended is refused at once, and taken away only
+//! while the node's time is trusted (ADR 0018, ADR 0033), so that a clock that was wrong ends none for good.
 
 use super::{
     DAY_SECONDS, Refused, Sessions, Trace, User, Users, new_token, session_hash, token_form,
@@ -18,6 +22,30 @@ use std::collections::BTreeSet;
 
 /// How many tokens a user has at most.
 pub const TOKENS_PER_USER: usize = 32;
+
+/// The time a token is judged by: the node's, in seconds since 1970, and whether the node trusts it. While the node's
+/// time is uncertain it is the last trusted time moved on by the time the node ran, where the node had one, as the
+/// time the node reports may be ahead of it then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenTime {
+    pub now: u64,
+    pub trusted: bool,
+}
+
+impl TokenTime {
+    /// A trusted time, `now` seconds since 1970.
+    pub fn trusted(now: u64) -> Self {
+        Self { now, trusted: true }
+    }
+
+    /// An uncertain time, `now` seconds since 1970: a token that ended by it is refused, and kept.
+    pub fn uncertain(now: u64) -> Self {
+        Self {
+            now,
+            trusted: false,
+        }
+    }
+}
 
 /// A token as the identity data keep it, by the hash of its secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,13 +129,22 @@ pub fn secret_form(secret: &str) -> bool {
     secret.strip_prefix(SECRET_PREFIX).is_some_and(token_form)
 }
 
-/// Takes away the tokens that ended and those of a name that is no user's.
+/// Takes away the tokens of a name that is no user's and, when the time `at` is trusted, those that ended by it.
 pub(super) fn prune_tokens(
     users: &super::BTreeMap<String, super::Record>,
     sessions: &mut Sessions,
-    now: u64,
+    at: TokenTime,
 ) {
-    (sessions.tokens).retain(|_, token| users.contains_key(&token.user) && token.alive(now));
+    (sessions.tokens)
+        .retain(|_, token| users.contains_key(&token.user) && (!at.trusted || token.alive(at.now)));
+}
+
+/// Takes away the tokens of a name that is no user's, whatever the time: what the sessions do, by the system's clock.
+pub(super) fn forget_tokens_of_no_user(
+    users: &super::BTreeMap<String, super::Record>,
+    sessions: &mut Sessions,
+) {
+    (sessions.tokens).retain(|_, token| users.contains_key(&token.user));
 }
 
 /// Takes away every token of the user `name`.
@@ -116,8 +153,8 @@ pub(super) fn forget_tokens_of(sessions: &mut Sessions, name: &str) {
 }
 
 impl Users {
-    /// Makes the token `wanted` for the user `user` at `now` (seconds since 1970), once `trace` took it, and returns it
-    /// with its secret. Refused for a user that is none, a name the user has a token of, a user with
+    /// Makes the token `wanted` for the user `user` at the time `at`, once `trace` took it, and returns it with its
+    /// secret; the tokens that ended by a trusted time are taken away first. Refused for a user that is none, a name the user has a token of, a user with
     /// [`TOKENS_PER_USER`] tokens already, and a token that could not act as the profile the user acts as: what it
     /// played would go into another profile's history. What the token may do is not checked further: it never does
     /// more than its user may when it is used.
@@ -125,7 +162,7 @@ impl Users {
         &self,
         user: &str,
         wanted: &Wanted<'_>,
-        now: u64,
+        at: TokenTime,
         trace: Trace<'_>,
     ) -> Result<(Token, String), Refused> {
         valid_token_name(wanted.name).map_err(Refused::Name)?;
@@ -146,7 +183,7 @@ impl Users {
             if let Err(cannot) = caller {
                 return Err(Refused::TokenCannotAct(cannot.0));
             }
-            prune_tokens(users, sessions, now);
+            prune_tokens(users, sessions, at);
             let own = (sessions.tokens.values()).filter(|token| token.user == user);
             if own.clone().any(|token| token.name == wanted.name) {
                 return Err(Refused::TokenExists);
@@ -159,7 +196,7 @@ impl Users {
                 name: wanted.name.to_owned(),
                 scopes: scopes.clone(),
                 profiles: profiles.clone(),
-                made: now,
+                made: at.now,
                 expires: wanted.expires,
                 used: None,
             };
