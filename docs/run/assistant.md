@@ -37,9 +37,7 @@ On another computer, the assistant starts that computer's `jukelet`, say `/opt/j
 ## What it may do
 
 It reads what the node can tell: what each output plays, what each surface shows, the rules and their log,
-favourites, series, searches of the sources, and the [history](history.md) of what each profile listened to where
-the household keeps it, so that it can answer "what did Mia listen to this week?". What it reads goes to the
-assistant's model, wherever that runs. It presses keys, stops what an output plays, and marks favourites.
+favourites, series, and searches of the sources. It presses keys, stops what an output plays, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's. A PIN is for a person: while a surface shows the screen
 that asks for a profile's PIN, the command presses none of its keys and tells the assistant why. It looks at the
