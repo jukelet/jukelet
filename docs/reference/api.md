@@ -28,7 +28,8 @@ flowchart LR
   operations the node lets integrations ask. It is no user and is granted only to control playback, so it is held
   to the column of that grant too: it views no profile's history and changes no configuration. It is told `private` in
   place of a private profile, of what that profile's session plays and of its station's keys, and a press on such a
-  station's keys is refused; `node.overview` tells it no text of the host's, as why an instance or a snapshot failed.
+  station's keys, its volume and a scene on it are refused, also while that session plays on after the station left
+  the profile; `node.overview` tells it no text of the host's, as why an instance or a snapshot failed.
 - **Anyone else** may only sign in and ask whom the node takes it for; while the node has no user, it may set it up
   with the setup code too. Everything else is refused with 401.
 

@@ -636,20 +636,23 @@ impl Node {
             .map(|instance| &instance.station)
             .peekable();
         stations.peek()?;
-        let shown = |key: &ConfigKey| {
-            let Some(station) = (self.config.stations.iter()).find(|station| station.key == *key)
-            else {
-                return false;
-            };
-            let output = output_key(&station.output, &station.device);
-            let now = (output.as_ref())
-                .and_then(|output| self.playing.get(output))
-                .and_then(Option::as_ref);
-            let output_shown =
-                (output.as_ref()).is_none_or(|output| self.playback_shown(output, now));
-            !self.private_active(key) && output_shown
+        Some(stations.all(|station| self.station_shown(station)))
+    }
+
+    /// Whether an integration is shown the station `station` and may act on it: not while it has a private profile
+    /// active, nor while what its output plays is not shown ([`playback_shown`](Self::playback_shown)), as after the
+    /// station left a private profile whose session plays on. Nothing is shown of a station the node does not know.
+    pub(super) fn station_shown(&self, station: &ConfigKey) -> bool {
+        let Some(config) = (self.config.stations.iter()).find(|config| config.key == *station)
+        else {
+            return false;
         };
-        Some(stations.all(shown))
+        let output = output_key(&config.output, &config.device);
+        let now = (output.as_ref())
+            .and_then(|output| self.playing.get(output))
+            .and_then(Option::as_ref);
+        let output_shown = (output.as_ref()).is_none_or(|output| self.playback_shown(output, now));
+        !self.private_active(station) && output_shown
     }
 
     /// Keeps the changes the integrations were not handed yet, as the clients of the API take them.

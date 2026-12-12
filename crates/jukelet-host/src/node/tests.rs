@@ -1606,7 +1606,9 @@ fn every_operation_of_the_api_is_performed_by_its_name() {
         [
             "node.overview",
             "playback.now-playing",
+            "playback.set-volume",
             "playback.stop",
+            "scene.run",
             "station.mode",
             "station.profile",
             "station.switch-profile",
@@ -1726,6 +1728,16 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
         )
         .is_ok()
     );
+    let volume = r#"{"output":"room/speaker","percent":20}"#;
+    let scene = r#"{"station":"home","scene":"anything"}"#;
+    assert_eq!(
+        ask(Kind::Command, "playback.set-volume", volume),
+        Ok(serde_json::json!({ "percent": 20 }))
+    );
+    assert_eq!(
+        ask(Kind::Command, "scene.run", scene).map_err(|(_, reason, _)| reason),
+        Err("no-such-scene".to_string())
+    );
     // While the private profile is active, which no user owns, the station's profile and what its output plays are
     // not shown, the station is not switched out of it, and each is answered alike.
     let secret = jukelet_api::station::SwitchProfile {
@@ -1760,6 +1772,9 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
             not_shown
         );
     }
+    // Its volume, which a private profile's ceiling would bound, and a scene, which would act for it, alike.
+    assert_eq!(ask(Kind::Command, "playback.set-volume", volume), not_shown);
+    assert_eq!(ask(Kind::Command, "scene.run", scene), not_shown);
     assert!(ask(Kind::Query, "station.mode", r#"{"station":"home"}"#).is_ok());
     let query = jukelet_api::station::Profile {
         station: "home".parse().unwrap(),

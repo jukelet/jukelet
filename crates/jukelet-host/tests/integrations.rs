@@ -426,6 +426,50 @@ fn an_integration_does_not_press_a_surface_it_is_not_shown() {
     assert_eq!(press(&mut home, 1), Ok(Value::Null));
 }
 
+/// An integration does not set the volume of an output or run a scene on a station where it would not press a key: not
+/// while the station listens as a private profile, nor while that profile's session plays on after the station left it.
+#[test]
+fn an_integration_sets_no_volume_and_runs_no_scene_where_it_would_not_press() {
+    let volume = r#"{"output":"browser/tab","percent":20}"#;
+    let scene = r#"{"station":"demo","scene":"anything"}"#;
+    let mut home = playing_in_private();
+    assert_eq!(
+        ask(&mut home, Kind::Command, "playback.set-volume", volume),
+        not_shown()
+    );
+    assert_eq!(
+        ask(&mut home, Kind::Command, "scene.run", scene),
+        not_shown()
+    );
+    home.node.advance(Duration::from_secs(31 * 60));
+    assert_eq!(active(&home), "family");
+    assert_eq!(owner(&home).as_deref(), Some("secret"), "it plays on");
+    assert_eq!(
+        ask(&mut home, Kind::Command, "playback.set-volume", volume),
+        not_shown()
+    );
+    assert_eq!(
+        ask(&mut home, Kind::Command, "scene.run", scene),
+        not_shown()
+    );
+
+    let stop = jukelet_api::playback::Stop {
+        output: key("browser/tab"),
+    };
+    home.node.stop(&Caller::local(), &stop).unwrap();
+    home.tick();
+    assert_eq!(
+        ask(&mut home, Kind::Command, "playback.set-volume", volume),
+        Ok(serde_json::json!({ "percent": 20 }))
+    );
+    let unknown = ask(&mut home, Kind::Command, "scene.run", scene).unwrap_err();
+    assert_eq!(
+        unknown.reason.as_deref(),
+        Some("no-such-scene"),
+        "{unknown:?}"
+    );
+}
+
 /// An integration is handed what it is shown of each thing as the node is at the end of a step, not each change: a
 /// state that lasted less than a step reaches a client of the stream and not the integration. Here an item becomes
 /// audible and ends before the node takes its next step.
