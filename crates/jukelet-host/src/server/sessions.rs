@@ -51,7 +51,7 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         Err(wait) => return access::throttled(wait),
     };
     if valid_name(&name).is_err() {
-        checking.failed();
+        checking.failed(false);
         drop(checking);
         return failed(api, asked, &tried);
     }
@@ -64,7 +64,10 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         // the next waits for it.
         let checking = checking;
         let Some(user) = users.check(&name, &password)? else {
-            checking.failed();
+            // The count of a user's name is never taken away to make room for others; when the users cannot be read,
+            // the name is taken for one.
+            let user = users.get(&name).map_or(true, |user| user.is_some());
+            checking.failed(user);
             return Ok(Signed::Failed);
         };
         if let Err(not) = user.caller() {
@@ -142,11 +145,11 @@ struct Checking {
 }
 
 impl Checking {
-    /// Counts the try as failed.
-    fn failed(&self) {
+    /// Counts the try as failed; `user` says whether the name it tried is a user's.
+    fn failed(&self, user: bool) {
         (self.access.throttle.lock())
             .unwrap_or_else(PoisonError::into_inner)
-            .failed(&self.tried, Instant::now());
+            .failed(&self.tried, Instant::now(), user);
     }
 }
 
@@ -346,7 +349,7 @@ pub(super) async fn finish_setup(
         }
         Err(error) => {
             if error.reason.as_deref() == Some("setup-code-wrong") {
-                checking.failed();
+                checking.failed(false);
             }
             drop(checking);
             respond(&error)
