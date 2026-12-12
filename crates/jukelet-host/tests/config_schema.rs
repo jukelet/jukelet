@@ -1,6 +1,6 @@
 //! The JSON Schema of the configuration (F-CFG-2) against what the node reads: the documents the repository ships
-//! follow it, a document whose shape the node refuses does not, and the patterns of identifiers, times, periods and
-//! anchors say what the node reads.
+//! follow it, a document whose shape the node refuses does not, the patterns of identifiers, times, periods and
+//! anchors say what the node reads, and the ranges of numbers are those it checks.
 
 use jukelet_core::config::layers::Layer;
 use jukelet_core::config::schema;
@@ -461,23 +461,7 @@ const NO_ANCHOR: &[&str] = &[
 /// The fields the node reads with a grammar, each with texts in its range that it takes and texts it refuses for
 /// their form.
 fn written() -> Vec<Written> {
-    let time_rule = |extra: Value| {
-        let mut rule = json!({ "scope": "household", "when": { "time": "20:00" }, "then": [] });
-        merge(rule.as_object_mut().unwrap(), extra);
-        json!({ "rules": { "evening": rule } })
-    };
-    let gesture = |with: Value| {
-        json!({ "screens": { "stories": { "placements": { "sam": { "gestures": {
-            "long-press": [{ "do": "playback.stop", "with": with }],
-        } } } } } })
-    };
-    let restrict = |restrict: Value| {
-        json!({ "rules": { "quiet": {
-            "scope": "household",
-            "if": { "time-between": ["20:00", "07:00"] },
-            "then": [{ "restrict": restrict }],
-        } } })
-    };
+    let gesture = |with: Value| gesture_step(json!({ "do": "playback.stop", "with": with }));
     let mode = |with: Value| {
         let mut case = time_rule(json!({ "then": [{ "do": "mode.start", "with": with }] }));
         merge(
@@ -672,10 +656,43 @@ fn written() -> Vec<Written> {
     ]
 }
 
+/// A rule of the household that fires at 20:00, with `extra` in it.
+fn time_rule(extra: Value) -> Value {
+    let mut rule = json!({ "scope": "household", "when": { "time": "20:00" }, "then": [] });
+    merge(rule.as_object_mut().unwrap(), extra);
+    json!({ "rules": { "evening": rule } })
+}
+
+/// A long press on a placement that does `step`.
+fn gesture_step(step: Value) -> Value {
+    json!({ "screens": { "stories": { "placements": { "sam": { "gestures": { "long-press": [step] } } } } } })
+}
+
+/// A rule of the household that sets `restrict` in the evening.
+fn restrict(restrict: Value) -> Value {
+    json!({ "rules": { "quiet": {
+        "scope": "household",
+        "if": { "time-between": ["20:00", "07:00"] },
+        "then": [{ "restrict": restrict }],
+    } } })
+}
+
+/// A rule of a profile that keeps the counter `stories`, of items or of minutes, with `condition` on it.
+fn counted(time: bool, condition: Value) -> Value {
+    let mut on = json!({ "counter": "stories" });
+    merge(on.as_object_mut().unwrap(), condition);
+    json!({ "rules": { "stories": {
+        "scope": { "profile": "mia" },
+        "counter": { "name": "stories", "window": "day", "counts-time": time },
+        "if": on,
+        "then": [{ "restrict": { "play": "deny" } }],
+    } } })
+}
+
 /// A household with `value` in the place of every `"$"` of `case`.
-fn filled(case: &Value, value: &str) -> Value {
+fn filled(case: &Value, value: &Value) -> Value {
     match case {
-        Value::String(text) if text == "$" => Value::String(value.into()),
+        Value::String(text) if text == "$" => value.clone(),
         Value::Array(values) => {
             Value::Array(values.iter().map(|each| filled(each, value)).collect())
         }
@@ -704,7 +721,7 @@ fn the_patterns_of_durations_times_and_anchors_say_what_the_node_reads() {
         let texts = (takes.iter().map(|text| (*text, true)))
             .chain(refuses.iter().map(|text| (*text, false)));
         for (text, reads) in texts {
-            let document = household(filled(&case, text));
+            let document = household(filled(&case, &json!(text)));
             let ran = runs(&document);
             assert_eq!(
                 ran.is_ok(),
@@ -716,6 +733,188 @@ fn the_patterns_of_durations_times_and_anchors_say_what_the_node_reads() {
                 allowed.is_ok(),
                 reads,
                 "{field} {text:?}: the schema allows it: {reads}: {allowed:?}"
+            );
+        }
+    }
+}
+
+/// A field the node reads as a number within a range: where it is, as a household that is right but for a `"$"` in
+/// the place of its value, the numbers the node takes there, and numbers out of the range.
+struct Ranged {
+    field: &'static str,
+    case: Value,
+    takes: Vec<Value>,
+    refuses: Vec<Value>,
+}
+
+/// The fields the node reads as numbers within a range, each with numbers at and within its ends and numbers beyond
+/// them.
+fn ranged() -> Vec<Ranged> {
+    let placement = |action: &str, with: Value| {
+        json!({ "screens": { "stories": { "placements": {
+            "volume": { "order": 20, "action": action, "with": with },
+        } } } })
+    };
+    let percent = || {
+        let takes = vec![json!(0), json!(20), json!(100)];
+        (takes, vec![json!(-1), json!(101), json!(1000)])
+    };
+    let step = || {
+        let takes = vec![json!(-100), json!(-5), json!(1), json!(100)];
+        (takes, vec![json!(-101), json!(0), json!(101)])
+    };
+    let counts = || {
+        let takes = vec![json!(0), json!(3), json!(u32::MAX)];
+        (takes, vec![json!(-1), json!(u64::from(u32::MAX) + 1)])
+    };
+    let cases = [
+        (
+            "rules.*.then.with.percent",
+            time_rule(json!({ "then": [{ "do": "volume.set", "with": { "percent": "$" } }] })),
+            percent(),
+        ),
+        (
+            "rules.*.then.with.by",
+            time_rule(json!({ "then": [{ "do": "volume.step", "with": { "by": "$" } }] })),
+            step(),
+        ),
+        (
+            "screens.*.placements.*.gestures.*.with.percent",
+            gesture_step(json!({ "do": "volume.set", "with": { "percent": "$" } })),
+            percent(),
+        ),
+        (
+            "screens.*.placements.*.gestures.*.with.by",
+            gesture_step(json!({ "do": "volume.step", "with": { "by": "$" } })),
+            step(),
+        ),
+        (
+            "screens.*.placements.*.with.percent",
+            placement("volume.set", json!({ "percent": "$" })),
+            percent(),
+        ),
+        (
+            "screens.*.placements.*.with.by",
+            placement("volume.step", json!({ "by": "$" })),
+            step(),
+        ),
+        (
+            "rules.*.then.restrict.volume.max",
+            restrict(json!({ "volume.max": "$" })),
+            percent(),
+        ),
+        (
+            "profiles.*.volume.max",
+            json!({ "profiles": { "mia": { "volume": { "max": "$" } } } }),
+            percent(),
+        ),
+        (
+            "rules.*.if.at-least",
+            counted(false, json!({ "at-least": "$" })),
+            counts(),
+        ),
+        (
+            "rules.*.if.at-least-minutes",
+            counted(true, json!({ "at-least-minutes": "$" })),
+            counts(),
+        ),
+        (
+            "collections.*.smart.limit",
+            json!({ "collections": { "latest": {
+                "name": "Latest",
+                "smart": { "random-of": { "source": "files", "path": "Stories" }, "limit": "$" },
+            } } }),
+            (
+                vec![json!(1), json!(10), json!(100)],
+                vec![json!(0), json!(101), json!(-1)],
+            ),
+        ),
+        (
+            "stations.*.brightness",
+            json!({ "stations": { "demo": { "brightness": "$" } } }),
+            (
+                vec![json!(0), json!(60), json!(100)],
+                vec![json!(-1), json!(101), json!(256)],
+            ),
+        ),
+        (
+            "stations.*.hidden-edge",
+            json!({ "stations": { "demo": { "hidden-edge": "$" } } }),
+            (
+                vec![json!(0), json!(5), json!(20)],
+                vec![json!(-1), json!(21), json!(256)],
+            ),
+        ),
+        (
+            "stations.*.pin-lockout.failures",
+            json!({ "stations": { "demo": { "pin-lockout": { "failures": "$", "for": "5m" } } } }),
+            (
+                vec![json!(1), json!(3), json!(20)],
+                vec![json!(0), json!(21), json!(-1)],
+            ),
+        ),
+        (
+            "stations.*.shift.right",
+            json!({ "stations": { "demo": { "shift": { "right": "$" } } } }),
+            (
+                vec![json!(-8), json!(0), json!(8)],
+                vec![json!(-9), json!(9), json!(40_000)],
+            ),
+        ),
+        (
+            "stations.*.shift.down",
+            json!({ "stations": { "demo": { "shift": { "down": "$" } } } }),
+            (
+                vec![json!(-8), json!(0), json!(8)],
+                vec![json!(-9), json!(9), json!(40_000)],
+            ),
+        ),
+        (
+            "household.finished-rule.listened-share",
+            json!({ "household": { "finished-rule": { "listened-share": "$" } } }),
+            (
+                vec![json!(0.001), json!(0.5), json!(0.9), json!(1)],
+                vec![json!(0), json!(0.0009), json!(1.001), json!(-1), json!(2)],
+            ),
+        ),
+    ];
+    (cases.into_iter())
+        .map(|(field, case, (takes, refuses))| Ranged {
+            field,
+            case,
+            takes,
+            refuses,
+        })
+        .collect()
+}
+
+/// The ranges of numbers in the schema are those the node checks: the numbers at and within the ends of each range
+/// the node takes and the schema allows, and the numbers beyond them neither does.
+#[test]
+fn the_ranges_of_numbers_are_those_the_node_checks() {
+    let schema = Compiled::new();
+    for Ranged {
+        field,
+        case,
+        takes,
+        refuses,
+    } in ranged()
+    {
+        let numbers = (takes.into_iter().map(|number| (number, true)))
+            .chain(refuses.into_iter().map(|number| (number, false)));
+        for (number, reads) in numbers {
+            let document = household(filled(&case, &number));
+            let ran = runs(&document);
+            assert_eq!(
+                ran.is_ok(),
+                reads,
+                "{field} {number}: the node reads it: {reads}: {ran:?}"
+            );
+            let allowed = schema.check(&document);
+            assert_eq!(
+                allowed.is_ok(),
+                reads,
+                "{field} {number}: the schema allows it: {reads}: {allowed:?}"
             );
         }
     }

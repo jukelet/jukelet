@@ -395,9 +395,11 @@ pub struct ConditionDocument {
     /// With `counter`: how many items.
     // Read wide, so that any whole number out of range is refused with the range.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = u32::MAX)))]
     pub at_least: Option<i64>,
     /// For a counter of time: the profile that acts has heard at least this many minutes of it today.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = u32::MAX)))]
     pub at_least_minutes: Option<i64>,
     /// The mode is active on the station of the command.
     #[serde(default)]
@@ -430,9 +432,11 @@ pub struct EffectDocument {
 pub struct RuleWithDocument {
     /// The volume `volume.set` sets, in per cent.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = LOUDEST)))]
     pub percent: Option<i64>,
     /// How far `volume.step` goes.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = -VOLUME_STEP, max = VOLUME_STEP), extend("not" = { "const": 0 })))]
     pub by: Option<i64>,
     /// The item `play` plays.
     #[serde(default)]
@@ -496,6 +500,7 @@ pub struct RestrictDocument {
     /// The ceiling in per cent.
     // Read wide, so that any whole number out of range is refused with the range.
     #[serde(default, rename = "volume.max")]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = LOUDEST)))]
     pub volume_max: Option<i64>,
     /// The items `play` selects, with every entry the node lists through them.
     #[serde(default)]
@@ -564,6 +569,7 @@ pub struct SmartDocument {
     #[serde(default)]
     pub favourites_of: Option<ConfigKey>,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = collection::MOST)))]
     pub limit: Option<usize>,
 }
 
@@ -803,12 +809,14 @@ pub struct StepDocument {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct GestureWithDocument {
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = -VOLUME_STEP, max = VOLUME_STEP), extend("not" = { "const": 0 })))]
     pub by: Option<i64>,
     #[serde(default)]
     pub replay: Option<ReplayDocument>,
     #[serde(default)]
     pub profile: Option<ConfigKey>,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = LOUDEST)))]
     pub percent: Option<i64>,
     #[serde(default)]
     pub item: Option<ItemReference>,
@@ -908,6 +916,7 @@ impl GestureWithDocument {
 pub struct FinishedRuleDocument {
     /// The share of the item listened to, above 0 and at most 1, as in `0.9`.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = LEAST_SHARE, max = 1)))]
     pub listened_share: Option<serde_json::Number>,
     /// How much of the item may be left, as a time: `30s`, `2m`.
     #[serde(default)]
@@ -963,6 +972,7 @@ pub struct SlotDocument {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct WithDocument {
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = -VOLUME_STEP, max = VOLUME_STEP), extend("not" = { "const": 0 })))]
     pub by: Option<i64>,
     #[serde(default)]
     pub replay: Option<ReplayDocument>,
@@ -971,6 +981,7 @@ pub struct WithDocument {
     pub profile: Option<ConfigKey>,
     /// The volume `volume.set` sets, in per cent.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = LOUDEST)))]
     pub percent: Option<i64>,
 }
 
@@ -1065,6 +1076,7 @@ fn volume_set(
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct VolumeDocument {
     /// The highest volume a press on the volume keys of a station with the profile asks for, in per cent (F-RULE-3).
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = LOUDEST)))]
     pub max: i64,
 }
 
@@ -1405,6 +1417,7 @@ pub struct StationDocument {
     /// How bright the station's surfaces are, in per cent. Without it, and without `dim`, they are left as
     /// they are.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = BRIGHTEST)))]
     pub brightness: Option<u8>,
     /// Dimming the station's surfaces when nobody presses them (F-CS-6).
     #[serde(default)]
@@ -1412,6 +1425,7 @@ pub struct StationDocument {
     /// How much of each edge of its keys a surface of the station does not show, in per cent of a key's side: the
     /// tiles are drawn inside it. Without it, nothing is hidden.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = HIDDEN_EDGE)))]
     pub hidden_edge: Option<u8>,
     /// How many device pixels the images the devices of the station's surfaces are sent are moved, for a device whose
     /// image is off-centre against its key windows. Without it, nothing is moved.
@@ -1430,6 +1444,7 @@ pub struct StationDocument {
 pub struct PinLockoutDocument {
     /// Wrong PINs in a row, from 1 to 20.
     // Read wide, so that any whole number out of range is refused with the range.
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = MOST_PIN_FAILURES)))]
     pub failures: i64,
     /// How long: a whole number and `s`, `m` or `h`, as in `5m`.
     #[serde(rename = "for")]
@@ -1446,8 +1461,10 @@ pub struct PinLockoutDocument {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ShiftDocument {
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = -SHIFT, max = SHIFT)))]
     pub right: i64,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(range(min = -SHIFT, max = SHIFT)))]
     pub down: i64,
 }
 
@@ -2128,6 +2145,17 @@ pub const SHIFT: i16 = 8;
 /// live state is 4 per cent wide and a badge stands 6 per cent in; a fifth of the side on each edge leaves three
 /// fifths of the key for the tile, and a larger value is more likely a mistake (pixels for per cent) than a window.
 pub const HIDDEN_EDGE: u8 = 20;
+
+/// The brightness of a surface at full light, in per cent: the most a station may write, and its brightness without
+/// one.
+pub const BRIGHTEST: u8 = 100;
+
+/// The most wrong PINs in a row that a station's lockout may wait for; it waits for at least one.
+pub const MOST_PIN_FAILURES: u32 = 20;
+
+/// The least share of an item that the household's rule of a finished item may name; a share that rounds to no
+/// thousandth would call every item finished as soon as it is left. The most is the whole item, 1.
+pub const LEAST_SHARE: f64 = 0.001;
 
 /// An item as a source knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3551,13 +3579,15 @@ pub fn validate_with(
         ) {
             // In thousandths, rounded: `as` truncates.
             // A share that rounds to none would call every item finished as soon as it is left.
-            (Some(share), None) if (0.001..=1.0).contains(&share) => FinishedRule::ListenedShare {
-                permille: (share * 1000.0 + 0.5) as u16,
-            },
+            (Some(share), None) if (LEAST_SHARE..=1.0).contains(&share) => {
+                FinishedRule::ListenedShare {
+                    permille: (share * 1000.0 + 0.5) as u16,
+                }
+            }
             (Some(share), None) => {
                 problem(
                     "household.finished-rule.listened-share".into(),
-                    format!("a share is from 0.001 to 1, as in 0.9; found {share}"),
+                    format!("a share is from {LEAST_SHARE} to 1, as in 0.9; found {share}"),
                 );
                 FinishedRule::default()
             }
@@ -4043,11 +4073,11 @@ pub fn validate_with(
             );
         }
         if let Some(VolumeDocument { max }) = &profile.volume
-            && !(0..=100).contains(max)
+            && !(0..=i64::from(LOUDEST)).contains(max)
         {
             problem(
                 format!("profiles.{key}.volume.max"),
-                format!("a volume is from 0 to 100 per cent; found {max}"),
+                format!("a volume is from 0 to {LOUDEST} per cent; found {max}"),
             );
         }
     }
@@ -4099,11 +4129,11 @@ pub fn validate_with(
                     None
                 }
             };
-            let awake = station.brightness.unwrap_or(100);
-            if awake > 100 {
+            let awake = station.brightness.unwrap_or(BRIGHTEST);
+            if awake > BRIGHTEST {
                 problem(
                     format!("{at}.brightness"),
-                    format!("a brightness is from 0 to 100 per cent; found {awake}"),
+                    format!("a brightness is from 0 to {BRIGHTEST} per cent; found {awake}"),
                 );
             }
             let dim = station.dim.as_ref().and_then(|dim| {
@@ -4118,7 +4148,7 @@ pub fn validate_with(
                         ),
                     );
                 }
-                if dim.to >= awake.min(100) {
+                if dim.to >= awake.min(BRIGHTEST) {
                     let to = dim.to;
                     problem(
                         format!("{at}.dim.to"),
@@ -4206,11 +4236,14 @@ pub fn validate_with(
             let lockout = (station.pin_lockout.as_ref()).map_or(Lockout::default(), |written| {
                 let failures = u32::try_from(written.failures)
                     .ok()
-                    .filter(|failures| (1..=20).contains(failures));
+                    .filter(|failures| (1..=MOST_PIN_FAILURES).contains(failures));
                 if failures.is_none() {
                     problem(
                         format!("{at}.pin-lockout.failures"),
-                        format!("from 1 to 20 wrong PINs in a row; found {}", written.failures),
+                        format!(
+                            "from 1 to {MOST_PIN_FAILURES} wrong PINs in a row; found {}",
+                            written.failures
+                        ),
                     );
                 }
                 let seconds = seconds(&written.lasting).filter(|seconds| *seconds > 0);

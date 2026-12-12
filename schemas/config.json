@@ -183,6 +183,8 @@
         "at-least": {
           "description": "With `counter`: how many items.",
           "format": "int64",
+          "maximum": 4294967295,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -191,6 +193,8 @@
         "at-least-minutes": {
           "description": "For a counter of time: the profile that acts has heard at least this many minutes of it today.",
           "format": "int64",
+          "maximum": 4294967295,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -438,6 +442,8 @@
       "properties": {
         "listened-share": {
           "description": "The share of the item listened to, above 0 and at most 1, as in `0.9`.",
+          "maximum": 1,
+          "minimum": 0.001,
           "type": [
             "number",
             "null"
@@ -527,6 +533,11 @@
         },
         "by": {
           "format": "int64",
+          "maximum": 100,
+          "minimum": -100,
+          "not": {
+            "const": 0
+          },
           "type": [
             "integer",
             "null"
@@ -557,6 +568,8 @@
         },
         "percent": {
           "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -1078,6 +1091,8 @@
         "failures": {
           "description": "Wrong PINs in a row, from 1 to 20.",
           "format": "int64",
+          "maximum": 20,
+          "minimum": 1,
           "type": "integer"
         },
         "for": {
@@ -1604,6 +1619,8 @@
         "volume.max": {
           "description": "The ceiling in per cent.",
           "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -1776,6 +1793,11 @@
         "by": {
           "description": "How far `volume.step` goes.",
           "format": "int64",
+          "maximum": 100,
+          "minimum": -100,
+          "not": {
+            "const": 0
+          },
           "type": [
             "integer",
             "null"
@@ -1829,6 +1851,8 @@
         "percent": {
           "description": "The volume `volume.set` sets, in per cent.",
           "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -2040,11 +2064,15 @@
         "down": {
           "default": 0,
           "format": "int64",
+          "maximum": 8,
+          "minimum": -8,
           "type": "integer"
         },
         "right": {
           "default": 0,
           "format": "int64",
+          "maximum": 8,
+          "minimum": -8,
           "type": "integer"
         }
       },
@@ -2189,7 +2217,8 @@
         },
         "limit": {
           "format": "uint",
-          "minimum": 0,
+          "maximum": 100,
+          "minimum": 1,
           "type": [
             "integer",
             "null"
@@ -2329,7 +2358,7 @@
         "brightness": {
           "description": "How bright the station's surfaces are, in per cent. Without it, and without `dim`, they are left as\nthey are.",
           "format": "uint8",
-          "maximum": 255,
+          "maximum": 100,
           "minimum": 0,
           "type": [
             "integer",
@@ -2353,7 +2382,7 @@
         "hidden-edge": {
           "description": "How much of each edge of its keys a surface of the station does not show, in per cent of a key's side: the\ntiles are drawn inside it. Without it, nothing is hidden.",
           "format": "uint8",
-          "maximum": 255,
+          "maximum": 20,
           "minimum": 0,
           "type": [
             "integer",
@@ -2753,6 +2782,8 @@
         "max": {
           "description": "The highest volume a press on the volume keys of a station with the profile asks for, in per cent (F-RULE-3).",
           "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
           "type": "integer"
         }
       },
@@ -2782,6 +2813,11 @@
       "properties": {
         "by": {
           "format": "int64",
+          "maximum": 100,
+          "minimum": -100,
+          "not": {
+            "const": 0
+          },
           "type": [
             "integer",
             "null"
@@ -2790,6 +2826,8 @@
         "percent": {
           "description": "The volume `volume.set` sets, in per cent.",
           "format": "int64",
+          "maximum": 100,
+          "minimum": 0,
           "type": [
             "integer",
             "null"
@@ -2832,7 +2870,7 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A configuration document of a Jukelet node: the merge of the household's layers, as the node reads it. A file of one layer that overrides part of an entity, or removes one with `$remove`, need not follow it.\n\nThe node checks more than this schema says: ranges; how long a time or a period written as text may be, which its pattern here does not bound; references between entities (a screen, a profile or a source named elsewhere); a rule made from a template against the template; and that what must say exactly one of several fields, such as a trigger, a condition or a restriction, says one. A whole number written with a fraction, as `50.0`, is refused too. The settings of plugins and the values of behaviours are free-form here: the plugins and the behaviours say what they take.",
+  "description": "A configuration document of a Jukelet node: the merge of the household's layers, as the node reads it. A file of one layer that overrides part of an entity, or removes one with `$remove`, need not follow it.\n\nThe node checks more than this schema says: how long a time or a period written as text may be, which its pattern here does not bound; values that depend on another, as a dimmed brightness below the station's; how many steps a list or a scene has, and that some lists are not empty; references between entities (a screen, a profile or a source named elsewhere); a rule made from a template against the template; and that what must say exactly one of several fields, such as a trigger, a condition or a restriction, says one. A whole number written with a fraction, as `50.0`, is refused too. The settings of plugins and the values of behaviours are free-form here: the plugins and the behaviours say what they take.",
   "properties": {
     "behaviours": {
       "additionalProperties": true,
