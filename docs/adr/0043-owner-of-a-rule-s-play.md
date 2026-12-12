@@ -45,18 +45,22 @@ Option 2. It replaces the sentence of ADR 0014 quoted above; the rest of ADR 001
   such a rule begins, plays for the profile active on the station at its play. So does a rule set off by what the
   press did: a profile switch that it made, and what it played or stopped (`playback`), directly or through the rules
   it set off. Whatever a person's press started carries this mark, also what the press waited for, as the entries of
-  a container, and what a queue plays next by itself after it. A card is a press of this kind when cards come. The
-  core cannot tell who pressed a key: a press through a virtual surface or by an integration counts as a press.
+  a container, and what a queue plays next by itself after it. A press on play and pause that goes on with what is
+  paused is a control command: what is paused keeps what set it off, with or without the mark. A card is a press of
+  this kind when cards come. The core cannot tell who pressed a key: a press through a virtual surface or by an
+  integration counts as a press.
 - **Not set off by a person.** A rule set off by the clock, a timer, an incoming webhook, an integration, inactivity,
-  or a profile switch made through the API plays for the household profile, which keeps no history (ADR 0014). So
-  does a rule set off by what plays (`playback`) where no person's press started it: what such a rule, a user of the
-  remote or the API played.
+  or a profile switch made through the API plays for the household profile. So does a rule set off by what plays
+  (`playback`) where no person's press started it: what such a rule, a user of the remote or the API played. The
+  household profile that the node makes keeps no history (ADR 0014); a profile of the household that
+  `household.profile` names keeps what its own settings say.
 - **Said in the rule.** `profile` in a rule's `play` names a profile, or is `active` for the station's active profile
   at the play or `household` for the household profile, whatever set the rule off. A rule written for a profile
   (`scope: { profile }`) plays for that profile unless its `play` names another.
 
 What stays of ADR 0014: the owner is fixed when the session starts; progress, history and counters of what the
-session plays go to its owner; control commands do not change the owner; the household profile keeps no history.
+session plays go to its owner; control commands do not change the owner; the household profile that the node makes
+keeps no history, while a profile that `household.profile` names keeps what its settings say.
 
 ### Consequences
 
