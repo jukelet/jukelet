@@ -81,14 +81,21 @@ history of a profile taken out of the configuration can be deleted the same way.
 - The node wipes the deleted plays from `state.db` once nothing plays and nobody has pressed a key for half a minute.
   A `state.db` larger than 256 MiB is wiped when the node next starts.
 
-A deletion does not reach:
+A deletion does not reach these, which still say what the profile played; `jukelet history delete` lists them too:
 
 - backups made with `jukeletd backup`, and exports made with `jukeletd export` or `jukelet history export`, before it:
   delete those too;
 - the `state-damaged-…` files the node kept after finding `state.db` damaged;
-- the audit trail, which names settings and users, and may so name the profile;
+- the audit trail, which keeps that the history was deleted, and by whom, and names settings and users, and may so
+  name the profile;
 - the end of a play noted hundreds of plays after its start, when `--from` and `--to` are given: it says when a play
   ended and how long it was heard, not what played;
+- the profile's progress (which items it played, how far, which it finished), its places in series, its favourites
+  and the counters of its limits;
+- the log of the rules, which notes the plays a rule refused, by item;
+- the node's log in the system's journal, which notes each press, what the device showed and what played;
+- how many entries the history ever had, kept under its name `history/<profile>`, so that the node never numbers two
+  entries alike;
 - what the file system or the memory card keeps of the places where the data was.
 
 ## Who may read and delete it

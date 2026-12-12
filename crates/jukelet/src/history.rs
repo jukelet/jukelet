@@ -71,9 +71,19 @@ pub fn export(asked: &Asked, format: Format) -> Said {
 
 /// What a deletion of history does not reach, for the person who asked for it.
 const NOT_DELETED: &str = "\
-jukelet: The audit trail of the node keeps that the history was deleted, and by whom. The backups made with
-jukeletd backup and the exports made before still hold what was deleted, as do copies of the state that the
-file system or the memory card keeps; delete those too where they should not.
+jukelet: A deletion of history does not reach, and these still say what the profile played:
+- the backups made with jukeletd backup and the exports made with jukeletd export or jukelet history export
+  before it: delete those too;
+- the state-damaged-... files the node kept after finding state.db damaged;
+- the audit trail, which keeps that the history was deleted, and by whom, and may name the profile elsewhere;
+- with --from and --to, the end of a play noted hundreds of plays after its start: when it ended and how long
+  it was heard;
+- the profile's progress (which items, how far, which finished), its places in series, its favourites and the
+  counters of its limits;
+- the log of the rules, which notes the plays a rule refused, by item;
+- the node's log in the system's journal, which notes each press, what the device showed and what played;
+- how many entries the history ever had, kept under its name history/<profile>;
+- what the file system or the memory card keeps of the places where the data was.
 ";
 
 pub fn delete(asked: &Asked) -> Said {
