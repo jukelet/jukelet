@@ -172,7 +172,7 @@ number after the highest in all of `docs/plan-*.md`.
 | D285 | Recently and most played | Answered by the host at the press; most played over 30 days | ADR 0017 says "through the history service"; history is not among the collections restored at start |
 | D286 | Delete and export permission | Delete needs view plus confirmation of a privileged operation; export needs view | ADR 0013's table has neither row |
 | D287 | Retention | 90 days of detail and 3 years of totals on every host; the audit trail as D83 | The node does not know its variant |
-| D288 | Unrecoverable deletion | `secure_delete` on, and J4 | SQLite keeps deleted rows in free pages. Changed by H1 (2026-12-11), because `secure_delete` was not enough: the write-ahead log keeps copies of old pages, and page splits leave second copies of rows in pages in use. `secure_delete` stays on, and the port gains a purge (`VACUUM` and a truncated log) that follows a deletion a person asked for; proposed as ADR 0040; **put to the owner, built with that change** |
+| D288 | Unrecoverable deletion | `secure_delete` on, and J4 | SQLite keeps deleted rows in free pages. Changed by H1 (2026-12-11), because `secure_delete` was not enough: the write-ahead log keeps copies of old pages, and page splits leave second copies of rows in pages in use. `secure_delete` stays on, and the port gains a purge (`VACUUM` and a truncated log) that follows a deletion a person asked for; proposed as ADR 0040; **put to the owner, built with that change**; ADR 0040 accepted by the owner on 2026-12-12, with its text brought to what H9 built (the purge's copy a temporary file, D466, D468) |
 | D289 | Backup mechanism | `VACUUM INTO`; restore only while the node is stopped; new names `backups/` and `state.lock`, recorded as D77 recorded the others | Readers already share the file (`jukelet-host/tests/storage.rs:118-134`). **Put to the owner, built as recommended** in J1 (`VACUUM INTO`, `state.lock`); `backups/` came with J2 (D401) |
 | D290 | Identity backup | CLI only, owner-readable, never in an export | F-CFG-6, but a restore without it loses every sign-in. **Put to the owner, built as recommended** in J1; J3's export never opens `identity.json` |
 | D291 | CSV | Made by clients from JSON pages | Every operation returns JSON |
@@ -454,6 +454,7 @@ There is one false positive: "D5" in a melody at `crates/jukelet-web/tests/deck.
 - **D413**, **How M4's options are put to the owner:** as a proposed ADR, 0042, not as a section of this plan.
   Reason: the choice decides what ADR 0004's "host's executor" is for linked plugins, and may change the Rust form
   of the contract (ADR 0027); it binds the sandboxed host too, which outlives this plan. Put to the owner, written so.
+  The owner chose option A, with option D on the Embedded variant, and accepted ADR 0042 on 2026-12-12.
 - **D495**, **A way back for a plugin instance that failed** (M8): the command `plugin.restart` names an instance as
   `failed` of `node.overview` names it (kind, name, and the station of a surface). The node makes it anew at its next
   step, whether it waits for that or was given up, and forgets its failures, as a change of its settings does: one
@@ -557,8 +558,8 @@ Read on 2026-12-11. A row that meets one of these either builds what the documen
   batch is applied at once with a full sync (`lib.rs:7825-7830`, `node.rs:4371, 5399`). ADR 0017's "never block the bus"
   is therefore not met either.
 - ADR 0006's journal operations cannot delete the period that F-STAT-5 and ADR 0017 ask to delete (`storage.rs:27-40`).
-  H1 added an erasure, a read of the last position and a purge to the port (D276, D288); ADR 0040, proposed, records
-  them.
+  H1 added an erasure, a read of the last position and a purge to the port (D276, D288); ADR 0040, accepted on
+  2026-12-12, records them.
 - ADR 0006 asks for a check at start, automatic backups and a snapshot before each migration. None of these exists
   (`jukelet-host/src/storage.rs:49-87`).
 - ADR 0020 says every event and record carries a node identifier and a logical clock. Nothing does, and session numbers
