@@ -4271,7 +4271,7 @@
             ]
           },
           "undone": {
-            "description": "What starting from the snapshot undid, said in words: everything done after the moment the snapshot was taken,\ndeletions of history among it, whose plays are back until the history is deleted again. None when the node\nstarted from a new state, or for a replacement made before the node said it.",
+            "description": "What starting from the snapshot undid, said in words: what the state database kept since the snapshot was taken,\nby what the node's clock read then, deletions of history among it, whose plays are back until the history is\ndeleted again; changes of the configuration are not in the database and stay. None when the node started from a\nnew state, or for a replacement made before the node said it.",
             "type": [
               "string",
               "null"

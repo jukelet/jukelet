@@ -709,18 +709,26 @@ fn replace_damaged(
     Ok(replaced)
 }
 
-/// What starting from the snapshot named `snapshot` undoes, as `node.overview` says it: everything done since the
-/// moment in its name, which is the node's clock when it was taken. A deletion of history is undone too, as the
-/// snapshots taken before it are replaced only once one is taken after it, and the record of what a deletion owes
-/// was in the database that is replaced.
+/// What starting from the snapshot named `snapshot` undoes, as `node.overview` says it: what the state database kept
+/// since the snapshot was taken, named by the moment in its name, which is what the node's clock read then and may
+/// have been wrong. A deletion of history is undone too, as the snapshots taken before it are replaced only once one is
+/// taken after it, and the record of what a deletion owes was in the database that is replaced. The configuration is
+/// not in the database, and what was changed of it stays.
 fn undone(snapshot: &str) -> String {
-    let since = (named(snapshot, NAMED)).map_or_else(
-        || "it was taken".to_owned(),
-        |named| format!("{}, when it was taken", utc(named.at)),
+    let taken = (named(snapshot, NAMED)).map_or_else(
+        || "this snapshot was taken".to_owned(),
+        |named| {
+            format!(
+                "this snapshot was taken (the node's clock then read {})",
+                utc(named.at)
+            )
+        },
     );
     format!(
-        "What was done after {since}, is undone: the plays recorded, the progress, favourites and settings changed \
-         since, and the deletions of history made since, whose plays are back. Delete those histories again"
+        "What the state database kept since {taken} is undone, among it the plays recorded, progress and places in \
+         series, favourites, counts of limits, active modes and how far schedules ran, the rule log and the audit \
+         trail, and the deletions of history made since, whose plays are back: delete those histories again. \
+         Changes of the configuration, as those made in the WebUI, are not in the database and stay"
     )
 }
 
@@ -1305,9 +1313,11 @@ mod tests {
         assert_eq!(
             replaced.undone.as_deref(),
             Some(
-                "What was done after 2026-12-02T00:00:00Z, when it was taken, is undone: the plays recorded, the \
-                 progress, favourites and settings changed since, and the deletions of history made since, whose \
-                 plays are back. Delete those histories again"
+                "What the state database kept since this snapshot was taken (the node's clock then read \
+                 2026-12-02T00:00:00Z) is undone, among it the plays recorded, progress and places in series, \
+                 favourites, counts of limits, active modes and how far schedules ran, the rule log and the audit \
+                 trail, and the deletions of history made since, whose plays are back: delete those histories again. \
+                 Changes of the configuration, as those made in the WebUI, are not in the database and stay"
             )
         );
         assert_eq!(

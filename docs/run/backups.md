@@ -64,19 +64,20 @@ When the node starts and finds `state.db` damaged, it keeps the damaged file in 
 file has that name already, `-2`, `-3` and so on follow the moment. When a hundred such names are taken, the node does
 not start, changes nothing and says in its log that the state database "is damaged (…) and cannot be replaced: each name
 under which it would be kept, numbered … at this moment, is taken": delete the damaged files nobody needs and start the
-node again. Otherwise it starts from the newest snapshot that passes the check: what the household did since that
-snapshot is lost, and a history deleted since is back, until it is deleted again; `state-replaced` says since when under
-`undone`. When the disk has less space free than the copy of that snapshot needs, with the same room to spare, the node
-does not start, changes nothing and says in its log how much space it needs: free that much and start the node again. A
-snapshot that does not pass is left, and goes in its turn as newer ones are taken. With none that passes, the node
-starts from a new state, without progress, favourites or counters; PINs, passwords and sign-ins are in `identity.json`
-and stay. It says so in its log, and `jukeletd query node.overview` shows it under `state-replaced`, as the WebUI does,
-until someone removes the notice in the WebUI, which deletes `state-replaced.json` from the state folder, or you delete
-that file and the node starts again. The node keeps the newest three damaged files. They hold the household's state as
-well: delete them once nobody needs to look at them. Before it sets a damaged file aside, the node gives `state.db` a
-second name, `state.db.second-name`, for a moment, to learn whether the disk allows it. After a power cut in that moment
-the file may be left in the state folder, holding the household's state as `state.db` does; the node deletes it when it
-next starts.
+node again. Otherwise it starts from the newest snapshot that passes the check: what `state.db` kept since that snapshot
+is lost (the plays, progress, favourites, counts of limits and modes), and a history deleted since is back, until it is
+deleted again. `state-replaced` says so under `undone`, with what the node's clock read when the snapshot was taken.
+What was changed in the WebUI is in `managed.yaml` and stays. When the disk has less space free than the copy of that
+snapshot needs, with the same room to spare, the node does not start, changes nothing and says in its log how much space
+it needs: free that much and start the node again. A snapshot that does not pass is left, and goes in its turn as newer
+ones are taken. With none that passes, the node starts from a new state, without progress, favourites or counters; PINs,
+passwords and sign-ins are in `identity.json` and stay. It says so in its log, and `jukeletd query node.overview` shows
+it under `state-replaced`, as the WebUI does, until someone removes the notice in the WebUI, which deletes
+`state-replaced.json` from the state folder, or you delete that file and the node starts again. The node keeps the
+newest three damaged files. They hold the household's state as well: delete them once nobody needs to look at them.
+Before it sets a damaged file aside, the node gives `state.db` a second name, `state.db.second-name`, for a moment, to
+learn whether the disk allows it. After a power cut in that moment the file may be left in the state folder, holding the
+household's state as `state.db` does; the node deletes it when it next starts.
 
 When the disk cannot give the node a part of `state.db`, as a worn memory card may fail to, the node does not start,
 changes nothing and says in its log that the state database could not be read. Copy the state folder to a disk that

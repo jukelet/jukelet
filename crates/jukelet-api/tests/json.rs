@@ -493,7 +493,7 @@ fn the_overview_of_a_node() {
             damage: "database disk image is malformed".into(),
             kept_as: "state-damaged-2026-12-01T03-00-00Z.db".into(),
             snapshot: Some("state-2026-11-30T03-00-00Z.db".into()),
-            undone: Some("What was done after 2026-11-30T03:00:00Z, when it was taken, is undone".into()),
+            undone: Some("What the state database kept since this snapshot was taken (the node's clock then read 2026-11-30T03:00:00Z) is undone".into()),
         }),
         snapshots_failed: vec![jukelet_api::node::SnapshotFailed {
             kind: jukelet_api::node::SnapshotKind::AfterDeletion,
@@ -543,7 +543,7 @@ fn the_overview_of_a_node() {
                 "damage": "database disk image is malformed",
                 "kept-as": "state-damaged-2026-12-01T03-00-00Z.db",
                 "snapshot": "state-2026-11-30T03-00-00Z.db",
-                "undone": "What was done after 2026-11-30T03:00:00Z, when it was taken, is undone",
+                "undone": "What the state database kept since this snapshot was taken (the node's clock then read 2026-11-30T03:00:00Z) is undone",
             },
             "snapshots-failed": [{
                 "kind": "after-deletion",
