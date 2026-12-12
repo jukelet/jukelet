@@ -153,10 +153,16 @@ pub enum Audited {
     },
     /// A token was revoked (`token.revoke`).
     TokenRevoked { user: String, name: String },
-    /// A command of the API was called with a token, which the entry's `who` names: written before the node checks and
-    /// reads the command, whatever then becomes of it, so that the trail shows what a token tried as well as what it
-    /// did. A command that is traced itself has its own entry after this one.
-    TokenUsed { operation: String },
+    /// A command of the API was called `calls` times with a token, which the entry's `who` names, since the time
+    /// `since` (RFC 3339, UTC): each call is counted before the node checks and reads it, whatever then becomes of it,
+    /// so that the trail shows what a token tried as well as what it did. The calls of one token to one command are
+    /// written as one entry an hour after the first of them, when the trail is read, and when the node stops, so that
+    /// a program that calls often does not fill the trail. A command that is traced itself has its own entries.
+    TokenUsed {
+        operation: String,
+        calls: u64,
+        since: String,
+    },
     /// The change of the users or their tokens that the entry at the position `entry` says was not made after all: it
     /// was written to the trail once it was found possible, and the users could then not be kept. They are as they were
     /// before it.

@@ -118,6 +118,8 @@ enum Ask {
     Media(String, oneshot::Sender<Option<Media>>),
     /// An incoming webhook was called with this token; the answer says whether it is a webhook's.
     Webhook(String, oneshot::Sender<bool>),
+    /// A command, by its name, that the caller calls with a token: counted for the audit trail before it is checked.
+    TokenUsed(Box<Caller>, String),
     /// A line for the node's log, from the server's side.
     Note(String),
     /// A line of the log's detailed level, which the node leaves out unless asked for it (NF-OBS-2).
@@ -135,8 +137,6 @@ enum Call {
         jukelet_api::rules::RunScene,
         oneshot::Sender<Result<(), Error>>,
     ),
-    /// A command, by its name, that the caller calls with a token: written to the audit trail before it is checked.
-    TokenUsed(String, oneshot::Sender<Result<(), Error>>),
     Finish(Finish, oneshot::Sender<Result<(), Error>>),
     SetFavourite(SetFavourite, oneshot::Sender<Result<(), Error>>),
     ResetCounter(
@@ -639,6 +639,7 @@ fn run(
             Ok(Ask::By(caller, call)) => perform(&mut node, &caller, *call, position),
             Ok(Ask::Media(name, answer)) => drop(answer.send(node.media(&name).cloned())),
             Ok(Ask::Webhook(token, answer)) => drop(answer.send(node.call_webhook(&token))),
+            Ok(Ask::TokenUsed(caller, operation)) => node.token_used(&caller, &operation),
             Ok(Ask::Note(line)) => node.note(line),
             Ok(Ask::Detail(line)) => node.note_detail(line),
             Ok(Ask::SetupNeeded(answer)) => drop(answer.send(node.needs_setup())),
@@ -675,9 +676,6 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::Stop(stop, answer) => drop(answer.send(node.stop(caller, &stop))),
         Call::SetVolume(set, answer) => drop(answer.send(node.set_output_volume(caller, &set))),
         Call::RunScene(run, answer) => drop(answer.send(node.run_scene(caller, &run))),
-        Call::TokenUsed(operation, answer) => {
-            drop(answer.send(node.token_used(caller, &operation)));
-        }
         Call::Finish(finish, answer) => drop(answer.send(node.finish_progress(caller, &finish))),
         Call::SetFavourite(set, answer) => drop(answer.send(node.set_favourite(caller, &set))),
         Call::ResetCounter(reset, answer) => drop(answer.send(node.reset_counter(caller, &reset))),
@@ -1050,15 +1048,12 @@ async fn command(
     Path(name): Path<String>,
     body: axum::body::Body,
 ) -> Response {
-    // A command called with a token is written to the audit trail before it is checked and read, whatever then becomes
-    // of it, so that the trail shows what a token tried as well as what it did.
+    // A command called with a token is counted for the audit trail before it is checked and read, whatever then becomes
+    // of it, so that the trail shows what a token tried as well as what it did. The node has the count before the
+    // command, which goes the same way.
     let known = crate::permissions::of(&name).is_some_and(|(kind, _)| kind == Kind::Command);
     if caller.token().is_some() && known {
-        let used = name.clone();
-        let written = answer(&api, caller.clone(), |reply| Call::TokenUsed(used, reply)).await;
-        if let Err(error) = written {
-            return respond(&error);
-        }
+        let _ = (api.node).send(Ask::TokenUsed(Box::new(caller.clone()), name.clone()));
     }
     if let Some(refused) = permitted(&api, &caller, &name, Kind::Command).await {
         return refused;

@@ -1362,9 +1362,12 @@ export interface components {
             name: string;
             user: string;
         } | {
+            /** Format: uint64 */
+            calls: number;
             /** @constant */
             kind: "token-used";
             operation: string;
+            since: string;
         } | {
             /** Format: uint64 */
             entry: number;

@@ -1408,7 +1408,14 @@ fn tokens_and_what_the_audit_trail_says_of_them() {
     is_written_as(
         &Audited::TokenUsed {
             operation: "playback.stop".into(),
+            calls: 3,
+            since: "2026-12-12T06:00:00Z".into(),
         },
-        json!({ "kind": "token-used", "operation": "playback.stop" }),
+        json!({
+            "kind": "token-used",
+            "operation": "playback.stop",
+            "calls": 3,
+            "since": "2026-12-12T06:00:00Z"
+        }),
     );
 }

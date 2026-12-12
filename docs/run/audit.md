@@ -18,7 +18,7 @@ does, the trail says who asked for a change and what it changed.
 | A user was made, given a role, given a new password or taken away | Someone changed the node's users, in the WebUI, through the API or with `jukeletd user password`. |
 | A profile's history was deleted | Someone deleted a profile's history, whole or of some days. The entry names the profile and the days, nothing of what was played. It marks where the deletion began: a deletion is made in parts, one left half-way keeps its entry, and a part asked more than a minute after the one before has an entry of its own. When `jukeletd restore` deletes a history again in a backup it puts back, it copies the deletion's entries into the backup's trail as they were, with when and who. |
 | A token was made or revoked | A user made a token for a program, or a token was ended. The entry names the token and what it may do, never its secret. |
-| A token called a command | A program asked the node to do something with a token. It is written before the node checks the command, so it shows what was refused too. |
+| A token called a command | A program asked the node to do something with a token. One entry an hour for each command says how many times, the refused ones too. |
 
 Each entry says when, and who asked: the user who was signed in, the user and the token a program called with, or *this
 machine* for a program on the machine the node runs on that asked without signing in. A setup code is made by the node
@@ -62,9 +62,10 @@ folder keeps it only while it runs.
 ## When it cannot be written
 
 If the trail cannot be written, as when the state folder's disk is full, the log says why, once. A change of the
-configuration, of the users or of their tokens is then not made, neither is a command a token calls, a notice is not
-removed, a part that stopped working is not tried again, and `jukeletd user password` changes nothing. A sign-in or a
-sign-out has already happened at its service by then: it stays, and the answer says that the trail lacks it.
+configuration, of the users or of their tokens is then not made, a notice is not removed, a part that stopped working
+is not tried again, and `jukeletd user password` changes nothing. A sign-in or a sign-out has already happened at its
+service by then: it stays, and the answer says that the trail lacks it. The commands a token calls are counted
+meanwhile, and written once the trail takes them again.
 
 A node without users makes no setup code then, and a code entered wrong five times is void with no new one in its
 place. To set the node up, free space on the disk, or let the user the node runs as write to its state folder. The

@@ -545,19 +545,29 @@
           },
           {
             "additionalProperties": false,
-            "description": "A command of the API was called with a token, which the entry's `who` names: written before the node checks and\nreads the command, whatever then becomes of it, so that the trail shows what a token tried as well as what it\ndid. A command that is traced itself has its own entry after this one.",
+            "description": "A command of the API was called `calls` times with a token, which the entry's `who` names, since the time\n`since` (RFC 3339, UTC): each call is counted before the node checks and reads it, whatever then becomes of it,\nso that the trail shows what a token tried as well as what it did. The calls of one token to one command are\nwritten as one entry an hour after the first of them, when the trail is read, and when the node stops, so that\na program that calls often does not fill the trail. A command that is traced itself has its own entries.",
             "properties": {
+              "calls": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
               "kind": {
                 "const": "token-used",
                 "type": "string"
               },
               "operation": {
                 "type": "string"
+              },
+              "since": {
+                "type": "string"
               }
             },
             "required": [
               "kind",
-              "operation"
+              "operation",
+              "calls",
+              "since"
             ],
             "type": "object"
           },
