@@ -316,14 +316,16 @@ fn a_period_gives_the_plays_that_started_on_its_dates() {
 }
 
 /// An answer reads at most a bounded number of entries for the starts of its plays and says where to read on, so that
-/// a period late in a long history is reached in short answers, none of which holds the node for long: the first gives
-/// no play from before the period, and the next gives the period's plays.
+/// the plays of a period spread over a long history are reached in short answers, none of which holds the node for
+/// long: here a play of the period comes first, recorded while the clock was ahead, so that the period begins at the
+/// history's first entry whatever the day index says. The first answer gives it and no play from before the period,
+/// and the next gives the period's other plays.
 #[test]
 fn an_answer_reads_a_bounded_part_of_the_history() {
     // Two entries a play, before the period: more than one answer reads, fewer than two.
     let before = ENTRIES_AT_ONCE * 3 / 4;
-    let mut entries = Vec::new();
-    for number in 1..=before {
+    let mut entries = vec![started(0, "kitchen", Some("2026-12-03"))];
+    for number in 1..before {
         entries.push(started(number, "tab", Some("2026-12-01")));
         entries.push(ended(number, 1_000));
     }
@@ -332,14 +334,18 @@ fn an_answer_reads_a_bounded_part_of_the_history() {
         entries.push(ended(number, 1_000));
     }
     let mut node = node_with("bounded", "mia", &entries);
+    // The node folds the history, and makes its day index.
+    for _ in 0..4 {
+        node.advance(std::time::Duration::from_millis(20));
+    }
     let query = List {
         from: Some("2026-12-03".into()),
         ..list("mia")
     };
     let first = read(&mut node, &query);
     assert_eq!(
-        (first.plays.len(), first.more_after),
-        (0, Some(ENTRIES_AT_ONCE))
+        (plays(&first), first.more_after),
+        (vec![("Song 0".into(), None)], Some(ENTRIES_AT_ONCE))
     );
     let next = read(
         &mut node,
