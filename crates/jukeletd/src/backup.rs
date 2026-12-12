@@ -303,18 +303,29 @@ fn deletions_told(redone: Result<Redone, String>) -> Vec<String> {
         ],
         Ok(Redone::Made(made)) => {
             let mut told: Vec<String> = (made.iter())
-                .map(|(deletion, erased)| match erased {
-                    0 => format!(
-                        "{}, deleted after the copy was taken, had nothing left to delete in it.",
-                        history_of(deletion)
-                    ),
-                    erased => format!(
-                        "{}, deleted after the copy was taken, is deleted again: {erased} entries.",
-                        history_of(deletion)
-                    ),
+                .map(|(deletion, erased)| {
+                    let history = history_of(deletion);
+                    match (erased.entries, erased.days) {
+                        (0, 0) => format!(
+                            "{history}, deleted after the copy was taken, had nothing left to delete in it."
+                        ),
+                        (entries, 0) => format!(
+                            "{history}, deleted after the copy was taken, is deleted again: {entries} entries."
+                        ),
+                        (0, days) => format!(
+                            "{history}, deleted after the copy was taken, had no plays left in it: the totals of {} \
+                             are deleted again.",
+                            count_of_days(days)
+                        ),
+                        (entries, days) => format!(
+                            "{history}, deleted after the copy was taken, is deleted again: {entries} entries, and \
+                             the totals of {}.",
+                            count_of_days(days)
+                        ),
+                    }
                 })
                 .collect();
-            if made.iter().any(|(_, erased)| *erased > 0) {
+            if (made.iter()).any(|(_, erased)| erased.entries > 0 || erased.days > 0) {
                 told.push(
                     "The node wipes what was deleted from the state database, and replaces its own snapshots, when \
                      it starts."
@@ -323,6 +334,14 @@ fn deletions_told(redone: Result<Redone, String>) -> Vec<String> {
             }
             told
         }
+    }
+}
+
+/// A number of days, in words.
+fn count_of_days(days: u64) -> String {
+    match days {
+        1 => "1 day".into(),
+        days => format!("{days} days"),
     }
 }
 

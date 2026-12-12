@@ -127,12 +127,12 @@ sudo systemctl start jukelet
 half-way, as by a power cut, leaves the old `state.db` or the copy in its place, whole, and may leave the copy beside
 it as `state.db.restored`: the node deletes that file when it next starts.
 
-A copy taken before a [history](history.md) was deleted still holds what was deleted. `restore` deletes it again:
-before it replaces `state.db`, it reads there which histories were deleted, and deletes again in the copy each one that
-the copy does not know of. It says which, or that it found none, and the node wipes the deleted plays from the file and
-replaces its own snapshots when it starts, as after any deletion. The copy then knows of those deletions, so plays
-recorded after them stay when it, or a later copy, is put back in its turn. There is no way to put a copy back without
-that: a deletion cannot be undone. It has limits:
+A copy taken before a [history](history.md) was deleted still holds what was deleted. `restore` deletes it again: before
+it replaces `state.db`, it reads there which histories were deleted, and deletes again in the copy each one that the
+copy does not know of, with the totals of its days. It says which, or that it found none, and the node wipes the deleted
+plays from the file and replaces its own snapshots when it starts, as after any deletion. The copy then knows of those
+deletions, so plays recorded after them stay when it, or a later copy, is put back in its turn. There is no way to put a
+copy back without that: a deletion cannot be undone. It has limits:
 
 - `state.db` knows a deletion from its audit trail, which keeps 90 days. A history deleted longer ago comes back with
   an older copy: delete it again.

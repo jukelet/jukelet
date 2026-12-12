@@ -3,10 +3,10 @@
 //! A copy of the state taken before a person deleted a history holds what was deleted, and putting the copy back would
 //! bring it back. So `jukeletd restore` reads, from the state database it replaces, every deletion of history that the
 //! audit trail there notes, and makes again in the copy each one whose entry the copy's own trail does not hold: part
-//! after part, with the erasures of `history.delete`, the record that owes a purge of the database (ADR 0040) and the
-//! record that owes a replacement of the snapshots. The first part of each puts into the copy's trail the entries that
-//! noted it, as they are, with the time of the deletion and who asked for it: a later restore finds in them that the
-//! deletion was made, whichever copy it puts back.
+//! after part, with the erasures of `history.delete`, the plays' totals among them, the record that owes a purge of the
+//! database (ADR 0040) and the record that owes a replacement of the snapshots. The first part of each puts into the
+//! copy's trail the entries that noted it, as they are, with the time of the deletion and who asked for it: a later
+//! restore finds in them that the deletion was made, whichever copy it puts back.
 //!
 //! Which deletions the copy lacks is told by the entries of the two trails, not by a clock, which may be wrong on a
 //! board without a clock of its own, nor by their positions. An entry holds the moment of the deletion and who asked,
@@ -70,12 +70,21 @@ struct Entry {
     period: Period,
 }
 
+/// What a deletion made again erased in a copy.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Erased {
+    /// Entries of the history.
+    pub entries: u64,
+    /// Days whose totals it erased (ADR 0017).
+    pub days: u64,
+}
+
 /// What became of the deletions noted, in a copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Redone {
-    /// Each deletion noted whose entry the copy's trail does not hold, made again once, with how many entries of the
-    /// history it erased in the copy; none where none was noted or the copy holds the entry of each.
-    Made(Vec<(Deletion, u64)>),
+    /// Each deletion noted whose entry the copy's trail does not hold, made again once, with what it erased in the
+    /// copy; none where none was noted or the copy holds the entry of each.
+    Made(Vec<(Deletion, Erased)>),
     /// The copy is of another node than the database the deletions were noted in: none was made again. How many
     /// deletions were noted, each profile and period once.
     OtherNode(usize),
@@ -184,8 +193,12 @@ fn once_each<'a>(deletions: impl IntoIterator<Item = &'a Entry>) -> Vec<&'a Entr
 
 /// Makes the deletion `noted` in `store` as `history.delete` makes it, part after part until nothing of it is left:
 /// the first part's batch with `entries`, the deletion's entries of the audit trail as they were, and the batch of each
-/// part that erases something with what it owes. Returns how many entries of the history it erased.
-fn delete(store: &mut dyn Store, noted: &Entry, entries: Vec<Vec<u8>>) -> Result<u64, StoreError> {
+/// part that erases something, of the plays or of their totals, with what it owes. Returns what it erased.
+fn delete(
+    store: &mut dyn Store,
+    noted: &Entry,
+    entries: Vec<Vec<u8>>,
+) -> Result<Erased, StoreError> {
     let Deletion { profile, .. } = &noted.deletion;
     let mut entries: Vec<Write> = (entries.into_iter())
         .map(|entry| Write::Append {
@@ -194,19 +207,24 @@ fn delete(store: &mut dyn Store, noted: &Entry, entries: Vec<Vec<u8>>) -> Result
         })
         .collect();
     let mut after = None;
-    let mut erased = 0;
+    let mut erased = Erased::default();
     loop {
         let part = trim::delete(&*store, profile, noted.period, after)?;
+        let owes = part.erased();
         let mut batch = std::mem::take(&mut entries);
         batch.extend(part.writes);
-        if part.entries > 0 {
+        if owes {
             batch.extend(super::owed(SNAPSHOTS_KEY.into()));
         }
         store.apply(batch)?;
-        erased += part.entries;
+        erased.entries += part.entries;
+        erased.days += part.days;
         match part.more_after {
-            // Each part reads on past the one before; one that did not would be made again for ever.
-            Some(more) if after.is_some_and(|after| more <= after) => {
+            // Each part reads on past the one before, or stays where it read no entry and erased totals, which are
+            // then fewer; one that did neither would be made again for ever.
+            Some(more)
+                if after.is_some_and(|after| more < after || (more == after && part.days == 0)) =>
+            {
                 return Err(StoreError::Failed(format!(
                     "the deletion of the history of '{profile}' did not read on past position {more}"
                 )));
@@ -214,5 +232,200 @@ fn delete(store: &mut dyn Store, noted: &Entry, entries: Vec<Vec<u8>>) -> Result
             Some(more) => after = Some(more),
             None => return Ok(erased),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::fold;
+    use jukelet_api::audit::Who;
+    use jukelet_core::history as recorded;
+    use jukelet_core::storage::MemoryStore;
+    use jukelet_core::time::Date;
+    use serde_json::json;
+
+    fn mia() -> ConfigKey {
+        "mia".parse().unwrap()
+    }
+
+    fn the_node() -> NodeId {
+        serde_json::from_str(r#""nod_0000000000002""#).unwrap()
+    }
+
+    /// The start of Mia's play `number` on `date` on the output `output`, and its end unless `open`.
+    fn play(number: u64, date: &str, output: &str, open: bool) -> Vec<Write> {
+        let session = format!("ses_{number:0>26}");
+        let started = json!({
+            "version": 1, "session": session, "at": 1_796_299_200_000_u64 + number * 1_000,
+            "confidence": "trusted", "date": date, "entry": "started", "item": "itm_00000000000000000000000002",
+            "title": "A made-up song", "owner": "mia", "output": output, "station": "hall", "origin": "device",
+        });
+        let ended = json!({
+            "version": 1, "session": session, "entry": "ended", "heard-ms": 1_000, "finished": true,
+        });
+        let entries = if open {
+            vec![started]
+        } else {
+            vec![started, ended]
+        };
+        (entries.into_iter())
+            .map(|entry| Write::Append {
+                journal: recorded::journal(&mia()),
+                entry: serde_json::to_vec(&entry).unwrap(),
+            })
+            .collect()
+    }
+
+    fn keys(store: &MemoryStore, collection: &str) -> Vec<String> {
+        let records = store.scan(collection, "", 100_000).unwrap();
+        records.into_iter().map(|record| record.key).collect()
+    }
+
+    /// The deletion of Mia's history up to `to` as the node's trail noted it, with its entry.
+    fn noted_to(to: &str) -> (Noted, Deletion, Vec<u8>) {
+        let deletion = Deletion {
+            profile: mia(),
+            from: None,
+            to: Some(to.into()),
+        };
+        let journaled = Journaled {
+            at: 1_796_400_000_000,
+            confidence: None,
+            who: Who::Local,
+            what: Audited::HistoryDeleted {
+                profile: mia(),
+                from: None,
+                to: deletion.to.clone(),
+            },
+        };
+        let bytes = serde_json::to_vec(&journaled).unwrap();
+        let noted = Noted {
+            node: Some(the_node()),
+            deletions: vec![Entry {
+                bytes: bytes.clone(),
+                deletion: deletion.clone(),
+                period: Period::of(None, Some(to)).unwrap(),
+            }],
+        };
+        (noted, deletion, bytes)
+    }
+
+    /// A copy of the node with Mia's name and the writes `more`.
+    fn copy(more: Vec<Write>) -> MemoryStore {
+        let mut copy = MemoryStore::default();
+        let mut batch = vec![
+            Write::Put {
+                collection: NODE.into(),
+                key: IDENTIFIER.into(),
+                value: serde_json::to_vec(&the_node()).unwrap(),
+            },
+            Write::Put {
+                collection: recorded::PROFILES.into(),
+                key: "mia".into(),
+                value: Vec::new(),
+            },
+        ];
+        batch.extend(more);
+        copy.apply(batch).unwrap();
+        copy
+    }
+
+    /// A deletion made again in a copy takes the totals of its days with the plays, also where they outlast the plays
+    /// by more days than a part erases: the parts after the journal's end stay at its position while they erase
+    /// totals. It takes the fold's play of those days whose end it waits for, and their day index, and owes a purge.
+    #[test]
+    fn a_deletion_made_again_takes_the_totals_of_its_days_in_parts() {
+        let mut plays = play(1, "2024-06-01", "tab", true);
+        plays.extend(play(2, "2026-12-03", "speaker", false));
+        let mut copy = copy(plays);
+        let step = fold::step(&copy, &mia(), 1_000).unwrap();
+        copy.apply(step.writes).unwrap();
+        let first = "2010-01-01".parse::<Date>().unwrap().days();
+        let days = 2 * fold::TOTALS_AT_ONCE as i32 + 500;
+        let old: Vec<Write> = (0..days)
+            .map(|day| Write::Put {
+                collection: fold::totals(&mia()),
+                key: Date::from_days(first + day).to_string(),
+                value: b"{}".to_vec(),
+            })
+            .collect();
+        copy.apply(old).unwrap();
+        let index = fold::days(&mia());
+        assert_eq!(keys(&copy, &index).len(), 2);
+        assert_eq!(fold::folded(&copy, &mia()).unwrap().unwrap().open.len(), 1);
+
+        let (noted, deletion, bytes) = noted_to("2024-12-31");
+
+        let erased = Erased {
+            entries: 1,
+            days: days as u64 + 1,
+        };
+        assert_eq!(
+            noted.redo(&mut copy).unwrap(),
+            Redone::Made(vec![(deletion, erased)])
+        );
+        assert_eq!(keys(&copy, &fold::totals(&mia())), ["2026-12-03"]);
+        assert_eq!(keys(&copy, &index).len(), 1, "the index of 2024-06-01 goes");
+        assert!(
+            fold::folded(&copy, &mia())
+                .unwrap()
+                .unwrap()
+                .open
+                .is_empty()
+        );
+        let journal = copy.read(&recorded::journal(&mia()), 0, 10).unwrap();
+        assert_eq!(journal.len(), 2, "the play of 2026-12-03 stays");
+        assert!(
+            copy.get(trim::PURGE_OWED, trim::PURGE_KEY)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            copy.get(super::super::SNAPSHOTS_OWED, SNAPSHOTS_KEY)
+                .unwrap()
+                .is_some()
+        );
+        let trail = copy.read(audit::JOURNAL, 0, 10).unwrap();
+        assert_eq!(
+            trail
+                .into_iter()
+                .map(|entry| entry.entry)
+                .collect::<Vec<_>>(),
+            [bytes]
+        );
+    }
+
+    /// A deletion made again of days whose plays are gone, and whose totals are left, erases the totals and owes a
+    /// purge and a replacement of the snapshots as one of plays does.
+    #[test]
+    fn a_deletion_made_again_of_totals_alone_owes_a_purge() {
+        let totals = ["2024-06-01", "2024-06-02", "2025-01-01"].map(|date| Write::Put {
+            collection: fold::totals(&mia()),
+            key: date.into(),
+            value: b"{}".to_vec(),
+        });
+        let mut copy = copy(totals.into());
+        let (noted, deletion, _) = noted_to("2024-12-31");
+
+        let erased = Erased {
+            entries: 0,
+            days: 2,
+        };
+        assert_eq!(
+            noted.redo(&mut copy).unwrap(),
+            Redone::Made(vec![(deletion, erased)])
+        );
+        assert_eq!(keys(&copy, &fold::totals(&mia())), ["2025-01-01"]);
+        assert!(
+            copy.get(trim::PURGE_OWED, trim::PURGE_KEY)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            copy.get(super::super::SNAPSHOTS_OWED, SNAPSHOTS_KEY)
+                .unwrap()
+                .is_some()
+        );
     }
 }
