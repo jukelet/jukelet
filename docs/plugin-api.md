@@ -739,8 +739,9 @@ external-programs: []
   instance need not be `Send`; what the host hands it, its `HostEvents` and an integration's `HostApi`, is, so that
   it may be called from another thread than the one that made it. A call, or the making of an instance, that is not
   answered within 5 s fails the instance as a panic does: the node stops waiting, says so once, and makes the instance
-  anew after a wait. Its thread is left to end by itself, and what it answers later is dropped. A host without threads,
-  as the node in a web browser, makes its instances in place and waits as long as a call takes.
+  anew after a wait. Its thread is left to end by itself: what the call does still happens, and what it answers later
+  is dropped. A host without threads, as the node in a web browser, makes its instances in place and waits as long as
+  a call takes.
 
 ## 14. Contract 0.18 as built
 

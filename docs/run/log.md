@@ -35,7 +35,9 @@ A plugin that hangs is set aside too. The node waits up to five seconds for each
 once a call has held it for a second, the log names the plugin and the call, and says so again when the node goes on.
 A call that has not answered after five seconds fails the plugin as above, and the log says, for example, `did not
 answer within 5 s in output.play`. The plugin's own work is not stopped: it ends when it ends, and what it answers then
-is dropped. Until then it may still hold a device, such as a Stream Deck, which the plugin started again cannot open.
+is dropped, but what it does still happens: a play that reaches a speaker late may start it after the plugin started
+again stopped it. Until then the plugin may also still hold a device, such as a Stream Deck, which the plugin started
+again may then not be able to open.
 A request to the API that the node does not answer within five seconds is told which call holds it.
 
 ## Options

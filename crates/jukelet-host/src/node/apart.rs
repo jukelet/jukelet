@@ -11,9 +11,12 @@
 //!
 //! Rust cannot stop a thread from outside. An abandoned instance's thread is left to end by itself: once the call
 //! returns, what it answered is dropped, and the thread drops the instance and ends. Until then the instance may still
-//! hold what it opened, as a device that only one instance can open, so the instance made anew may not open it. A
-//! call that never returns keeps its thread until the program ends; the limit at which an instance is given up bounds
-//! that to five threads an instance within ten minutes.
+//! hold what it opened, as a device that only one instance can open, so the instance made anew may not open it, and
+//! what the call does still happens, as a play that starts a speaker. A call that never returns keeps its thread until
+//! the program ends. The waits before an instance is made anew bound how often that happens, not how many threads add
+//! up: five failures within ten minutes give the instance up, but one that fails further apart waits at most five
+//! minutes each time and is made anew, so an instance whose calls hang that way leaves a thread every five minutes or
+//! so for as long as the program runs.
 //!
 //! The instance need not be `Send`, as it never leaves its thread; what makes it must be, and so must the arguments and
 //! the answers of its calls. The host's sides that an instance is handed, the sink of its reports
