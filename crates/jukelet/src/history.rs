@@ -25,31 +25,52 @@ pub struct Asked {
     pub node: String,
 }
 
+/// What the node has of a profile's history in a period: whether it records it now, the plays, and how many plays
+/// without a date it left out of the period.
+struct Read {
+    state: Recording,
+    plays: Vec<Play>,
+    undated: u64,
+}
+
 pub fn list(asked: &Asked) -> Said {
-    said(read_all(asked).map(|(state, plays)| lines(&asked.profile, state, &plays)))
+    match read_all(asked) {
+        Ok(read) => Said {
+            out: lines(&asked.profile, &read),
+            ..Said::default()
+        },
+        Err(problem) => failed(&problem),
+    }
 }
 
 pub fn export(asked: &Asked, format: Format) -> Said {
-    said(read_all(asked).and_then(|(_, plays)| {
-        match format {
-            Format::Csv => Ok(csv(&plays)),
-            Format::Json => serde_json::to_string_pretty(&plays)
-                .map(|json| json + "\n")
-                .map_err(|error| format!("the plays cannot be written as JSON: {error}")),
-        }
-    }))
+    let read = match read_all(asked) {
+        Ok(read) => read,
+        Err(problem) => return failed(&problem),
+    };
+    let out = match format {
+        Format::Csv => csv(&read.plays),
+        Format::Json => match serde_json::to_string_pretty(&read.plays) {
+            Ok(json) => json + "\n",
+            Err(error) => return failed(&format!("the plays cannot be written as JSON: {error}")),
+        },
+    };
+    // Beside what is written, so that the file has the plays alone.
+    let notes = match undated(read.undated) {
+        Some(note) => format!("jukelet: {note}\n"),
+        None => String::new(),
+    };
+    Said {
+        out,
+        notes,
+        ..Said::default()
+    }
 }
 
-fn said(result: Result<String, String>) -> Said {
-    match result {
-        Ok(out) => Said {
-            out,
-            ..Said::default()
-        },
-        Err(problem) => Said {
-            problems: format!("jukelet: {problem}\n"),
-            ..Said::default()
-        },
+fn failed(problem: &str) -> Said {
+    Said {
+        problems: format!("jukelet: {problem}\n"),
+        ..Said::default()
     }
 }
 
@@ -70,12 +91,14 @@ fn argument(asked: &Asked, after: Option<u64>) -> String {
 }
 
 /// Every play the node has of the period, answer by answer.
-fn read_all(asked: &Asked) -> Result<(Recording, Vec<Play>), String> {
+fn read_all(asked: &Asked) -> Result<Read, String> {
     let mut plays = Vec::new();
+    let mut undated = 0;
     let mut after: Option<u64> = None;
     loop {
         let listed: Listened = read(&asked.node, "history.list", &argument(asked, after))?;
         plays.extend(listed.plays);
+        undated += listed.undated.unwrap_or_default();
         match listed.more_after {
             // A node that answers a position it was already asked after would be asked the same for ever.
             Some(more) if after.is_some_and(|after| more <= after) => {
@@ -85,21 +108,46 @@ fn read_all(asked: &Asked) -> Result<(Recording, Vec<Play>), String> {
                 ));
             }
             Some(more) => after = Some(more),
-            None => return Ok((listed.state, plays)),
+            None => {
+                return Ok(Read {
+                    state: listed.state,
+                    plays,
+                    undated,
+                });
+            }
         }
     }
 }
 
-fn lines(profile: &str, state: Recording, plays: &[Play]) -> String {
+/// What a person should know of the plays without a date that a period left out.
+fn undated(count: u64) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(
+            "1 play from before the node read the clock has no date and is left out of the period; without --from \
+             and --to it is listed"
+                .into(),
+        ),
+        count => Some(format!(
+            "{count} plays from before the node read the clock have no date and are left out of the period; without \
+             --from and --to they are listed"
+        )),
+    }
+}
+
+fn lines(profile: &str, read: &Read) -> String {
     let mut out = String::new();
-    if state == Recording::NotRecorded {
+    if read.state == Recording::NotRecorded {
         let _ = writeln!(out, "The history of {profile} is not recorded now.");
     }
-    for play in plays {
+    for play in &read.plays {
         let _ = writeln!(out, "{}", line(play));
     }
-    if plays.is_empty() {
+    if read.plays.is_empty() {
         let _ = writeln!(out, "The history of {profile} has no plays.");
+    }
+    if let Some(note) = undated(read.undated) {
+        let _ = writeln!(out, "{note}.");
     }
     out
 }
@@ -334,5 +382,18 @@ mod tests {
             ..asked
         };
         assert_eq!(argument(&asked, None), "?profile=mia");
+    }
+
+    #[test]
+    fn plays_without_a_date_left_out_are_said() {
+        assert_eq!(undated(0), None);
+        assert_eq!(
+            undated(1).as_deref(),
+            Some(
+                "1 play from before the node read the clock has no date and is left out of the period; without \
+                 --from and --to it is listed"
+            )
+        );
+        assert!(undated(3).unwrap().starts_with("3 plays from before"));
     }
 }
