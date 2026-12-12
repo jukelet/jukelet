@@ -85,7 +85,13 @@ pub struct Document {
     pub integrations: BTreeMap<ConfigKey, PluginInstance>,
     #[serde(default)]
     pub stations: BTreeMap<ConfigKey, StationDocument>,
+    /// The profiles, by their keys; none is keyed `private`, the word that answers and devices say in place of a
+    /// private profile they do not name.
     #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(extend("propertyNames" = { "not": { "const": crate::profile::PRIVATE } }))
+    )]
     pub profiles: BTreeMap<ConfigKey, ProfileDocument>,
     #[serde(default)]
     pub screens: BTreeMap<ConfigKey, ScreenDocument>,
@@ -3982,6 +3988,15 @@ pub fn validate_with(
     let history = history_settings(document.household.as_ref(), &mut problem);
     let mut profiles = BTreeMap::new();
     for (key, profile) in &document.profiles {
+        if key.namespace().is_none() && key.name().to_string() == crate::profile::PRIVATE {
+            problem(
+                format!("profiles.{key}"),
+                format!(
+                    "the key '{key}' is what answers and devices say in place of a private profile they do not \
+                     name, so no profile is keyed so"
+                ),
+            );
+        }
         let icon = (profile.icon.as_ref())
             .and_then(|written| self::icon(&format!("profiles.{key}.icon"), written, &mut problem));
         let volume_ceiling = match &profile.volume {

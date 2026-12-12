@@ -254,6 +254,10 @@ impl Profile {
 /// an hour, as F-PRF-8 and scenario S-17 give it.
 pub const PRIVATE_RETURN_AFTER: u32 = 30 * 60;
 
+/// What answers and devices say in place of a private profile they do not name (F-PRF-3, C-04): the key of none of the
+/// household's profiles, which the configuration refuses, so that the word never stands for a profile it could name.
+pub const PRIVATE: &str = "private";
+
 /// The key of the household's profile where the household names none: a profile of the household's own so keyed is
 /// it, as its key says, and without one the core makes it ([`Profile::household`]). The two share whatever the node
 /// keeps by the key, as progress and favourites.

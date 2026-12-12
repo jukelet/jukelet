@@ -2736,6 +2736,9 @@ if private, `allow-switch-back-on-device` (F-PRF-3, F-PRF-8, F-PRF-12, ADR 0013)
 - A change of the configuration keeps a private profile active while the household still has it as a private
   profile. Otherwise the station goes back to its default.
 - The active profile is not kept across a restart, so a private one is not either.
+- No profile is keyed `private` (since 2026-12-12): answers and devices say that word in place of a private profile
+  they do not name, and a profile so keyed would read as one. The key is refused before Jukelet's first release, so
+  no released configuration has one.
 
 ## 11. Open points
 

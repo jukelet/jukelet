@@ -1426,7 +1426,7 @@ fn owner(lead: &Lead, playback: OnOutput<'_>) -> Option<Badge> {
 /// What the active-profile widget says of a private profile in place of its name: the neutral value of C-04, which the
 /// API and external state report too. It is the same in every language, as the word `max` of a volume key is, since a
 /// tile's label is not a message of the catalogues.
-const PRIVATE: &str = "private";
+const PRIVATE: &str = crate::profile::PRIVATE;
 
 /// What an owner badge says of a private profile in place of its name, for those who hear the badge read.
 const ANOTHER_PROFILE: &str = "another profile";
