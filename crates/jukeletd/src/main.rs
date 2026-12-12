@@ -82,7 +82,9 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  8 to 128 characters, read from the first line of standard input, asked twice and not
                  shown when that is a terminal, kept as a hash in identity.json in the node's state
                  folder. It is the only way to a lost password, and it needs someone who can log in to
-                 the machine. A running node takes the new password at once.
+                 the machine. A running node takes the new password at once. The change is written to
+                 the node's audit trail in state.db first, and nothing changes when it cannot be. Run it
+                 as the user the node runs as, who must own the files it writes.
   backup         Copy the state and the identity data of a node's state folder, also while the node
                  runs, each into a new file: with --to, the state database, whole as it was at one
                  moment; with --identity, the identity data (identity.json: the PINs, secrets, tokens
