@@ -1067,3 +1067,78 @@ fn read(document: &Value) -> Option<jukelet_core::config::Config> {
     let layers = Layers::new().with(Layer::Files, "household.yaml", text);
     layers.config().ok()
 }
+
+/// Times, periods and anchors written in YAML without quotes, as a household writes them: the node's own reader of
+/// YAML, which reads YAML 1.2, makes texts of them that the node runs and the schema allows. A reader of YAML 1.1 would
+/// take `20:00` for the number 1200, which is why the schema's description asks for times of day in quotes.
+#[test]
+fn times_written_without_quotes_follow_the_schema_as_the_node_reads_them() {
+    let text = r#"
+schema: 1
+sources:
+  files: { plugin: local-files, settings: { roots: [/media/stories] } }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    output: browser/tab
+    default-profile: mia
+    dim: { after-inactivity: 2m, to: 10 }
+    pin-lockout: { failures: 3, for: 5m }
+profiles:
+  mia:
+    name: Mia
+    home: stories
+    return: { after-inactivity: 30m }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: files, path: Stories/Sam } }
+templates:
+  basic:
+    slots:
+      back: { anchor: top-left, action: nav.back }
+      home:
+        anchor: row -1, column -3
+        action: nav.home
+household:
+  oops-within: 5m
+  gestures: { long-press-after: 600ms, double-press-within: 300ms }
+  history: true
+  retention: { detail: 90d, totals: 3y }
+modes:
+  evening: { name: Evening }
+rules:
+  evening:
+    scope: household
+    when: { time: 20:00 }
+    catch-up: 30m
+    then:
+      - do: mode.start
+        with: { mode: evening, until: 23:00 }
+  quiet:
+    scope: household
+    if: { time-between: [20:00, 07:30] }
+    then:
+      - restrict: { play: deny, overrun: 5m, fade: 30s }
+"#;
+    let layers = Layers::new().with(Layer::Files, "household.yaml", text);
+    layers
+        .config()
+        .unwrap_or_else(|problems| panic!("the node runs it: {problems:?}"));
+    let effective = layers.effective().unwrap();
+    let document = Value::Object(effective.document().clone());
+    assert_eq!(document["rules"]["evening"]["when"]["time"], "20:00");
+    assert_eq!(
+        document["templates"]["basic"]["slots"]["home"]["anchor"],
+        "row -1, column -3"
+    );
+    assert_eq!(
+        document["rules"]["quiet"]["if"]["time-between"],
+        json!(["20:00", "07:30"])
+    );
+    Compiled::new()
+        .check(&document)
+        .unwrap_or_else(|problems| panic!("the schema allows it: {problems}"));
+}

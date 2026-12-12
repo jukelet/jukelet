@@ -38,12 +38,16 @@ const TITLE: &str = "Jukelet configuration document";
 /// program that reads only the schema learns it here.
 const DESCRIPTION: &str = "A configuration document of a Jukelet node: the merge of the household's layers, as the \
     node reads it. A file of one layer that overrides part of an entity, or removes one with `$remove`, need not \
-    follow it.\n\nThe node checks more than this schema says: how long a time or a period written as text may be, \
-    which its pattern here does not bound; values that depend on another, as a dimmed brightness below the \
-    station's; how many steps a list or a scene has, and that some lists are not empty; references between entities \
-    (a screen, a profile or a source named elsewhere); a rule made from a template against the template; and that \
-    what must say exactly one of several fields, such as a trigger, a condition or a restriction, says one. A whole number written with a fraction, as `50.0`, is refused too. The settings of plugins \
-    and the values of behaviours are free-form here: the plugins and the behaviours say what they take.";
+    follow it.\n\nThe schema describes the document as YAML 1.2 reads it, as the node does. A reader of YAML 1.1 takes \
+    a time of day such as `20:00` written without quotes for the number 1200, so an editor that checks with one \
+    refuses it: write times of day in quotes, as `\"20:00\"`.\n\nThe node checks more than this schema says: how long \
+    a time or a period written as text may be, which its pattern here does not bound; values that depend on another, \
+    as a dimmed brightness below the station's or a limit that only some smart collections take; how many steps a list \
+    or a scene has, and that some lists are not empty; references between entities (a screen, a profile or a source \
+    named elsewhere); a rule made from a template against the template; and that what must say exactly one of several \
+    fields, such as a trigger, a condition or a restriction, says one. A whole number written with a fraction, as \
+    `50.0`, is refused too. The settings of plugins and the values of behaviours are free-form here: the plugins and \
+    the behaviours say what they take.";
 
 /// The JSON Schema, draft 2020-12, of a configuration document of the schema version this program reads
 /// ([`super::SCHEMA`]).
