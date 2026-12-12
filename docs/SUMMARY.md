@@ -131,6 +131,7 @@
   - [0040. The storage port erases a range of a journal, reads its last position and purges](adr/0040-journal-erasure-and-purge.md)
   - [0041. The documentation site](adr/0041-documentation-site.md)
   - [0042. How the host calls a plugin with a deadline](adr/0042-plugin-calls-with-deadlines.md)
+  - [0043. A rule that a person sets off plays for the station's active profile](adr/0043-owner-of-a-rule-s-play.md)
 - [Governance]()
 - [Security policy]()
 - [Releases and support]()

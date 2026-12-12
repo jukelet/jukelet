@@ -47,6 +47,7 @@ project owner accepts them.
 | [0040](0040-journal-erasure-and-purge.md) | The storage port erases a range of a journal, reads its last position and purges | A deletion a person asked for is followed by a purge, which SQLite does with `VACUUM` and a truncated log; the file system and the medium are not reached; changes ADR 0006 – **accepted** 2026-12-12 |
 | [0041](0041-documentation-site.md) | The documentation site | One mdBook site at `docs.jukelet.org`, built here, in eight sections by reader; reference generated; plans named only at a fixed revision; changes ADR 0019 – **accepted** 2026-12-12 |
 | [0042](0042-plugin-calls-with-deadlines.md) | How the host calls a plugin with a deadline | A thread for each linked instance, abandoned at a deadline as after a panic; the watchdog as last resort on the Embedded variant; changes ADR 0027 – **accepted** 2026-12-12 |
+| [0043](0043-owner-of-a-rule-s-play.md) | A rule that a person sets off plays for the station's active profile | A rule set off by a press plays for the active profile, other rules without a profile for the household profile; `profile: active` and `profile: household` say either; changes ADR 0014 – **proposed** 2026-12-12 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
@@ -63,7 +64,8 @@ sign in to a service without a terminal (D242 of [`plan-0.4.md`][plan-0.4]). ADR
 of a period of history needed more of the storage port than ADR 0006 gives (D276 and D288 of [`plan-0.5.md`][plan-0.5]).
 ADR 0041 was added when the owner asked which documentation the project keeps from 1.0 on. ADR 0042 was added
 when the owner asked for the options of containing a plugin call that hangs (D293 and row M4 of
-[`plan-0.5.md`][plan-0.5]).
+[`plan-0.5.md`][plan-0.5]). ADR 0043 was added when building ADR 0014's owner of a rule's play showed what it
+costs, and the owner chose another (D501 of [`plan-0.5.md`][plan-0.5]).
 
 [plan-0.1]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.1.md
 [plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md
