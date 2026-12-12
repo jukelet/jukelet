@@ -364,7 +364,9 @@ fn a_client_learns_what_the_node_has() {
         kept_as: "state-damaged-2026-12-01T03-00-00Z.db".into(),
         snapshot: None,
     };
-    replaced.node.say_state_replaced(state.clone());
+    replaced
+        .node
+        .say_state_replaced(state.clone(), Box::new(|| Ok(())));
     assert_eq!(
         replaced
             .node

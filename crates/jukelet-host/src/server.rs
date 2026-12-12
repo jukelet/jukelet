@@ -58,7 +58,7 @@ use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
-use jukelet_api::node::{Compatibility, Overview, RestartPlugin};
+use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
@@ -133,6 +133,7 @@ enum Call {
         oneshot::Sender<Result<(), Error>>,
     ),
     RestartPlugin(RestartPlugin, oneshot::Sender<Result<(), Error>>),
+    ClearStateReplaced(oneshot::Sender<Result<(), Error>>),
     Search(Search, oneshot::Sender<Result<serde_json::Value, Error>>),
     Favourites(
         Favourites,
@@ -637,6 +638,7 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::RestartPlugin(restart, answer) => {
             drop(answer.send(node.restart_plugin(caller, &restart)))
         }
+        Call::ClearStateReplaced(answer) => drop(answer.send(node.clear_state_replaced(caller))),
         Call::Favourites(query, answer) => {
             drop(answer.send(node.favourites(caller, &query).map(json)))
         }
@@ -1013,6 +1015,13 @@ async fn command(
         }
         RestartPlugin::NAME => match serde_json::from_slice::<RestartPlugin>(&body) {
             Ok(restart) => answer(&api, caller, |reply| Call::RestartPlugin(restart, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        ClearStateReplaced::NAME => match serde_json::from_slice::<ClearStateReplaced>(&body) {
+            Ok(ClearStateReplaced {}) => answer(&api, caller, Call::ClearStateReplaced)
                 .await
                 .map(json)
                 .into_response_or_error(),

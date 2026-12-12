@@ -61,9 +61,9 @@ pub struct Described {
     pub failed: Vec<FailedInstance>,
     /// How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as
     /// the file `state-replaced.json` in its state folder said when the node started; none when there was no such file.
-    /// Someone who deletes the file to clear it sees it gone once the node starts again. An integration that asks is
-    /// told that the node replaced it, and whether from a snapshot, with `not shown to an integration` in place of each
-    /// text.
+    /// `node.clear-state-replaced` clears it at once; someone who deletes the file instead sees it gone once the node
+    /// starts again. An integration that asks is told that the node replaced it, and whether from a snapshot, with
+    /// `not shown to an integration` in place of each text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_replaced: Option<StateReplaced>,
     /// The automatic snapshots of the node's state that it could not take the last time it tried, each kind once, until
@@ -165,6 +165,22 @@ pub struct RestartPlugin {
 
 impl Operation for RestartPlugin {
     const NAME: &'static str = "plugin.restart";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
+    type Output = ();
+}
+
+/// `node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the
+/// node has read it, by deleting the file `state-replaced.json` of the node's state folder, and nothing else. The
+/// damaged database the node kept stays where it is. The audit trail records it before the file is deleted, and the
+/// file is not deleted when it cannot (`not-audited`). A node that says no replacement answers that it is done and
+/// changes nothing; one whose file is gone already only forgets the replacement.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct ClearStateReplaced {}
+
+impl Operation for ClearStateReplaced {
+    const NAME: &'static str = "node.clear-state-replaced";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
     type Output = ();

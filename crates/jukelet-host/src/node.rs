@@ -1223,11 +1223,16 @@ pub struct Node {
     setup: users::Setup,
     /// Lines for the console of the program that runs the node, as the setup code.
     console: Vec<String>,
-    /// How the program last replaced the state database it found damaged at a start, for `node.overview`.
-    state_replaced: Option<jukelet_api::node::StateReplaced>,
+    /// How the program last replaced the state database it found damaged at a start, for `node.overview`, and what
+    /// clears that once someone read it.
+    state_replaced: Option<(jukelet_api::node::StateReplaced, ClearReplaced)>,
     /// What the program says of the automatic snapshots it could not take, for `node.overview`.
     snapshots_failed: Option<SnapshotsFailed>,
 }
+
+/// What deletes the record of the program that says how it replaced a damaged state database, and nothing else, for
+/// `node.clear-state-replaced`: a record that is gone already is no error.
+pub type ClearReplaced = Box<dyn FnMut() -> std::io::Result<()>>;
 
 /// The automatic snapshots of a node's state that the program could not take the last time it tried, each kind once,
 /// in the order of their kinds: written by whatever takes them, on a thread of its own, and read by the node.
@@ -1824,9 +1829,14 @@ impl Node {
     }
 
     /// Tells the node that the program replaced its state database at a start, as SQLite's check found it damaged
-    /// (ADR 0006), so that `node.overview` says so to whoever looks after the node.
-    pub fn say_state_replaced(&mut self, replaced: jukelet_api::node::StateReplaced) {
-        self.state_replaced = Some(replaced);
+    /// (ADR 0006), so that `node.overview` says so to whoever looks after the node, until `node.clear-state-replaced`
+    /// asks the node to `clear` the program's record of it.
+    pub fn say_state_replaced(
+        &mut self,
+        replaced: jukelet_api::node::StateReplaced,
+        clear: ClearReplaced,
+    ) {
+        self.state_replaced = Some((replaced, clear));
     }
 
     /// Gives the node what the program says of the automatic snapshots of its state that it could not take, so that

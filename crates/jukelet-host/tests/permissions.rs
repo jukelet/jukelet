@@ -99,6 +99,7 @@ fn table(name: &str) -> &'static str {
         | "account.sign-in.begin"
         | "account.sign-in.finish"
         | "account.sign-out"
+        | "node.clear-state-replaced"
         | "plugin.restart"
         | "user.list"
         | "user.create"
@@ -276,6 +277,7 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "config.schema" => done(node.config_schema(caller, &given(name))),
         "counters.reset" => done(node.reset_counter(caller, &given(name))),
         "favourite.set" => done(node.set_favourite(caller, &given(name))),
+        "node.clear-state-replaced" => done(node.clear_state_replaced(caller)),
         "node.compatibility" => done(node.compatibility(caller)),
         "node.overview" => done(node.overview(caller)),
         "playback.now-playing" => done(node.now_playing(caller, &given(name))),

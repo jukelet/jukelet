@@ -106,6 +106,12 @@ fn what(what: &Audited) -> String {
         Audited::UsersNotChanged { entry } => {
             format!("the change of the users of entry {entry} was not made after all")
         }
+        Audited::StateReplacedCleared => {
+            "cleared what the node said of the damaged state database it replaced".into()
+        }
+        Audited::StateReplacedNotCleared { entry } => {
+            format!("the clearing of entry {entry} was not made after all")
+        }
     }
 }
 
@@ -215,6 +221,18 @@ mod tests {
                 "made a setup code, as the node has no user",
                 "made a new setup code, as the last was entered wrong 5 times",
             ]
+        );
+    }
+
+    #[test]
+    fn the_entries_of_a_cleared_replacement_say_what_was_cleared() {
+        assert_eq!(
+            what(&Audited::StateReplacedCleared),
+            "cleared what the node said of the damaged state database it replaced"
+        );
+        assert_eq!(
+            what(&Audited::StateReplacedNotCleared { entry: 4 }),
+            "the clearing of entry 4 was not made after all"
         );
     }
 }

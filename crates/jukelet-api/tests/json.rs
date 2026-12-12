@@ -1120,8 +1120,22 @@ fn the_audit_trail() {
                     who: Who::Local,
                     what: Audited::SetupCodeReplaced { wrong: 5 },
                 },
+                Entry {
+                    position: 20,
+                    at: "2026-12-11T19:00:12Z".into(),
+                    confidence: Some(Confidence::Trusted),
+                    who: Who::User { name: "ada".into() },
+                    what: Audited::StateReplacedCleared,
+                },
+                Entry {
+                    position: 21,
+                    at: "2026-12-11T19:00:13Z".into(),
+                    confidence: Some(Confidence::Trusted),
+                    who: Who::User { name: "ada".into() },
+                    what: Audited::StateReplacedNotCleared { entry: 20 },
+                },
             ],
-            more_after: Some(19),
+            more_after: Some(21),
         },
         json!({
             "entries": [
@@ -1160,8 +1174,14 @@ fn the_audit_trail() {
                 { "position": 19, "at": "2026-12-11T19:00:11Z", "confidence": "trusted",
                   "who": { "kind": "local" },
                   "what": { "kind": "setup-code-replaced", "wrong": 5 } },
+                { "position": 20, "at": "2026-12-11T19:00:12Z", "confidence": "trusted",
+                  "who": { "kind": "user", "name": "ada" },
+                  "what": { "kind": "state-replaced-cleared" } },
+                { "position": 21, "at": "2026-12-11T19:00:13Z", "confidence": "trusted",
+                  "who": { "kind": "user", "name": "ada" },
+                  "what": { "kind": "state-replaced-not-cleared", "entry": 20 } },
             ],
-            "more-after": 19,
+            "more-after": 21,
         }),
     );
 }

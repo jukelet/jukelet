@@ -25,9 +25,9 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::history::{List as HistoryList, Listened, Recording};
 use jukelet_api::node::{
-    AccountDetails, Cell, Compatible, Described, NotPlayableBecause, OutputAccepts, Plays,
-    SnapshotFailed, SourceDetails, SourceOffers, SourceRequests, StateReplaced, StationDetails,
-    Unplayable,
+    AccountDetails, Cell, ClearStateReplaced, Compatible, Described, NotPlayableBecause,
+    OutputAccepts, Plays, SnapshotFailed, SourceDetails, SourceOffers, SourceRequests,
+    StateReplaced, StationDetails, Unplayable,
 };
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::rules::{self, LogEntry, Logged, RuleDid};
@@ -421,6 +421,53 @@ impl Node {
                 })
                 .collect(),
         })
+    }
+
+    /// `node.clear-state-replaced`: clears what `node.overview` says of the damaged state database that the program
+    /// replaced, with the program's record of it and nothing else. The audit trail records it first, and nothing is
+    /// cleared when it cannot; a record that then cannot be cleared is followed by an entry that says so. A node that
+    /// says no replacement changes nothing.
+    pub fn clear_state_replaced(&mut self, caller: &Caller) -> Result<(), Error> {
+        crate::permissions::check::<ClearStateReplaced>(caller, None)?;
+        if self.state_replaced.is_none() {
+            return Ok(());
+        }
+        let Some(entry) = self.audit(caller, Audited::StateReplacedCleared) else {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: "nothing was cleared: the audit trail could not record it; the node's log says why"
+                    .into(),
+                reason: Some("not-audited".into()),
+            });
+        };
+        let cleared = match self.state_replaced.as_mut() {
+            Some((_, clear)) => clear(),
+            None => Ok(()),
+        };
+        match cleared {
+            Ok(()) => {
+                self.state_replaced = None;
+                (self.log).push(
+                    "What the node said of the damaged state database it replaced is cleared, as asked through the \
+                     API"
+                        .into(),
+                );
+                Ok(())
+            }
+            Err(error) => {
+                // Should the trail not take this either, the log says so; the answer is the failure.
+                let _ = self.audit(caller, Audited::StateReplacedNotCleared { entry });
+                let message = format!(
+                    "what the node said of the damaged state database it replaced cannot be cleared: {error}"
+                );
+                self.log.push(message.clone());
+                Err(Error {
+                    kind: ErrorKind::Unavailable,
+                    message,
+                    reason: Some("not-cleared".into()),
+                })
+            }
+        }
     }
 
     /// `counters.reset`: sets a profile's count of a counter to 0 for today (D108).
@@ -1193,10 +1240,10 @@ impl Node {
             station_details,
             keeps_changes: self.configuration.is_some(),
             failed: self.failed_instances(caller),
-            state_replaced: match told {
-                true => self.state_replaced.clone(),
-                false => self.state_replaced.as_ref().map(replaced_for_integrations),
-            },
+            state_replaced: (self.state_replaced.as_ref()).map(|(replaced, _)| match told {
+                true => replaced.clone(),
+                false => replaced_for_integrations(replaced),
+            }),
             snapshots_failed: (self.snapshots_failed.as_ref())
                 .map(|failed| {
                     let failed = (failed.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);

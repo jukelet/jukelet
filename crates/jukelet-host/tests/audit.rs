@@ -946,3 +946,108 @@ fn the_api_answers_audit_log_from_this_machine() {
     let after = get(at, "/api/v1/queries/audit.log?after=1").json();
     assert_eq!(after, json!({ "entries": [] }));
 }
+
+/// What the program says it replaced, for the tests of clearing it.
+fn replaced() -> jukelet_api::node::StateReplaced {
+    jukelet_api::node::StateReplaced {
+        damage: "database disk image is malformed".into(),
+        kept_as: "state-damaged-000002-2026-12-01T03-00-00Z.db".into(),
+        snapshot: Some("state-000001-2026-11-30T03-00-00Z.db".into()),
+    }
+}
+
+/// A way to clear the program's record that counts how often it was asked, and answers `answers` in turn, then that
+/// it cleared it.
+fn clearing(answers: Vec<std::io::Error>) -> (jukelet_host::node::ClearReplaced, Rc<Cell<u32>>) {
+    let asked = Rc::new(Cell::new(0));
+    let counted = asked.clone();
+    let mut answers = answers.into_iter();
+    let clear = move || {
+        counted.set(counted.get() + 1);
+        answers.next().map_or(Ok(()), Err)
+    };
+    (Box::new(clear), asked)
+}
+
+/// Clearing a replacement the node says is written to the trail before the program's record of it is cleared; the
+/// node then says no replacement, and clearing again changes nothing and writes nothing.
+#[test]
+fn a_cleared_replacement_is_written_before_it_is_cleared() {
+    let mut node = managed("cleared");
+    let (clear, asked) = clearing(Vec::new());
+    node.say_state_replaced(replaced(), clear);
+    node.take_log();
+
+    let admin = user("ada", Role::Administrator);
+    assert_eq!(node.clear_state_replaced(&admin), Ok(()));
+    assert_eq!(asked.get(), 1);
+    assert_eq!(node.overview(&admin).unwrap().state_replaced, None);
+    assert_eq!(
+        said(&mut node),
+        [(
+            Who::User { name: "ada".into() },
+            Audited::StateReplacedCleared
+        )]
+    );
+    assert_eq!(
+        node.take_log(),
+        [
+            "What the node said of the damaged state database it replaced is cleared, as asked through the API"
+        ]
+    );
+
+    assert_eq!(node.clear_state_replaced(&admin), Ok(()));
+    assert_eq!(asked.get(), 1, "nothing is cleared twice");
+    assert_eq!(said(&mut node).len(), 1);
+}
+
+/// A clearing the trail cannot record is not made: the record is not touched and the node still says the replacement.
+/// One whose record then cannot be cleared is followed by an entry that says so, and the node still says it.
+#[test]
+fn a_clearing_the_trail_cannot_record_or_the_program_cannot_make_is_not_made() {
+    let store = Refusing::default();
+    let refusing = store.refusing.clone();
+    let (mut node, _) = managed_keeping("not-cleared", Some(Box::new(store)));
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let (clear, asked) = clearing(vec![denied]);
+    node.say_state_replaced(replaced(), clear);
+    node.take_log();
+
+    refusing.set(true);
+    let refused = node.clear_state_replaced(&Caller::local()).unwrap_err();
+    assert_eq!(
+        (refused.kind, refused.reason.as_deref()),
+        (ErrorKind::Unavailable, Some("not-audited"))
+    );
+    assert_eq!(asked.get(), 0, "nothing is cleared without its entry");
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().state_replaced,
+        Some(replaced())
+    );
+    refusing.set(false);
+
+    let failed = node.clear_state_replaced(&Caller::local()).unwrap_err();
+    assert_eq!(
+        (failed.kind, failed.reason.as_deref()),
+        (ErrorKind::Unavailable, Some("not-cleared"))
+    );
+    assert_eq!(asked.get(), 1);
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().state_replaced,
+        Some(replaced())
+    );
+    assert_eq!(
+        said(&mut node),
+        [
+            (Who::Local, Audited::StateReplacedCleared),
+            (Who::Local, Audited::StateReplacedNotCleared { entry: 1 }),
+        ]
+    );
+
+    // Asked again, the program clears it.
+    assert_eq!(node.clear_state_replaced(&Caller::local()), Ok(()));
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().state_replaced,
+        None
+    );
+}

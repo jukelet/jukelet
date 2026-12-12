@@ -64,9 +64,9 @@ snapshot needs, with the same room to spare, the node does not start, changes no
 it needs: free that much and start the node again. A snapshot that does not pass is left, and goes in its turn as newer
 ones are taken. With none that passes, the node starts from a new state, without progress, favourites or counters; PINs,
 passwords and sign-ins are in `identity.json` and stay. It says so in its log, and `jukeletd query node.overview` shows
-it under `state-replaced` until you delete `state-replaced.json` from the state folder and the node starts again. The
-node keeps the newest three damaged files. They hold the household's state as well: delete them once nobody needs to
-look at them.
+it under `state-replaced`, as the WebUI does, until someone removes the notice in the WebUI, which deletes
+`state-replaced.json` from the state folder, or you delete that file and the node starts again. The node keeps the
+newest three damaged files. They hold the household's state as well: delete them once nobody needs to look at them.
 
 When the disk cannot give the node a part of `state.db`, as a worn memory card may fail to, the node does not start,
 changes nothing and says in its log that the state database could not be read. Copy the state folder to a disk that

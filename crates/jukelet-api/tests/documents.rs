@@ -79,6 +79,7 @@ fn every_operation_has_its_path_and_its_method() {
             "counters.reset",
             "favourite.set",
             "history.list",
+            "node.clear-state-replaced",
             "node.compatibility",
             "node.overview",
             "playback.now-playing",

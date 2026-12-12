@@ -132,6 +132,7 @@ with `control-profile`: also the owner of a private profile, who may activate it
 | `counters.reset` | edit-rules |
 | `favourite.set` | control-profile |
 | `history.list` | view-profile |
+| `node.clear-state-replaced` | administer |
 | `node.compatibility` | signed-in |
 | `node.overview` | signed-in |
 | `playback.now-playing` | signed-in |
