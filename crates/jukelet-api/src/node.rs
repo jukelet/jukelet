@@ -150,7 +150,8 @@ pub enum InstanceKind {
 /// `plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second,
 /// whether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does
 /// (F-PLG-4). It is named as `failed` of `node.overview` names it. Refused with `conflict` (`not-failed`) for an
-/// instance that does not fail now: it runs again, or the configuration has none so named.
+/// instance that does not fail now: it runs again, or the configuration has none so named. The audit trail records who
+/// asked for it before the node makes it anew, and it is not made when the trail cannot record it (`not-audited`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[schemars(rename = "PluginRestart")]

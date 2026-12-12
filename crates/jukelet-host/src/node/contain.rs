@@ -36,6 +36,7 @@
 use super::{Node, Plugins, SourceInstance, new_output, new_surface};
 use crate::caller::Caller;
 use crate::watch;
+use jukelet_api::audit::Audited;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::node::{FailedInstance, InstanceKind, RestartPlugin};
 use jukelet_core::Input;
@@ -1151,7 +1152,8 @@ impl Node {
 
     /// `plugin.restart`: makes the instance that `restart` names anew at the node's next step ([`Node::make_anew`]),
     /// whether it waits for that or was given up, and forgets how often it failed, as a change of its settings does
-    /// (F-PLG-4). What happened to it last is said until then. Refused for an instance that does not fail now.
+    /// (F-PLG-4). What happened to it last is said until then. Refused for an instance that does not fail now. The
+    /// audit trail records who asked for it first, and nothing is done when it cannot.
     pub fn restart_plugin(
         &mut self,
         caller: &Caller,
@@ -1191,6 +1193,20 @@ impl Node {
                 reason: Some("not-failed".into()),
             });
         };
+        let asked = Audited::PluginRestarted {
+            instance: restart.kind,
+            name: restart.name.clone(),
+            station: restart.station.clone(),
+        };
+        if self.audit(caller, asked).is_none() {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: format!(
+                    "the {what} is not made anew: the audit trail could not record it; the node's log says why"
+                ),
+                reason: Some("not-audited".into()),
+            });
+        }
         let now = self.running;
         if let Some(restarts) = self.restarts.get_mut(&named) {
             *restarts = Restarts {

@@ -1134,8 +1134,30 @@ fn the_audit_trail() {
                     who: Who::User { name: "ada".into() },
                     what: Audited::StateReplacedNotCleared { entry: 20 },
                 },
+                Entry {
+                    position: 22,
+                    at: "2026-12-11T19:00:14Z".into(),
+                    confidence: Some(Confidence::Trusted),
+                    who: Who::User { name: "ada".into() },
+                    what: Audited::PluginRestarted {
+                        instance: jukelet_api::node::InstanceKind::Surface,
+                        name: "virtual-surface/0".into(),
+                        station: Some("hall".parse().unwrap()),
+                    },
+                },
+                Entry {
+                    position: 23,
+                    at: "2026-12-11T19:00:15Z".into(),
+                    confidence: Some(Confidence::Trusted),
+                    who: Who::User { name: "ada".into() },
+                    what: Audited::PluginRestarted {
+                        instance: jukelet_api::node::InstanceKind::Source,
+                        name: "radio".into(),
+                        station: None,
+                    },
+                },
             ],
-            more_after: Some(21),
+            more_after: Some(23),
         },
         json!({
             "entries": [
@@ -1180,8 +1202,15 @@ fn the_audit_trail() {
                 { "position": 21, "at": "2026-12-11T19:00:13Z", "confidence": "trusted",
                   "who": { "kind": "user", "name": "ada" },
                   "what": { "kind": "state-replaced-not-cleared", "entry": 20 } },
+                { "position": 22, "at": "2026-12-11T19:00:14Z", "confidence": "trusted",
+                  "who": { "kind": "user", "name": "ada" },
+                  "what": { "kind": "plugin-restarted", "instance": "surface", "name": "virtual-surface/0",
+                            "station": "hall" } },
+                { "position": 23, "at": "2026-12-11T19:00:15Z", "confidence": "trusted",
+                  "who": { "kind": "user", "name": "ada" },
+                  "what": { "kind": "plugin-restarted", "instance": "source", "name": "radio" } },
             ],
-            "more-after": 21,
+            "more-after": 23,
         }),
     );
 }

@@ -4,6 +4,7 @@
 use crate::Said;
 use crate::status::read;
 use jukelet_api::audit::{Audited, Edited, Entry, Trail, Who};
+use jukelet_api::node::InstanceKind;
 use jukelet_api::rules::Confidence;
 use jukelet_api::user::Role;
 use std::fmt::Write;
@@ -111,6 +112,22 @@ fn what(what: &Audited) -> String {
         }
         Audited::StateReplacedNotCleared { entry } => {
             format!("the clearing of entry {entry} was not made after all")
+        }
+        Audited::PluginRestarted {
+            instance,
+            name,
+            station,
+        } => {
+            let kind = match instance {
+                InstanceKind::Source => "source",
+                InstanceKind::Output => "output",
+                InstanceKind::Surface => "surface",
+                InstanceKind::Integration => "integration",
+            };
+            let station = station
+                .as_ref()
+                .map_or_else(String::new, |station| format!(" of the station {station}"));
+            format!("had the {kind} {name}{station} made anew, as it had failed")
         }
     }
 }
@@ -233,6 +250,27 @@ mod tests {
         assert_eq!(
             what(&Audited::StateReplacedNotCleared { entry: 4 }),
             "the clearing of entry 4 was not made after all"
+        );
+    }
+
+    #[test]
+    fn the_entry_of_a_restart_names_the_instance() {
+        let restarted = |instance, name: &str, station: Option<&str>| Audited::PluginRestarted {
+            instance,
+            name: name.into(),
+            station: station.map(|station| station.parse().unwrap()),
+        };
+        assert_eq!(
+            what(&restarted(
+                InstanceKind::Surface,
+                "virtual-surface/0",
+                Some("hall")
+            )),
+            "had the surface virtual-surface/0 of the station hall made anew, as it had failed"
+        );
+        assert_eq!(
+            what(&restarted(InstanceKind::Output, "kitchen", None)),
+            "had the output kitchen made anew, as it had failed"
         );
     }
 }
