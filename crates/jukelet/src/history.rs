@@ -196,11 +196,20 @@ fn csv(plays: &[Play]) -> String {
     out
 }
 
-/// A field of CSV: in quotes, with its quotes doubled, where it holds a comma, a quote or a line break.
+/// A field of CSV: with a `'` before it where a spreadsheet would take it for a formula, and in quotes, with its
+/// quotes doubled, where it holds a comma, a quote or a line break. A spreadsheet takes for a formula a field that
+/// starts with `=`, `+`, `-` or `@`, also after spaces, tabs or line breaks, and one that starts with a tab or a
+/// carriage return; the `'` makes it text, which a title, a name or a key in the history must stay.
 fn quoted(field: &str) -> String {
+    let formula = field.starts_with(['\t', '\r'])
+        || (field.trim_start_matches([' ', '\t', '\r', '\n'])).starts_with(['=', '+', '-', '@']);
+    let field = match formula {
+        true => format!("'{field}"),
+        false => field.into(),
+    };
     match field.contains([',', '"', '\r', '\n']) {
         true => format!("\"{}\"", field.replace('"', "\"\"")),
-        false => field.into(),
+        false => field,
     }
 }
 
@@ -269,6 +278,38 @@ mod tests {
              \"The Story, \"\"Part 1\"\"\",living-room,hall,device,,2026-12-03T12:03:07Z,187000,true\r\n\
              4,ses_00000000000000000000000001,2026-12-03T12:00:00Z,trusted,2026-12-03,itm_00000000000000000000000002,\
              Plain,living-room,hall,queue,,,,\r\n"
+        );
+    }
+
+    /// A field a spreadsheet would take for a formula gets a `'` before it, also after spaces, tabs or line breaks,
+    /// and so does one that starts with a tab or a carriage return; a field that only holds such a sign later does not.
+    #[test]
+    fn csv_keeps_a_spreadsheet_from_taking_a_field_for_a_formula() {
+        let cases = [
+            ("=1+2", "'=1+2"),
+            ("+48 123", "'+48 123"),
+            ("-ish", "'-ish"),
+            ("@SUM(A1:A9)", "'@SUM(A1:A9)"),
+            ("  =HYPERLINK(\"x\")", "\"'  =HYPERLINK(\"\"x\"\")\""),
+            ("\t-3", "'\t-3"),
+            ("\tquiet", "'\tquiet"),
+            ("\r=y", "\"'\r=y\""),
+            ("\n@x", "\"'\n@x\""),
+            ("=1,2", "\"'=1,2\""),
+            ("Plain-text = fine", "Plain-text = fine"),
+            ("2026-12-03", "2026-12-03"),
+            ("", ""),
+        ];
+        for (field, written) in cases {
+            assert_eq!(quoted(field), written, "{field:?}");
+        }
+        let play = Play {
+            title: "=cmd|' /C calc'!A0".into(),
+            ..play()
+        };
+        assert!(
+            csv(&[play]).contains(",'=cmd|' /C calc'!A0,"),
+            "the title is text"
         );
     }
 }
