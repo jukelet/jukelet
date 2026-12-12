@@ -90,6 +90,10 @@ describe("what needs attention, in words for the household", () => {
     expect(instanceSays({ ...waiting, failures: 4, "again-in-s": 130 })).toContain("in about 3 minutes");
     // Asked to try again, it is made anew at the node's next step.
     expect(instanceSays({ ...waiting, failures: 0, "again-in-s": 0 })).toBe("Jukelet is starting it again.");
+    expect(instanceSays(givenUp, false)).toBe(
+      "It stopped working 5 times within ten minutes, so Jukelet stopped trying. Whoever looks after Jukelet can " +
+        "have it try again.",
+    );
   });
 
   it("reads the moment in the name of a copy, and none from a name without one", () => {
@@ -175,7 +179,7 @@ describe("the notice of what needs attention", () => {
 
   it("shows each thing that needs attention, with what to do", async () => {
     node([troubled]);
-    render(Health);
+    render(Health, { administers: true });
     await screen.findByRole("heading", { name: "Needs attention" });
     const headings = screen.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent);
     expect(headings).toEqual([
@@ -198,7 +202,7 @@ describe("the notice of what needs attention", () => {
 
   it("asks the node to try an instance again, and reads it again then", async () => {
     const fetch = node([troubled, { ...quiet, failed: [waiting] }]);
-    render(Health);
+    render(Health, { administers: true });
     await fireEvent.click(await screen.findByRole("button", { name: "Try again: Speaker “kitchen”" }));
     expect(fetch).toHaveBeenCalledWith(
       "/api/v1/commands/plugin.restart",
@@ -218,7 +222,7 @@ describe("the notice of what needs attention", () => {
 
   it("removes the notice of a repair once the node cleared it", async () => {
     const fetch = node([troubled, { ...troubled, "state-replaced": undefined }]);
-    render(Health);
+    render(Health, { administers: true });
     await fireEvent.click(await screen.findByRole("button", { name: "Remove notice" }));
     expect(fetch).toHaveBeenCalledWith(
       "/api/v1/commands/node.clear-state-replaced",
@@ -239,7 +243,7 @@ describe("the notice of what needs attention", () => {
         [503, { kind: "unavailable", message: NOT_AUDITED, reason: "not-audited" }],
       ],
     );
-    render(Health);
+    render(Health, { administers: true });
     await fireEvent.click(await screen.findByRole("button", { name: "Try again: Speaker “kitchen”" }));
     expect((await screen.findByRole("status")).textContent?.trim()).toBe(
       "It works again already: Jukelet started it by itself.",
@@ -265,7 +269,7 @@ describe("the notice of what needs attention", () => {
       return new Response(JSON.stringify(troubled), { status: 200 });
     });
     vi.stubGlobal("fetch", fetch);
-    render(Health);
+    render(Health, { administers: true });
     const button = await screen.findByRole("button", { name: "Try again: Speaker “kitchen”" });
     await fireEvent.click(button);
     expect(button.getAttribute("aria-disabled")).toBe("true");
@@ -282,7 +286,7 @@ describe("the notice of what needs attention", () => {
 
   it("moves the focus to the next notice, or to the box, once the notice of a repair is removed", async () => {
     node([troubled, { ...troubled, "state-replaced": undefined }]);
-    render(Health);
+    render(Health, { administers: true });
     (await screen.findByRole("button", { name: "Remove notice" })).focus();
     await fireEvent.click(screen.getByRole("button", { name: "Remove notice" }));
     const copies = screen.getByRole("heading", { name: "Jukelet cannot make copies of what it remembers" });
@@ -290,10 +294,20 @@ describe("the notice of what needs attention", () => {
     cleanup();
 
     node([troubled, { ...troubled, "state-replaced": undefined, "snapshots-failed": [] }]);
-    render(Health);
+    render(Health, { administers: true });
     await fireEvent.click(await screen.findByRole("button", { name: "Remove notice" }));
     const box = screen.getByRole("heading", { name: "Needs attention" });
     await waitFor(() => expect(document.activeElement).toBe(box));
+  });
+
+  it("offers no button to a caller who does not administer the node, and says who can", async () => {
+    const fetch = node([troubled]);
+    render(Health);
+    await screen.findByRole("heading", { name: "Needs attention" });
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.getByText(/Whoever looks after Jukelet can have it try again\./)).toBeTruthy();
+    expect(screen.getByText(/Whoever looks after Jukelet can remove this notice\./)).toBeTruthy();
+    expect(fetch.mock.calls.every(([, request]) => request?.method !== "POST")).toBe(true);
   });
 
   it("asks the node again as time passes, and shows what changed", async () => {

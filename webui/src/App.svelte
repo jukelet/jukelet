@@ -62,7 +62,7 @@
     {#if problem}
       <p class="muted small" role="alert">{problem}</p>
     {/if}
-    <Health />
+    <Health administers={session.caller === "local" || session.role === "administrator"} />
     <Home />
   {/if}
 </main>

@@ -4,6 +4,8 @@
   // way to remove the notice; and the copies of it that the node cannot make. With nothing to say, nothing is shown:
   // the page knows of nothing that is wrong. The node is asked again every `every` milliseconds, and after each action.
   // A button does nothing more while what it asked runs; what the node did not do is said in the household's words.
+  // The buttons are offered to a caller that may administer the node, which alone may use them; anyone else is told
+  // who can.
   import { tick } from "svelte";
   import * as api from "./api";
   import type { Described, FailedInstance } from "./api";
@@ -13,9 +15,11 @@
   interface Props {
     /** How often the node is asked again, in milliseconds. */
     every?: number;
+    /** Whether the caller may administer the node: try an instance again, and remove the notice of a repair. */
+    administers?: boolean;
   }
 
-  let { every = 15_000 }: Props = $props();
+  let { every = 15_000, administers = false }: Props = $props();
 
   /** How long after "Try again" the node is asked again: it makes the instance anew at its next step. */
   const AFTER_RESTART = 2_000;
@@ -110,19 +114,21 @@
     {#each failed as instance (named(instance))}
       <article>
         <h3>{instanceTitle(instance)}</h3>
-        <p>{instanceSays(instance)} If it keeps stopping, tell whoever set up the jukebox.</p>
+        <p>{instanceSays(instance, administers)} If it keeps stopping, tell whoever set up the jukebox.</p>
         <details>
           <summary>Details</summary>
           <p class="said">Plugin “{instance.plugin}”: {instance.failure}</p>
         </details>
-        <button
-          type="button"
-          onclick={() => restart(instance)}
-          aria-label="Try again: {instanceTitle(instance)}"
-          aria-disabled={busy(`restart ${named(instance)}`)}
-        >
-          Try again
-        </button>
+        {#if administers}
+          <button
+            type="button"
+            onclick={() => restart(instance)}
+            aria-label="Try again: {instanceTitle(instance)}"
+            aria-disabled={busy(`restart ${named(instance)}`)}
+          >
+            Try again
+          </button>
+        {/if}
       </article>
     {/each}
 
@@ -132,12 +138,15 @@
         <p>
           {replacedSays(replaced)} PINs, passwords and sign-ins to services are not affected. Nothing needs to be done;
           Jukelet keeps the damaged data in case someone wants to look at it.
+          {#if !administers}Whoever looks after Jukelet can remove this notice.{/if}
         </p>
         <details>
           <summary>Details</summary>
           <p class="said">What the check found: {replaced.damage}</p>
         </details>
-        <button type="button" onclick={clear} aria-disabled={busy("clear")}>Remove notice</button>
+        {#if administers}
+          <button type="button" onclick={clear} aria-disabled={busy("clear")}>Remove notice</button>
+        {/if}
       </article>
     {/if}
 
