@@ -57,9 +57,16 @@ impl<L: Link> Mqtt<L> {
                 Err(Refused::NotConnected | Refused::Stopped) => return,
                 // Sent at the next turn, when the client has sent some of what waits.
                 Err(Refused::Full) => return,
-                // A message the client never sends, as a title larger than it sends, is not tried again; the
-                // next change tries its own.
-                Ok(()) | Err(Refused::Topic(_) | Refused::TooLarge) => {
+                // A message larger than the client sends, as one with a very long title, takes what the broker kept
+                // of the topic away, rather than leaving the state before it there; the next change tries its own.
+                Err(Refused::TooLarge) => match self.link.publish_retained(&topic, &[]) {
+                    Err(Refused::NotConnected | Refused::Stopped | Refused::Full) => return,
+                    Ok(()) | Err(Refused::Topic(_) | Refused::TooLarge) => {
+                        self.unsent.remove(&topic);
+                    }
+                },
+                // A topic the client does not take cannot be taken away either.
+                Ok(()) | Err(Refused::Topic(_)) => {
                     self.unsent.remove(&topic);
                 }
             }
