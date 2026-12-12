@@ -1049,6 +1049,66 @@ classic-tales: the pack's files have {together} bytes together, more than the 26
     );
 }
 
+/// `config schema` prints this program's schema without asking a node, whole as the generated file writes it or one
+/// section; with `--node` it prints what that node answers, which may be of another build.
+#[test]
+fn config_schema_prints_this_programs_schema_or_a_nodes() {
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/config.json");
+    let (code, out, problems) = jukelet(here, &["config", "schema"]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""));
+    assert_eq!(out, std::fs::read_to_string(file).unwrap());
+
+    let (code, out, problems) = jukelet(here, &["config", "schema", "--section", "rules"]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""));
+    let rules: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(
+        rules,
+        jukelet_host::config::schema::section("rules").unwrap()
+    );
+
+    let (code, out, problems) = jukelet(here, &["config", "schema", "--section", "cards"]);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert!(
+        problems.starts_with("jukelet: a configuration has no section 'cards'; its sections are "),
+        "{problems}"
+    );
+    assert!(problems.contains("rules"), "{problems}");
+
+    // A node of another build, whose schema differs from this program's.
+    let node = answering(&[
+        (
+            "/api/v1/queries/config.schema",
+            "200 OK",
+            r#"{"title":"the node's whole"}"#,
+        ),
+        (
+            "/api/v1/queries/config.schema?section=rules",
+            "200 OK",
+            r#"{"description":"the node's rules"}"#,
+        ),
+        (
+            "/api/v1/queries/config.schema?section=cards",
+            "400 Bad Request",
+            r#"{"kind":"validation","message":"a configuration has no section 'cards'","reason":"no-such-section"}"#,
+        ),
+    ]);
+    let (code, out, problems) = jukelet(here, &["config", "schema", "--node", &node]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""));
+    assert_eq!(out, "{\n  \"title\": \"the node's whole\"\n}\n");
+    let arguments = ["config", "schema", "--section", "rules", "--node", &node];
+    let (code, out, problems) = jukelet(here, &arguments);
+    assert_eq!((code, problems.as_str()), (Some(0), ""));
+    assert_eq!(out, "{\n  \"description\": \"the node's rules\"\n}\n");
+    let arguments = ["config", "schema", "--node", &node, "--section", "cards"];
+    let (code, out, problems) = jukelet(here, &arguments);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert_eq!(
+        problems,
+        "jukelet: the node refused config.schema: a configuration has no section 'cards'\n"
+    );
+}
+
 #[test]
 fn counters_reset_asks_the_node_and_says_what_it_answered() {
     let node = answering(&[("/api/v1/commands/counters.reset", "200 OK", "null")]);

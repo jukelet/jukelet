@@ -35,9 +35,15 @@ The state folder is readable by the node's account only, hence `sudo -u jukelet`
 | `jukelet config check /etc/jukelet` | Says whether the configuration is valid, or names the file and line of each problem. Starts nothing. |
 | `sudo -u jukelet jukelet config show /etc/jukelet --managed /var/lib/jukelet/managed.yaml` | Prints what the layers merge to; `--origins` adds the file and line of each value. |
 | `sudo -u jukelet jukelet config diff /etc/jukelet --managed /var/lib/jukelet/managed.yaml` | Lists what the WebUI changed, value by value. |
+| `jukelet config schema --node 127.0.0.1:7878` | Prints the JSON Schema of the configuration as the running node reads it; `--section rules` prints one section. Without `--node`, the schema of this `jukelet`'s own version, which no node is asked for. |
 
 `config check` does not start the plugins, so an unknown plugin or a wrong plugin setting shows only in the log of
 the node that applies it.
+
+An editor of YAML that knows JSON Schema, as VS Code with its YAML extension, checks and completes a file with the
+schema: save what `jukelet config schema --node …` prints and name the file in the editor's settings. The node's
+schema is the one that counts where `jukelet` and the node are of different versions. Write times of day in quotes,
+as `"20:00"`: an editor that reads YAML 1.1 takes `20:00` without them for a number.
 
 ## Packs
 
