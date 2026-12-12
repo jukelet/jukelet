@@ -1079,10 +1079,27 @@ pub fn request(
     headers: &[&str],
     body: &str,
 ) -> Reply {
+    request_within(
+        address,
+        method,
+        path,
+        headers,
+        body,
+        Duration::from_secs(10),
+    )
+}
+
+/// As [`request`], waiting for the answer as long as `wait`, for a request the server holds while it does others.
+pub fn request_within(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    headers: &[&str],
+    body: &str,
+    wait: Duration,
+) -> Reply {
     let mut stream = TcpStream::connect(address).expect("the server accepts connections");
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
+    stream.set_read_timeout(Some(wait)).unwrap();
     let mut text = format!(
         "{method} {path} HTTP/1.1\r\nConnection: close\r\nContent-Length: {}\r\n",
         body.len()

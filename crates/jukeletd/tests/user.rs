@@ -57,11 +57,9 @@ fn a_lost_password_is_replaced_in_the_state_folder() {
         .unwrap();
     // As a running node holds its state database open, and reads what the command wrote there.
     let held = SqliteStore::open(state.join("state.db")).unwrap();
-    // Ada and Bob are signed in, each on a browser the node remembers.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
+    // Ada and Bob are signed in, each on a browser the node remembers, at a time of the test's own: a day of December
+    // 2026, in seconds since 1970.
+    let now = 1_797_000_000;
     let ada = node.open_session("ada", now, None, false).unwrap();
     let bob = node.open_session("bob", now, None, false).unwrap();
 

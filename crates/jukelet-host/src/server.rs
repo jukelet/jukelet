@@ -35,7 +35,7 @@
 mod access;
 mod sessions;
 
-pub use access::Local;
+pub use access::{AccessClock, Local};
 
 use crate::caller::Caller;
 use crate::node::{Media, Node};
@@ -236,6 +236,8 @@ pub struct Listen {
     pub hooks: Option<SocketAddr>,
     /// How a program of this machine that does not sign in is taken.
     pub local: Local,
+    /// The clock by which failed sign-ins are counted and sessions age: the system's, unless a test holds one.
+    pub clock: AccessClock,
 }
 
 impl Listen {
@@ -247,6 +249,7 @@ impl Listen {
             media: None,
             hooks: None,
             local: Local::Trusted,
+            clock: AccessClock::system(),
         }
     }
 }
@@ -316,7 +319,7 @@ impl Server {
             pages,
             media,
             hooks,
-            local: Local::Trusted,
+            ..Listen::at(address)
         };
         Self::start_with(listen, start)
     }
@@ -332,6 +335,7 @@ impl Server {
             media,
             hooks,
             local,
+            clock,
         } = listen;
         let listener = bind(address)
             .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
@@ -417,7 +421,13 @@ impl Server {
             node: asks,
             changes,
             watch,
-            access: Arc::new(Access::new(users, address.port(), local, Network::system())),
+            access: Arc::new(Access::new(
+                users,
+                address.port(),
+                local,
+                Network::system(),
+                clock,
+            )),
         };
         // Who may reach the API depends on the networks of the machine's interfaces: the owner sees them in the log.
         if !address.ip().is_loopback() {
@@ -1738,7 +1748,8 @@ async fn follow(api: Api, caller: Caller, token: Option<String>, mut socket: Web
             _ = look.tick(), if token.is_some() => {
                 let users = api.access.users.clone();
                 let token = token.clone().unwrap_or_default();
-                let alive = tokio::task::spawn_blocking(move || users.session(&token, access::now())).await;
+                let now = api.access.clock.unix();
+                let alive = tokio::task::spawn_blocking(move || users.session(&token, now)).await;
                 if !matches!(alive, Ok(Ok(Some(_)))) {
                     let _ = socket.send(Frame::Close(None)).await;
                     return;
@@ -1940,7 +1951,7 @@ mod local {
 
 #[cfg(test)]
 mod callers {
-    use super::access::{Access, Local, Network, Subnet};
+    use super::access::{Access, AccessClock, Local, Network, Subnet};
     use super::{Api, Ask, Call, Message, Pages, bind, no_ipv6, router};
     use crate::caller::Caller;
     use crate::users::{Role, Users};
@@ -1962,6 +1973,14 @@ mod callers {
         api_with(node, changes, local, Users::in_memory())
     }
 
+    /// The time the API's clock stands at in these tests, in seconds since 1970: a day of December 2026.
+    const NOW: u64 = 1_797_000_000;
+
+    /// The API's clock in these tests, which stands at [`NOW`].
+    fn held() -> AccessClock {
+        AccessClock::held(Some(NOW))
+    }
+
     fn api_with(
         node: mpsc::Sender<Ask>,
         changes: tokio::sync::broadcast::Sender<Message>,
@@ -1976,7 +1995,7 @@ mod callers {
             node,
             changes,
             watch: crate::watch::Watch::default(),
-            access: Arc::new(Access::new(users, 4000, local, network)),
+            access: Arc::new(Access::new(users, 4000, local, network, held())),
         }
     }
 
@@ -2177,7 +2196,7 @@ mod callers {
     fn a_session_opened_over_https_is_renewed_for_https_only() {
         let users = Users::in_memory();
         users.create_first("ada", "made-up password").unwrap();
-        let two_days_ago = super::access::now() - 2 * 24 * 60 * 60;
+        let two_days_ago = NOW - 2 * 24 * 60 * 60;
         for secure in [true, false] {
             let token = (users
                 .open_session("ada", two_days_ago, None, secure)
@@ -2209,10 +2228,7 @@ mod callers {
         users
             .create("bob", Role::Guest, "made-up password")
             .unwrap();
-        let token = (users
-            .open_session("bob", super::access::now(), None, false)
-            .unwrap())
-        .token;
+        let token = (users.open_session("bob", NOW, None, false).unwrap()).token;
         let hash = crate::users::session_hash(&token);
         // Kept for the whole test, as the headers of every request name them.
         let cookie: &'static str = Box::leak(format!("jukelet-session={token}").into_boxed_str());
@@ -2287,7 +2303,7 @@ mod callers {
             (503, None),
             "asks the node whether it waits for its setup"
         );
-        assert_eq!(users.session(&token, super::access::now()), Ok(None));
+        assert_eq!(users.session(&token, NOW), Ok(None));
         // A cookie of a session that ended is no one's, and is taken away.
         let (status, caller, headers) = answered_with_headers(
             Local::Trusted,
@@ -2320,6 +2336,7 @@ mod callers {
             address.port(),
             Local::Trusted,
             Network::Fixed(Vec::new()),
+            held(),
         ));
         let router = router(state, Pages::None).into_make_service_with_connect_info::<SocketAddr>();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();

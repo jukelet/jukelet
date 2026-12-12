@@ -22,7 +22,7 @@ use jukelet_api::session::{ANTI_FORGERY, COOKIE as SESSION_COOKIE, DEVICE_COOKIE
 use jukelet_api::{Operation, VERSION};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How a program of this machine that did not sign in is taken.
@@ -36,6 +36,66 @@ pub enum Local {
     SignsIn,
 }
 
+/// The clock by which the API counts failed sign-ins, how long a try waits for another to be checked, and the time
+/// sessions and browsers were last used: the system's, or one that stands still until it is moved, so that a test says
+/// what time it is rather than waiting for it.
+#[derive(Debug, Clone, Default)]
+pub struct AccessClock(Option<Arc<Mutex<Held>>>);
+
+/// The time a held clock stands at.
+#[derive(Debug, Clone, Copy)]
+struct Held {
+    instant: Instant,
+    unix: u64,
+}
+
+impl AccessClock {
+    /// The system's clock.
+    pub fn system() -> Self {
+        Self(None)
+    }
+
+    /// A clock that stands at the system's time now, in seconds since 1970 at `unix` where it is given, until
+    /// [`advance`](Self::advance) moves it.
+    pub fn held(unix: Option<u64>) -> Self {
+        let held = Held {
+            instant: Instant::now(),
+            unix: unix.unwrap_or_else(system_now),
+        };
+        Self(Some(Arc::new(Mutex::new(held))))
+    }
+
+    /// Moves a held clock on by `by`; the system's goes on by itself.
+    pub fn advance(&self, by: Duration) {
+        if let Some(held) = &self.0 {
+            let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+            held.instant += by;
+            held.unix += by.as_secs();
+        }
+    }
+
+    /// The time now, as the throttle counts it.
+    pub(super) fn instant(&self) -> Instant {
+        match &self.0 {
+            Some(held) => held.lock().unwrap_or_else(PoisonError::into_inner).instant,
+            None => Instant::now(),
+        }
+    }
+
+    /// The time now, in seconds since 1970, as sessions are kept.
+    pub fn unix(&self) -> u64 {
+        match &self.0 {
+            Some(held) => held.lock().unwrap_or_else(PoisonError::into_inner).unix,
+            None => system_now(),
+        }
+    }
+}
+
+/// The system's time now, in seconds since 1970.
+fn system_now() -> u64 {
+    (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)).map_or(0, |since| since.as_secs())
+}
+
 /// What the server knows of who may reach it and whom it serves.
 pub(super) struct Access {
     /// Where the users and their sessions are kept: those of the node.
@@ -45,6 +105,8 @@ pub(super) struct Access {
     pub(super) local: Local,
     pub(super) network: Network,
     pub(super) throttle: Mutex<Throttle>,
+    /// What time the throttle and the sessions take it to be.
+    pub(super) clock: AccessClock,
     /// Told whenever the check of a try ends, for the tries that wait for it.
     pub(super) checked: tokio::sync::Notify,
     /// How many tries wait for another to be checked now.
@@ -55,13 +117,20 @@ pub(super) struct Access {
 }
 
 impl Access {
-    pub(super) fn new(users: Users, port: u16, local: Local, network: Network) -> Self {
+    pub(super) fn new(
+        users: Users,
+        port: u16,
+        local: Local,
+        network: Network,
+        clock: AccessClock,
+    ) -> Self {
         Self {
             users,
             port,
             local,
             network,
             throttle: Mutex::new(Throttle::default()),
+            clock,
             checked: tokio::sync::Notify::new(),
             waiting: std::sync::atomic::AtomicUsize::new(0),
             refusals: Mutex::new(HashMap::new()),
@@ -250,7 +319,8 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
 async fn session(access: &Access, token: &str) -> Result<Option<Session>, Error> {
     let users = access.users.clone();
     let token = token.to_owned();
-    let found = tokio::task::spawn_blocking(move || users.session(&token, now())).await;
+    let now = access.clock.unix();
+    let found = tokio::task::spawn_blocking(move || users.session(&token, now)).await;
     match found {
         Ok(Ok(session)) => Ok(session),
         Ok(Err(refused)) => Err(Error {
@@ -264,11 +334,6 @@ async fn session(access: &Access, token: &str) -> Result<Option<Session>, Error>
             reason: Some("users-not-kept".into()),
         }),
     }
-}
-
-/// The time now, in seconds since 1970, as sessions are kept.
-pub(super) fn now() -> u64 {
-    (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)).map_or(0, |since| since.as_secs())
 }
 
 /// Refuses a request, and says so in the log, once a minute for each sender and reason.

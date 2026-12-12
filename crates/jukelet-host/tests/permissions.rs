@@ -549,22 +549,28 @@ fn a_user_changes_its_own_password_and_only_an_administrator_changes_another_s()
 
 // --- Over HTTP, from a browser that signs in ----------------------------------------------------------------------
 
-use jukelet_host::server::{Listen, Local, Server, Tick};
+use jukelet_host::server::{AccessClock, Listen, Local, Server, Tick};
 use std::net::SocketAddr;
 use std::time::Duration;
 
 /// A server of the household on this machine that has every caller sign in, as one of the local network must; the
-/// node keeps `users`, and says what it says on its console through the receiver.
+/// node keeps `users`, and says what it says on its console through the receiver. Its clock stands still, so that a
+/// try that must wait waits however slowly the test runs.
 fn serve_signing_in(users: Users) -> (Server, std::sync::mpsc::Receiver<String>) {
-    serve_with(users, Local::SignsIn)
+    serve_with(users, Local::SignsIn, AccessClock::held(None))
 }
 
 /// A server of the household on this machine, which takes a program of this machine that does not sign in as `local`
-/// says.
-fn serve_with(users: Users, local: Local) -> (Server, std::sync::mpsc::Receiver<String>) {
+/// says, and counts failed sign-ins and the age of sessions by `clock`.
+fn serve_with(
+    users: Users,
+    local: Local,
+    clock: AccessClock,
+) -> (Server, std::sync::mpsc::Receiver<String>) {
     let (said, console) = std::sync::mpsc::channel();
     let listen = Listen {
         local,
+        clock,
         ..Listen::at("127.0.0.1:0".parse().unwrap())
     };
     let server = Server::start_with(listen, move |_media| {
@@ -757,7 +763,11 @@ fn every_operation_is_refused_over_http_as_the_table_says() {
 /// proxy that keeps the name its clients asked for, and signs in.
 #[test]
 fn a_request_from_this_machine_under_another_name_signs_in() {
-    let (server, _console) = serve_with(users_of_the_household(), Local::Trusted);
+    let (server, _console) = serve_with(
+        users_of_the_household(),
+        Local::Trusted,
+        AccessClock::held(None),
+    );
     let at = server.address();
     let port = at.port();
     let users = |host: &str| {
@@ -913,7 +923,8 @@ fn a_browser_signs_in_and_out_and_its_session_is_its_cookie() {
 
 #[test]
 fn a_name_that_fails_to_sign_in_again_and_again_waits_longer_each_time() {
-    let (server, _) = serve_signing_in(users_of_the_household());
+    let clock = AccessClock::held(None);
+    let (server, _) = serve_with(users_of_the_household(), Local::SignsIn, clock.clone());
     let at = server.address();
     for _ in 0..6 {
         assert_eq!(sign_in(at, "ada", "not the password").status, 401);
@@ -931,7 +942,7 @@ fn a_name_that_fails_to_sign_in_again_and_again_waits_longer_each_time() {
     );
     // The sender's failures are counted too: another name from it waits as long.
     assert_eq!(sign_in(at, "bob", "made-up password").status, 429);
-    std::thread::sleep(Duration::from_millis(1100));
+    clock.advance(Duration::from_secs(1));
     assert_eq!(sign_in(at, "ada", "made-up password").status, 200);
     assert_eq!(sign_in(at, "bob", "made-up password").status, 200);
 }
@@ -1077,20 +1088,31 @@ fn a_name_no_user_can_have_fails_at_once_and_a_long_body_is_not_read() {
 
 #[test]
 fn tries_made_at_once_wait_as_tries_made_one_after_another() {
+    // The server's clock stands still, so that the wait after the sixth failure lasts however long the tries take.
     let (server, _) = serve_signing_in(users_of_the_household());
     let at = server.address();
+    let ready = std::sync::Arc::new(std::sync::Barrier::new(12));
     let tries: Vec<_> = (0..12)
-        .map(|_| std::thread::spawn(move || sign_in(at, "ada", "not the password").status))
+        .map(|_| {
+            let ready = ready.clone();
+            std::thread::spawn(move || {
+                ready.wait();
+                // Each waits for the tries before it, which a slow machine checks slowly: its answer is waited for,
+                // with a limit only so that a test that went wrong ends.
+                let body = json!({ "name": "ada", "password": "not the password" }).to_string();
+                let path = "/api/v1/commands/session.sign-in";
+                let json = ["Content-Type: application/json"];
+                let wait = Duration::from_secs(600);
+                request_within(at, "POST", path, &json, &body, wait).status
+            })
+        })
         .collect();
-    let answers: Vec<u16> = tries.into_iter().map(|done| done.join().unwrap()).collect();
+    let mut answers: Vec<u16> = tries.into_iter().map(|done| done.join().unwrap()).collect();
+    answers.sort_unstable();
     // One try of a name is checked at a time and the others wait for it, so that six are checked, one after another,
-    // and the six after them are refused unchecked, as six tries made after them would be.
-    let checked = answers.iter().filter(|&&status| status == 401).count();
-    assert_eq!(checked, 6, "{answers:?}");
-    assert!(
-        answers.iter().all(|&status| matches!(status, 401 | 429)),
-        "{answers:?}"
-    );
+    // and the six after them are refused unchecked, as six tries made after them would be. Two checked at once would
+    // both pass the count of five free failures, and seven would be checked.
+    assert_eq!(answers, [[401; 6], [429; 6]].concat());
 }
 
 #[test]
