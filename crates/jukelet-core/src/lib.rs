@@ -9249,7 +9249,8 @@ impl Core {
 
     /// Stops what plays on `output`, fading it out over `fade_ms` first where that is above 0, something plays and its
     /// volume is known (D133); at once otherwise.
-    /// A press ends the fade if it `yields` to one; `sleep` is the sleep timer whose stop it is, if it is one's.
+    /// A press ends the fade if it `yields` to one; `sleep` is the sleep timer whose stop it is, if it is one's, which a
+    /// fade already going on takes as its own too.
     fn stop_fading(
         &mut self,
         output: ConfigKey,
@@ -9271,27 +9272,30 @@ impl Core {
     /// timer that counts (F-RULE-2). A fade of its output that yields to a press ends, as whoever called wants what
     /// plays now; if it was the stop of a sleep timer that counts from the last press, a rule of inactivity or a timer
     /// of `playback.stop` with `from: last-press` that ran out, that one counts again from the call, so that what plays
-    /// stops again after its time.
+    /// stops again after its time; so does each sleep timer whose stop came while that fade, its own or another's,
+    /// went on.
     fn called(&mut self, s: usize) -> Vec<Output> {
         let output = self.stations[s].output.clone();
-        let (mut outputs, sleep) = self.volumes.yielded(&output);
-        match sleep {
-            Some(Sleep::Inactive { station, rule }) => {
-                if let Some(s) = self.station(&station) {
-                    let station = &mut self.stations[s];
-                    station.quiet_fired.remove(&rule);
-                    station.quiet_since_call.insert(rule, 0);
+        let (mut outputs, sleeps) = self.volumes.yielded(&output);
+        for sleep in sleeps {
+            match sleep {
+                Sleep::Inactive { station, rule } => {
+                    if let Some(s) = self.station(&station) {
+                        let station = &mut self.stations[s];
+                        station.quiet_fired.remove(&rule);
+                        station.quiet_since_call.insert(rule, 0);
+                    }
                 }
+                // A timer that started again meanwhile counts as it was started.
+                Sleep::Timer {
+                    station,
+                    timer,
+                    stop,
+                } if !self.timers.runs(&station, &timer) => {
+                    outputs.extend(self.start_timer(&station, &timer, stop.again_ms, Some(stop)));
+                }
+                Sleep::Timer { .. } => {}
             }
-            // A timer that started again meanwhile counts as it was started.
-            Some(Sleep::Timer {
-                station,
-                timer,
-                stop,
-            }) if !self.timers.runs(&station, &timer) => {
-                outputs.extend(self.start_timer(&station, &timer, stop.again_ms, Some(stop)));
-            }
-            Some(Sleep::Timer { .. }) | None => {}
         }
         outputs
     }

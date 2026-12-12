@@ -112,8 +112,8 @@ struct Fade {
     asked: u8,
     /// Whether a press ends it.
     yields: bool,
-    /// The sleep timer whose stop it is, if it is one's.
-    sleep: Option<Sleep>,
+    /// The sleep timers whose stops it is: the one that began it, and those whose stops came while it went on.
+    sleeps: Vec<Sleep>,
     /// Whether its time is over and the output was asked to stop: it waits for the output to stop playing.
     stopping: bool,
 }
@@ -141,7 +141,8 @@ impl Volumes {
 
     /// Begins to fade `output` out over `fade_ms`, from the volume it heads for; a press ends it if it `yields`, and
     /// `sleep` is the sleep timer whose stop it is, if it is one's. An error, and nothing done, if that volume is not
-    /// known: then whoever asked stops it at once. Nothing if it already fades: that fade goes on.
+    /// known: then whoever asked stops it at once. If it already fades, that fade goes on, and it is the stop of
+    /// `sleep` as well, so that a call that ends it lets that sleep timer count again too.
     pub(crate) fn fade(
         &mut self,
         output: &ConfigKey,
@@ -149,7 +150,10 @@ impl Volumes {
         yields: bool,
         sleep: Option<Sleep>,
     ) -> Result<Vec<Output>, ()> {
-        if self.fading.contains_key(output) {
+        if let Some(fade) = self.fading.get_mut(output) {
+            if let Some(sleep) = sleep.filter(|sleep| !fade.sleeps.contains(sleep)) {
+                fade.sleeps.push(sleep);
+            }
             return Ok(Vec::new());
         }
         let Some(from) = self.heading(output) else {
@@ -161,7 +165,7 @@ impl Volumes {
             gone_ms: 0,
             asked: from,
             yields,
-            sleep,
+            sleeps: sleep.into_iter().collect(),
             stopping: false,
         };
         self.fading.insert(output.clone(), fade);
@@ -182,15 +186,15 @@ impl Volumes {
         self.yielded(output).0
     }
 
-    /// Ends the fade of `output` if it yields to a press, as [`Volumes::pressed`] does, and says which sleep timer's
-    /// stop it was, if it was one's.
-    pub(crate) fn yielded(&mut self, output: &ConfigKey) -> (Vec<Output>, Option<Sleep>) {
+    /// Ends the fade of `output` if it yields to a press, as [`Volumes::pressed`] does, and says which sleep timers'
+    /// stop it was.
+    pub(crate) fn yielded(&mut self, output: &ConfigKey) -> (Vec<Output>, Vec<Sleep>) {
         match self.fading.get(output) {
             Some(fade) if fade.yields && !fade.stopping => {
-                let sleep = fade.sleep.clone();
-                (self.end_fade(output), sleep)
+                let sleeps = fade.sleeps.clone();
+                (self.end_fade(output), sleeps)
             }
-            _ => (Vec::new(), None),
+            _ => (Vec::new(), Vec::new()),
         }
     }
 
