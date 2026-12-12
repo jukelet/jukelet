@@ -46,9 +46,19 @@ entries are named with the id in front: `classic-tales/stories`.
 
 A pack that fails its checks is left out whole, and the node runs the rest. The log says which pack was left out and
 why, with the file and line in the pack, when the node starts and whenever the files change. So does
-`jukelet config check /etc/jukelet --packs /var/lib/jukelet/packs`, which then exits with an error. A file of the
-household that names something of a pack that was left out, such as a profile's home screen, is an error like any
-name of something that is not there: the node does not start with it, or goes on as it was.
+`jukelet config check /etc/jukelet --packs /var/lib/jukelet/packs`, which then exits with an error. Anything else in
+`packs/`, as a file or a link, is passed over, and the log says so too.
+
+What leaves with a pack that was running:
+
+- Its screens leave the decks, which show the home screen of the profile.
+- Its mode, where it was active, ends, and does not start again by itself when the pack is back.
+- A sleep timer it started runs on and stops playback at its time; its rules that waited for its timers are gone.
+- What was changed for it in the WebUI is not applied, and the log names it. The change stays in `managed.yaml` and
+  is applied again once the pack passes its checks.
+
+A file of the household that names something of a pack that was left out, such as a profile's home screen, is an
+error like any name of something that is not there: the node does not start with it, or goes on as it was.
 
 ## The state folder
 

@@ -2624,13 +2624,21 @@ The layer `packs`:
 - A node leaves out a pack that fails its checks, whole, and runs the rest of the configuration: one that `jukelet pack
   check` would refuse, one whose folder is misnamed or cannot be read, one with a document that is not valid YAML, and
   one whose namespace is also the key of a source or a tree of the household's (D365). Whatever else is in the folder
-  of packs, a file or a link, is left out too. The node says in its log, when it starts and whenever the files change,
-  what it left out and why, with the file and the line in the pack (D361). `jukelet config check` reports the same as
-  problems, and exits with 1: "a node would leave out the pack 'broken' and run the rest".
-- A household's document that names what a pack left out defines, as `home: broken/stories`, is a problem as one that
-  names what is not there is, and says which pack is left out; it refuses the configuration, so a node does not start
-  with it, or runs on as it was when the files change. Leaving out the household's profile, placement or rule instead
-  would change what the household wrote in ways the program does not choose for it.
+  of packs, a file or a link, is passed over too, as no pack. The node says in its log, when it starts and whenever the
+  files change, what it left out and why, with the file and the line in the pack (D361). `jukelet config check`
+  reports the same as problems, and exits with 1: "a node would leave out the pack 'broken' and run the rest".
+- What the layer `managed` says of an entity in the namespace of a pack that is left out, in any section, is left out
+  with the pack: `screens.broken/stories`, which a change of the pack's tile in the panel writes, is not applied, and
+  the pack's notice names it with its line. The file is not touched, and the change is applied again once the pack
+  passes its checks. A household's own entity that names one of the pack's, in either layer, is not left out.
+- A household's document that names what a pack left out defines, as `home: broken/stories`, or that overrides it in
+  the layer `files`, is a problem as one that names what is not there is, and says which pack is left out; it refuses
+  the configuration, so a node does not start with it, or runs on as it was when the files change. Leaving out the
+  household's profile, placement or rule instead would change what the household wrote in ways the program does not
+  choose for it.
+- A pack that ran and is left out on a change leaves as a removed entity does: its screens leave the surfaces, its
+  mode, where it was active, ends, and does not start again when the pack is back. A timer it started is the
+  station's and runs on: a sleep timer stops playback at its time.
 - The layer puts every key the pack defines in its namespace, `stories` as `classic-tales/stories`, and every value
   that names one of them: a placement's `screen`, `series`, `series-entries`, `collection` and `explore`, a screen's
   layout `template`, a mode's `screens` and the keys of its rules, a rule's `template`, the `scene`, `mode`, `rule` and
