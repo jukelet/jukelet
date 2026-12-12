@@ -17,7 +17,8 @@
 
 use alloc::string::String;
 
-pub trait HostApi {
+/// The host's side is `Send`, as its side of [`HostEvents`](crate::host_events::HostEvents) is (ADR 0042).
+pub trait HostApi: Send {
     /// Asks the command of the API with this name (`playback.stop`), with its input as JSON, as the body of
     /// `POST /api/v1/commands/{name}` carries it.
     fn command(&mut self, name: String, input: String) -> u64;

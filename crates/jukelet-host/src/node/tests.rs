@@ -16,6 +16,8 @@ use jukelet_plugin_simulators::{
     Fault, Faults, Faulty, SimulatedIntegration, SimulatedOutput, VirtualSurface,
 };
 use jukelet_render::RenderError;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 const HOUSEHOLD: &str = "
 schema: 1

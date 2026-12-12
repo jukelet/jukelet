@@ -16,8 +16,8 @@ use jukelet_plugin_api::types::{
 };
 use jukelet_plugin_simulators::{Node, SimulatedOutput, SimulatedSource, VirtualSurface};
 use jukelet_sdk::{Recorder, Reported, output, source, surface, tree};
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 fn file(path: &str) -> PlayableForm {
     PlayableForm::LocalFile(LocalFile {
@@ -700,12 +700,13 @@ impl OutputFault {
 struct Meddling {
     host: Recorder,
     fault: OutputFault,
-    hushed: Rc<Cell<bool>>,
+    hushed: Arc<AtomicBool>,
 }
 
 impl HostEvents for Meddling {
     fn devices_changed(&mut self) {
-        if self.fault != OutputFault::KeepsSilentAboutGroups && !self.hushed.get() {
+        if self.fault != OutputFault::KeepsSilentAboutGroups && !self.hushed.load(Ordering::Relaxed)
+        {
             self.host.devices_changed();
         }
     }
@@ -770,7 +771,7 @@ struct BrokenOutput {
     inner: SimulatedOutput,
     host: Recorder,
     fault: OutputFault,
-    hushed: Rc<Cell<bool>>,
+    hushed: Arc<AtomicBool>,
     /// A coordinator that went away, and the members that named it.
     vanished: Option<(String, Vec<String>)>,
 }
@@ -801,7 +802,7 @@ fn broken_output(fault: OutputFault) -> BrokenOutput {
         true => vec![device("speaker"), device("other"), device("third")],
         false => vec![device("speaker")],
     };
-    let hushed = Rc::new(Cell::new(false));
+    let hushed = Arc::new(AtomicBool::new(false));
     let meddling = Meddling {
         host: host.clone(),
         fault,
@@ -838,9 +839,9 @@ impl BrokenOutput {
 
     /// Does what `act` does, passing no change of the groups on if `hush`.
     fn hushed_if<T>(&mut self, hush: bool, act: impl FnOnce(&mut Self) -> T) -> T {
-        self.hushed.set(hush);
+        self.hushed.store(hush, Ordering::Relaxed);
         let answer = act(self);
-        self.hushed.set(false);
+        self.hushed.store(false, Ordering::Relaxed);
         answer
     }
 }

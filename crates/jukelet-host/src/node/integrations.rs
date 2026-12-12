@@ -31,9 +31,8 @@ use jukelet_domain::id::ConfigKey;
 use jukelet_domain::screen::ScreenId;
 use jukelet_plugin_api::host_api::HostApi;
 use jukelet_plugin_api::integration::Integration;
-use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// An instance of an integration plugin.
 pub(super) struct IntegrationInstance {
@@ -41,7 +40,7 @@ pub(super) struct IntegrationInstance {
     pub(super) instance: PluginInstance,
     pub(super) plugin: Contained<dyn Integration>,
     /// What it asked and the node has not performed yet.
-    asked: Rc<RefCell<Asked>>,
+    asked: Shared,
     /// Whether it was handed the state the node last reported.
     started: bool,
 }
@@ -73,12 +72,25 @@ struct Request {
     input: String,
 }
 
+/// What an instance asked, shared by the node and the host's side of the instance, which the instance may call from
+/// the thread it lives on (ADR 0042).
+#[derive(Clone, Default)]
+struct Shared(Arc<Mutex<Asked>>);
+
+impl Shared {
+    /// What was asked. A panic while the lock was held leaves nothing half done that the node relies on: a request is
+    /// numbered and then kept or refused.
+    fn lock(&self) -> MutexGuard<'_, Asked> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// The host's side of an integration: each request is numbered and waits for the node's next step.
-struct Requests(Rc<RefCell<Asked>>);
+struct Requests(Shared);
 
 impl Requests {
     fn ask(&mut self, kind: Kind, name: String, input: String) -> u64 {
-        let mut asked = self.0.borrow_mut();
+        let mut asked = self.0.lock();
         asked.last += 1;
         let number = asked.last;
         match asked.waiting.len() < WAITING_AT_MOST {
@@ -345,7 +357,7 @@ impl Node {
     ) -> Result<IntegrationInstance, Unmade> {
         let settings =
             with_secrets(&instance.settings, self.identity.as_deref()).map_err(Unmade::Secret)?;
-        let asked = Rc::new(RefCell::new(Asked::default()));
+        let asked = Shared::default();
         let host = Box::new(Requests(asked.clone()));
         let made = |fuse: &Fuse| plugins.fused_integration(&instance.plugin, &settings, host, fuse);
         let what = format!("integration '{key}' (plugin '{}')", instance.plugin);
@@ -426,13 +438,13 @@ impl Node {
             let (now, refused) = match self.integrations.get(&key) {
                 // What an instance that failed asked is dropped with it: nobody is left to answer.
                 Some(made) if made.plugin.failed() => {
-                    let mut asked = made.asked.borrow_mut();
+                    let mut asked = made.asked.lock();
                     asked.waiting.clear();
                     asked.refused.clear();
                     continue;
                 }
                 Some(made) => {
-                    let mut asked = made.asked.borrow_mut();
+                    let mut asked = made.asked.lock();
                     let now = asked.waiting.len().min(PERFORMED_A_STEP);
                     let now: Vec<Request> = asked.waiting.drain(..now).collect();
                     (now, std::mem::take(&mut asked.refused))
@@ -671,22 +683,22 @@ mod tests {
     /// answered once.
     #[test]
     fn requests_refused_are_kept_as_runs() {
-        let asked = Rc::new(RefCell::new(Asked::default()));
+        let asked = Shared::default();
         let mut host = Requests(asked.clone());
         for _ in 0..WAITING_AT_MOST + 100_000 {
             host.query("station.mode".into(), "{}".into());
         }
-        assert_eq!(asked.borrow().waiting.len(), WAITING_AT_MOST);
+        assert_eq!(asked.lock().waiting.len(), WAITING_AT_MOST);
         let first = WAITING_AT_MOST as u64 + 1;
-        assert_eq!(asked.borrow().refused, [(first, first + 99_999)]);
+        assert_eq!(asked.lock().refused, [(first, first + 99_999)]);
         // A step performs some of those that wait, and those asked then wait until as many wait again.
-        asked.borrow_mut().waiting.pop_front();
-        asked.borrow_mut().refused.clear();
+        asked.lock().waiting.pop_front();
+        asked.lock().refused.clear();
         let accepted = host.query("station.mode".into(), "{}".into());
         let refused = (0..3)
             .map(|_| host.query("station.mode".into(), "{}".into()))
             .collect::<Vec<_>>();
-        assert_eq!(asked.borrow().waiting.back().unwrap().number, accepted);
-        assert_eq!(asked.borrow().refused, [(refused[0], refused[2])]);
+        assert_eq!(asked.lock().waiting.back().unwrap().number, accepted);
+        assert_eq!(asked.lock().refused, [(refused[0], refused[2])]);
     }
 }

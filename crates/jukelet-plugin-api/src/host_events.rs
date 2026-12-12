@@ -1,10 +1,13 @@
 //! What a plugin reports to the host (`interface host-events`). These calls return at once; the core handles
 //! them later.
+//!
+//! The host's side is `Send` (ADR 0042): a host may make each instance on a thread of its own and hand it its sink
+//! there, so a sink may be called from another thread than the one that made it. The plugin itself need not be `Send`.
 
 use crate::output::{Foreign, NowPlaying, Position, Transport};
 use alloc::string::String;
 
-pub trait HostEvents {
+pub trait HostEvents: Send {
     /// The answer of `devices` has changed: a device arrived, left, changed what it declares, or joined or left a
     /// group (contract 0.16).
     fn devices_changed(&mut self);
