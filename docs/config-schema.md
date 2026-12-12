@@ -2473,8 +2473,24 @@ integrations:
       password: { secret: mqtt-password }
 ```
 
-- The program links no integration plugin for a household yet; `simulated-integration`, which has no settings, is
-  for tests. The example shows the settings of the MQTT plugin as they are planned.
+- The program links `mqtt` (row A4 of 0.6), and `simulated-integration`, which has no settings, for tests. The
+  settings of `mqtt`:
+  - `broker`: `mqtt://<host>` or `mqtt://<host>:<port>`, port 1883 if none; MQTT 3.1.1 over TCP, without TLS.
+  - `user` and `password`, only with a user; none for a broker that lets anyone in.
+  - `base`: the topic its state begins with, `jukelet` if none. It is also the client's identifier at the broker, so
+    two nodes on one broker need two.
+  - `discovery`: the prefix Home Assistant reads discovery at, `homeassistant` if none; not used before row A5.
+- What `mqtt` keeps on the broker, retained, as JSON:
+  - `<base>/status`: `online` while the node is connected, `offline` otherwise.
+  - `<base>/station/<station>`: `{"profile":{"key":…,"name":…},"selectable":[…]}`, the active profile and those
+    that can be chosen there.
+  - `<base>/output/<instance>/<device>`: `{"state":…,"title":…,"item":…,"owner":…}`, the state `starting`,
+    `playing` or `paused` and the profile whose session it is, or `{"state":"idle"}` while it plays nothing of the
+    node's.
+
+  Each is what the node hands the integration, as it hands it (D366): while a private profile listens, the profile,
+  and the title and the owner of what its session plays, are `private`, and the item is
+  `itm_00000000000000000000000000`, which names none (NF-PRIV-1, S-08, D425). Volume and mode wait for row A2.
 - The settings are the plugin's. A value `{ secret: <name> }` at any depth is the secret of that name from the
   node's state folder, set with `jukeletd secret <name> --state <folder>`; the plugin gets the secret, never the
   name.
