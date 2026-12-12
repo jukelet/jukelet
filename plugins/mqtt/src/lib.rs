@@ -24,11 +24,13 @@
 
 pub mod client;
 pub mod integration;
+pub mod said;
 pub mod settings;
 pub mod state;
 
 pub use client::{Client, Timing};
 pub use integration::Mqtt;
+pub use said::Said;
 pub use settings::{Broker, Password, Settings};
 
 use std::fmt;

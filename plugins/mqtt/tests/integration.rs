@@ -2,7 +2,7 @@
 //! private profile too (S-08), over a connection that a test drives.
 
 use jukelet_plugin_api::integration::Integration;
-use jukelet_plugin_mqtt::{Event, Link, Mqtt, Refused};
+use jukelet_plugin_mqtt::{Event, Link, Mqtt, Refused, Said};
 use jukelet_sdk::integration::{self, Asked, Harness};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -276,5 +276,60 @@ fn the_state_is_sent_again_on_every_connection() {
     assert_eq!(
         plugin.wire.retained("jukelet/station/made-up-room"),
         Some(serde_json::from_str(station).unwrap())
+    );
+}
+
+/// The log says that the connection was made, why it broke or could not be made, once for each reason, and that it was
+/// made again; and a message too large to send.
+#[test]
+fn the_log_says_what_became_of_the_connection() {
+    let lines = Rc::new(RefCell::new(Vec::<String>::new()));
+    let said = {
+        let lines = Rc::clone(&lines);
+        move |line: &str| lines.borrow_mut().push(line.to_owned())
+    };
+    let wire = Wire::default();
+    let mut link = Said::new(wire.clone(), "mqtt://broker.example:1883", said);
+    let broke = |reason: &str| Event::Disconnected {
+        reason: reason.into(),
+        again_in: std::time::Duration::from_secs(2),
+    };
+    let not_authorised = "the broker refused the connection: not authorised";
+    wire.0.borrow_mut().events = vec![broke(not_authorised), broke(not_authorised)];
+    assert_eq!(link.events().len(), 2);
+    wire.0.borrow_mut().events = vec![broke(not_authorised)];
+    link.events();
+    assert_eq!(
+        lines.take(),
+        [format!(
+            "the MQTT broker mqtt://broker.example:1883: {not_authorised}; the client tries again in 2 s, and this \
+             is not said again until the reason changes or a connection is made"
+        )]
+    );
+    wire.connect();
+    link.events();
+    wire.0.borrow_mut().events = vec![broke("the broker closed the connection")];
+    link.events();
+    wire.connect();
+    link.events();
+    assert_eq!(
+        lines.take(),
+        [
+            "connected to the MQTT broker mqtt://broker.example:1883".to_owned(),
+            "the MQTT broker mqtt://broker.example:1883: the broker closed the connection; the client tries again in \
+             2 s, and this is not said again until the reason changes or a connection is made"
+                .to_owned(),
+            "connected to the MQTT broker mqtt://broker.example:1883 again".to_owned(),
+        ]
+    );
+    let large = vec![b'x'; jukelet_plugin_mqtt::client::LARGEST + 1];
+    assert_eq!(
+        link.publish_retained("jukelet/output/made-up/speaker", &large),
+        Err(Refused::TooLarge)
+    );
+    let [line] = lines.take().try_into().unwrap();
+    assert!(
+        line.starts_with("the message for 'jukelet/output/made-up/speaker' on the MQTT broker"),
+        "{line}"
     );
 }
