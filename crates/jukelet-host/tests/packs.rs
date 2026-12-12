@@ -766,8 +766,20 @@ fn a_pack_plays_from_the_household_s_source_of_the_plugin_it_names() {
         "schema: 1\nrules:\n  up: { scope: household, template: classic-tales/wake, with: { at: \"06:00\" } }\n",
     )
     .unwrap();
-    // The household's only source of the plugin.
+    // The household's only source of the plugin, which the node says the pack plays from, with what it names there.
     let layers = read(&folder).unwrap();
+    let running = layers
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    assert_eq!(
+        running.notes,
+        [format!(
+            "{} plays from the household's source 'catalogue' of the plugin 'simulated-source', and names there \
+             'sam', 'sam/1' and 'trojka'",
+            folder.join("state/packs/classic-tales").display()
+        )]
+    );
     let config = layers.config().map_err(|problems| said(&problems)).unwrap();
     assert!(
         config
@@ -861,7 +873,8 @@ fn a_pack_without_a_source_to_play_from_is_left_out_with_what_to_set() {
     assert_eq!(
         notice(&none),
         at(
-            "the pack plays from a source of the plugin 'simulated-source', and the household has none: add one"
+            "the pack plays 'sam' and 'sam/1' from a source of the plugin 'simulated-source', and the household has \
+             none: add one"
         )
     );
     let two = WITH_A_SOURCE.replace(
@@ -871,8 +884,8 @@ fn a_pack_without_a_source_to_play_from_is_left_out_with_what_to_set() {
     assert_eq!(
         notice(&two),
         at(
-            "the pack plays from a source of the plugin 'simulated-source', and the household has several, \
-            'catalogue' and 'second': name the one in `packs.classic-tales.sources.simulated-source`"
+            "the pack plays 'sam' and 'sam/1' from a source of the plugin 'simulated-source', and the household has \
+             several, 'catalogue' and 'second': name the one in `packs.classic-tales.sources.simulated-source`"
         )
     );
     let named = |source: &str| {
@@ -882,8 +895,8 @@ fn a_pack_without_a_source_to_play_from_is_left_out_with_what_to_set() {
         notice(&named("gone")),
         at(
             "`packs.classic-tales.sources.simulated-source` names 'gone', which is no source of the household's: name \
-            the source of the plugin 'simulated-source' that the pack plays from; the household has 'catalogue' and \
-            'second'"
+            the source of the plugin 'simulated-source' that the pack plays 'sam' and 'sam/1' from; the household has \
+            'catalogue' and 'second'"
         )
     );
     let other = two.replace(
@@ -896,7 +909,8 @@ fn a_pack_without_a_source_to_play_from_is_left_out_with_what_to_set() {
         )),
         at(
             "`packs.classic-tales.sources.simulated-source` names 'second', a source of the plugin 'other': name the \
-            source of the plugin 'simulated-source' that the pack plays from; the household has 'catalogue'"
+            source of the plugin 'simulated-source' that the pack plays 'sam' and 'sam/1' from; the household has \
+            'catalogue'"
         )
     );
 }

@@ -15,7 +15,7 @@ use jukelet_core::config::pack::{self, ManifestDocument, Misfit, Written};
 use jukelet_core::config::{Document, Problem};
 use jukelet_domain::id::Slug;
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -34,6 +34,9 @@ pub struct Checked {
     pub manifest: Manifest,
     /// What the pack's documents define together, as they write it: with keys without the namespace.
     pub document: Map<String, Value>,
+    /// What the pack names at the household's source of each plugin it plays from, by the plugin: the `path` or the
+    /// `uri` of each of its items and containers there, folders among them.
+    pub sources: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// A file of a pack, and where its values are, once a problem is shown in it.
@@ -231,6 +234,7 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
     match manifest {
         Some(manifest) if diagnostics.is_empty() => Ok(Checked {
             manifest,
+            sources: pack::named(&as_written),
             document: as_written,
         }),
         _ => Err(diagnostics),

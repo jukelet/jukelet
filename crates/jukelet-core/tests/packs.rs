@@ -771,16 +771,30 @@ fn a_pack_names_no_whole_source() {
 #[test]
 fn the_plugins_a_pack_names_are_bound_to_the_household_s_sources() {
     let mut pack = playing_from_sources().as_object().unwrap().clone();
+    let named = |pack: &serde_json::Map<String, Value>| {
+        (pack::named(pack).into_iter())
+            .map(|(plugin, names)| (plugin, names.into_iter().collect::<Vec<_>>()))
+            .collect::<Vec<_>>()
+    };
+    // What it names at the source of each plugin, the default of a template's hole and a value a rule gives one too.
+    let feed = "https://feeds.example/grimm.xml";
+    let stations = ["station/1", "station/2", "station/3", "station/4"].map(String::from);
     assert_eq!(
-        pack::named(&pack).into_iter().collect::<Vec<_>>(),
-        ["podcasts", "radio"]
+        named(&pack),
+        [
+            ("podcasts".to_owned(), vec![feed.to_owned()]),
+            ("radio".to_owned(), stations.to_vec())
+        ]
     );
     let bound = [("radio".to_owned(), "fm".to_owned())].into();
     pack::bind(&mut pack, &bound);
     // Every item and container at a source of the plugin, wherever it is written; a plugin not bound stays.
     assert_eq!(
-        pack::named(&pack).into_iter().collect::<Vec<_>>(),
-        ["fm", "podcasts"]
+        named(&pack),
+        [
+            ("fm".to_owned(), stations.to_vec()),
+            ("podcasts".to_owned(), vec![feed.to_owned()])
+        ]
     );
     assert_eq!(
         pack["rule-templates"]["wake"]["parameters"]["story"]["default"]["source"],

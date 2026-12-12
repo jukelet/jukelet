@@ -598,7 +598,9 @@ fn changed(
                 Ok(false) => vec!["the configuration is the one that runs".into()],
                 Err(reasons) => return with(REFUSED, reasons),
             };
-            said.into_iter().chain(left_out).collect()
+            (said.into_iter().chain(left_out))
+                .chain(running.notes.iter().cloned())
+                .collect()
         }
     }
 }
