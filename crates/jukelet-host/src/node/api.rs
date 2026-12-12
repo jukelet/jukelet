@@ -51,7 +51,7 @@ use jukelet_api::station::{
 use jukelet_api::stream;
 use jukelet_api::surface::{Gesture, Key, KeyRefusal, Live, Press, Screen, Shown};
 use jukelet_core::behaviour::{BehaviourKey, Context};
-use jukelet_core::rules::Limit;
+use jukelet_core::rules::{Limit, Reach};
 use jukelet_core::{Event, Input, NotForAKey, SurfaceId, Transport};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::ItemType;
@@ -291,8 +291,10 @@ impl Node {
     }
 
     /// `scene.run`: runs a scene on a station as a key of the station that runs it does (F-ACT-5): for the station's
-    /// active profile, each step checked as that key's is, and none run if one would be refused. What it leads to shows
-    /// on the surfaces and in [`take_changes`](Self::take_changes).
+    /// active profile, each step checked as that key's is, and none run if one would be refused. A token's scene is held
+    /// as its press is, before any step runs: refused while a profile the token may not act as is active on the station,
+    /// and where a step would make such a profile active or send a request that no key sends (ADR 0023). What it leads
+    /// to shows on the surfaces and in [`take_changes`](Self::take_changes).
     pub fn run_scene(&mut self, caller: &Caller, run: &RunScene) -> Result<(), Error> {
         crate::permissions::check::<RunScene>(caller, None)?;
         self.station(&run.station)?;
@@ -323,6 +325,15 @@ impl Node {
                 reason: Some("not-for-a-key".into()),
             });
         }
+        // A token's scene plays into the history of the station's active profile, as its press does, and reaches no
+        // more than its press may: no profile it may not act as and no mode, nor a request a person put on no key.
+        let reach = Reach::of(steps);
+        let active = (self.core.active_profile(&run.station)).map(|profile| profile.key.clone());
+        if active.is_some_and(|active| !crate::permissions::may_play_as(caller, &active)) {
+            return Err(crate::permissions::token_cannot_press(&run.station));
+        }
+        crate::permissions::may_reach(caller, &reach)?;
+        crate::permissions::may_send(caller, &reach.requests, || self.config.requests_on_keys())?;
         let before = self.events.len();
         self.step(Input::RunScene {
             station: run.station.clone(),

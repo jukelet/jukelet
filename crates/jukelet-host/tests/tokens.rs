@@ -391,6 +391,153 @@ rules:
     assert_eq!(active(&node), "mia");
 }
 
+/// A token runs a scene of the household as its press would run it on a key of the station: for the station's active
+/// profile only where it may act as it, and to no profile it may not act as, no mode and no request that a person put
+/// on no key, as one that a rule sends at night. Nothing of a refused scene runs. A person runs each.
+#[test]
+fn a_token_runs_no_scene_that_its_press_could_not() {
+    use jukelet_api::playback::NowPlaying;
+    use jukelet_api::rules::RunScene;
+    use jukelet_api::station::{Mode, Profile, SwitchProfile};
+    let document = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output, settings: { volume: true } }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+    selectable-profiles: [mia, leo]
+profiles:
+  mia: { name: Mia, home: stories }
+  leo: { name: Leo, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 }, label: Sam }
+      bell: { order: 20, label: Bell, gestures: { press: { action: http.request, with: { request: doorbell } } } }
+http-requests:
+  doorbell: { method: POST, url: "http://127.0.0.1:9/ring" }
+  heating: { method: POST, url: "http://127.0.0.1:9/down" }
+scenes:
+  story:
+    steps:
+      - { do: volume.set, with: { percent: 20 } }
+      - { do: play, with: { item: { source: catalogue, path: sam/1 } } }
+  to-leo:
+    steps:
+      - { do: volume.set, with: { percent: 40 } }
+      - { do: profile.switch, with: { profile: leo } }
+  ring:
+    steps:
+      - { do: http.request, with: { request: doorbell } }
+  warm:
+    steps:
+      - { do: volume.set, with: { percent: 40 } }
+      - { do: http.request, with: { request: heating } }
+  calm:
+    steps:
+      - { do: mode.start, with: { mode: evening } }
+modes:
+  evening:
+    name: Evening
+rules:
+  night:
+    scope: household
+    when: { time: "22:00" }
+    then: [{ do: scene.run, with: { scene: warm } }]
+"#;
+    let plugins = Simulators::default();
+    let config = jukelet_host::config::parse(document, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let token = |limited: &[&str]| {
+        with_token(
+            Role::Member,
+            None,
+            &[],
+            &["mia", "leo"],
+            &[Scope::Read, Scope::Control],
+            Some(limited),
+        )
+        .unwrap()
+    };
+    let mia = token(&["mia"]);
+    let local = Caller::local();
+    let run = |node: &mut Node, caller: &Caller, scene: &str| {
+        let run = RunScene {
+            station: "demo".parse().unwrap(),
+            scene: scene.parse().unwrap(),
+        };
+        node.run_scene(caller, &run)
+            .map_err(|refused| (refused.reason.unwrap_or_default(), refused.message))
+    };
+    let active = |node: &Node| {
+        let station = Profile {
+            station: "demo".parse().unwrap(),
+        };
+        let active = node.station_profile(&local, &station).unwrap().active;
+        active.key.to_string()
+    };
+    let mode = |node: &Node| {
+        let station = Mode {
+            station: "demo".parse().unwrap(),
+        };
+        let mode = node.station_mode(&local, &station).unwrap().active;
+        mode.map(|mode| mode.key.to_string())
+    };
+    let volume = |node: &mut Node| {
+        node.pump();
+        let output = NowPlaying {
+            output: "browser/tab".parse().unwrap(),
+        };
+        node.now_playing(&local, &output).unwrap().volume
+    };
+
+    // Mia's token runs a scene that plays as Mia, and one that sends a request a key sends.
+    assert_eq!(run(&mut node, &mia, "story"), Ok(()));
+    assert_eq!(volume(&mut node), Some(20));
+    assert_eq!(run(&mut node, &mia, "ring"), Ok(()));
+    // It does not make Leo active through a scene, and a person puts the heating on no key: the request is the rule's.
+    // Neither scene sets the volume, its first step.
+    let (reason, _) = run(&mut node, &mia, "to-leo").unwrap_err();
+    assert_eq!(reason, "token-cannot-act");
+    assert_eq!(active(&node), "mia");
+    let (reason, message) = run(&mut node, &mia, "warm").unwrap_err();
+    assert_eq!(reason, "confirmation-needed");
+    assert!(message.contains("'heating'"), "{message}");
+    assert_eq!(volume(&mut node), Some(20));
+    // Nor does it start a mode through a scene, which a key does not do either.
+    assert!(run(&mut node, &mia, "calm").is_err());
+    assert_eq!(mode(&node), None);
+
+    // A token that may act as Leo too makes Leo active through the scene.
+    assert_eq!(run(&mut node, &token(&["mia", "leo"]), "to-leo"), Ok(()));
+    assert_eq!(active(&node), "leo");
+    // While Leo is active, Mia's token runs no scene there, as its press would play into Leo's history.
+    let (reason, _) = run(&mut node, &mia, "story").unwrap_err();
+    assert_eq!(reason, "token-cannot-act");
+    // The token's user, signed in, runs the rule's scene.
+    let user = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        profiles(&["mia", "leo"]),
+    )
+    .unwrap();
+    assert_eq!(run(&mut node, &user, "warm"), Ok(()));
+    let switch = SwitchProfile {
+        station: "demo".parse().unwrap(),
+        profile: "mia".parse().unwrap(),
+    };
+    assert_eq!(node.switch_profile(&mia, &switch), Ok(()));
+}
+
 /// A person writes the household's HTTP requests, and puts on a key those a press may send. A token's change of the
 /// screens has no key send a request that no key sent, by itself, by a step of its list or by a scene: a person
 /// confirms that first, and nothing of the change is made. A request a key sends already, a token puts on another.

@@ -185,11 +185,13 @@ pub enum Action {
 }
 
 /// What a press or a scene would do that a caller may be held back from, found before any of it runs: the profiles it
-/// would make a station's active one, and whether it would start or stop a mode.
+/// would make a station's active one, whether it would start or stop a mode, and the household's HTTP requests that the
+/// actions of its rules or of the scene send.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reach {
     pub profiles: Vec<ConfigKey>,
     pub modes: bool,
+    pub requests: Vec<ConfigKey>,
 }
 
 impl Reach {
@@ -207,6 +209,7 @@ impl Reach {
                 Action::SwitchProfile(profile) => self.profiles.push(profile.clone()),
                 Action::StartMode { .. } | Action::StopMode(_) => self.modes = true,
                 Action::Scene { steps, .. } => self.add(steps),
+                Action::Command(Command::Request(request)) => self.requests.push(request.clone()),
                 Action::VolumeSet(_)
                 | Action::VolumeStep(_)
                 | Action::Play { .. }
