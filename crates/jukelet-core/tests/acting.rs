@@ -1,9 +1,9 @@
 //! Who acts and whose is what plays (F-SES-1, F-SES-2, F-SES-9; ADR 0013, ADR 0014). A press acts for the station's
 //! active profile and plays for it. A user of the remote is bound only by the rules of the output and of the household,
 //! and plays for its acting profile, or for the household's profile. A rule's action is checked as the station's
-//! active profile's command and plays for the profile it names, the profile the rule is written for, or the
-//! household's profile: the active profile's limits and counts decide whether it starts, and the owner's counts,
-//! history and badge follow what it plays.
+//! active profile's command and plays for the profile it names, the profile the rule is written for, the station's
+//! active profile where a press set it off (ADR 0043), or the household's profile: the active profile's limits and
+//! counts decide whether it starts, and the owner's counts, history and badge follow what it plays.
 
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::history::{self, Entry, What};
@@ -371,14 +371,23 @@ fn a_user_s_limit_is_the_count_of_the_profile_it_plays_for() {
     }
 }
 
+/// What a rule plays belongs to the profile its `play` names, the station's active profile for `active` and the
+/// household's for `household`; without one to the profile the rule is written for; and else, as a press set it off,
+/// to the station's active profile (ADR 0043).
 #[test]
-fn a_rule_s_play_belongs_to_the_profile_it_names_its_own_or_the_household_s() {
+fn a_rule_s_play_belongs_to_the_profile_it_names_its_own_or_the_active_one_after_a_press() {
     let cases = [
-        (json!("household"), json!({}), "household"),
-        (json!({ "station": "hall" }), json!({}), "household"),
-        (json!({ "output": "speaker/one" }), json!({}), "household"),
+        (json!("household"), json!({}), "mia"),
+        (json!({ "station": "hall" }), json!({}), "mia"),
+        (json!({ "output": "speaker/one" }), json!({}), "mia"),
         (json!({ "profile": "mia" }), json!({}), "mia"),
         (json!("household"), json!({ "profile": "gran" }), "gran"),
+        (
+            json!("household"),
+            json!({ "profile": "household" }),
+            "household",
+        ),
+        (json!("household"), json!({ "profile": "active" }), "mia"),
         (
             json!({ "profile": "mia" }),
             json!({ "profile": "dad" }),
@@ -395,6 +404,38 @@ fn a_rule_s_play_belongs_to_the_profile_it_names_its_own_or_the_household_s() {
             whose(&core),
             Some((key(owner), SessionOrigin::Rule { rule: key("song") })),
             "{scope} {with}"
+        );
+    }
+}
+
+/// A rule at a time of day, which no person sets off, plays for the household's profile where it names none, and for
+/// the station's active profile where its `play` says `active` (ADR 0043).
+#[test]
+fn a_rule_of_the_clock_plays_for_the_household_s_profile_unless_it_says_active() {
+    for (with, owner) in [
+        (json!({}), "household"),
+        (json!({ "profile": "active" }), "mia"),
+    ] {
+        let mut play = json!({ "item": SONG });
+        if let (Json::Object(play), Json::Object(with)) = (&mut play, with.clone()) {
+            play.extend(with);
+        }
+        let mut core = start(&config(json!({ "at-one": {
+            "scope": "household",
+            "when": { "time": "12:01" },
+            "then": [ { "do": "play", "with": play } ]
+        } })));
+        let asked = clock(&mut core, NOON + MINUTE + 30_000);
+        heard(&mut core, asked);
+        assert_eq!(
+            whose(&core),
+            Some((
+                key(owner),
+                SessionOrigin::Rule {
+                    rule: key("at-one")
+                }
+            )),
+            "{with}"
         );
     }
 }
@@ -452,25 +493,38 @@ fn a_rule_s_play_counts_for_its_owner_and_the_active_profile_s_count_decides() {
     );
 }
 
-/// A rule that names no profile plays for the household's profile (ADR 0014), also where a press of the active
-/// profile's sets it off: what it plays counts for the household, and the active profile's count does not grow, so
-/// her limit does not hold back what her own presses set off.
+/// A rule that names no profile and that a press sets off plays for the station's active profile (ADR 0043): what it
+/// plays counts for her, and her limit holds it as it holds her own press. One that says `household` counts for the
+/// household's profile, which her limit does not count, though her count still decides whether it starts.
 #[test]
-fn a_household_rule_that_a_press_sets_off_counts_for_the_household() {
+fn a_rule_a_press_sets_off_counts_for_the_active_profile() {
     let mut core = start(&config(json!({
         "one-song": one_song(),
-        "song": on_up(json!("household"), SONG, json!({}))
+        "song": on_up(json!("household"), SONG, json!({})),
+        "household-song": {
+            "scope": "household",
+            "when": { "press": "home/down" },
+            "then": [ { "do": "play", "with": { "item": SONG, "profile": "household" } } ]
+        }
     })));
-    for household in [1, 2, 3] {
-        let asked = press(&mut core, UP_KEY);
+    for household in [1, 2] {
+        let asked = press(&mut core, DOWN_KEY);
         let (play, _) = heard(&mut core, asked);
-        assert_eq!(whose(&core).map(|(owner, _)| owner), Some(key("household")));
         assert_eq!(
             (songs(&core, "mia"), songs(&core, "household")),
             (0, household)
         );
         stop(&mut core, play);
     }
+    let asked = press(&mut core, UP_KEY);
+    let (play, _) = heard(&mut core, asked);
+    assert_eq!(whose(&core).map(|(owner, _)| owner), Some(key("mia")));
+    assert_eq!(songs(&core, "mia"), 1);
+    stop(&mut core, play);
+    assert_eq!(
+        refused_by(&press(&mut core, UP_KEY)).as_deref(),
+        Some("one-song")
+    );
 }
 
 /// A rule written for a private profile plays for it only while it is active on the station: one that switches the
@@ -514,14 +568,18 @@ fn a_rule_plays_for_a_private_profile_only_while_it_is_active() {
     assert_eq!(whose(&core).map(|(owner, _)| owner), Some(key("dad")));
 }
 
-/// The household's own profile may be private: a rule that names no profile still plays for it on a station where
-/// another profile is active, as it never is active anywhere.
+/// The household's own profile may be private: a rule of the clock that names no profile still plays for it on a
+/// station where another profile is active, as it never is active anywhere.
 #[test]
 fn a_rule_plays_for_a_private_household_profile_where_another_is_active() {
-    let mut written = document(json!({ "song": on_up(json!("household"), SONG, json!({})) }));
+    let mut written = document(json!({ "song": {
+        "scope": "household",
+        "when": { "time": "12:01" },
+        "then": [ { "do": "play", "with": { "item": SONG } } ]
+    } }));
     written["household"] = json!({ "profile": "secret" });
     let mut core = start(&validated(written));
-    let asked = press(&mut core, UP_KEY);
+    let asked = clock(&mut core, NOON + MINUTE + 30_000);
     heard(&mut core, asked);
     assert_eq!(
         whose(&core),
@@ -540,7 +598,7 @@ fn a_limit_s_overrun_holds_what_plays_as_whoever_started_it() {
                 "if": { "time-between": ["12:30", "07:00"] },
                 "then": [ { "restrict": { "play": "deny", "overrun": "5m" } } ]
             },
-            "song": on_up(json!("household"), SONG, json!({}))
+            "song": on_up(json!("household"), SONG, json!({ "profile": "household" }))
         }))
     };
     let overruns = |outputs: &[Output]| {
@@ -558,7 +616,8 @@ fn a_limit_s_overrun_holds_what_plays_as_whoever_started_it() {
         let asked = remote(&mut core, Some("dad"), SONG);
         heard(&mut core, asked);
         assert_eq!(overruns(&clock(&mut core, half_past)), user_held, "{scope}");
-        // The household's rule plays the song for the household's profile, and Mia's bedtime holds it as hers.
+        // The rule that says `household` plays the song for the household's profile, and Mia's bedtime holds it as
+        // hers.
         let mut core = start(&config);
         let asked = press(&mut core, UP_KEY);
         heard(&mut core, asked);
@@ -589,7 +648,7 @@ fn entries(outputs: &[Output]) -> Vec<(String, Entry)> {
 #[test]
 fn what_a_rule_or_a_user_plays_is_in_the_history_of_its_owner() {
     let mut written = document(json!({
-        "song": on_up(json!("household"), SONG, json!({})),
+        "song": on_up(json!("household"), SONG, json!({ "profile": "household" })),
         "song-for-gran": {
             "scope": "household",
             "when": { "press": "home/down" },
@@ -687,8 +746,8 @@ fn the_owner_badge_shows_whose_a_rule_s_or_a_user_s_play_is() {
     );
 }
 
-/// `profile` in a rule's `play` names a public profile of the household; a press plays for the station's active
-/// profile and names none, also through a scene it runs.
+/// `profile` in a rule's `play` names a public profile of the household, or says `active` or `household`; a press
+/// plays for the station's active profile and names none, also through a scene it runs.
 #[test]
 fn what_a_rule_plays_for_is_a_public_profile_and_a_press_names_none() {
     let at = |document: Json, path: &str| {
@@ -706,20 +765,26 @@ fn what_a_rule_plays_for_is_a_public_profile_and_a_press_names_none() {
             "rules.r.then.0.with.profile",
         );
     }
-    assert_eq!(
-        problems(document(
-            json!({ "r": on_up(json!("household"), SONG, json!({ "profile": "gran" })) })
-        )),
-        []
-    );
-    let mut pressed = document(json!({}));
-    pressed["screens"]["home"]["placements"]["song"] = json!({ "order": 1, "label": "Song", "gestures": {
-        "press": { "action": "play", "with": { "item": SONG, "profile": "dad" } }
-    } });
-    at(
-        pressed,
-        "screens.home.placements.song.gestures.press.with.profile",
-    );
+    // `active` and `household` are words, not keys: no profile of either name is needed.
+    for profile in ["gran", "active", "household"] {
+        assert_eq!(
+            problems(document(
+                json!({ "r": on_up(json!("household"), SONG, json!({ "profile": profile })) })
+            )),
+            [],
+            "{profile}"
+        );
+    }
+    for profile in ["dad", "active", "household"] {
+        let mut pressed = document(json!({}));
+        pressed["screens"]["home"]["placements"]["song"] = json!({ "order": 1, "label": "Song", "gestures": {
+            "press": { "action": "play", "with": { "item": SONG, "profile": profile } }
+        } });
+        at(
+            pressed,
+            "screens.home.placements.song.gestures.press.with.profile",
+        );
+    }
     let mut scene = document(json!({}));
     scene["scenes"] = json!({ "for-dad": { "steps": [
         { "do": "play", "with": { "item": SONG, "profile": "dad" } }

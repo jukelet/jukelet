@@ -1890,7 +1890,7 @@
               "type": "null"
             }
           ],
-          "description": "The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9)."
+          "description": "The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9): a\npublic profile, `active` for the station's active profile or `household` for the household's profile, whatever\nset the rule off. Without it, what a rule written for a profile plays is that profile's; what a rule set off by\na press, or by a rule a press set off, plays is the station's active profile's; and what any other rule plays\nis the household's profile's."
         },
         "request": {
           "anyOf": [

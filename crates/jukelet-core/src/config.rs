@@ -39,7 +39,8 @@ use crate::progress::FinishedRule;
 use crate::request::{self, Request, RequestDocument};
 use crate::rules::{
     Action as RuleAction, Condition, Days, Feedback, FeedbackBadge, ItemFilter, Limit, ModeEnd,
-    NodeFilter, Overrun, PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope, Trigger,
+    NodeFilter, Overrun, PlayFor, PlaybackEvent, Restriction, Rule as RuleSetup, Rules, Scope,
+    Trigger,
 };
 use crate::series::{Correction, Order, Pattern, SeriesSetup};
 use crate::speech::{self, Recording, SpeechDocument, Voice};
@@ -461,7 +462,11 @@ pub struct RuleWithDocument {
     /// The item `play` plays.
     #[serde(default)]
     pub item: Option<ItemReference>,
-    /// The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9).
+    /// The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9): a
+    /// public profile, `active` for the station's active profile or `household` for the household's profile, whatever
+    /// set the rule off. Without it, what a rule written for a profile plays is that profile's; what a rule set off by
+    /// a press, or by a rule a press set off, plays is the station's active profile's; and what any other rule plays
+    /// is the household's profile's.
     #[serde(default)]
     pub profile: Option<ConfigKey>,
     /// The timer `timer.start` and `timer.cancel` act on.
@@ -2488,8 +2493,8 @@ fn switching_scene(at: &str, index: usize, problem: &mut impl FnMut(String, Stri
 enum NotPressed {
     /// It starts or stops a mode: the action's name.
     Mode(&'static str),
-    /// It plays for this profile: a press plays for the station's active profile (ADR 0014).
-    PlaysFor(ConfigKey),
+    /// It plays for the profile it names, as it is written: a press plays for the station's active profile (ADR 0014).
+    PlaysFor(String),
 }
 
 /// The steps of a press that do what a rule's action does (D126): a scene's steps in their order. A press does not
@@ -2506,7 +2511,14 @@ fn press_steps(action: RuleAction) -> Result<Vec<Step>, NotPressed> {
         RuleAction::Play {
             profile: Some(profile),
             ..
-        } => return Err(NotPressed::PlaysFor(profile)),
+        } => {
+            let named = match profile {
+                PlayFor::Profile(profile) => profile.to_string(),
+                PlayFor::Active => "active".into(),
+                PlayFor::Household => "household".into(),
+            };
+            return Err(NotPressed::PlaysFor(named));
+        }
         RuleAction::SwitchProfile(profile) => Target::Profile(profile),
         RuleAction::Command(command) => Target::Command(command),
         RuleAction::Scene { steps, .. } => {
@@ -5705,8 +5717,12 @@ fn rule_action(
         // refused: what plays for it goes into its history, and acting as a private profile is a grant of a user's that
         // a rule has no way to hold (ADR 0013).
         "play" => {
+            // `active` and `household` are words for the station's active profile and the household's profile, not
+            // keys: a profile keyed `active` is not named here (ADR 0043).
             let profile = match &with.profile {
                 None => Some(None),
+                Some(word) if word.to_string() == "active" => Some(Some(PlayFor::Active)),
+                Some(word) if word.to_string() == "household" => Some(Some(PlayFor::Household)),
                 Some(profile) => match document.profiles.get(profile) {
                     None => {
                         problem(
@@ -5725,7 +5741,7 @@ fn rule_action(
                         );
                         None
                     }
-                    Some(_) => Some(Some(profile.clone())),
+                    Some(_) => Some(Some(PlayFor::Profile(profile.clone()))),
                 },
             };
             let item_at = format!("{at}.with.item");

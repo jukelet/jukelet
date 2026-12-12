@@ -1491,12 +1491,12 @@ fn what_plays_streams_with_its_owner_s_account_whoever_acts() {
         "lullaby-of-the-household": {
             "scope": "household",
             "when": { "press": "home/louder" },
-            "then": [ { "do": "play", "with": { "item": LULLABY } } ]
+            "then": [ { "do": "play", "with": { "item": LULLABY, "profile": "household" } } ]
         },
-        "lullaby-for-mia": {
+        "lullaby-on-a-press": {
             "scope": "household",
             "when": { "press": "home/quieter" },
-            "then": [ { "do": "play", "with": { "item": LULLABY, "profile": "mia" } } ]
+            "then": [ { "do": "play", "with": { "item": LULLABY } } ]
         }
     });
     let config = config(written);
@@ -1520,8 +1520,9 @@ fn what_plays_streams_with_its_owner_s_account_whoever_acts() {
     assert_eq!(play(&mut core, Some("mia")), Some(Some(slug("kids"))));
     assert_eq!(play(&mut core, Some("dad")), Some(Some(slug("family"))));
     assert_eq!(play(&mut core, None), Some(Some(slug("family"))));
-    // Mia is active. The household's rule plays the lullaby for the household's profile, which hears the service with
-    // the default account; the other plays it for Mia, with hers.
+    // Mia is active. The rule that says `household` plays the lullaby for the household's profile, which hears the
+    // service with the default account; the other, which a press set off and names no profile, plays it for Mia, with
+    // hers.
     let rule = |core: &mut Core, key: usize| {
         let outputs = press(core, key);
         let (play, _) = asked(&outputs).expect("the rule's play is asked for");

@@ -59,7 +59,8 @@ station listens as a private profile, an assistant does not act as it: the comma
 station's surfaces, sets its volume or runs a scene there, and does not ask what the node would do as the station's
 profile, such as a search that names no profile. The household's own profile, where no station offers it, and a profile
 the household no longer has, whose session plays on, count as private too. So the assistant is told only that something
-plays while a rule of the household plays for the household's own profile, as a rule does that names no profile.
+plays while a rule of the household plays for the household's own profile, as a rule at a time of day does that
+names no profile.
 
 The rest is not offered: changing the configuration, reading what it overrides, setting the node up, managing or
 listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit. An assistant that
