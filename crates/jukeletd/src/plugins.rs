@@ -88,6 +88,9 @@ pub struct Linked {
     /// did reaches the node.
     #[cfg(feature = "spotify")]
     connects: RefCell<Vec<ConnectOf>>,
+    /// Whether the Spotify sources speak to the demo's made-up service in place of Spotify's.
+    #[cfg(feature = "spotify")]
+    made_up_service: bool,
 }
 
 /// What a build without the feature `spotify` says of the plugins `spotify` and `spotify-connect`.
@@ -233,6 +236,22 @@ impl Linked {
         }
     }
 
+    /// The plugins of the demo, whose Spotify sources speak to the made-up service of [`crate::made_up`] if
+    /// `made_up` says so; a program without the Spotify plugin has no such sources.
+    #[must_use]
+    pub fn with_made_up_service(self, made_up: bool) -> Self {
+        #[cfg(feature = "spotify")]
+        return Self {
+            made_up_service: made_up,
+            ..self
+        };
+        #[cfg(not(feature = "spotify"))]
+        {
+            let _ = made_up;
+            self
+        }
+    }
+
     /// The plugins with the system's clock never trusted, if `untrusted`: what a plugin reads off the clock and
     /// keeps, as the time of a sign-in, is then kept as unsure.
     #[must_use]
@@ -305,7 +324,10 @@ impl Linked {
             .entry(app.client_id.clone())
             .or_default()
             .clone();
-        let exchange = spotify_exchange(requests);
+        let (hosts, exchange) = match self.made_up_service {
+            true => (crate::made_up::hosts(), crate::made_up::exchange()),
+            false => (Hosts::default(), spotify_exchange(requests)),
+        };
         // The time of a sign-in is trusted when the system says its clock is synchronised, as the node's is.
         let clock = match self.untrusted_clock {
             true => jukelet_host::clock::SystemClock::untrusted(),
@@ -338,7 +360,7 @@ impl Linked {
                 }
                 let client = Client::new(
                     app.clone(),
-                    Hosts::default(),
+                    hosts.clone(),
                     account.as_str(),
                     exchange.clone(),
                     Arc::new(seconds_now),

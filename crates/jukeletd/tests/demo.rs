@@ -258,3 +258,79 @@ fn a_demo_that_requires_signing_in_says_its_setup_code_and_answers_nobody_else()
     assert_eq!(status, 401, "{body}");
     assert!(body.contains("not-signed-in"), "{body}");
 }
+
+/// With the made-up service, the demo has a Spotify source whose account is signed in from a page of the demo, with
+/// the code the service's page would give: the program answers for the service itself, without a network.
+#[cfg(feature = "spotify")]
+#[test]
+fn the_made_up_service_signs_an_account_in_from_a_page_of_the_demo() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-made-up-service");
+    let demo = start_with(&folder, &["--made-up-service"]);
+    let (status, overview) = request(&demo.address, "GET", "/api/v1/queries/node.overview", "");
+    assert_eq!(status, 200, "{overview}");
+    assert!(
+        overview.contains("\"plugin\":\"spotify\",\"refuses\":false,\"source\":\"music\"")
+            && overview.contains("\"account\":\"family\"")
+            && overview.contains("\"signed-in\":false"),
+        "{overview}"
+    );
+    // A page of the demo begins the sign-in: its origin is in the state, after the check.
+    let page = format!("http://{}", demo.address);
+    let begin = format!("{{\"source\":\"music\",\"account\":\"family\",\"origin\":\"{page}\"}}");
+    let (status, begun) = command(&demo.address, "account.sign-in.begin", &page, &begin);
+    assert_eq!(status, 200, "{begun}");
+    assert!(
+        begun.contains("\"open\":\"https://accounts.example/authorize?client_id="),
+        "{begun}"
+    );
+    assert!(
+        begun.contains("redirect_uri=https%3A%2F%2Fauth.jukelet.org%2Fcallback"),
+        "{begun}"
+    );
+    let (_, state) = begun.split_once("&state=").expect("a state");
+    let state = state.split('&').next().unwrap();
+    // The page completes it with the code it was sent; the made-up service is asked on another thread.
+    let complete = format!("{{\"state\":\"{state}\",\"code\":\"made-up-code\"}}");
+    let started = Instant::now();
+    let completed = loop {
+        let (status, completed) =
+            command(&demo.address, "account.sign-in.complete", &page, &complete);
+        assert_eq!(status, 200, "{completed}");
+        if !completed.contains("\"pending\"") {
+            break completed;
+        }
+        assert!(started.elapsed() < Duration::from_secs(10), "{completed}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(completed.contains("\"state\":\"signed-in\""), "{completed}");
+    assert!(
+        completed.contains("\"who\":\"Ada (made up)\""),
+        "{completed}"
+    );
+}
+
+/// A command sent as a page of the demo sends it: with the page's origin.
+#[cfg(feature = "spotify")]
+fn command(address: &str, name: &str, origin: &str, body: &str) -> (u16, String) {
+    let mut stream = TcpStream::connect(address).expect("the demo accepts connections");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let head = format!(
+        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {address}\r\nOrigin: {origin}\r\nConnection: close\r\n\
+         Content-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    stream
+        .write_all(format!("{head}{body}").as_bytes())
+        .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    let status = (answer.split(' ').nth(1))
+        .and_then(|status| status.parse().ok())
+        .expect("a status");
+    let body = (answer.split_once("\r\n\r\n"))
+        .map(|(_, body)| body.to_owned())
+        .unwrap_or_default();
+    (status, body)
+}
