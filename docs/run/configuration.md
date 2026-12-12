@@ -111,7 +111,23 @@ started plays on, the integration is told `private` in place of the profile, of 
 keys show, and whether it plays or is paused; it cannot press that station's keys. Since it is told when each item
 starts, it can tell how long the items played, though not which they were.
 
-This version has no integration plugin for a household yet.
+The plugin `mqtt` keeps the state of every station and speaker on an MQTT broker of the house, as Mosquitto, for
+a home automation system such as Home Assistant:
+
+```yaml
+integrations:
+  home-assistant:
+    plugin: mqtt
+    settings:
+      broker: mqtt://broker.example
+      user: jukelet
+      password: { secret: mqtt-password }
+```
+
+Then `jukeletd secret mqtt-password --state /var/lib/jukelet` asks for the broker's password. The broker gets the
+profile active on each station and what each speaker plays, under the topic `jukelet`; while a private profile listens,
+it gets `private` in their place, as above. The connection is not encrypted, so the broker belongs on the household's
+own network.
 
 ## The state folder
 
