@@ -42,6 +42,15 @@ pub const SECTION: &str = "rule-templates";
 /// The hole that stands for the key of the rule made from a template.
 const RULE_HOLE: &str = "rule";
 
+/// The fields of a template, which [`expand`] reads and the configuration's JSON Schema allows.
+pub const TEMPLATE_FIELDS: [&str; 2] = ["parameters", "rule"];
+
+/// The fields of a template's parameter, which [`expand`] reads and the configuration's JSON Schema allows.
+pub const PARAMETER_FIELDS: [&str; 5] = ["type", "default", "optional", "min", "max"];
+
+/// The fields of a rule made from a template, which [`expand`] reads and the configuration's JSON Schema allows.
+pub const MADE_RULE_FIELDS: [&str; 3] = ["template", "with", "scope"];
+
 /// The longest duration a parameter takes, in milliseconds: a day.
 const LONGEST_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -319,8 +328,9 @@ fn read(at: &str, written: &Value, problem: &mut impl FnMut(String, String)) -> 
     };
     let mut fine = true;
     for field in written.keys() {
-        if field != "parameters" && field != "rule" {
-            let message = format!("unknown field `{field}`, expected `parameters` or `rule`");
+        if !TEMPLATE_FIELDS.contains(&field.as_str()) {
+            let expected = listed(&TEMPLATE_FIELDS, "or");
+            let message = format!("unknown field `{field}`, expected {expected}");
             problem(format!("{at}.{field}"), message);
             fine = false;
         }
@@ -420,10 +430,9 @@ fn parameter_of(
     };
     let mut fine = true;
     for field in written.keys() {
-        if !["type", "default", "optional", "min", "max"].contains(&field.as_str()) {
-            let message = format!(
-                "unknown field `{field}`, expected `type`, `default`, `optional`, `min` or `max`"
-            );
+        if !PARAMETER_FIELDS.contains(&field.as_str()) {
+            let expected = listed(&PARAMETER_FIELDS, "or");
+            let message = format!("unknown field `{field}`, expected {expected}");
             problem(format!("{at}.{field}"), message);
             fine = false;
         }
@@ -500,6 +509,16 @@ fn parameter_of(
     fine.then_some(parameter)
 }
 
+/// Fields as a problem names them: `` `a`, `b` or `c` `` with `last` as `or`.
+fn listed(fields: &[&str], last: &str) -> String {
+    let quoted: Vec<String> = fields.iter().map(|field| format!("`{field}`")).collect();
+    match quoted.split_last() {
+        Some((only, [])) => only.clone(),
+        Some((final_one, rest)) => format!("{} {last} {final_one}", rest.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// The holes of a value, each with the place of its first use.
 fn holes(value: &Value, at: &str, found: &mut BTreeMap<String, String>) {
     match value {
@@ -539,10 +558,10 @@ fn make(
 ) -> Option<Map<String, Value>> {
     let mut fine = true;
     for field in written.keys() {
-        if !["template", "with", "scope"].contains(&field.as_str()) {
+        if !MADE_RULE_FIELDS.contains(&field.as_str()) {
+            let fields = listed(&MADE_RULE_FIELDS, "and");
             let message = format!(
-                "a rule made from a template writes only `template`, `with` and `scope`; `{field}` belongs in \
-                 the template"
+                "a rule made from a template writes only {fields}; `{field}` belongs in the template"
             );
             problem(format!("{at}.{field}"), message);
             fine = false;

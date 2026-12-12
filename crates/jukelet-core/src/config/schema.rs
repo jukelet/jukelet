@@ -127,7 +127,8 @@ impl JsonSchema for WrittenRule {
 
 /// A rule made from a template of `rule-templates`: the template, the values of its parameters and the rule's own
 /// scope. Everything else the rule says is the template's.
-// The shape `templates::expand` reads; only the schema uses this type.
+// The shape `templates::expand` reads; only the schema uses this type. A test holds its fields to
+// `templates::MADE_RULE_FIELDS`.
 #[derive(JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(dead_code, reason = "a shape for the schema, never made")]
@@ -143,7 +144,8 @@ struct TemplatedRule {
 
 /// A rule template: a rule with holes, and the parameters whose values fill them. A hole is a whole value of the rule
 /// that is `$` and a parameter's name, or `$rule`, the key of the rule made from the template.
-// The shape `templates::expand` reads; only the schema uses this type.
+// The shape `templates::expand` reads; only the schema uses this type. A test holds its fields to
+// `templates::TEMPLATE_FIELDS`.
 #[derive(JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(dead_code, reason = "a shape for the schema, never made")]
@@ -156,7 +158,8 @@ pub(super) struct RuleTemplate {
 }
 
 /// A parameter of a rule template.
-// The shape `templates::expand` reads; only the schema uses this type.
+// The shape `templates::expand` reads; only the schema uses this type. A test holds its fields to
+// `templates::PARAMETER_FIELDS`.
 #[derive(JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(dead_code, reason = "a shape for the schema, never made")]
