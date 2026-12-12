@@ -13,8 +13,9 @@ use jukelet_host::node::Node;
 use jukelet_plugin_api::types::ItemKind;
 use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
 
-/// A catalogue with an artist of two albums, an artist whose only album holds nothing and an artist whose first
-/// release is one track. Every identifier is made up.
+/// A catalogue with an artist of two albums, an artist whose only album holds nothing, an artist whose first release
+/// is one track, a composer whose recital holds a track of another composer, and an artist whose source keeps its
+/// tracks inside their albums only. Every identifier is made up.
 fn with_artists() -> SimulatedSource {
     let track = |id: &str| Entry::track(id, id, stream(&format!("https://files.example/{id}")));
     SimulatedSource::new(vec![
@@ -51,6 +52,33 @@ fn with_artists() -> SimulatedSource {
             ],
         )
         .with_kind(Some(ItemKind::Artist)),
+        Entry::folder(
+            "composer",
+            "The Composer",
+            vec![Entry::folder(
+                "composer/recital",
+                "Recital",
+                vec![
+                    track("composer/recital/other")
+                        .kept_in(&["composer/recital", "another-composer"]),
+                    track("composer/recital/own"),
+                ],
+            )],
+        )
+        .with_kind(Some(ItemKind::Artist)),
+        Entry::folder(
+            "loose",
+            "The Loose",
+            vec![Entry::folder(
+                "loose/album",
+                "Album",
+                vec![
+                    track("loose/album/1").kept_in(&["loose/album"]),
+                    track("loose/album/2").kept_in(&["loose/album"]),
+                ],
+            )],
+        )
+        .with_kind(Some(ItemKind::Artist)),
     ])
 }
 
@@ -68,7 +96,7 @@ outputs:
 stations:
   demo:
     surfaces:
-      - {{ plugin: virtual-surface, settings: {{ rows: 2, columns: 3, size: 72 }} }}
+      - {{ plugin: virtual-surface, settings: {{ rows: 3, columns: 3, size: 72 }} }}
     output: browser/tab
     default-profile: family
 profiles:
@@ -83,6 +111,8 @@ screens:
       quiet: {{ order: 30, item: {{ source: music, path: quiet }}{behaviours} }}
       next: {{ order: 40, action: playback.next }}
       solo: {{ order: 50, item: {{ source: music, path: solo }}{behaviours} }}
+      composer: {{ order: 60, item: {{ source: music, path: composer }}{behaviours} }}
+      loose: {{ order: 70, item: {{ source: music, path: loose }}{behaviours} }}
 "#
     )
 }
@@ -97,8 +127,12 @@ fn start(behaviours: &str, household: &str) -> (Node, Simulators) {
 }
 
 fn press(node: &mut Node, plugins: &Simulators, column: u8) -> Vec<Event> {
+    press_at(node, plugins, 0, column)
+}
+
+fn press_at(node: &mut Node, plugins: &Simulators, row: u8, column: u8) -> Vec<Event> {
     let surface = plugins.surface.borrow().clone().unwrap();
-    surface.borrow_mut().press("deck", 0, column).unwrap();
+    surface.borrow_mut().press("deck", row, column).unwrap();
     node.pump();
     node.take_events()
 }
@@ -157,6 +191,31 @@ fn an_artist_entered_to_play_plays_the_tracks_of_its_albums() {
     assert_eq!(next(&mut node, &plugins), Some(item("band/one/2")));
     assert_eq!(next(&mut node, &plugins), Some(item("band/two/1")));
     assert_eq!(next(&mut node, &plugins), None, "the last");
+}
+
+#[test]
+fn an_artist_plays_only_its_own_tracks_of_an_album_it_shares() {
+    let (mut node, plugins) = start(PLAY, "");
+    // The recital's first track is another composer's, which its source keeps inside that composer.
+    let events = press_at(&mut node, &plugins, 1, 2);
+    assert_eq!(
+        played(&events),
+        [item("composer/recital/own")],
+        "{events:?}"
+    );
+    assert_eq!(
+        next(&mut node, &plugins),
+        None,
+        "the other composer's track does not follow"
+    );
+}
+
+#[test]
+fn an_artist_whose_source_keeps_tracks_only_in_albums_plays_them_all() {
+    let (mut node, plugins) = start(PLAY, "");
+    let events = press_at(&mut node, &plugins, 2, 0);
+    assert_eq!(played(&events), [item("loose/album/1")], "{events:?}");
+    assert_eq!(next(&mut node, &plugins), Some(item("loose/album/2")));
 }
 
 #[test]

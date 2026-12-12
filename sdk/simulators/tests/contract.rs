@@ -111,6 +111,7 @@ fn catalogue() -> Vec<Node> {
             policy: Default::default(),
             only: None,
             listed: false,
+            kept_in: None,
         }
         .with_picture(Picture {
             media_type: "image/jpeg".into(),

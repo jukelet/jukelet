@@ -8588,8 +8588,10 @@ struct ArtistAwaited {
 /// entered to play): the artist is the item itself where the source describes it as one, and else the first of its
 /// ancestors that the source describes so; its albums the first [`ARTIST_ALBUMS`] of its
 /// entries that hold entries, as the source lists them, and their entries are listed as a press to play lists a
-/// container's. With `first`, those albums are listed only until they hold [`ARTIST_FIRST_TRACKS`] entries. None if
-/// no ancestor is an artist.
+/// container's. Of an album the entries are those inside the artist, as its source keeps them: a service lists under
+/// an artist albums the artist only shares, as a recital of several composers, whose other tracks are not the
+/// artist's. A source that keeps no entry inside the artist has all of them listed. With `first`, those albums are
+/// listed only until they hold [`ARTIST_FIRST_TRACKS`] entries. None if no ancestor is an artist.
 fn artist_albums(
     instance: &mut SourceInstance,
     external: &str,
@@ -8601,18 +8603,22 @@ fn artist_albums(
     let before = std::mem::replace(&mut instance.plugin.through, true);
     let albums = albums_of_the_artist(instance, external, account);
     instance.plugin.through = before;
-    let Some(albums) = albums? else {
+    let Some((artist, albums)) = albums? else {
         return Ok(None);
     };
+    let artist = ItemId::derive(&instance.instance.plugin, &artist);
+    let of_the_artist = |entry: &Listed| entry.item.ancestors.contains(&artist);
     // An album that cannot be listed is said and left out: the others still play. An answer on its way is waited
     // for, and with no album listed the artist was not.
-    let mut listed = Vec::new();
+    let (mut listed, mut all) = (Vec::new(), Vec::new());
     let (mut any, mut failed) = (false, None);
     for album in albums {
         match children(instance, &album, account, said, false, true) {
             Ok(entries) => {
                 any = true;
-                listed.extend(entries);
+                let (own, others): (Vec<_>, Vec<_>) = entries.into_iter().partition(of_the_artist);
+                listed.extend(own);
+                all.extend(others);
                 if first && listed.len() >= ARTIST_FIRST_TRACKS {
                     break;
                 }
@@ -8624,18 +8630,22 @@ fn artist_albums(
             }
         }
     }
+    // A source that keeps no entry inside the artist, as one that keeps a track only inside its album, plays all.
+    if listed.is_empty() {
+        listed = all;
+    }
     match failed {
         Some(why) if !any => Err(Listing::Failed(why)),
         _ => Ok(Some(listed)),
     }
 }
 
-/// The identifiers of the first albums of the artist of the item `external`, as [`artist_albums`] finds them.
+/// The artist of the item `external`, and the identifiers of its first albums, as [`artist_albums`] finds them.
 fn albums_of_the_artist(
     instance: &mut SourceInstance,
     external: &str,
     account: Option<&str>,
-) -> Result<Option<Vec<String>>, Listing> {
+) -> Result<Option<(String, Vec<String>)>, Listing> {
     let whom = || account.map(str::to_owned);
     let source = &mut instance.plugin;
     let described = source.get(external.to_owned(), whom()).map_err(failed)?;
@@ -8655,14 +8665,17 @@ fn albums_of_the_artist(
         cursor: None,
         limit: ARTIST_ALBUMS as u32,
     };
-    let albums = source.children(artist, page, whom()).map_err(failed)?;
-    Ok(Some(
+    let albums = source
+        .children(artist.clone(), page, whom())
+        .map_err(failed)?;
+    Ok(Some((
+        artist,
         (albums.items.into_iter())
             .filter(|album| album.has_children)
             .take(ARTIST_ALBUMS)
             .map(|album| album.external)
             .collect(),
-    ))
+    )))
 }
 
 /// Why a call that lists failed: a source that answers `timeout` is waited for, and so is one whose service asks to

@@ -26,8 +26,10 @@
 //! One request describes one item: the service has no request for several. A list is asked in pages of at most
 //! fifty, and an item is described the same from every list it is in, so an album's tracks and a show's episodes,
 //! which the service lists without their album or show, are described with a request for that album or show, kept
-//! for [`REMEMBERED`] seconds. An album is kept under its first artist, and a track under its album and that artist,
-//! as their ancestors, so that what plays after a track by its artist can be found (`core.next: artist`). An album
+//! for [`REMEMBERED`] seconds. An album is kept under its first artist, and a track under its album and its own
+//! artists, as their ancestors, so that what plays after a track by its artist can be found (`core.next: artist`), and
+//! so that the tracks of an artist are told from the others of an album the service lists under the artist, as a
+//! recital of several composers is. An album
 //! that a list describes is remembered as the container of its tracks, as one asked for is, so that its tracks are
 //! listed with one request.
 //!
@@ -347,8 +349,6 @@ struct Parent {
     uri: String,
     name: Option<String>,
     artwork: Option<Artwork>,
-    /// The artist an album is kept under, which its tracks are inside too.
-    artist: Option<String>,
 }
 
 impl Parent {
@@ -357,9 +357,6 @@ impl Parent {
             uri: thing.uri(key(value)?),
             name: name(value).map(str::to_owned),
             artwork: picture(value),
-            artist: (thing == Thing::Album)
-                .then(|| first_artist(value))
-                .flatten(),
         })
     }
 
@@ -370,10 +367,25 @@ impl Parent {
                 uri: item.external.clone(),
                 name: Some(item.title.clone()),
                 artwork: item.artwork.clone(),
-                artist: item.ancestors.first().cloned(),
             },
         )
     }
+}
+
+/// The URIs of the artists an object names, each once, in its order.
+fn artists(value: &Value) -> Vec<String> {
+    let mut uris: Vec<String> = Vec::new();
+    let listed = (value.get("artists").and_then(Value::as_array)).map_or(&[][..], Vec::as_slice);
+    for uri in listed
+        .iter()
+        .filter_map(key)
+        .map(|key| Thing::Artist.uri(key))
+    {
+        if !uris.contains(&uri) {
+            uris.push(uri);
+        }
+    }
+    uris
 }
 
 /// The URI of the first artist an object names, as an album's: the artist it is kept under.
@@ -382,8 +394,8 @@ fn first_artist(value: &Value) -> Option<String> {
     Some(Thing::Artist.uri(key(artist)?))
 }
 
-/// A track, with its album's picture and inside its album and the album's artist. The album is in the track where the
-/// service describes a track whole, and is `given` where it lists the tracks of an album.
+/// A track, with its album's picture and inside its album and its own artists, the first first. The album is in the
+/// track where the service describes a track whole, and is `given` where it lists the tracks of an album.
 fn track(value: &Value, given: Option<&Parent>) -> Option<Item> {
     let own = (value.get("album")).and_then(|album| Parent::of(Thing::Album, album));
     let parent = own.as_ref().or(given);
@@ -399,9 +411,8 @@ fn track(value: &Value, given: Option<&Parent>) -> Option<Item> {
                 disc: number(value, "disc_number"),
                 track,
             }),
-        ancestors: (parent.into_iter())
-            .flat_map(|album| [Some(album.uri.clone()), album.artist.clone()])
-            .flatten()
+        ancestors: (parent.map(|album| album.uri.clone()).into_iter())
+            .chain(artists(value))
             .collect(),
         ..base
     })
