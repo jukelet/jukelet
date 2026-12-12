@@ -11,6 +11,7 @@
 
 use super::{Diagnostic, Place, data, keys, places, segments, shown};
 use crate::pictures::open_below;
+#[cfg(feature = "native")]
 use crate::storage::lock::{self, Held, NotHeld};
 use jukelet_core::config::pack::{self, ManifestDocument, Misfit, Written};
 use jukelet_core::config::{Document, Problem};
@@ -440,6 +441,7 @@ fn read_document(folder: &Path, inside: &Path) -> Result<String, String> {
 /// file with another name too, anything that is neither a file nor a folder, more than [`PACK_FILES`] files and more
 /// than [`PACK_BYTES`] bytes together end the copy, and nothing is put in place. So does a copy that is not the pack as
 /// it was checked: what was shown of it is what is imported.
+#[cfg(feature = "native")]
 pub fn install(folder: &Path, packs: &Path, checked: &Checked) -> Result<PathBuf, String> {
     let namespace = &checked.manifest.namespace;
     let at = packs.join(namespace.as_str());
@@ -497,6 +499,7 @@ pub fn install(folder: &Path, packs: &Path, checked: &Checked) -> Result<PathBuf
 }
 
 /// Holds [`IMPORT_LOCK`] of the folder of packs `packs`, or says why it cannot.
+#[cfg(feature = "native")]
 fn importing(packs: &Path) -> Result<Held, String> {
     lock::hold_file(&packs.join(IMPORT_LOCK)).map_err(|refused| match refused {
         NotHeld::Taken => format!(
@@ -514,12 +517,14 @@ fn importing(packs: &Path) -> Result<Held, String> {
 /// Takes the pack of `namespace` out of the folder of packs `packs` again, as an import that cannot be finished does:
 /// it is first given the name of the folder an import copies into, which no node reads, in one step, and then taken
 /// away, so that a node sees it go whole. It holds [`IMPORT_LOCK`] meanwhile, as [`install`] does.
+#[cfg(feature = "native")]
 pub fn withdraw(packs: &Path, namespace: &Slug) -> Result<(), String> {
     let _held = importing(packs)?;
     take_out(packs, namespace)
 }
 
 /// What [`withdraw`] does, by one that holds [`IMPORT_LOCK`] already.
+#[cfg(feature = "native")]
 fn take_out(packs: &Path, namespace: &Slug) -> Result<(), String> {
     let at = packs.join(namespace.as_str());
     let aside = packs.join(format!("{IMPORTING}{namespace}"));
@@ -532,6 +537,7 @@ fn take_out(packs: &Path, namespace: &Slug) -> Result<(), String> {
 
 /// Takes away what stands at `path`, a folder with all in it or anything else, without following a link; nothing
 /// there is no error.
+#[cfg(feature = "native")]
 fn take_away(path: &Path) -> std::io::Result<()> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -542,6 +548,7 @@ fn take_away(path: &Path) -> std::io::Result<()> {
 }
 
 /// Makes durable what the folder `folder` names, where the system does that by syncing the folder.
+#[cfg(feature = "native")]
 fn sync(folder: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     std::fs::File::open(folder)?.sync_all()?;
@@ -552,6 +559,7 @@ fn sync(folder: &Path) -> std::io::Result<()> {
 
 /// Copies the files and folders below `inside`, a folder of the pack at `folder` given by its path inside it, to the
 /// same paths below `to`, as [`install`] says, with `size` what was copied before.
+#[cfg(feature = "native")]
 fn copy_below(folder: &Path, inside: &Path, to: &Path, size: &mut Size) -> Result<(), String> {
     let at = folder.join(inside);
     let unreadable = |error| format!("{}: the folder cannot be read: {error}", at.display());
