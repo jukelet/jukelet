@@ -3,9 +3,11 @@
 //! It is derived from the types a document is read into, so that what the schema allows and what the program reads
 //! cannot drift apart: a section, a field or a word that the types know is in the schema, and one they refuse is not.
 //! It describes the shape of the **effective** document, the merge of the layers, as it is before the rules made from
-//! templates take the place of the rules that name them. What [`super::validate`] checks beyond the shape
-//! (references between entities, ranges, times written as text, a field that needs another) is not in it, and
-//! neither are the values of behaviours and the settings of plugins, which the node knows only when it runs.
+//! templates take the place of the rules that name them. The texts that [`super::validate`] reads with a grammar,
+//! times, periods and anchors, have the grammar's pattern, which sits beside its reader and which a test of the host
+//! holds to it. What `validate` checks beyond that (references between entities, ranges, how long a time may be, a
+//! field that needs another) is not in it, and neither are the values of behaviours and the settings of plugins,
+//! which the node knows only when it runs.
 //! `schemas/config.json` at the root of the repository is this function's output, and a test keeps it in step.
 
 use super::templates::parameter_types;
@@ -29,10 +31,10 @@ const TITLE: &str = "Jukelet configuration document";
 /// program that reads only the schema learns it here.
 const DESCRIPTION: &str = "A configuration document of a Jukelet node: the merge of the household's layers, as the \
     node reads it. A file of one layer that overrides part of an entity, or removes one with `$remove`, need not \
-    follow it.\n\nThe node checks more than this schema says: ranges, durations and times of day written as text, \
-    references between entities (a screen, a profile or a source named elsewhere), a rule made from a template \
-    against the template, and that what must say exactly one of several fields, such as a trigger, a condition or a \
-    restriction, says one. A whole number written with a fraction, as `50.0`, is refused too. The settings of plugins \
+    follow it.\n\nThe node checks more than this schema says: ranges; how long a time or a period written as text \
+    may be, which its pattern here does not bound; references between entities (a screen, a profile or a source \
+    named elsewhere); a rule made from a template against the template; and that what must say exactly one of \
+    several fields, such as a trigger, a condition or a restriction, says one. A whole number written with a fraction, as `50.0`, is refused too. The settings of plugins \
     and the values of behaviours are free-form here: the plugins and the behaviours say what they take.";
 
 /// The JSON Schema, draft 2020-12, of a configuration document of the schema version this program reads
