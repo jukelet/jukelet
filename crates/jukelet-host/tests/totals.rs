@@ -14,6 +14,7 @@ use jukelet_core::storage::{
 use jukelet_core::time::Date;
 use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
+use jukelet_host::history::fold::{Rebuilt, rebuild};
 use jukelet_host::node::Node;
 use serde_json::{Value as Json, json};
 use std::cell::{Cell, RefCell};
@@ -317,6 +318,45 @@ fn a_fold_the_store_did_not_keep_is_made_again_once() {
     );
 }
 
+/// A record of the fold that cannot be read stops the fold of that history, which the log says once with what makes
+/// the totals again, and no other; a rebuild makes them again, and the node goes on from it.
+#[test]
+fn an_unreadable_record_of_the_fold_waits_for_a_rebuild() {
+    let store = Watched::default();
+    store.record("mia", &plays(1, 3, "2026-12-03"));
+    store.record("leo", &plays(1, 3, "2026-12-03"));
+    (store.kept.borrow_mut())
+        .apply(vec![Write::Put {
+            collection: "history-folded".into(),
+            key: "mia".into(),
+            value: b"not a record".to_vec(),
+        }])
+        .unwrap();
+    let mut node = node_on("unreadable", &store);
+    node.advance(TICK);
+    a_minute(&mut node);
+    assert_eq!(store.folded("leo").map(|folded| folded.position), Some(6));
+    let said = node.take_log();
+    let stopped: Vec<&String> = (said.iter())
+        .filter(|line| line.contains("jukeletd history rebuild"))
+        .collect();
+    assert_eq!(stopped.len(), 1, "{said:?}");
+    assert!(
+        stopped[0].starts_with("the record of the totals of mia cannot be read"),
+        "{said:?}"
+    );
+    assert!(store.totals("mia").is_empty());
+
+    let mut kept = store.clone();
+    let rebuilt = rebuild(&mut kept, &"mia".parse().unwrap()).unwrap();
+    assert_eq!(rebuilt.from, Some("2026-12-03".parse().unwrap()));
+    store.record("mia", &plays(4, 4, "2026-12-03"));
+    a_minute(&mut node);
+    let (whole, days) = store.folded_at_once("mia");
+    assert_eq!(store.totals("mia"), days);
+    assert_eq!(store.folded("mia"), Some(whole));
+}
+
 /// `history.list` with a period that begins on a date begins where the day index says: a period late in a long
 /// history is reached in one answer. Over a history whose dates go back and forth and that has plays without a date,
 /// every period gives the plays, and counts the plays without a date, that a reading from the first entry gives.
@@ -417,4 +457,109 @@ fn a_period_begins_where_the_day_index_says_with_the_same_plays() {
             assert_eq!(undated, without, "from {from} to {to:?}");
         }
     }
+}
+
+/// A rebuild makes the totals, the day index and the record of the fold as the node's fold makes them, of the days from
+/// the first that the history holds on, and keeps the totals of earlier days as they were; made again, it changes
+/// nothing.
+#[test]
+fn a_rebuild_makes_the_totals_of_the_days_the_history_holds() {
+    let mut store = Watched::default();
+    store.record("mia", &plays(1, 4, "2026-12-03"));
+    store.record("mia", &plays(5, 6, "2026-12-04"));
+    let profile = "mia".parse().unwrap();
+    let old = Day {
+        version: 1,
+        all: recorded::Count {
+            plays: 7,
+            heard_ms: 7_000,
+        },
+        ..Day::default()
+    };
+    let wrong = Day {
+        version: 1,
+        all: recorded::Count {
+            plays: 99,
+            heard_ms: 0,
+        },
+        ..Day::default()
+    };
+    let put = |key: &str, day: &Day| Write::Put {
+        collection: "history-totals/mia".into(),
+        key: key.into(),
+        value: serde_json::to_vec(day).unwrap(),
+    };
+    (store.kept.borrow_mut())
+        .apply(vec![
+            // A day whose plays retention erased, a day the history holds with other totals, and one it has no plays of.
+            put("2026-11-01", &old),
+            put("2026-12-03", &wrong),
+            put("2026-12-05", &wrong),
+            Write::Put {
+                collection: "history-days/mia".into(),
+                key: "2026-11-01".into(),
+                value: b"1".to_vec(),
+            },
+        ])
+        .unwrap();
+    let rebuilt = rebuild(&mut store, &profile).unwrap();
+    assert_eq!(
+        rebuilt,
+        Rebuilt {
+            entries: 12,
+            unreadable: 0,
+            from: Some("2026-12-03".parse().unwrap()),
+            made: 2,
+            kept: 1,
+        }
+    );
+    let (whole, mut days) = store.folded_at_once("mia");
+    days.insert("2026-11-01".parse().unwrap(), old.clone());
+    assert_eq!(store.totals("mia"), days);
+    assert_eq!(store.folded("mia"), Some(whole));
+    assert_eq!(
+        store.index("mia"),
+        [
+            ("2026-12-03".to_owned(), "1".to_owned()),
+            ("2026-12-04".to_owned(), "9".to_owned())
+        ]
+    );
+    let kept = |store: &Watched| (store.totals("mia"), store.index("mia"), store.folded("mia"));
+    let before = kept(&store);
+    rebuild(&mut store, &profile).unwrap();
+    assert_eq!(kept(&store), before, "a rebuild made again changes nothing");
+
+    // A history with no play with a date keeps every total.
+    let mut store = Watched::default();
+    store.record(
+        "leo",
+        &[
+            started(1, "tab", None),
+            ended(1, 10),
+            Json::String("not an entry".into()),
+        ],
+    );
+    (store.kept.borrow_mut())
+        .apply(vec![Write::Put {
+            collection: "history-totals/leo".into(),
+            key: "2026-11-01".into(),
+            value: serde_json::to_vec(&old).unwrap(),
+        }])
+        .unwrap();
+    let rebuilt = rebuild(&mut store, &"leo".parse().unwrap()).unwrap();
+    assert_eq!(
+        rebuilt,
+        Rebuilt {
+            entries: 3,
+            unreadable: 1,
+            from: None,
+            made: 0,
+            kept: 1,
+        }
+    );
+    assert_eq!(
+        store.index("leo"),
+        [("undated/00000000000000000001".to_owned(), String::new())]
+    );
+    assert_eq!(store.folded("leo").map(|folded| folded.position), Some(3));
 }

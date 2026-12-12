@@ -28,6 +28,9 @@ pub(crate) const FOLDED: &str = "history-folded";
 /// however far behind the totals are.
 pub(crate) const FOLD_AT_ONCE: u64 = 1_000;
 
+/// How many entries of a journal are read from the store at once.
+const READ_AT_ONCE: u64 = 1_000;
+
 /// The keys of the day index that name a start without a date, before its position.
 const UNDATED: &str = "undated/";
 
@@ -237,6 +240,140 @@ pub(crate) fn first_position(
     Ok(Some(first))
 }
 
+/// What a rebuild of a profile's totals did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Rebuilt {
+    /// How many entries of the journal it read.
+    pub entries: u64,
+    /// How many of them could not be read, which count to nothing.
+    pub unreadable: u64,
+    /// The first date whose totals it made again: that of the first start with a date in the journal. None where the
+    /// journal has none.
+    pub from: Option<Date>,
+    /// How many days' totals it made from that date on.
+    pub made: usize,
+    /// How many days' totals before that date it kept as they were.
+    pub kept: usize,
+}
+
+/// Makes the totals of `profile`'s history, its day index and the record of its fold again from its journal, as the
+/// node's fold makes them, in a store that no node uses meanwhile. The totals of the dates from that of the journal's
+/// first start with a date on are those the journal gives, and those of earlier dates, whose plays the household's
+/// retention may have erased, stay as they were. One batch: a rebuild that fails changes nothing, and one made again
+/// changes nothing more.
+pub fn rebuild(store: &mut dyn Store, profile: &ConfigKey) -> Result<Rebuilt, StoreError> {
+    let journal = recorded::journal(profile);
+    let through = store.last(&journal)?;
+    let mut rebuilt = Rebuilt::default();
+    let mut folded = Folded::default();
+    let mut made: BTreeMap<Date, Day> = BTreeMap::new();
+    let mut first: BTreeMap<Date, u64> = BTreeMap::new();
+    let mut undated_starts = Vec::new();
+    let mut from = 1;
+    loop {
+        let read = store.read(&journal, from, READ_AT_ONCE as usize)?;
+        let Some(last) = read.last().map(|last| last.position) else {
+            break;
+        };
+        from = last.saturating_add(1);
+        rebuilt.entries += read.len() as u64;
+        let done = (read.len() as u64) < READ_AT_ONCE;
+        let mut entries = Vec::with_capacity(read.len());
+        for stored in read {
+            match serde_json::from_slice::<Entry>(&stored.entry) {
+                Ok(entry) => entries.push((stored.position, entry)),
+                Err(_) => rebuilt.unreadable += 1,
+            }
+        }
+        let folding = recorded::fold(&mut folded, &mut made, &entries, last);
+        if rebuilt.from.is_none() {
+            rebuilt.from = (folding.first.iter())
+                .min_by_key(|(_, position)| **position)
+                .map(|(date, _)| *date);
+        }
+        for (date, position) in folding.first {
+            first.entry(date).or_insert(position);
+        }
+        undated_starts.extend(folding.undated);
+        if done {
+            break;
+        }
+    }
+    folded.version = TOTALS_VERSION;
+    folded.position = folded.position.max(through);
+
+    let mut batch = Vec::new();
+    let made_from = |date: &Date| rebuilt.from.is_some_and(|from| *date >= from);
+    for key in keys(store, &totals(profile))? {
+        match key.parse::<Date>() {
+            Ok(date) if made_from(&date) => {
+                if !made.contains_key(&date) {
+                    batch.push(Write::Delete {
+                        collection: totals(profile),
+                        key,
+                    });
+                }
+            }
+            _ => rebuilt.kept += 1,
+        }
+    }
+    for (date, day) in made.iter().filter(|(date, _)| made_from(date)) {
+        rebuilt.made += 1;
+        batch.push(Write::Put {
+            collection: totals(profile),
+            key: date.to_string(),
+            value: serde_json::to_vec(day).expect("totals are written as JSON"),
+        });
+    }
+    let index: BTreeMap<String, Vec<u8>> = (first.iter())
+        .map(|(date, position)| (date.to_string(), position.to_string().into_bytes()))
+        .chain(
+            undated_starts
+                .iter()
+                .map(|position| (undated(*position), Vec::new())),
+        )
+        .collect();
+    for key in keys(store, &days(profile))? {
+        if !index.contains_key(&key) {
+            batch.push(Write::Delete {
+                collection: days(profile),
+                key,
+            });
+        }
+    }
+    for (key, value) in index {
+        batch.push(Write::Put {
+            collection: days(profile),
+            key,
+            value,
+        });
+    }
+    batch.push(Write::Put {
+        collection: FOLDED.into(),
+        key: profile.to_string(),
+        value: serde_json::to_vec(&folded).expect("the record of a fold is written as JSON"),
+    });
+    store.apply(batch)?;
+    Ok(rebuilt)
+}
+
+/// The keys of every record of `collection`, in their order.
+fn keys(store: &dyn Store, collection: &str) -> Result<Vec<String>, StoreError> {
+    let mut keys: Vec<String> = Vec::new();
+    loop {
+        // Just after the last key read: the smallest key greater than it.
+        let from = keys
+            .last()
+            .map_or_else(String::new, |last| format!("{last}\0"));
+        let piece = store.scan(collection, &from, SCAN_AT_ONCE)?;
+        let done = piece.len() < SCAN_AT_ONCE;
+        keys.extend(piece.into_iter().map(|record| record.key));
+        if done {
+            return Ok(keys);
+        }
+    }
+}
+
 /// How often the node brings the totals up to date while it runs.
 pub(crate) const FOLD_EVERY: Duration = Duration::from_secs(60);
 
@@ -306,9 +443,10 @@ impl Schedule {
                         "the totals of the history of {profile} cannot be made now: {error}; the node tries again in \
                          a minute"
                     ),
-                    NotFolded::Unreadable(what) => {
-                        format!("{what}; the node makes no totals of the history of {profile}")
-                    }
+                    NotFolded::Unreadable(what) => format!(
+                        "{what}; the node makes no totals of the history of {profile} until `jukeletd history rebuild` \
+                         makes them again"
+                    ),
                 };
                 if self.failed.get(&profile) != Some(&line) {
                     said.push(line.clone());
