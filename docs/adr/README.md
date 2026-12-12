@@ -47,7 +47,7 @@ project owner accepts them.
 | [0040](0040-journal-erasure-and-purge.md) | The storage port erases a range of a journal, reads its last position and purges | A deletion a person asked for is followed by a purge, which SQLite does with `VACUUM` and a truncated log; the file system and the medium are not reached; changes ADR 0006 – **accepted** 2026-12-12 |
 | [0041](0041-documentation-site.md) | The documentation site | One mdBook site at `docs.jukelet.org`, built here, in eight sections by reader; reference generated; plans named only at a fixed revision; changes ADR 0019 – **accepted** 2026-12-12 |
 | [0042](0042-plugin-calls-with-deadlines.md) | How the host calls a plugin with a deadline | A thread for each linked instance, abandoned at a deadline as after a panic; the watchdog as last resort on the Embedded variant; changes ADR 0027 – **accepted** 2026-12-12 |
-| [0043](0043-owner-of-a-rule-s-play.md) | A rule that a person sets off plays for the station's active profile | A rule set off by a press plays for the active profile, other rules without a profile for the household profile; `profile: active` and `profile: household` say either; changes ADR 0014 – **proposed** 2026-12-12 |
+| [0043](0043-owner-of-a-rule-s-play.md) | A rule that a person sets off plays for the station's active profile | A rule set off by a press plays for the active profile, other rules without a profile for the household profile; `profile: active` and `profile: household` say either; changes ADR 0014 – **accepted** 2026-12-12 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
