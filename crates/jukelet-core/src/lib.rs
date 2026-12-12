@@ -7890,8 +7890,15 @@ impl Core {
                     .collect()
             }
             Input::StoreFailed { reason, writes } => {
-                // The batch may have carried how far record identifiers go, and starts of history.
-                self.identifiers.not_kept();
+                // The batch may have carried how far record identifiers go, and starts of history. A store takes a
+                // batch whole or not at all, so a reservation not among the writes was kept, and so was every start
+                // not among them; a failure of a journal of the host's own gives none.
+                let reserved = (writes.iter()).any(|write| {
+                    matches!(write, storage::Write::Put { collection, .. } if collection == identifiers::COLLECTION)
+                });
+                if reserved {
+                    self.identifiers.not_kept();
+                }
                 self.history.not_kept(&writes);
                 vec![Output::Event(Event::StateNotKept { reason })]
             }

@@ -117,7 +117,7 @@ impl Identifiers {
         unread
     }
 
-    /// The batch that may have kept how far identifiers go was not kept: the next identifier keeps it again.
+    /// The batch that kept how far identifiers go was not kept: the next identifier keeps it again.
     pub(crate) fn not_kept(&mut self) {
         self.reserved_ms = None;
     }

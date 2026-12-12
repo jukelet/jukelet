@@ -265,6 +265,29 @@ fn a_batch_that_is_not_kept_makes_the_next_identifier_keep_the_time_again() {
     assert!(again.is_some(), "the time is kept again");
 }
 
+/// A batch that did not hold the time kept, or a journal of the host's own that is told with no writes, leaves the
+/// time as kept: the next identifier writes nothing.
+#[test]
+fn a_batch_without_the_time_kept_that_is_not_kept_leaves_it_kept() {
+    let mut core = node();
+    read(&mut core, 0, NOON, true);
+    assert!(core.record_id(RecordKind::Event).1.is_some());
+
+    core.step(Input::StoreFailed {
+        reason: "the audit trail was not written".into(),
+        writes: Vec::new(),
+    });
+    core.step(Input::StoreFailed {
+        reason: "no space left".into(),
+        writes: vec![Write::Put {
+            collection: "progress".into(),
+            key: "mia".into(),
+            value: vec![1],
+        }],
+    });
+    assert_eq!(core.record_id(RecordKind::Event).1, None);
+}
+
 #[test]
 fn identifiers_made_before_the_first_reading_of_the_clock_are_kept_too() {
     let mut first = node();
