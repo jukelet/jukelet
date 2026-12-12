@@ -90,6 +90,7 @@ fn what(what: &Audited) -> String {
         Audited::SetupFinished { user } => {
             format!("set the node up with the setup code: {user} is its first administrator")
         }
+        Audited::SetupCodeMade => "made a setup code, as the node has no user".into(),
         Audited::UserCreated { user, role } => {
             format!("created the user {user} as {}", role_name(*role))
         }
@@ -192,6 +193,7 @@ mod tests {
             Audited::UserPasswordSet { user: "bob".into() },
             Audited::UserRemoved { user: "bob".into() },
             Audited::UsersNotChanged { entry: 7 },
+            Audited::SetupCodeMade,
         ]
         .iter()
         .map(what)
@@ -205,6 +207,7 @@ mod tests {
                 "gave the user bob a new password",
                 "took the user bob away",
                 "the change of the users of entry 7 was not made after all",
+                "made a setup code, as the node has no user",
             ]
         );
     }

@@ -64,7 +64,8 @@ pub struct Entry {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[schemars(rename = "AuditWho")]
 pub enum Who {
-    /// Whoever used the API on the node's own machine, without a user.
+    /// Whoever used the API on the node's own machine, without a user, a program of that machine beside the node, as
+    /// `jukeletd user password`, or the node itself.
     Local,
     /// A user, by name.
     User { name: String },
@@ -99,6 +100,11 @@ pub enum Audited {
     /// the password. This entry and those of users are written once the change is found possible, before it is kept: a
     /// change the trail cannot record is not made, and one that then cannot be kept is followed by `users-not-changed`.
     SetupFinished { user: String },
+    /// The node has no user and made a setup code, with which whoever enters it makes the node's first administrator:
+    /// at a start without users, and when all its users are gone while it runs. Written by the node itself before the
+    /// code is made and said, never the code; a code the trail cannot record is not made. A code made in place of one
+    /// entered wrong too often is not written, as the node waited already.
+    SetupCodeMade,
     /// A user was made (`user.create`), by its name and its role: not its password.
     UserCreated { user: String, role: Role },
     /// A user was taken away (`user.remove`).

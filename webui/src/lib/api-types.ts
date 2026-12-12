@@ -808,6 +808,9 @@ export interface components {
             user: string;
         } | {
             /** @constant */
+            kind: "setup-code-made";
+        } | {
+            /** @constant */
             kind: "user-created";
             role: components["schemas"]["Role"];
             user: string;
