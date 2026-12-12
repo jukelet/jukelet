@@ -826,20 +826,19 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   number at once. The node performs the request at its next step and hands the answer to `answered`: the output as
   JSON (`null` for a command that returns nothing) or the API's error as JSON. Each request is answered once, at a
   later call than the one that asked; an answer to a number it does not know is passed over.
-- **What it may ask.** Whoever reaches the integration's service reaches what it asks, as anyone with access to a
-  home automation system's broker. The node therefore allows an integration only `surface.press` on a surface that
-  neither asks for a PIN nor shows the station's profiles, `playback.stop`, `station.switch-profile` to a profile
-  that is neither private nor asks for a PIN, and the queries `node.overview`,
-  `station.mode`, `station.profile` and `playback.now-playing`; it performs them as the household's profile, which
-  may not make a private profile active, lift a restriction or view history (ADR 0013). `station.profile` and
-  `playback.now-playing` are refused while a private profile is active on the station, or on a station of the
-  output, and `station.profile` leaves private profiles out of those a station offers. Every other operation, also
-  one the API adds later, is refused with `permission` and the reason `not-for-integrations` until it is allowed
-  here (D421); a name the API does not have, or of the other kind, with `validation` and `no-such-operation`; an
-  input that is not the operation's with `validation` and `malformed`. ADR 0023's principal of a plugin, with the
-  commands granted to it, replaces this list (D303). The audit trail names an integration by its key. A press on a
-  key whose own action, gesture or scene switches to a private profile without a PIN is not refused yet: the core
-  does not tell the host what a key does before it is pressed.
+- **What it may ask.** Whoever reaches the integration's service reaches what it asks, as anyone with access to a home
+  automation system's broker. The node therefore allows an integration only `surface.press` on a surface that does not
+  ask for a PIN, `playback.stop`, `station.switch-profile` to a profile that is neither private nor asks for a PIN, and
+  the queries `node.overview`, `station.mode`, `station.profile` and `playback.now-playing`; it performs them as the
+  household's profile, which may not make a private profile active, lift a restriction or view history (ADR 0013).
+  `station.profile` and `playback.now-playing` are refused while a private profile is active on the station, or on a
+  station of the output. A profile is private as the configuration says (`visibility: private`), not because a user owns
+  it. Every other operation, also one the API adds later, is refused with `permission` and the reason
+  `not-for-integrations` until it is allowed here (D421); a name the API does not have, or of the other kind, with
+  `validation` and `no-such-operation`; an input that is not the operation's with `validation` and `malformed`. ADR
+  0023's principal of a plugin, with the commands granted to it, replaces this list (D303). The audit trail names an
+  integration by its key. No other press makes a private profile active: no key, gesture or scene of the configuration
+  switches to one, and no station offers one among its profiles.
 - **What it is not kept from.** The events it is handed are not filtered: a private profile that becomes active,
   and what plays while it is, reach every integration as they reach a client of the stream. An integration that
   passes the node's state on, as the MQTT plugin does to a broker, leaves out what names a private profile
