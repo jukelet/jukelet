@@ -1834,7 +1834,10 @@ export interface components {
             /** @description The keys that lead to the value. */
             path: string[];
         };
-        /** @description `config.overrides`: what the managed layer overrides in the layers below it, value by value. */
+        /**
+         * @description `config.overrides`: what the managed layer overrides in the layers below it, value by value. A caller is shown the
+         *     overrides of the sections it may edit, as `config.change` lets it, and none of a profile it may not be told of.
+         */
         Overrides: Record<string, never>;
         /** @description `node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet. */
         Overview: Record<string, never>;

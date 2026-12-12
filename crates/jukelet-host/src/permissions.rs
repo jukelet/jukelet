@@ -243,6 +243,15 @@ pub fn may_edit(
     Ok(())
 }
 
+/// Whether `caller` may edit the value at `path` of the configuration, by the section it is in, as [`may_edit`] lets an
+/// edit there that makes no profile private: what of the managed layer `config.overrides` shows it.
+pub fn may_edit_at(caller: &Caller, path: &[String], private: impl Fn(&str) -> bool) -> bool {
+    let edit = Edit::Drop {
+        path: path.to_vec(),
+    };
+    may_edit(caller, core::slice::from_ref(&edit), private).is_ok()
+}
+
 /// The refusal of a caller who has not signed in.
 pub fn not_signed_in(name: &str) -> Error {
     Error {

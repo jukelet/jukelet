@@ -7,14 +7,16 @@ use common::*;
 use jukelet_api::config::{Edit, Effect};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_domain::tile::Live;
-use jukelet_host::caller::Caller;
+use jukelet_host::caller::{Caller, Role};
 use jukelet_host::config::Layers;
 use jukelet_host::config::managed::Managed;
 use jukelet_host::node::Node;
 use jukelet_host::server::{Server, Tick};
+use jukelet_host::users::Users;
 use jukelet_plugin_simulators::VirtualSurface;
 use serde_json::{Value, json};
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -345,6 +347,68 @@ fn the_api_changes_the_configuration_and_lists_the_overrides() {
         (malformed.status, malformed.json()["reason"].clone()),
         (400, json!("malformed"))
     );
+}
+
+#[test]
+fn a_caller_is_shown_the_overrides_it_may_edit_and_no_profile_hidden_from_it() {
+    let (folder, managed) = folder("shown");
+    let layers = Layers::read(&folder, Some(managed.path())).unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&layers.config().unwrap(), &plugins, None).unwrap();
+    node.set_configuration(Box::new(Kept { managed, plugins }));
+    node.use_users(Users::in_memory());
+    let change = json!({ "edits": [
+        { "set": { "path": RADIO, "value": "Trójka" } },
+        { "set": { "path": ["profiles", "kids"], "value": { "name": "Kids", "home": "stories" } } },
+        { "set": {
+            "path": ["profiles", "ada-secret"],
+            "value": { "name": "Ada", "home": "stories", "visibility": "private" },
+        } },
+        { "set": { "path": ["sources", "more"], "value": { "plugin": "simulated-source" } } },
+    ] });
+    let change = serde_json::from_value(change).unwrap();
+    node.change_configuration(&Caller::local(), &change)
+        .unwrap();
+    let mut shown = |caller: &Caller| -> Vec<String> {
+        (node.overrides(caller).unwrap().overrides.into_iter())
+            .map(|each| each.path.join("."))
+            .collect()
+    };
+    let every = shown(&Caller::local());
+    for path in [
+        "screens.stories.placements.radio.label",
+        "profiles.kids.name",
+        "profiles.ada-secret.visibility",
+        "sources.more.plugin",
+    ] {
+        assert!(every.iter().any(|each| each == path), "{path}: {every:?}");
+    }
+    let ada = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    );
+    assert_eq!(shown(&ada.unwrap()), every);
+    // A member edits screens and public profiles: it is shown those, and neither the private profile, which it may not
+    // be told of, nor the sources, which only an administrator edits.
+    let family = BTreeSet::from(["family".parse().unwrap()]);
+    let bob = Caller::user("bob", Role::Member, None, BTreeSet::new(), family).unwrap();
+    let member = shown(&bob);
+    assert_eq!(
+        member,
+        [
+            "profiles.kids.home",
+            "profiles.kids.name",
+            "screens.stories.placements.radio.label"
+        ],
+    );
+    // So is a member who may activate the private profile and not edit it: it is told of the profile, and is shown
+    // only what it may edit all the same.
+    let own = BTreeSet::from(["ada-secret".parse().unwrap()]);
+    let eve = Caller::user("eve", Role::Member, None, own, BTreeSet::new()).unwrap();
+    assert_eq!(shown(&eve), member);
 }
 
 #[test]

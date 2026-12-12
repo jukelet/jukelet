@@ -98,7 +98,8 @@ What each permission takes, by role.
 
 `edit-configuration` is checked for each edit by the section it changes: screens, templates, series, collections,
 trees, items, behaviours and cards need edit-screens; rules, rule templates, modes and scenes need edit-rules;
-profiles need the permission to manage them; everything else needs administer.
+profiles need the permission to manage them; everything else needs administer. `config.overrides` shows a caller the
+overrides of the sections it may edit in the same way, and none of a private profile it may not be told of.
 
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell
