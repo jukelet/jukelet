@@ -352,6 +352,28 @@ fn a_play_dated_ahead_does_not_keep_the_plays_after_it() {
     assert_eq!(titles(&mut home.node, "mia"), ["Song 3"]);
 }
 
+/// A run of plays dated ahead, longer than a step of the trim reads, is never erased as old: the trim erases the old
+/// plays before it and stops at it, and keeps it and the plays after it until its dates are past. A node that started
+/// with its clock a year ahead noted these plays recently.
+#[test]
+fn a_long_run_of_plays_dated_ahead_is_not_erased_as_old() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-11-01")));
+    let ahead: Vec<Json> = (2..=1_201)
+        .flat_map(|number| play(number, Some("2027-12-03")))
+        .collect();
+    store.append("mia", &ahead);
+    store.append("mia", &play(1_202, Some("2026-12-03")));
+    let first_ahead = store.positions("mia")[2];
+    let (mut home, _) = started_at("long-ahead", HOME, &store, NOON);
+    for _ in 0..10 {
+        home.node.advance(TICK);
+    }
+    let left = store.positions("mia");
+    assert_eq!(left.len(), 2 * 1_201, "only the old play goes");
+    assert_eq!(left[0], first_ahead, "the old play's start and end go");
+}
+
 /// The node trims again as soon as the household date changes, not a day of running later, so that `none` keeps the
 /// present date's plays only.
 #[test]

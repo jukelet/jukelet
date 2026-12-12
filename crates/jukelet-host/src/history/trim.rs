@@ -5,8 +5,9 @@
 //! grow with them: a clock corrected backwards, or plays from before the node read a clock, which have none. Trimming
 //! erases the journal's beginning up to the first play it keeps: the first dated within the period kept, whatever the
 //! time's confidence, with the plays without a date just before it. A play dated after the present date, noted while
-//! the clock was ahead, counts as one without a date, so that it does not keep the plays after it. An end after the
-//! first play kept whose start went stays until a later trim, and a reader passes it over.
+//! the clock was ahead, goes with the next play dated by then, so that it does not keep the plays after it; it is
+//! never erased as old, and where a step reads no such play after it, the trim stops at it until its date is past. An
+//! end after the first play kept whose start went stays until a later trim, and a reader passes it over.
 //!
 //! A trim begins at the first tick at which the node knows the household date, and again at each tick whose date is
 //! another. A clock that jumps ahead would have one trim erase every play older than the wrong date, so a date more
@@ -169,11 +170,12 @@ pub(crate) struct Trimmed {
 /// first play it keeps.
 ///
 /// A play without a date, noted before the node read its clock, goes with the next play that has one: it is kept where
-/// that play is, and where no play with a date follows it in the journal. A play dated after `today` counts as one
-/// without a date. Where the entries read end in such plays and
-/// the journal goes on, the step erases up to them, and the next step, which reads from them, decides. Where all it
-/// reads is plays without a date, with the journal going on, they go as old, so that the trim goes on; a node reads its
-/// clock as it starts, so that a thousand entries without a date do not come one after another.
+/// that play is, and where no play with a date follows it in the journal. So does a play dated after `today`, noted
+/// while the clock was ahead. Where the entries read end in such plays and the journal goes on, the step erases up to
+/// them, and the next step, which reads from them, decides. Where all it reads is such plays, with the journal going
+/// on, those without a date go as old, so that the trim goes on; a node reads its clock as it starts, so that a
+/// thousand entries without a date do not come one after another. A play dated ahead never goes as old: the trim stops
+/// at the first one, which it keeps, and the plays after it, until its date is past and it is judged by it.
 ///
 /// `configured` says whether the configuration has the profile; a journal left empty of a profile it does not have
 /// takes the record naming it away too.
@@ -189,8 +191,8 @@ pub(crate) fn trim(
     let Some(first) = entries.first() else {
         return Ok(gone(profile, configured));
     };
-    // The position and the date of each start read; an end, or an entry that cannot be read, is none.
-    let starts: Vec<(u64, Option<Date>)> = (entries.iter())
+    // The position and the day of each start read; an end, or an entry that cannot be read, is none.
+    let days: Vec<(u64, Day)> = (entries.iter())
         .filter_map(
             |entry| match serde_json::from_slice::<Entry>(&entry.entry) {
                 Ok(Entry {
@@ -198,11 +200,22 @@ pub(crate) fn trim(
                     ..
                 }) => Some((
                     entry.position,
-                    (date.and_then(|date| date.parse::<Date>().ok())).filter(|date| *date <= today),
+                    match date.and_then(|date| date.parse::<Date>().ok()) {
+                        None => Day::Undated,
+                        Some(date) if date > today => Day::Ahead,
+                        Some(date) => Day::On(date),
+                    },
                 )),
                 _ => None,
             },
         )
+        .collect();
+    // The plays that decide: those dated by today. The others go with the next of them.
+    let starts: Vec<(u64, Option<Date>)> = (days.iter())
+        .map(|(position, day)| match day {
+            Day::On(date) => (*position, Some(*date)),
+            Day::Undated | Day::Ahead => (*position, None),
+        })
         .collect();
     let to_end = entries.len() < ENTRIES_AT_ONCE as usize;
     // The plays without a date after the last play with one read, whose fate the next play with a date decides.
@@ -222,12 +235,15 @@ pub(crate) fn trim(
             }
             None => undecided.filter(|_| to_end).map(|(position, _)| *position),
         };
+    // Where nothing read decides, with the journal going on: the first play dated ahead, which is not taken as old.
+    let ahead = (days.iter())
+        .find(|(_, day)| *day == Day::Ahead)
+        .map(|(position, _)| *position);
     let before = match (kept, undecided) {
         (Some(kept), _) => kept,
         (None, Some((undecided, _))) => *undecided,
-        (None, None) => entries
-            .last()
-            .map_or(first.position, |last| last.position + 1),
+        (None, None) => ahead
+            .unwrap_or_else(|| (entries.last()).map_or(first.position, |last| last.position + 1)),
     };
     let mut trimmed = match before > first.position {
         true => Trimmed {
@@ -243,13 +259,25 @@ pub(crate) fn trim(
         },
         false => Trimmed::default(),
     };
-    trimmed.done = kept.is_some() || to_end;
+    // A trim that stops at a play dated ahead waits for its date to be past.
+    let stopped = kept.is_none() && undecided.is_none() && ahead.is_some();
+    trimmed.done = kept.is_some() || to_end || stopped;
     if kept.is_none() && to_end {
         let left = gone(profile, configured);
         trimmed.writes.extend(left.writes);
         trimmed.gone = left.gone;
     }
     Ok(trimmed)
+}
+
+/// The day a play started on, as a trim judges it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Day {
+    /// Noted before the node read its clock.
+    Undated,
+    /// After the present date: noted while the clock was ahead.
+    Ahead,
+    On(Date),
 }
 
 /// A step of trimming an empty journal: the record naming the profile goes where the configuration has it no more.
