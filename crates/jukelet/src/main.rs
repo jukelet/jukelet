@@ -230,6 +230,11 @@ fn import<'a>(mut arguments: impl Iterator<Item = &'a str>) -> Result<Command, S
                 let (plugin, source) = (chosen.split_once('='))
                     .filter(|(plugin, source)| !plugin.is_empty() && !source.is_empty())
                     .ok_or("--source is written <plugin>=<source>, as podcasts=feeds")?;
+                if sources.iter().any(|(chosen, _)| chosen == plugin) {
+                    return Err(format!(
+                        "--source chooses a source of the plugin '{plugin}' twice: choose one"
+                    ));
+                }
                 sources.push((plugin.to_string(), source.to_string()));
             }
             "--attach" => attach.push(
@@ -238,7 +243,10 @@ fn import<'a>(mut arguments: impl Iterator<Item = &'a str>) -> Result<Command, S
                     .ok_or("--attach needs a value")?
                     .to_string(),
             ),
-            "--dry-run" | "--yes" if confirm != pack::Confirm::Ask => {
+            "--dry-run" if confirm == pack::Confirm::Yes => {
+                return Err("pack import takes --dry-run or --yes, not both".into());
+            }
+            "--yes" if confirm == pack::Confirm::DryRun => {
                 return Err("pack import takes --dry-run or --yes, not both".into());
             }
             "--dry-run" => confirm = pack::Confirm::DryRun,
@@ -943,6 +951,13 @@ mod tests {
         assert_eq!(
             command("pack import tales home.yaml --state s --yes --dry-run"),
             Err("pack import takes --dry-run or --yes, not both".into())
+        );
+        assert!(command("pack import tales home.yaml --state s --yes --yes").is_ok());
+        assert_eq!(
+            command(
+                "pack import tales home.yaml --state s --source podcasts=feeds --source podcasts=pods"
+            ),
+            Err("--source chooses a source of the plugin 'podcasts' twice: choose one".into())
         );
         assert_eq!(
             command("audit log --node 127.0.0.1:9000"),
