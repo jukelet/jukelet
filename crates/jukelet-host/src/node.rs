@@ -2786,6 +2786,7 @@ impl Node {
         reading.offset_s = self.zone.offset_s(self.core.time_for(&reading));
         let before = self.core.now().map(|now| now.confidence);
         self.step(Input::ClockRead { reading });
+        self.clock_read(wall.synchronised, wall.unix_ms);
         // A time that cannot be relied on is worth a line, and so is one that can be again; a node that starts with
         // a synchronised clock says nothing.
         let after = self.core.now().map(|now| now.confidence);
@@ -3501,11 +3502,13 @@ impl Node {
         ));
     }
 
-    /// The node is about to stop: where every session is in its item is kept, as a pause keeps it (ADR 0012), the
-    /// marks of favourites kept to send are given up, and no instance that failed is made anew. The program that runs
+    /// The node is about to stop: where every session is in its item is kept, as a pause keeps it (ADR 0012), so is
+    /// the running time counted towards a date that jumped ahead, the marks of favourites kept to send are given up,
+    /// and no instance that failed is made anew. The program that runs
     /// the node calls it before it ends.
     pub fn shut_down(&mut self) {
         self.shutting_down = true;
+        self.keep_waiting_at_stop();
         self.step(Input::ShuttingDown);
         // The marks kept to send are in memory only: each is given up, and the log says where it stays.
         self.give_up_marks(": the node stopped");

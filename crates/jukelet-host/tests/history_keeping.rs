@@ -161,6 +161,15 @@ impl Shared {
         self.kept.borrow_mut().apply(batch).unwrap();
     }
 
+    fn put_value(&self, collection: &str, key: &str, value: &[u8]) {
+        let put = Write::Put {
+            collection: collection.into(),
+            key: key.into(),
+            value: value.to_vec(),
+        };
+        self.kept.borrow_mut().apply(vec![put]).unwrap();
+    }
+
     fn put(&self, collection: &str, key: &str) {
         let put = Write::Put {
             collection: collection.into(),
@@ -202,6 +211,23 @@ impl Set {
 
     fn move_to(&self, unix_ms: u64) {
         self.0.lock().unwrap().unix_ms = unix_ms;
+    }
+
+    /// The clock of a board without a clock module as it starts: not synchronised, and set before any time the node
+    /// kept.
+    fn unsynchronised() -> Self {
+        Self(Arc::new(Mutex::new(WallClock {
+            unix_ms: 0,
+            synchronised: false,
+        })))
+    }
+
+    /// The clock synchronised, at `unix_ms`.
+    fn synchronise(&self, unix_ms: u64) {
+        *self.0.lock().unwrap() = WallClock {
+            unix_ms,
+            synchronised: true,
+        };
     }
 }
 
@@ -469,6 +495,236 @@ fn a_date_that_jumps_ahead_is_used_only_once_the_clock_keeps_to_it() {
         Duration::from_secs(61 * 60),
     );
     assert!(titles(&mut home.node, "mia").is_empty());
+}
+
+/// A day of a board without a clock module, plugged in at `morning` and switched off at the plug `half_hours` half
+/// hours later: it starts from the time it kept, unsynchronised, and a minute later the time service puts the time
+/// right, a step forward over the night.
+fn day_of_a_board(store: &Shared, name: &str, morning: u64, half_hours: u64) -> (Household, Set) {
+    let mut home = start(name, HOME, store);
+    let clock = Set::unsynchronised();
+    home.node.use_clock(Box::new(clock.clone()));
+    home.node.advance(READ);
+    clock.synchronise(morning + 60_000);
+    home.node.advance(Duration::from_secs(60));
+    home.node.advance(TICK);
+    half_hours_from(&mut home, &clock, morning + 60_000, 1..=half_hours);
+    (home, clock)
+}
+
+/// Runs the node of `home` for the half hours `steps` from `from`, its clock moving with it.
+fn half_hours_from(
+    home: &mut Household,
+    clock: &Set,
+    from: u64,
+    steps: std::ops::RangeInclusive<u64>,
+) {
+    for step in steps {
+        runs(
+            home,
+            clock,
+            from + step * HOUR_MS / 2,
+            Duration::from_secs(30 * 60),
+        );
+    }
+}
+
+/// The date and the running time, in whole minutes, that the store keeps as counted towards a date that jumped ahead.
+fn counted_towards(store: &Shared) -> Option<(String, u64)> {
+    let record = String::from_utf8(store.get("history-trimmed", "waiting").unwrap()?).unwrap();
+    let (date, seconds) = record.split_once(' ')?;
+    Some((date.to_owned(), seconds.parse::<u64>().unwrap() / 60))
+}
+
+/// A store with two plays that a node trimmed on 2026-12-03, and that ran until the evening.
+fn trimmed_on_the_third(name: &str) -> Shared {
+    let store = Shared::default();
+    store.append(
+        "mia",
+        &[play(1, Some("2026-12-02")), play(2, Some("2026-12-03"))].concat(),
+    );
+    let (mut home, clock) = started_at(name, HOME, &store, NOON);
+    home.node.advance(TICK);
+    runs(
+        &mut home,
+        &clock,
+        NOON + 8 * HOUR_MS,
+        Duration::from_secs(8 * 60 * 60),
+    );
+    store
+}
+
+/// 08:00 UTC, 09:00 in Warsaw, on 2026-12-`day`.
+fn morning(day: u64) -> u64 {
+    NOON + (day - 3) * DAY_MS - 4 * HOUR_MS
+}
+
+/// A date that jumped ahead is confirmed by a day of running counted across starts and across the step forward with
+/// which the time service puts right the time a board without a clock module starts from: a node on a plug switched
+/// off every evening, after the household was away for two days, confirms it on the third day of ten hours. Each run
+/// writes what it counted every hour, so that the plug loses only the part since.
+#[test]
+fn a_date_that_jumped_ahead_is_confirmed_over_days_of_some_hours() {
+    let store = trimmed_on_the_third("plug");
+    for (day, counted) in [(6, 600), (7, 1_201)] {
+        drop(day_of_a_board(
+            &store,
+            &format!("plug-{day}"),
+            morning(day),
+            20,
+        ));
+        assert_eq!(
+            counted_towards(&store),
+            Some((format!("2026-12-0{day}"), counted))
+        );
+    }
+    // 20 hours and a minute are counted: the day is made after three hours and 59 minutes.
+    let (mut home, clock) = day_of_a_board(&store, "plug-8", morning(8), 7);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    half_hours_from(&mut home, &clock, morning(8) + 60_000, 8..=8);
+    assert!(titles(&mut home.node, "mia").is_empty());
+    assert_eq!(
+        store.get("history-trimmed", "date").unwrap().as_deref(),
+        Some(&b"2026-12-08"[..])
+    );
+    assert_eq!(counted_towards(&store), None);
+}
+
+/// A day on which the board's clock is never synchronised counts nothing towards a date that jumped ahead, and takes
+/// away nothing that was counted: its time is the kept one moved on by running time.
+#[test]
+fn a_time_never_synchronised_counts_nothing() {
+    let store = trimmed_on_the_third("offline");
+    drop(day_of_a_board(&store, "offline-6", morning(6), 20));
+    assert_eq!(
+        counted_towards(&store),
+        Some(("2026-12-06".to_owned(), 600))
+    );
+    let mut home = start("offline-7", HOME, &store);
+    let clock = Set::unsynchronised();
+    home.node.use_clock(Box::new(clock.clone()));
+    home.node.advance(READ);
+    clock.move_to(0);
+    half_hours_from(&mut home, &clock, 0, 1..=20);
+    home.node.shut_down();
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    assert_eq!(
+        counted_towards(&store),
+        Some(("2026-12-06".to_owned(), 600))
+    );
+}
+
+/// A household that uses the node at weekends only confirms a date that jumped ahead on its second weekend, with a
+/// clock that is right as the node starts: the days between are the calendar moving on while the node was off.
+#[test]
+fn a_date_that_jumped_ahead_is_confirmed_over_weekends() {
+    let store = trimmed_on_the_third("weekends");
+    for day in [5, 6, 12] {
+        let (mut home, clock) = started_at(&format!("weekends-{day}"), HOME, &store, morning(day));
+        runs(&mut home, &clock, morning(day), READ);
+        half_hours_from(&mut home, &clock, morning(day), 1..=14);
+    }
+    assert_eq!(
+        counted_towards(&store),
+        Some(("2026-12-12".to_owned(), 1_260))
+    );
+    let (mut home, clock) = started_at("weekends-13", HOME, &store, morning(13));
+    runs(&mut home, &clock, morning(13), READ);
+    half_hours_from(&mut home, &clock, morning(13), 1..=5);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    half_hours_from(&mut home, &clock, morning(13), 6..=6);
+    assert!(titles(&mut home.node, "mia").is_empty());
+}
+
+/// A time server a year ahead for 20 hours erases nothing, and what was counted towards its date goes once the clock
+/// is put right: the node holds its time ahead until the clock catches up, which shows that date was wrong. A second
+/// time server two years ahead then needs a day of its own, and what a run counted is kept when the node stops.
+#[test]
+fn a_time_server_ahead_for_hours_erases_nothing_and_is_forgotten() {
+    let store = trimmed_on_the_third("year-ahead");
+    let ahead = NOON + 365 * DAY_MS;
+    let (mut home, clock) = started_at("year-ahead-run", HOME, &store, ahead);
+    runs(&mut home, &clock, ahead, READ);
+    half_hours_from(&mut home, &clock, ahead, 1..=41);
+    assert_eq!(
+        counted_towards(&store),
+        Some(("2027-12-04".to_owned(), 1_200))
+    );
+    home.node.shut_down();
+    assert_eq!(
+        counted_towards(&store),
+        Some(("2027-12-04".to_owned(), 1_230))
+    );
+    drop(home);
+
+    // Put right at the next start: the node holds its time, and the count goes.
+    let right = NOON + DAY_MS;
+    let (mut home, clock) = started_at("year-ahead-right", HOME, &store, right);
+    runs(&mut home, &clock, right, READ);
+    assert_eq!(counted_towards(&store), None);
+    assert_eq!(said(&mut home.node, "after 1230 min"), 1);
+    for half_day in 1..=4 {
+        runs(
+            &mut home,
+            &clock,
+            right + half_day * 12 * HOUR_MS,
+            Duration::from_secs(12 * 60 * 60),
+        );
+    }
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    assert_eq!(counted_towards(&store), None);
+
+    // Two years ahead: the trusted time steps forward from the one held, and counts anew.
+    let further = NOON + 730 * DAY_MS;
+    runs(&mut home, &clock, further, READ);
+    half_hours_from(&mut home, &clock, further, 1..=40);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    let (date, minutes) = counted_towards(&store).unwrap();
+    assert!(date.starts_with("2028-12-"), "{date}");
+    assert_eq!(minutes, 1_140);
+}
+
+/// A trusted time that steps forward from a trusted one while the node waits for a date, as a second wrong time server,
+/// counts anew: what was counted towards the first date says nothing of the second.
+#[test]
+fn a_trusted_time_that_steps_forward_counts_anew() {
+    let store = trimmed_on_the_third("steps");
+    let ahead = NOON + 365 * DAY_MS;
+    let (mut home, clock) = started_at("steps-run", HOME, &store, ahead);
+    runs(&mut home, &clock, ahead, READ);
+    half_hours_from(&mut home, &clock, ahead, 1..=40);
+    assert_eq!(
+        counted_towards(&store),
+        Some(("2027-12-04".to_owned(), 1_200))
+    );
+    let further = NOON + 730 * DAY_MS;
+    half_hours_from(&mut home, &clock, further, 1..=8);
+    assert_eq!(said(&mut home.node, "stepped forward by"), 1);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    let (date, minutes) = counted_towards(&store).unwrap();
+    assert!(date.starts_with("2028-12-"), "{date}");
+    assert_eq!(minutes, 180);
+}
+
+/// A trusted date earlier than the latest one counted, as a clock put right gives, begins the count again.
+#[test]
+fn a_trusted_date_that_went_back_begins_the_count_again() {
+    let store = trimmed_on_the_third("back");
+    store.put_value("history-trimmed", "waiting", b"2026-12-09 72000");
+    let now = morning(6);
+    let (mut home, clock) = started_at("back-run", HOME, &store, now);
+    runs(&mut home, &clock, now, READ);
+    assert_eq!(counted_towards(&store), None);
+    assert_eq!(
+        said(&mut home.node, "went back from 2026-12-09 to 2026-12-06"),
+        1
+    );
+    half_hours_from(&mut home, &clock, now, 1..=10);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    assert_eq!(
+        counted_towards(&store),
+        Some(("2026-12-06".to_owned(), 300))
+    );
 }
 
 /// A trusted clock that jumps ten years ahead and back erases nothing. The node's time never goes back: it holds the

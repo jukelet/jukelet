@@ -20,16 +20,18 @@
 
 use super::Node;
 use crate::history::trim::{
-    self, DATE_CONFIRMED_AFTER, DATE_DRIFT_MS, Jump, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED,
+    self, DATE_CONFIRMED_AFTER, DATE_DRIFT_MS, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED,
     PURGE_UNFINISHED, PURGE_WHILE_RUNNING, QUIET_BEFORE_PURGE, TRIMMED, TRIMMED_KEY,
+    WAITING_KEPT_EVERY, WAITING_KEY, WAITING_LOOKS_EVERY, Waiting,
 };
 use jukelet_core::Input;
 use jukelet_core::SessionState;
 use jukelet_core::history as recorded;
 use jukelet_core::storage::{Purge, Write};
-use jukelet_core::time::{Date, Now};
+use jukelet_core::time::{Confidence, Date, Now};
 use jukelet_domain::id::ConfigKey;
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 impl Node {
     /// Names each of the household's profiles whose journal of history holds entries and that the store does not name,
@@ -132,8 +134,28 @@ impl Node {
         })
     }
 
-    /// Reads the household date of the last trim that the store keeps, at the start.
+    /// Reads the household date of the last trim that the store keeps, at the start, and the date that jumped ahead
+    /// that an earlier run waited for, with the running time it counted towards it.
     pub(super) fn read_last_trim(&mut self) {
+        let unread = "the running time counted towards a date that jumped ahead cannot be read";
+        match self.store.get(TRIMMED, WAITING_KEY) {
+            Ok(None) => {}
+            Ok(Some(record)) => match Waiting::read(&record) {
+                Some((date, counted)) => {
+                    self.keeping.waiting = Some(Waiting {
+                        date,
+                        counted,
+                        from: None,
+                        kept: Some(counted),
+                        tried: self.running,
+                    });
+                }
+                None => self.log.push(format!("{unread}; the node counts it anew")),
+            },
+            Err(error) => self
+                .log
+                .push(format!("{unread}: {error}; the node counts it anew")),
+        }
         match self.store.get(TRIMMED, TRIMMED_KEY) {
             Ok(kept) => {
                 self.keeping.trimmed_on = (kept.as_deref())
@@ -155,8 +177,20 @@ impl Node {
     }
 
     /// Whether a trim may use the household date of `now`: one not more than a day past the last trim's, beyond the days
-    /// the node ran since, or one that the clock has kept to for [`DATE_CONFIRMED_AFTER`], moving with the node's
-    /// running time.
+    /// the node ran since, or one past which the node has run for [`DATE_CONFIRMED_AFTER`] with a trusted time that
+    /// moves on.
+    ///
+    /// Every stretch of [`WAITING_LOOKS_EVERY`] counts in which the time is trusted and moved on at least with the
+    /// running time, less [`DATE_DRIFT_MS`]: the count goes on across starts, as the calendar moves on while the node is
+    /// off, and across the step forward with which an uncertain time becomes trusted, as when a board without a clock
+    /// module starts from the time it kept and the time service puts it right. An uncertain time counts nothing and
+    /// takes nothing away. The count begins again, as the date counted towards was wrong or may have been:
+    ///
+    /// - at a trusted time that stepped forward from a trusted one by more than [`DATE_DRIFT_MS`] beyond the running
+    ///   time, as a second wrong jump; a process that was suspended, whose running time stood still, counts anew too;
+    /// - at a synchronised clock more than [`DATE_DRIFT_MS`] behind the node's trusted time, which the node holds until
+    ///   the clock catches up: a wrong clock put right;
+    /// - at a trusted date earlier than the latest one counted.
     fn date_holds(&mut self, now: Now) -> bool {
         let Some((last, at)) = self.keeping.trimmed_on else {
             return true;
@@ -164,39 +198,167 @@ impl Node {
         let days_run =
             i32::try_from((self.running.saturating_sub(at)).as_secs() / 86_400).unwrap_or(i32::MAX);
         if now.date.days() <= last.days().saturating_add(1).saturating_add(days_run) {
-            self.keeping.jump = None;
+            // The batch that keeps the date of the trim takes the record of a count away.
+            self.keeping.waiting = None;
             return true;
         }
-        let kept = self.keeping.jump.is_some_and(|jump| {
-            let run = u64::try_from(self.running.saturating_sub(jump.running).as_millis())
-                .unwrap_or(u64::MAX);
-            now.unix_ms
-                .checked_sub(jump.unix_ms)
-                .is_some_and(|moved| moved.abs_diff(run) <= DATE_DRIFT_MS)
-        });
-        match self.keeping.jump {
-            Some(jump) if kept => {
-                if self.running.saturating_sub(jump.running) < DATE_CONFIRMED_AFTER {
-                    return false;
-                }
-                self.keeping.jump = None;
-                true
-            }
-            jumped => {
-                if jumped.is_none() {
-                    self.log.push(format!(
-                        "the household date is {}, more than a day past {last}, the date of the last trim of history, \
-                         beyond the days the node ran since: the node trims by it once the clock has kept to it for a \
-                         day of running",
-                        now.date
-                    ));
-                }
-                self.keeping.jump = Some(Jump {
-                    running: self.running,
-                    unix_ms: now.unix_ms,
+        let running = self.running;
+        let trusted = now.confidence == Confidence::Trusted;
+        let anew = Waiting {
+            date: now.date,
+            counted: Duration::ZERO,
+            from: Some((running, now.unix_ms, trusted)),
+            kept: None,
+            tried: running,
+        };
+        if (self.keeping.waiting).is_none_or(|waiting| waiting.from.is_none()) {
+            let counted = (self.keeping.waiting)
+                .map(|waiting| waiting.counted)
+                .filter(|counted| !counted.is_zero())
+                .map_or(String::new(), |counted| {
+                    format!(
+                        "; {} min of it were counted before this start",
+                        counted.as_secs() / 60
+                    )
                 });
-                false
+            self.log.push(format!(
+                "the household date is {}, more than a day past {last}, the date of the last trim of history, beyond \
+                 the days the node ran since: the node trims by it once it has run for a day with a trusted time, \
+                 counted across starts{counted}",
+                now.date
+            ));
+        }
+        let waiting = match self.keeping.waiting {
+            None => anew,
+            Some(waiting) if trusted && now.date < waiting.date => self.count_anew(
+                waiting,
+                anew,
+                &format!("the household date went back from {} to {}", waiting.date, now.date),
+            ),
+            Some(waiting) if self.keeping.held_back => self.count_anew(
+                waiting,
+                anew,
+                "a synchronised clock is behind the node's time, which the node holds until it catches up",
+            ),
+            Some(waiting @ Waiting { from: None, .. }) => Waiting {
+                from: Some((running, now.unix_ms, trusted)),
+                tried: running,
+                ..waiting
+            },
+            Some(
+                waiting @ Waiting {
+                    from: Some((from, time, was_trusted)),
+                    ..
+                },
+            ) => {
+                let run = running.saturating_sub(from);
+                let ran = u64::try_from(run.as_millis()).unwrap_or(u64::MAX);
+                let moved = now.unix_ms.saturating_sub(time);
+                if run < WAITING_LOOKS_EVERY {
+                    waiting
+                } else if was_trusted && trusted && moved > ran.saturating_add(DATE_DRIFT_MS) {
+                    self.count_anew(
+                        waiting,
+                        anew,
+                        &format!(
+                            "the trusted time stepped forward by {} min more than the node ran",
+                            (moved - ran) / 60_000
+                        ),
+                    )
+                } else {
+                    let counts = trusted && moved.saturating_add(DATE_DRIFT_MS) >= ran;
+                    Waiting {
+                        date: match counts {
+                            true => waiting.date.max(now.date),
+                            false => waiting.date,
+                        },
+                        counted: waiting.counted + if counts { run } else { Duration::ZERO },
+                        from: Some((running, now.unix_ms, trusted)),
+                        ..waiting
+                    }
+                }
             }
+        };
+        if waiting.counted >= DATE_CONFIRMED_AFTER {
+            // The batch that keeps the date of the trim takes the record away.
+            self.keeping.waiting = None;
+            return true;
+        }
+        self.keeping.waiting = Some(waiting);
+        if running.saturating_sub(waiting.tried) >= WAITING_KEPT_EVERY {
+            self.keep_waiting();
+        }
+        false
+    }
+
+    /// Begins the count towards a date that jumped ahead again, as `why` shows the date counted towards was wrong or may
+    /// have been: what the store keeps of it goes, and the log says so where something was counted.
+    fn count_anew(&mut self, waiting: Waiting, anew: Waiting, why: &str) -> Waiting {
+        if waiting.kept.is_some() {
+            self.forget_waiting();
+        }
+        if !waiting.counted.is_zero() || waiting.kept.is_some() {
+            self.log.push(format!(
+                "{why}: the node counts the day of running towards a date that jumped ahead anew, after {} min",
+                waiting.counted.as_secs() / 60
+            ));
+        }
+        anew
+    }
+
+    /// What the node's clock read: whether a synchronised clock is more than [`DATE_DRIFT_MS`] behind the node's trusted
+    /// time, which the node holds until it catches up.
+    pub(super) fn clock_read(&mut self, synchronised: bool, unix_ms: u64) {
+        self.keeping.held_back = synchronised
+            && self.core.now().is_some_and(|now| {
+                now.confidence == Confidence::Trusted
+                    && unix_ms.saturating_add(DATE_DRIFT_MS) < now.unix_ms
+            });
+    }
+
+    /// Writes the running time counted towards the date that jumped ahead, for the next start.
+    fn keep_waiting(&mut self) {
+        let running = self.running;
+        let Some(waiting) = &mut self.keeping.waiting else {
+            return;
+        };
+        waiting.tried = running;
+        if waiting.kept == Some(waiting.counted) {
+            return;
+        }
+        match self.store.apply(vec![Write::Put {
+            collection: TRIMMED.into(),
+            key: WAITING_KEY.into(),
+            value: Waiting::record(waiting.date, waiting.counted),
+        }]) {
+            Ok(_) => waiting.kept = Some(waiting.counted),
+            Err(error) => self.log.push(format!(
+                "the running time counted towards a date that jumped ahead cannot be kept: {error}; a start after \
+                 this run goes on from what was kept before"
+            )),
+        }
+    }
+
+    /// The node is about to stop: what it counted towards a date that jumped ahead since it last wrote it is kept.
+    pub(super) fn keep_waiting_at_stop(&mut self) {
+        if (self.keeping.waiting).is_some_and(|waiting| waiting.kept != Some(waiting.counted)) {
+            self.keep_waiting();
+        }
+    }
+
+    /// Takes away the record of a count that the store keeps.
+    fn forget_waiting(&mut self) {
+        if let Some(waiting) = &mut self.keeping.waiting {
+            waiting.kept = None;
+        }
+        if let Err(error) = self.store.apply(vec![Write::Delete {
+            collection: TRIMMED.into(),
+            key: WAITING_KEY.into(),
+        }]) {
+            self.log.push(format!(
+                "the running time counted towards a date that jumped ahead cannot be taken away: {error}; a start \
+                 may go on with it"
+            ));
         }
     }
 
@@ -215,11 +377,17 @@ impl Node {
             }
             self.keeping.trimmed_on = Some((today, self.running));
             self.keeping.trimmed_in_this_run = true;
-            if let Err(error) = self.store.apply(vec![Write::Put {
-                collection: TRIMMED.into(),
-                key: TRIMMED_KEY.into(),
-                value: today.to_string().into_bytes(),
-            }]) {
+            if let Err(error) = self.store.apply(vec![
+                Write::Put {
+                    collection: TRIMMED.into(),
+                    key: TRIMMED_KEY.into(),
+                    value: today.to_string().into_bytes(),
+                },
+                Write::Delete {
+                    collection: TRIMMED.into(),
+                    key: WAITING_KEY.into(),
+                },
+            ]) {
                 self.log.push(format!(
                     "the date of this trim of history cannot be kept: {error}; the next start does not hold back a \
                      trim for a date that jumped ahead of it"
