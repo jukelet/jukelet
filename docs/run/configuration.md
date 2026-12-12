@@ -88,11 +88,12 @@ pack that played from the first, until the household names one.
 
 A pack plays the stories, series and folders it names, from the source it plays from. It may name any folder of that
 source, but not the whole source, nor a shelf of an account's library such as all its playlists, and it cannot explore
-the source's tree as the household's screens can. With one source of a plugin, a pack plays from it without being
-named there, so look at what a pack names before you put it in `packs/`: the import shows it. The
-log of the node says which source each pack plays from and the first few things it names there, when the node starts
-and when that changes. An entry of `packs` for a pack that is not there, or for a plugin the pack does not need, is
-likely a typo: the log says so, and the pack plays on.
+the source's tree as the household's screens can. A shelf is named `library/…` at every source, so a pack names no
+folder `library` at the top of any source, even one without accounts, where it is an ordinary folder. With one source of
+a plugin, a pack plays from it without being named there, so look at what a pack names before you put it in `packs/`:
+the import shows it. The log of the node says which source each pack plays from and the first few things it names there,
+when the node starts and when that changes. An entry of `packs` for a pack that is not there, or for a plugin the pack
+does not need, is likely a typo: the log says so, and the pack plays on.
 
 When a pack plays from another source, or leaves and comes back, the node still knows where each story was left, and
 what was playing when the pack left plays on to its end.
