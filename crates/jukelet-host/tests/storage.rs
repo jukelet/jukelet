@@ -523,3 +523,84 @@ fn a_damaged_database_is_told_from_a_whole_one() {
     assert!(storage::damage(&missing).is_err());
     assert!(!missing.exists());
 }
+
+/// A database in WAL mode, as a node keeps its state, whose last commit `change` stays in its `-wal` file, which is
+/// then cut short at the first frame of a page that `kept` refuses. The connection that wrote it is returned, open:
+/// the index of the WAL that it keeps still names the frames cut off, so that SQLite fails to read their pages from
+/// the file as it fails when a storage medium does not give a page. `auto_vacuum` gives the database the
+/// pointer-map pages that SQLite keeps for it, the first of them page 2.
+fn cut_short(
+    path: &Path,
+    auto_vacuum: bool,
+    change: &str,
+    kept: impl Fn(u32) -> bool,
+) -> rusqlite::Connection {
+    let writer = rusqlite::Connection::open(path).unwrap();
+    let vacuum = if auto_vacuum { "FULL" } else { "NONE" };
+    writer
+        .execute_batch(&format!(
+            "PRAGMA auto_vacuum = {vacuum}; PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+             CREATE TABLE records(value BLOB);
+             INSERT INTO records VALUES (x'0102'), (x'0304');
+             PRAGMA wal_checkpoint(TRUNCATE);"
+        ))
+        .unwrap();
+    writer.execute_batch(change).unwrap();
+    let wal = path.with_extension("db-wal");
+    let written = fs::read(&wal).unwrap();
+    // A header of 32 bytes, the page size in its third word; each frame a header of 24 bytes, its page's number in
+    // the first word, and the page.
+    let word = |at: usize| u32::from_be_bytes(written[at..at + 4].try_into().unwrap());
+    let frame = 24 + word(8) as usize;
+    let cut = (32..written.len())
+        .step_by(frame)
+        .find(|&at| !kept(word(at)))
+        .expect("the commit wrote a page that is to be cut off");
+    let file = fs::OpenOptions::new().write(true).open(&wal).unwrap();
+    file.set_len(cut as u64).unwrap();
+    file.sync_all().unwrap();
+    writer
+}
+
+/// SQLite's check says in three lines of its own that it could not read a page, and the check of a node's start takes
+/// each as a failure to read and not as damage, for which a node would replace its database. Here the SQLite that
+/// this program links writes each of them for a page that it really failed to read, so that a later SQLite that
+/// words one differently fails this test rather than have a node take a failing medium for damage.
+#[test]
+fn a_page_that_could_not_be_read_is_not_taken_for_damage() {
+    let folder = folder("unread");
+    for (name, auto_vacuum, change, kept, said) in [
+        // The page of the records' tree.
+        (
+            "tree",
+            false,
+            "UPDATE records SET value = x'0506'",
+            1,
+            "unable to get the page. error code=",
+        ),
+        // The first page of the overflow of a record too long for its page.
+        (
+            "overflow",
+            false,
+            "INSERT INTO records VALUES (zeroblob(20000))",
+            2,
+            "failed to get page 3",
+        ),
+        // The pointer-map page that says where the records' tree is.
+        (
+            "pointer-map",
+            true,
+            "INSERT INTO records VALUES (zeroblob(20000))",
+            1,
+            "Failed to read ptrmap key=3",
+        ),
+    ] {
+        let path = folder.join(format!("{name}.db"));
+        let _writer = cut_short(&path, auto_vacuum, change, |page| page <= kept);
+        let checked = storage::damage(&path);
+        assert!(
+            matches!(&checked, Err(StoreError::Failed(reason)) if reason.contains(said)),
+            "{name}: {checked:?}"
+        );
+    }
+}
