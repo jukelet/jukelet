@@ -567,6 +567,71 @@ fn what_a_pack_plays_from_is_said_once_until_it_changes() {
     });
 }
 
+/// What an import does while a node runs on the state folder: the pack, copied into the folder of packs beside its
+/// place and then put there in one step, is read by the node within its watch, without a restart, and left out while
+/// the household has not chosen the source it plays from; the household's choice of a source and a profile's screens
+/// with the pack's, which name what is in the pack, go to the node in one change, which it checks with the pack in
+/// place, keeps in its managed layer, and whose outcome for the pack it says once.
+#[test]
+fn an_imported_pack_is_read_by_the_node_that_runs() {
+    let (folder, configuration) = household("packs-imported");
+    // A second source of the plugin, so that the household names the one the pack plays from.
+    let second = configuration.replace(
+        "\noutputs:",
+        "  old-files:\n    plugin: local-files\n    settings: { roots: [\"/media/old\"] }\n\noutputs:",
+    );
+    // A profile that lists the screens it shows.
+    let second = second.replace(
+        "\nscreens:",
+        "  guests: { name: Guests, home: tunes, screens: [tunes] }\n\nscreens:",
+    );
+    std::fs::write(folder.join("home.yaml"), &second).unwrap();
+    let handed = folder.join(".downloads/classic-tales-1.0.0");
+    std::fs::create_dir_all(&handed).unwrap();
+    let manifest = "schema: 1\nid: classic-tales\nname: { en: A pack }\nversion: 1.0.0\n\
+                    requires: { plugins: [{ id: local-files }] }\n";
+    std::fs::write(handed.join("pack.yaml"), manifest).unwrap();
+    let screens = "schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements:\n      \
+                   wolf: { order: 10, label: The wolf, item: { source: local-files, path: tune.wav } }\n";
+    std::fs::write(handed.join("stories.yaml"), screens).unwrap();
+    let state = folder.join(".state");
+    let packs = state.join("packs");
+
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    // The node holds its state folder, which is how an import knows that it runs.
+    assert!(matches!(
+        jukelet_host::storage::lock::hold(&state),
+        Err(jukelet_host::storage::lock::NotHeld::Taken)
+    ));
+    let checked = jukelet_host::config::pack::check(&handed).unwrap();
+    jukelet_host::config::pack::install(&handed, &packs, &checked).unwrap();
+    let place = packs.join("classic-tales").display().to_string();
+    until("the node reads the imported pack and leaves it out", || {
+        let log = node.log();
+        log.contains(&format!("{place} is left out of the configuration"))
+            && log.contains("has several")
+    });
+    node.request(
+        "POST",
+        "/api/v1/commands/config.change",
+        concat!(
+            r#"{"edits":[{"set":{"path":["packs","classic-tales","sources","local-files"],"value":"files"}},"#,
+            r#"{"set":{"path":["profiles","guests","screens"],"value":["tunes","classic-tales/stories"]}}]}"#
+        ),
+    );
+    let managed = std::fs::read_to_string(state.join("managed.yaml")).unwrap();
+    assert!(managed.contains("classic-tales/stories"), "{managed}");
+    let noted = format!(
+        "{place} plays from the household's source 'files' of the plugin 'local-files', and names there 'tune.wav'"
+    );
+    until("the node says what the imported pack plays from", || {
+        node.log().contains(&noted)
+    });
+    // The watcher, told what the node wrote, says nothing of it again.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(node.log().matches(&noted).count(), 1, "{}", node.log());
+}
+
 /// What the panel changed of a pack that fails its checks is left out with the pack: the node starts without both, says
 /// so, leaves the managed file as it is, and applies the change again once the pack passes its checks.
 #[test]

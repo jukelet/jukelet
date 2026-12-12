@@ -1,10 +1,19 @@
-//! `jukelet pack`: a content pack in a folder, read as a node reads one before it imports it (F-COL-2).
+//! `jukelet pack`: a content pack in a folder, read as a node reads one before it imports it, and imported into a
+//! node's state folder (F-COL-2, F-COL-3).
 
 use crate::Said;
 use crate::config::problems;
+use crate::status::command;
+use jukelet_api::config::{Change, Edit};
+use jukelet_host::config::managed::{Managed, Refusal};
 use jukelet_host::config::pack::{self, Checked, PERMITTED};
-use serde_json::Value;
-use std::path::Path;
+use jukelet_host::config::{Diagnostic, Layer, Layers};
+use jukelet_host::storage::lock::{self, NotHeld};
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
 
 /// What a pack brings, in words: how many entities of each section, in the order of the sections.
 fn brings(checked: &Checked) -> String {
@@ -67,5 +76,608 @@ pub fn check(folder: &Path) -> Said {
             problems: problems(&diagnostics, "the pack cannot be imported"),
             ..Said::default()
         },
+    }
+}
+
+/// What `pack import` is asked to do.
+#[derive(Debug, PartialEq)]
+pub struct Import {
+    /// The pack's folder.
+    pub folder: PathBuf,
+    /// The household's configuration: a file, or a folder of them.
+    pub files: PathBuf,
+    /// The node's state folder, with its folder of packs and its managed file.
+    pub state: PathBuf,
+    /// The managed file, where it is not `managed.yaml` in the state folder.
+    pub managed: Option<PathBuf>,
+    /// The household's source chosen for a plugin of the pack: the plugin, and the source's key.
+    pub sources: Vec<(String, String)>,
+    /// The profiles that the pack's screens are attached to, of those that list the screens they show.
+    pub attach: Vec<String>,
+    /// Where the API of a node that runs on the state folder listens.
+    pub node: String,
+    pub confirm: Confirm,
+}
+
+/// Whether an import asks before it writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    /// It asks on the terminal, and imports nothing without one.
+    Ask,
+    /// It imports without asking (`--yes`).
+    Yes,
+    /// It shows what it would import and writes nothing (`--dry-run`).
+    DryRun,
+}
+
+/// The folder of packs in a node's state folder, as the node reads it.
+const PACKS: &str = "packs";
+
+/// `pack import`: shows what the pack in a folder is, which of the household's sources it would play from and what it
+/// names there, what to look at before it is imported, and whether a node would run it or leave it out and why; then,
+/// asked and confirmed, copies it into the node's folder of packs. Nothing is written before that, and nothing at all
+/// for a pack that a node would leave out.
+///
+/// The import never writes the managed file: the node does, and only one program writes a file. A source chosen with
+/// `--source`, and the pack's screens attached to a profile with `--attach`, are given to the node that runs on the
+/// state folder in one `config.change`, which keeps them in the managed layer, once the pack is in place, as the node
+/// checks a change with the packs that are there; where the node refuses, the pack is taken out again, and where no
+/// node runs, they are refused. A profile without a list of screens has every screen, and is left so. The folder of
+/// packs is written by imports only, and the copy is put in place in one step ([`pack::install`]). Where no node runs,
+/// the import holds the lock of the state folder while it copies, so that none starts meanwhile.
+pub fn import(
+    asked: &Import,
+    typed: &mut dyn BufRead,
+    out: &mut dyn Write,
+    terminal: bool,
+) -> Said {
+    let refused = |problem: String| Said {
+        problems: format!("jukelet: {problem}\n"),
+        ..Said::default()
+    };
+    let checked = match pack::check(&asked.folder) {
+        Ok(checked) => checked,
+        Err(diagnostics) => {
+            return Said {
+                problems: problems(&diagnostics, "the pack cannot be imported"),
+                ..Said::default()
+            };
+        }
+    };
+    let namespace = checked.manifest.namespace.clone();
+    let packs = asked.state.join(PACKS);
+    let managed = (asked.managed.clone()).unwrap_or_else(|| asked.state.join("managed.yaml"));
+    let at = packs.join(namespace.as_str());
+    if std::fs::symlink_metadata(&at).is_ok() {
+        return refused(format!(
+            "the household has the pack '{namespace}' already, at {}: an import does not replace it",
+            at.display()
+        ));
+    }
+    let required: Vec<String> = (checked.manifest.plugins.iter())
+        .map(|required| required.plugin.to_string())
+        .collect();
+    let mut edits = Vec::new();
+    for (plugin, source) in &asked.sources {
+        if !required.contains(plugin) {
+            return refused(format!(
+                "--source names the plugin '{plugin}', which the pack does not require: it requires {}",
+                quoted(&required).unwrap_or_else(|| "none".into())
+            ));
+        }
+        edits.push(Edit::Set {
+            path: ["packs", namespace.as_str(), "sources", plugin]
+                .map(String::from)
+                .to_vec(),
+            value: Value::String(source.clone()),
+        });
+    }
+
+    // What a node would run with the pack in place, and the household's sources chosen and profiles attached.
+    let unreadable = |diagnostics: Vec<Diagnostic>| Said {
+        problems: problems(
+            &diagnostics,
+            "the household's configuration cannot be read with the pack; nothing is imported",
+        ),
+        ..Said::default()
+    };
+    let walked = match Layers::find(&asked.files, Some(&managed), Some(&packs))
+        .and_then(|walked| walked.with_pack(&asked.folder, &packs, &namespace))
+    {
+        Ok(walked) => walked,
+        Err(diagnostics) => return unreadable(diagnostics),
+    };
+    let screens: Vec<String> = (checked
+        .document
+        .get("screens")
+        .and_then(Value::as_object)
+        .into_iter())
+    .flat_map(Map::keys)
+    .map(|screen| format!("{namespace}/{screen}"))
+    .collect();
+    let mut attached = String::new();
+    if !asked.attach.is_empty() {
+        if screens.is_empty() {
+            return refused(
+                "--attach attaches the pack's screens to a profile, and the pack has none".into(),
+            );
+        }
+        let now = Layers::load(&walked, Some(&managed));
+        let profiles = match now
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(Layers::effective)
+        {
+            Ok(effective) => profiles(effective.document()),
+            Err(diagnostics) => return unreadable(diagnostics),
+        };
+        for profile in &asked.attach {
+            let Some(listed) = profiles.get(profile) else {
+                return refused(format!(
+                    "--attach names '{profile}', which is no profile of the household's"
+                ));
+            };
+            let Some(listed) = listed else {
+                let _ = writeln!(
+                    attached,
+                    "--attach {profile}: the profile '{profile}' has every screen, and is left so; nothing is \
+                     attached to it."
+                );
+                continue;
+            };
+            let added: Vec<&String> = (screens.iter())
+                .filter(|screen| !lists(listed, screen))
+                .collect();
+            if added.is_empty() {
+                let _ = writeln!(
+                    attached,
+                    "--attach {profile}: the profile '{profile}' has the pack's screens already."
+                );
+                continue;
+            }
+            let added: Vec<String> = added.into_iter().cloned().collect();
+            let _ = writeln!(
+                attached,
+                "--attach {profile}: the profile '{profile}' gets the screens {}.",
+                quoted(&added).unwrap_or_default()
+            );
+            let list = (listed.iter().cloned())
+                .chain(added.into_iter().map(Value::String))
+                .collect();
+            edits.push(Edit::Set {
+                path: ["profiles", profile, "screens"].map(String::from).to_vec(),
+                value: Value::Array(list),
+            });
+        }
+    }
+    let with_edits = || -> Result<Layers, Vec<Diagnostic>> {
+        if edits.is_empty() {
+            return Layers::load(&walked, Some(&managed));
+        }
+        let edited = Managed::new(&asked.files, &managed)
+            .with_packs(&packs)
+            .edited(&edits);
+        let text = edited.map_err(|refusal| match refusal {
+            Refusal::Invalid(problems) | Refusal::Unreadable(problems) => problems,
+        })?;
+        let name = managed.display().to_string();
+        Ok(Layers::load(&walked, None)?.with(Layer::Managed, name, text.0))
+    };
+    let layers = match with_edits() {
+        Ok(layers) => layers,
+        Err(diagnostics) => return unreadable(diagnostics),
+    };
+    let running = match layers.running() {
+        Ok(running) => running,
+        Err(diagnostics) => {
+            return Said {
+                problems: problems(
+                    &diagnostics,
+                    "a node would not run the household's configuration with the pack; nothing is imported",
+                ),
+                ..Said::default()
+            };
+        }
+    };
+    let left_out = (running.left_out.iter())
+        .find(|left_out| left_out.namespace().as_deref() == Some(namespace.as_str()));
+    let bound = running.sources.get(namespace.as_str());
+    let mut preview = preview(&checked, bound);
+    if !screens.is_empty() {
+        let shown = (layers.effective().ok()).map(|effective| profiles(effective.document()));
+        let (mut have, mut lack) = (Vec::new(), Vec::new());
+        for (profile, listed) in shown.unwrap_or_default() {
+            match listed.is_none_or(|listed| screens.iter().all(|screen| lists(&listed, screen))) {
+                true => have.push(profile),
+                false => lack.push(profile),
+            }
+        }
+        let _ = match quoted(&have) {
+            Some(have) => writeln!(preview, "Its screens would be shown to {have}."),
+            None => writeln!(preview, "Its screens would be shown to no profile."),
+        };
+        if let Some(lack) = quoted(&lack) {
+            let _ = writeln!(
+                preview,
+                "They would not be shown to {lack}, which list the screens they show: --attach <profile> adds the \
+                 pack's."
+            );
+        }
+        preview.push_str(&attached);
+        let _ = writeln!(
+            preview,
+            "A screen of the pack opens from a placement or a profile's home of the household's, as `{}`.",
+            (checked
+                .manifest
+                .provides
+                .get("screens")
+                .and_then(|provided| provided.first()))
+            .map_or_else(
+                || screens[0].clone(),
+                |screen| format!("{namespace}/{screen}")
+            )
+        );
+    }
+    match left_out {
+        Some(left_out) => {
+            preview.push_str("A node would leave it out:\n");
+            for diagnostic in left_out.problems.iter().chain(&left_out.managed) {
+                let _ = writeln!(preview, "  {}", unplaced(diagnostic, &at));
+            }
+        }
+        None => preview.push_str("A node would run it.\n"),
+    }
+    let _ = out.write_all(preview.as_bytes());
+    if left_out.is_some() {
+        return refused("a node would leave the pack out; nothing is imported".into());
+    }
+    match asked.confirm {
+        Confirm::DryRun => return Said::default(),
+        Confirm::Yes => {}
+        Confirm::Ask if !terminal => {
+            return refused(
+                "the import asks before it writes, and there is no terminal to ask on: run it with --yes to import \
+                 without asking, or with --dry-run to see only what it would import"
+                    .into(),
+            );
+        }
+        Confirm::Ask if !confirmed(typed, out) => return refused("nothing is imported".into()),
+        Confirm::Ask => {}
+    }
+
+    // A node that runs keeps the state folder locked; then it is the one that keeps the choice of sources.
+    let (held, node_runs) = match lock::hold(&asked.state) {
+        Ok(held) => (Some(held), false),
+        Err(NotHeld::Taken) => (None, true),
+        Err(NotHeld::CannotLock(error)) => {
+            return refused(format!(
+                "the state folder '{}' cannot be locked here ({error}), so whether a node runs on it cannot be told; \
+                 nothing is imported",
+                asked.state.display()
+            ));
+        }
+        Err(NotHeld::Failed(reason)) => return refused(reason),
+    };
+    let edits_sent = !edits.is_empty();
+    if edits_sent && !node_runs {
+        return refused(format!(
+            "no node runs on {}, and {} are kept by the node that runs: start it and import again, or write them in \
+             the household's files and import without them; nothing is imported",
+            asked.state.display(),
+            kept(asked)
+        ));
+    }
+    let installed = pack::install(&asked.folder, &packs, &checked);
+    drop(held);
+    // One change, which the node takes whole or not at all, and checks with the pack in place.
+    if let (Ok(_), true) = (&installed, edits_sent) {
+        let change = serde_json::to_value(Change { edits }).expect("a change is data");
+        if let Err(problem) = command(&asked.node, "config.change", &change) {
+            let back = match pack::withdraw(&packs, &namespace) {
+                Ok(()) => "so the pack is taken out again and nothing is imported".to_string(),
+                Err(trouble) => format!("and {trouble}: take it out by hand"),
+            };
+            return refused(format!(
+                "{problem}; the node that runs on {} did not take {}, {back}",
+                asked.state.display(),
+                kept(asked)
+            ));
+        }
+    }
+    match installed {
+        Ok(at) => {
+            let reads = match node_runs {
+                true => "the node that runs reads it within about ten seconds",
+                false => "a node reads it when it starts",
+            };
+            let chosen = match edits_sent {
+                false => String::new(),
+                true => format!(" The node keeps {} in its managed layer.", kept(asked)),
+            };
+            Said {
+                out: format!(
+                    "The pack {namespace} {} is imported into {}: {reads}.{chosen}\n",
+                    checked.manifest.version,
+                    at.display()
+                ),
+                ..Said::default()
+            }
+        }
+        Err(problem) => refused(format!("{problem}; nothing is imported")),
+    }
+}
+
+/// Asks whether to import, and whether the answer typed is yes: `y` or `yes`, in any case. Anything else, nothing
+/// included, is no.
+fn confirmed(typed: &mut dyn BufRead, out: &mut dyn Write) -> bool {
+    let _ = write!(out, "Import it? [y/N] ");
+    let _ = out.flush();
+    let mut answer = String::new();
+    typed.read_line(&mut answer).is_ok()
+        && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+/// A diagnostic of the pack as a person reads it in the preview: one of the pack as a whole, which names the place it
+/// would stand in, is said without it; one of a document names the file it is in, where the pack is now.
+fn unplaced(diagnostic: &Diagnostic, at: &Path) -> String {
+    let whole = diagnostic.position.is_none()
+        && (diagnostic.file.as_ref()).is_none_or(|file| *file == at.display().to_string());
+    match whole {
+        true => diagnostic.message.clone(),
+        false => diagnostic.to_string(),
+    }
+}
+
+/// The household's profiles in an effective configuration, each with the screens it lists, or nothing for one that
+/// lists none and has every screen.
+fn profiles(document: &Map<String, Value>) -> BTreeMap<String, Option<Vec<Value>>> {
+    (document
+        .get("profiles")
+        .and_then(Value::as_object)
+        .into_iter())
+    .flatten()
+    .map(|(key, profile)| {
+        let listed = profile.get("screens").and_then(Value::as_array).cloned();
+        (key.clone(), listed)
+    })
+    .collect()
+}
+
+/// Whether a profile's list of screens has `screen`, by its key or with the placements it hides.
+fn lists(listed: &[Value], screen: &str) -> bool {
+    listed.iter().any(|attached| {
+        attached.as_str() == Some(screen)
+            || attached.get("screen").and_then(Value::as_str) == Some(screen)
+    })
+}
+
+/// What `--source` and `--attach` ask the node to keep, in words.
+fn kept(asked: &Import) -> &'static str {
+    match (asked.sources.is_empty(), asked.attach.is_empty()) {
+        (false, true) => "the sources chosen",
+        (true, false) => "the profiles attached",
+        _ => "the sources chosen and the profiles attached",
+    }
+}
+
+/// Names quoted and listed as a person reads them: 'a', 'b' and 'c'; nothing for none.
+fn quoted(names: &[String]) -> Option<String> {
+    let names: Vec<String> = names.iter().map(|name| format!("'{name}'")).collect();
+    match names.split_last() {
+        None => None,
+        Some((last, [])) => Some(last.clone()),
+        Some((last, rest)) => Some(format!("{} and {last}", rest.join(", "))),
+    }
+}
+
+/// What the import shows of a pack before it writes anything: what the pack is, what it brings, the household's source
+/// each plugin it requires would play from (`bound`, by the plugin, where a node would run it) with every folder and
+/// item it names there, the capabilities it asks for, and what to look at before importing it.
+fn preview(checked: &Checked, bound: Option<&BTreeMap<String, String>>) -> String {
+    let manifest = &checked.manifest;
+    let mut said = String::new();
+    let name = (manifest
+        .name
+        .get("en")
+        .or_else(|| manifest.name.values().next()))
+    .cloned();
+    let _ = write!(said, "The pack {} {}", manifest.namespace, manifest.version);
+    if let Some(name) = name {
+        let _ = write!(said, ", {name}");
+    }
+    if !manifest.authors.is_empty() {
+        let _ = write!(said, ", by {}", manifest.authors.join(", "));
+    }
+    if let Some(licence) = &manifest.licence {
+        let _ = write!(said, ", licence {licence}");
+    }
+    let _ = writeln!(said, ": {}.", brings(checked));
+    for required in &manifest.plugins {
+        let plugin = required.plugin.as_str();
+        let versions = match required.versions.to_string().as_str() {
+            "*" => String::new(),
+            versions => format!(" ({versions})"),
+        };
+        let names: Vec<String> = (checked.sources.get(plugin).into_iter().flatten())
+            .cloned()
+            .collect();
+        let source = bound.and_then(|bound| bound.get(plugin));
+        let _ = match (quoted(&names), source) {
+            (None, _) => writeln!(
+                said,
+                "It requires the plugin '{plugin}'{versions}, and names nothing at its sources."
+            ),
+            (Some(names), Some(source)) => writeln!(
+                said,
+                "It requires the plugin '{plugin}'{versions}, and plays from the household's source '{source}' what it \
+                 names there: {names}."
+            ),
+            (Some(names), None) => writeln!(
+                said,
+                "It requires the plugin '{plugin}'{versions}, and would play from a source of it what it names there: \
+                 {names}."
+            ),
+        };
+    }
+    if let Some(capabilities) = quoted(&manifest.capabilities) {
+        let _ = writeln!(
+            said,
+            "It asks for the capabilities {capabilities}: a node does not yet say which it has, so they are not \
+             compared."
+        );
+    }
+    let review = review(&checked.document);
+    if !review.is_empty() {
+        said.push_str("Look at these before importing, as they act at times of their own or change the volume:\n");
+        for (at, what) in review {
+            let _ = writeln!(said, "  {at}: {}", what.join(", "));
+        }
+    }
+    said
+}
+
+/// What of a pack, as it writes it, acts at times of its own or changes the volume (threat model 4.6): every scene,
+/// which a key or a rule runs, and the rules of modes and the rule templates that act at a time of day, after a while
+/// without a press or when a timer runs out, start a timer, stop playback after a while, or set or limit the volume.
+/// Each by the entity it is in: a scene, a rule of a mode, a template, or a placement whose gesture does it.
+fn review(document: &Map<String, Value>) -> Vec<(String, Vec<&'static str>)> {
+    let mut found: BTreeMap<String, Vec<&'static str>> = BTreeMap::new();
+    if let Some(Value::Object(scenes)) = document.get("scenes") {
+        for key in scenes.keys() {
+            found
+                .entry(format!("scenes.{key}"))
+                .or_default()
+                .push("a scene, which a key or a rule runs");
+        }
+    }
+    for (section, value) in document {
+        walk(value, &mut vec![section.clone()], &mut found);
+    }
+    found
+        .into_iter()
+        .filter(|(_, what)| !what.is_empty())
+        .collect()
+}
+
+/// Looks for what [`review`] says below `value`, at the keys `keys`.
+fn walk(value: &Value, keys: &mut Vec<String>, found: &mut BTreeMap<String, Vec<&'static str>>) {
+    let mut say = |what: &'static str, keys: &[String]| {
+        // The entity: a rule of a mode, or a scene, a template or a placement of a screen.
+        let depth = match keys.first().map(String::as_str) {
+            Some("modes") if keys.get(2).is_some_and(|key| key == "rules") => 4,
+            Some("screens") if keys.get(2).is_some_and(|key| key == "placements") => 4,
+            _ => 2,
+        };
+        let at = keys[..depth.min(keys.len())].join(".");
+        let said = found.entry(at).or_default();
+        if !said.contains(&what) {
+            said.push(what);
+        }
+    };
+    match value {
+        Value::Object(map) => {
+            if let Some(Value::Object(when)) = map.get("when") {
+                for (key, what) in [
+                    ("time", "acts at a time of day"),
+                    ("inactivity", "acts after a while without a press"),
+                    ("timer", "acts when a timer runs out"),
+                ] {
+                    if when.contains_key(key) {
+                        say(what, keys);
+                    }
+                }
+            }
+            let after = (map.get("with")).is_some_and(|with| with.get("after").is_some());
+            match map
+                .get("do")
+                .or_else(|| map.get("action"))
+                .and_then(Value::as_str)
+            {
+                Some("volume.set" | "volume.step") => say("changes the volume", keys),
+                Some("timer.start") => say("starts a timer", keys),
+                Some("playback.stop") if after => say("stops playback after a while", keys),
+                _ => {}
+            }
+            if (map.get("restrict")).is_some_and(|restrict| restrict.get("volume.max").is_some()) {
+                say("limits the volume", keys);
+            }
+            for (key, inner) in map {
+                keys.push(key.clone());
+                walk(inner, keys, found);
+                keys.pop();
+            }
+        }
+        Value::Array(values) => {
+            for (number, inner) in values.iter().enumerate() {
+                keys.push(number.to_string());
+                walk(inner, keys, found);
+                keys.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_import_is_confirmed_by_a_yes_only() {
+        for (typed, yes) in [
+            ("y\n", true),
+            (" Yes \n", true),
+            ("Y", true),
+            ("\n", false),
+            ("", false),
+            ("n\n", false),
+            ("yes please\n", false),
+        ] {
+            let mut out = Vec::new();
+            assert_eq!(confirmed(&mut typed.as_bytes(), &mut out), yes, "{typed:?}");
+            assert_eq!(out, b"Import it? [y/N] ");
+        }
+    }
+
+    #[test]
+    fn what_acts_on_its_own_or_on_the_volume_is_found_where_it_is() {
+        let document = serde_json::json!({
+            "screens": { "stories": { "placements": {
+                "calm": { "gestures": { "press": { "action": "volume.step", "with": { "by": -10 } } } },
+                "wolf": { "label": "The wolf" },
+            } } },
+            "modes": { "quiet": { "rules": {
+                "cap": { "then": [{ "restrict": { "volume.max": 30 } }] },
+                "idle": { "when": { "inactivity": "20m" }, "then": [{ "do": "timer.start", "with": { "timer": "t" } }] },
+                "ring": { "when": { "timer": "t" }, "then": [{ "do": "playback.stop" }] },
+                "press": { "when": { "press": "stories/wolf" }, "then": [{ "do": "playback.stop" }] },
+            } } },
+            "rule-templates": { "wake": { "rule": { "when": { "time": "$at" }, "then": [{ "do": "play" }] } } },
+        });
+        let Value::Object(document) = document else {
+            unreachable!()
+        };
+        assert_eq!(
+            review(&document),
+            [
+                (
+                    "modes.quiet.rules.cap".to_string(),
+                    vec!["limits the volume"]
+                ),
+                (
+                    "modes.quiet.rules.idle".into(),
+                    vec!["acts after a while without a press", "starts a timer"]
+                ),
+                (
+                    "modes.quiet.rules.ring".into(),
+                    vec!["acts when a timer runs out"]
+                ),
+                ("rule-templates.wake".into(), vec!["acts at a time of day"]),
+                (
+                    "screens.stories.placements.calm".into(),
+                    vec!["changes the volume"]
+                ),
+            ]
+        );
     }
 }

@@ -34,6 +34,9 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
        jukelet config diff <configuration> --managed <file> [--packs <folder>]
        jukelet config schema [--section <section>] [--node <host:port>]
        jukelet pack check <folder>
+       jukelet pack import <folder> <configuration> --state <folder> [--managed <file>]
+                           [--source <plugin>=<source>]... [--attach <profile>]... [--dry-run | --yes]
+                           [--node <host:port>]
        jukelet status [--node <host:port>]
        jukelet matrix [--node <host:port>]
        jukelet counters reset <counter> --profile <profile> [--node <host:port>]
@@ -60,6 +63,13 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
                  reads the household's configuration, which may be of another version than this program.
   pack check     Read a content pack in a folder, its manifest pack.yaml and its documents, and say whether it
                  may be imported, or what is wrong with it, with file and line. Nothing is imported.
+  pack import    Show what a pack is, which of the household's sources it plays from and every folder and item
+                 it names there, what to look at before importing it, and whether a node would run it; then,
+                 once confirmed on the terminal, copy it into the node's folder of packs in --state. A pack
+                 that a node would leave out is not imported. With --source, the household's source for a
+                 plugin of the pack; with --attach, a profile that lists its screens gets the pack's. The
+                 node that runs on --state keeps both. With --dry-run only what it would import is shown,
+                 and with --yes it imports without asking.
   status         Ask a running node for its surfaces and outputs and what they do now.
   matrix         Ask a running node which of the items it knows of its sources each of its outputs
                  plays, and why not where it plays none or only some. The outputs are as their plugins
@@ -99,6 +109,7 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
   --managed <file>  The file with what was changed through the program; it need not exist.
   --packs <folder>  The folder of the content packs the household imported, one folder for each, named after
                     its namespace; a node keeps it in its state folder as packs. It need not exist.
+  --state <folder>  The node's state folder, as jukeletd run is given it: its packs and managed.yaml.
   --node <host:port>
                     Where the node's API listens (default 127.0.0.1:7878).
 ";
@@ -129,6 +140,7 @@ enum Command {
     PackCheck {
         folder: PathBuf,
     },
+    PackImport(pack::Import),
     Status {
         node: String,
     },
@@ -189,6 +201,74 @@ impl Said {
     fn well(&self) -> bool {
         self.problems.is_empty()
     }
+}
+
+/// The arguments of `pack import`, after its name.
+fn import<'a>(mut arguments: impl Iterator<Item = &'a str>) -> Result<Command, String> {
+    let (mut folders, mut state, mut managed) = (Vec::new(), None, None);
+    let (mut sources, mut attach, mut confirm, mut node) = (
+        Vec::new(),
+        Vec::new(),
+        pack::Confirm::Ask,
+        "127.0.0.1:7878".to_string(),
+    );
+    while let Some(argument) = arguments.next() {
+        match argument {
+            "--state" => {
+                state = Some(PathBuf::from(
+                    arguments.next().ok_or("--state needs a value")?,
+                ))
+            }
+            "--managed" => {
+                managed = Some(PathBuf::from(
+                    arguments.next().ok_or("--managed needs a value")?,
+                ));
+            }
+            "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
+            "--source" => {
+                let chosen = arguments.next().ok_or("--source needs a value")?;
+                let (plugin, source) = (chosen.split_once('='))
+                    .filter(|(plugin, source)| !plugin.is_empty() && !source.is_empty())
+                    .ok_or("--source is written <plugin>=<source>, as podcasts=feeds")?;
+                sources.push((plugin.to_string(), source.to_string()));
+            }
+            "--attach" => attach.push(
+                arguments
+                    .next()
+                    .ok_or("--attach needs a value")?
+                    .to_string(),
+            ),
+            "--dry-run" | "--yes" if confirm != pack::Confirm::Ask => {
+                return Err("pack import takes --dry-run or --yes, not both".into());
+            }
+            "--dry-run" => confirm = pack::Confirm::DryRun,
+            "--yes" => confirm = pack::Confirm::Yes,
+            option if option.starts_with('-') => {
+                return Err(format!("pack import has no option '{option}'"));
+            }
+            path if folders.len() < 2 => folders.push(PathBuf::from(path)),
+            extra => {
+                return Err(format!(
+                    "pack import takes a pack's folder and a configuration; '{extra}' is one more"
+                ));
+            }
+        }
+    }
+    let mut folders = folders.into_iter();
+    let (Some(folder), Some(files)) = (folders.next(), folders.next()) else {
+        return Err("pack import needs a pack's folder and the household's configuration".into());
+    };
+    Ok(Command::PackImport(pack::Import {
+        folder,
+        files,
+        state: state
+            .ok_or("pack import needs --state: the state folder of the node it imports into")?,
+        managed,
+        sources,
+        attach,
+        node,
+        confirm,
+    }))
 }
 
 fn parse(arguments: &[String]) -> Result<Command, String> {
@@ -340,8 +420,9 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
         Some("pack") => {
             match arguments.next() {
                 Some("check") => {}
+                Some("import") => return import(arguments),
                 Some(other) => return Err(format!("there is no command 'pack {other}'")),
-                None => return Err("pack needs one of: check".into()),
+                None => return Err("pack needs one of: check, import".into()),
             }
             let mut folder = None;
             for argument in arguments {
@@ -540,6 +621,12 @@ fn main() -> ExitCode {
             config::schema(section.as_deref(), node.as_deref())
         }
         Ok(Command::PackCheck { folder }) => pack::check(&folder),
+        Ok(Command::PackImport(asked)) => pack::import(
+            &asked,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+            std::io::IsTerminal::is_terminal(&std::io::stdin()),
+        ),
         Ok(Command::Status { node }) => status::status(&node),
         Ok(Command::Matrix { node }) => matrix::matrix(&node),
         Ok(Command::ResetCounter {
@@ -819,10 +906,44 @@ mod tests {
             Err("pack check has no option '--managed'".into())
         );
         assert_eq!(
-            command("pack import a"),
-            Err("there is no command 'pack import'".into())
+            command("pack export a"),
+            Err("there is no command 'pack export'".into())
         );
-        assert_eq!(command("pack"), Err("pack needs one of: check".into()));
+        assert_eq!(
+            command("pack"),
+            Err("pack needs one of: check, import".into())
+        );
+        assert_eq!(
+            command(
+                "pack import tales home.yaml --state state --source podcasts=feeds --attach mia --dry-run"
+            ),
+            Ok(Command::PackImport(pack::Import {
+                folder: "tales".into(),
+                files: "home.yaml".into(),
+                state: "state".into(),
+                managed: None,
+                sources: vec![("podcasts".into(), "feeds".into())],
+                attach: vec!["mia".into()],
+                node: "127.0.0.1:7878".into(),
+                confirm: pack::Confirm::DryRun,
+            }))
+        );
+        assert_eq!(
+            command("pack import tales home.yaml"),
+            Err("pack import needs --state: the state folder of the node it imports into".into())
+        );
+        assert_eq!(
+            command("pack import tales --state state"),
+            Err("pack import needs a pack's folder and the household's configuration".into())
+        );
+        assert_eq!(
+            command("pack import tales home.yaml --state s --source podcasts"),
+            Err("--source is written <plugin>=<source>, as podcasts=feeds".into())
+        );
+        assert_eq!(
+            command("pack import tales home.yaml --state s --yes --dry-run"),
+            Err("pack import takes --dry-run or --yes, not both".into())
+        );
         assert_eq!(
             command("audit log --node 127.0.0.1:9000"),
             Ok(Command::AuditLog {

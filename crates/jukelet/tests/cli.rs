@@ -1789,3 +1789,325 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_signed_out() {
     assert_eq!(kept.load("streaming", "family"), Ok(Some("made-up".into())));
     drop(server);
 }
+
+/// A pack as someone hands it over, in a folder of the test that the household's configuration does not read: it
+/// plays feeds of the plugin `podcasts`, and has a scene and a mode's rule to look at before importing it.
+fn handed_over(folder: &Path) -> PathBuf {
+    let handed = folder.join(".downloads/classic-tales-1.2.0");
+    let manifest = PACK_MANIFEST.replace(
+        "provides:",
+        "  capabilities: [render.colour-emoji]\nauthors: [Someone]\nprovides:",
+    );
+    let series = "\
+schema: 1
+series:
+  grimm: { name: Grimm, recipe: { from: { source: podcasts, uri: \"https://feeds.example/grimm.xml\" } } }
+  andersen: { name: Andersen, recipe: { from: { source: podcasts, uri: \"https://feeds.example/andersen.xml\" } } }
+scenes:
+  calm:
+    steps:
+      - { do: volume.set, with: { percent: 20 } }
+modes:
+  bedtime:
+    name: Bedtime
+    rules:
+      lights-out: { scope: household, when: { time: \"19:30\" }, then: [{ do: playback.stop, with: { after: 20m } }] }
+";
+    for (file, text) in [
+        ("pack.yaml", manifest.as_str()),
+        ("screens/stories.yaml", PACK_SCREENS),
+        ("more.yml", PACK_MORE),
+        ("series.yaml", series),
+        ("icons/wolf.png", "a picture"),
+    ] {
+        let path = handed.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    handed
+}
+
+/// What `pack import` shows of the handed-over pack, before what it shows of the household's profiles.
+fn previewed(plays: &str) -> String {
+    format!(
+        "\
+The pack classic-tales 1.2.0, Classic fairy tales, by Someone, licence CC0-1.0: 2 screens, 2 series, 1 collection, \
+1 tree, 1 mode, 1 scene.
+It requires the plugin 'podcasts' (>=0.4), and {plays} what it names there: 'https://feeds.example/andersen.xml' and \
+'https://feeds.example/grimm.xml'.
+It asks for the capabilities 'render.colour-emoji': a node does not yet say which it has, so they are not compared.
+Look at these before importing, as they act at times of their own or change the volume:
+  modes.bedtime.rules.lights-out: acts at a time of day, stops playback after a while
+  scenes.calm: a scene, which a key or a rule runs, changes the volume
+"
+    )
+}
+
+/// What `pack import` shows of the profiles of a household whose profile 'guests' lists its screens, with what
+/// `--attach` says, and of where the pack's screens open from.
+fn shown(have: &str, lack: bool, attached: &str) -> String {
+    let lack = match lack {
+        true => {
+            "They would not be shown to 'guests', which list the screens they show: --attach <profile> adds the \
+                 pack's.\n"
+        }
+        false => "",
+    };
+    format!(
+        "Its screens would be shown to {have}.\n{lack}{attached}A screen of the pack opens from a placement or a \
+         profile's home of the household's, as `classic-tales/stories`.\n"
+    )
+}
+
+/// The profile that lists its screens.
+const GUESTS: &str = "  guests: { name: Guests, home: music, screens: [music] }\nscreens:";
+
+#[test]
+fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
+    let household = HOUSEHOLD
+        .replace("outputs:", "  feeds: { plugin: podcasts }\noutputs:")
+        .replacen("screens:", GUESTS, 1);
+    let (folder, _) = folder("pack-import", &household, None);
+    let handed = handed_over(&folder);
+    let handed = handed.to_str().unwrap();
+    let import = |more: &[&str]| {
+        let mut arguments = vec!["pack", "import", handed, ".", "--state", ".state"];
+        arguments.extend(more);
+        jukelet(&folder, &arguments)
+    };
+    let plays = "plays from the household's source 'feeds'";
+
+    let (code, out, problems) = import(&["--dry-run"]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    let all = shown("'family'", true, "");
+    assert_eq!(out, previewed(plays) + &all + "A node would run it.\n");
+    assert!(!folder.join(".state/packs").exists());
+
+    // What each --attach adds, and to which profile; a profile that has every screen keeps it so.
+    let (code, out, problems) = import(&["--dry-run", "--attach", "guests", "--attach", "family"]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    let attached = shown(
+        "'family' and 'guests'",
+        false,
+        "--attach guests: the profile 'guests' gets the screens 'classic-tales/grimm' and 'classic-tales/stories'.\n\
+         --attach family: the profile 'family' has every screen, and is left so; nothing is attached to it.\n",
+    );
+    assert_eq!(out, previewed(plays) + &attached + "A node would run it.\n");
+    let (code, _, problems) = import(&["--dry-run", "--attach", "nobody"]);
+    assert_eq!(
+        (code, problems.as_str()),
+        (
+            Some(1),
+            "jukelet: --attach names 'nobody', which is no profile of the household's\n"
+        )
+    );
+    // Attached to a profile, the screens are kept by the node that runs, and none runs here.
+    let (code, _, problems) = import(&["--yes", "--attach", "guests"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: no node runs on .state, and the profiles attached are kept by the node that runs: start it and \
+         import again, or write them in the household's files and import without them; nothing is imported\n"
+    );
+    assert!(!folder.join(".state/packs").exists());
+
+    // It asks on a terminal, and there is none here.
+    let (code, _, problems) = import(&[]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the import asks before it writes, and there is no terminal to ask on: run it with --yes to import \
+         without asking, or with --dry-run to see only what it would import\n"
+    );
+    assert!(!folder.join(".state/packs").exists());
+
+    // A profile that has every screen changes nothing, which needs no node.
+    let (code, out, problems) = import(&["--yes", "--attach", "family"]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    let family = shown(
+        "'family'",
+        true,
+        "--attach family: the profile 'family' has every screen, and is left so; nothing is attached to it.\n",
+    );
+    assert_eq!(
+        out,
+        previewed(plays)
+            + &family
+            + "A node would run it.\nThe pack classic-tales 1.2.0 is imported into .state/packs/classic-tales: a node \
+               reads it when it starts.\n"
+    );
+    let at = folder.join(".state/packs/classic-tales");
+    assert_eq!(
+        std::fs::read_to_string(at.join("icons/wolf.png")).unwrap(),
+        "a picture"
+    );
+    assert!(!folder.join(".state/managed.yaml").exists());
+    let arguments = ["config", "check", ".", "--packs", ".state/packs"];
+    let (code, _, notes) = jukelet(&folder, &arguments);
+    assert_eq!(
+        (code, notes.as_str()),
+        (
+            Some(0),
+            "jukelet: .state/packs/classic-tales plays from the household's source 'feeds' of the plugin 'podcasts', \
+             and names there 'https://feeds.example/andersen.xml' and 'https://feeds.example/grimm.xml'\n"
+        )
+    );
+
+    let (code, out, problems) = import(&["--yes"]);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert_eq!(
+        problems,
+        "jukelet: the household has the pack 'classic-tales' already, at .state/packs/classic-tales: an import does \
+         not replace it\n"
+    );
+}
+
+/// Something that answers `config.change` as a node does, with `status` and `body`, and keeps each request it is sent.
+fn changing(
+    status: &'static str,
+    body: &'static str,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&stream);
+            let (mut first, mut length) = (String::new(), 0);
+            reader.read_line(&mut first).unwrap();
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut sent = vec![0; length];
+            std::io::Read::read_exact(&mut reader, &mut sent).unwrap();
+            kept.lock().unwrap().push(format!(
+                "{}{}",
+                first.trim(),
+                String::from_utf8_lossy(&sent)
+            ));
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    (address, asked)
+}
+
+#[test]
+fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
+    let household = HOUSEHOLD
+        .replace(
+            "outputs:",
+            "  feeds: { plugin: podcasts }\n  old-feeds: { plugin: podcasts }\noutputs:",
+        )
+        .replacen("screens:", GUESTS, 1);
+    let (folder, _) = folder("pack-import-source", &household, None);
+    let handed = handed_over(&folder);
+    let handed = handed.to_str().unwrap();
+    let import = |more: &[&str]| {
+        let mut arguments = vec!["pack", "import", handed, ".", "--state", ".state"];
+        arguments.extend(more);
+        jukelet(&folder, &arguments)
+    };
+
+    // With two sources of the plugin, a node would leave the pack out until the household names one.
+    let (code, out, problems) = import(&["--dry-run"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        out,
+        previewed("would play from a source of it")
+            + &shown("'family'", true, "")
+            + "A node would leave it out:\n  the pack plays 'https://feeds.example/andersen.xml' and \
+               'https://feeds.example/grimm.xml' from a source of the plugin 'podcasts', and the household has \
+               several, 'feeds' and 'old-feeds': name the one in `packs.classic-tales.sources.podcasts`\n"
+    );
+    assert_eq!(
+        problems,
+        "jukelet: a node would leave the pack out; nothing is imported\n"
+    );
+    let (code, out, _) = import(&["--dry-run", "--source", "podcasts=feeds"]);
+    assert_eq!(code, Some(0));
+    assert!(out.ends_with("A node would run it.\n"), "{out}");
+    let (code, _, problems) = import(&["--dry-run", "--source", "spotify=feeds"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: --source names the plugin 'spotify', which the pack does not require: it requires 'podcasts'\n"
+    );
+
+    // Where no node runs, nothing keeps the choice, and nothing is imported.
+    let (code, _, problems) = import(&["--yes", "--source", "podcasts=feeds"]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: no node runs on .state, and the sources chosen are kept by the node that runs: start it and import \
+         again, or write them in the household's files and import without them; nothing is imported\n"
+    );
+    assert!(!folder.join(".state/packs").exists());
+
+    // A node runs and holds the state folder: the choice goes to it, and the pack is copied only once it took it.
+    let _held = jukelet_host::storage::lock::hold(&folder.join(".state"))
+        .ok()
+        .unwrap();
+    let (refusing, _) = changing(
+        "400 Bad Request",
+        r#"{"kind":"validation","message":"not today"}"#,
+    );
+    let (code, _, problems) = import(&["--yes", "--source", "podcasts=feeds", "--node", &refusing]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the node refused config.change: not today; the node that runs on .state did not take the sources \
+         chosen, so the pack is taken out again and nothing is imported\n"
+    );
+    assert_eq!(
+        std::fs::read_dir(folder.join(".state/packs"))
+            .unwrap()
+            .count(),
+        0
+    );
+    // The source chosen and the profile attached go to the node as one change, which it takes whole or not at all.
+    let (node, asked) = changing("200 OK", "null");
+    let arguments = [
+        "--yes",
+        "--source",
+        "podcasts=feeds",
+        "--attach",
+        "guests",
+        "--node",
+        &node,
+    ];
+    let (code, out, problems) = import(&arguments);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert!(
+        out.ends_with(
+            "The pack classic-tales 1.2.0 is imported into .state/packs/classic-tales: the node that runs reads it \
+             within about ten seconds. The node keeps the sources chosen and the profiles attached in its managed \
+             layer.\n"
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [concat!(
+            r#"POST /api/v1/commands/config.change HTTP/1.1{"edits":["#,
+            r#"{"set":{"path":["packs","classic-tales","sources","podcasts"],"value":"feeds"}},"#,
+            r#"{"set":{"path":["profiles","guests","screens"],"#,
+            r#""value":["music","classic-tales/grimm","classic-tales/stories"]}}]}"#
+        )]
+    );
+    assert!(folder.join(".state/packs/classic-tales/pack.yaml").exists());
+    assert!(!folder.join(".state/managed.yaml").exists());
+}
