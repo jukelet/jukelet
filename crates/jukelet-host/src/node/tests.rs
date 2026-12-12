@@ -1589,9 +1589,9 @@ fn every_operation_of_the_api_is_performed_by_its_name() {
     );
 }
 
-/// The household with a profile that asks for its PIN and one that is a user's private profile, on a node whose
-/// users are kept in `folder`. Its screen has a key that switches to the profile with the PIN, and one that opens the
-/// station's profiles.
+/// The household with a profile that asks for its PIN, a private profile that no user owns and a public one that a
+/// user owns, on a node whose users are kept in `folder`. Its screen has a key that switches to the profile with the
+/// PIN, and one that opens the station's profiles.
 fn with_private_profiles(folder: &std::path::Path) -> (Node, Simulated) {
     let household = HOUSEHOLD
         .replace(
@@ -1606,14 +1606,15 @@ fn with_private_profiles(folder: &std::path::Path) -> (Node, Simulated) {
         .replace(
             "profiles: { everyone: { name: Everyone, home: music } }",
             "profiles:\n  everyone: { name: Everyone, home: music }\n  kids: { name: Kids, home: music, switch: \
-             { pin: required } }\n  mum: { name: Mum, home: music }",
+             { pin: required } }\n  mum: { name: Mum, home: music }\n  secret: { name: Secret, home: music, \
+             visibility: private }",
         );
     let config = parse(&household, "home.yaml").unwrap();
     let plugins = Simulated::default();
     let mut node = Node::start(&config, &plugins, None).unwrap();
     let users = crate::users::Users::in_folder(folder);
     (users.create_first("ada", "a password of ada's")).unwrap();
-    // Nothing of the program makes a profile private yet: the users' record says so.
+    // Ada owns the public profile mum: owning a profile does not make it private.
     let file = folder.join(crate::identity::IDENTITY);
     let mut kept: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
@@ -1624,7 +1625,8 @@ fn with_private_profiles(folder: &std::path::Path) -> (Node, Simulated) {
 }
 
 /// An integration may not switch to a private profile or one that asks for a PIN, nor ask what is not playback
-/// control or a station's state; what it may ask shows nothing of a private profile (NF-PRIV-1).
+/// control or a station's state; what it may ask shows nothing of a private profile (NF-PRIV-1). A profile is
+/// private as the configuration says, not because a user owns it.
 #[test]
 fn an_integration_is_refused_what_a_household_keeps_to_itself() {
     let folder = scratch("integration-refused");
@@ -1647,7 +1649,11 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
         &switch("kids"),
     ));
     assert!(said.contains("asks for its PIN"), "{said}");
-    let said = refused(ask(Kind::Command, "station.switch-profile", &switch("mum")));
+    let said = refused(ask(
+        Kind::Command,
+        "station.switch-profile",
+        &switch("secret"),
+    ));
     assert!(said.contains("is private"), "{said}");
     for (kind, name, input) in [
         (Kind::Command, "counters.reset", r#"{"counter":"a"}"#),
@@ -1663,22 +1669,33 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
     ] {
         refused(ask(kind, name, input));
     }
-    assert_eq!(
-        ask(Kind::Command, "station.switch-profile", &switch("everyone")),
-        Ok(serde_json::Value::Null)
-    );
-    // The private profile is not among those an integration is told it can choose.
+    // The profile that a user owns is public: an integration sees it and may switch to it.
     let profiles = ask(Kind::Query, "station.profile", r#"{"station":"home"}"#).unwrap();
     let selectable: Vec<&str> = (profiles["selectable"].as_array().unwrap().iter())
         .map(|profile| profile["key"].as_str().unwrap())
         .collect();
-    assert_eq!(selectable, ["everyone", "kids"]);
-    // While it is active, the station's profile and what its output plays are not said.
-    let mum = jukelet_api::station::SwitchProfile {
+    assert_eq!(selectable, ["everyone", "kids", "mum"]);
+    assert_eq!(
+        ask(Kind::Command, "station.switch-profile", &switch("mum")),
+        Ok(serde_json::Value::Null)
+    );
+    let profiles = ask(Kind::Query, "station.profile", r#"{"station":"home"}"#).unwrap();
+    assert_eq!(profiles["active"]["key"], "mum");
+    assert!(
+        ask(
+            Kind::Query,
+            "playback.now-playing",
+            r#"{"output":"room/speaker"}"#
+        )
+        .is_ok()
+    );
+    // While the private profile is active, which no user owns, the station's profile and what its output plays are
+    // not said.
+    let secret = jukelet_api::station::SwitchProfile {
         station: "home".parse().unwrap(),
-        profile: "mum".parse().unwrap(),
+        profile: "secret".parse().unwrap(),
     };
-    node.switch_profile(&Caller::local(), &mum).unwrap();
+    node.switch_profile(&Caller::local(), &secret).unwrap();
     let mut ask = |kind: Kind, name: &str, input: &str| {
         node.operate_for_integration(&bridge, kind, name, input)
             .map_err(|error| (error.kind, error.reason.unwrap_or_default(), error.message))
@@ -1846,8 +1863,8 @@ fn an_integration_that_asks_at_every_turn_has_one_turn_a_step() {
     assert_eq!(plugins.turns.get(), 3);
 }
 
-/// An integration cannot reach a profile with a PIN, or choose a profile, through presses: a press on a surface that
-/// asks for a PIN, or that shows the station's profiles, is refused (ADR 0023).
+/// An integration cannot make a profile with a PIN or a private profile active through presses: a press on a surface
+/// that asks for a PIN is refused (ADR 0023), and no other key leads to either (F-PRF-3).
 #[test]
 fn an_integration_cannot_press_its_way_to_a_profile() {
     let folder = scratch("integration-presses");
@@ -1909,24 +1926,54 @@ fn an_integration_cannot_press_its_way_to_a_profile() {
     }
     assert_eq!(active(&node), "everyone");
 
-    // The station's profiles, where a private profile can be chosen, are not chosen by presses either.
-    let folder = scratch("integration-presses-switcher");
-    let (mut node, _plugins) = with_private_profiles(&folder.0);
-    let who = key_of(&node, "Who");
-    let pressed =
-        node.operate_for_integration(&bridge, Kind::Command, "surface.press", &press(who));
-    assert_eq!(pressed.unwrap(), serde_json::Value::Null);
-    assert_eq!(shows(&node), "@profiles");
+    // Whatever key of the station's profiles it presses, the profile it makes active is neither private nor behind a
+    // PIN: the private profile is not offered there, and the one with the PIN asks for it.
+    let (mut asked_for_pin, mut made_active) = (false, BTreeSet::new());
     for key in 0..6 {
-        let said = refused(node.operate_for_integration(
-            &bridge,
-            Kind::Command,
-            "surface.press",
-            &press(key),
-        ));
-        assert!(said.contains("shows the station's profiles"), "{said}");
+        let folder = scratch(&format!("integration-presses-switcher-{key}"));
+        let (mut node, _plugins) = with_private_profiles(&folder.0);
+        let who = key_of(&node, "Who");
+        let pressed =
+            node.operate_for_integration(&bridge, Kind::Command, "surface.press", &press(who));
+        assert_eq!(pressed.unwrap(), serde_json::Value::Null);
+        assert_eq!(shows(&node), "@profiles");
+        assert!(
+            node.screen(
+                &Caller::local(),
+                &Screen {
+                    surface: deck.clone()
+                }
+            )
+            .unwrap()
+            .keys
+            .iter()
+            .all(|shown| shown.label != "Secret")
+        );
+        let pressed =
+            node.operate_for_integration(&bridge, Kind::Command, "surface.press", &press(key));
+        if shows(&node).starts_with("@pin/") {
+            asked_for_pin = true;
+            for digit in 0..6 {
+                let said = refused(node.operate_for_integration(
+                    &bridge,
+                    Kind::Command,
+                    "surface.press",
+                    &press(digit),
+                ));
+                assert!(said.contains("asks for a PIN"), "{said}");
+            }
+        }
+        let now: ConfigKey = active(&node).parse().unwrap();
+        let profile = node.core.profile(&now).unwrap();
+        assert!(
+            !profile.private && !profile.pin,
+            "key {key}: {pressed:?} made {now} active"
+        );
+        made_active.insert(now.to_string());
     }
-    assert_eq!(active(&node), "everyone");
+    // The keys of the station's profiles were pressed for what they do: one asked for the PIN, one switched.
+    assert!(asked_for_pin);
+    assert!(made_active.contains("mum"), "{made_active:?}");
 
     // Where the node cannot say what a surface shows, it presses nothing there and says why.
     let unknown = r#"{"surface":"attic","key":0}"#;

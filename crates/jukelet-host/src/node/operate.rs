@@ -25,11 +25,10 @@ use jukelet_domain::screen::ScreenId;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::collections::BTreeSet;
 
-/// The operations an integration may ask: a press on a surface that neither asks for a PIN nor shows the station's
-/// profiles, playback control, a switch to a profile that is neither private nor asks for a PIN, and the queries of
-/// a station's state that show nothing of a private profile.
+/// The operations an integration may ask: a press on a surface that does not ask for a PIN, playback control, a
+/// switch to a profile that is neither private nor asks for a PIN, and the queries of a station's state that show
+/// nothing of a private profile.
 /// Whoever reaches an integration's service reaches these, as anyone with access to a home automation system's broker;
 /// every other operation of the API, also one added later, is refused to an integration until it is added here.
 const FOR_INTEGRATIONS: [(Kind, &str); 7] = [
@@ -78,9 +77,10 @@ impl Node {
             (Kind::Command, Press::NAME) => {
                 let press: Press = read(input)?;
                 // A PIN is entered on the surface by the person who knows it (ADR 0023: a confirmation by the caller
-                // itself does not count), and a profile is chosen through `station.switch-profile`, which checks it.
-                // The screen that asks for a PIN is the one `surface.screen` names `@pin/<profile>`; where the node
-                // cannot say what the surface shows, nothing is pressed on it.
+                // itself does not count). The screen that asks for it is the one `surface.screen` names
+                // `@pin/<profile>`; where the node cannot say what the surface shows, nothing is pressed on it. No
+                // other key makes a private profile active: the configuration lets no key, gesture or scene switch to
+                // one, and the station's profiles do not offer one (F-PRF-3).
                 let shows = (self.screen(
                     &caller,
                     &Screen {
@@ -93,27 +93,20 @@ impl Node {
                         "the surface '{}' asks for a PIN, and an integration may not press its keys",
                         press.surface
                     ))),
-                    Ok(ScreenId::Profiles) => Err(not_for_integrations(format!(
-                        "the surface '{}' shows the station's profiles, and an integration may not press its keys: \
-                         it switches with `station.switch-profile`",
-                        press.surface
-                    ))),
                     Ok(_) => self.press(&caller, &press).map(json),
                     Err(error) => Err(error),
                 }
             }
             (Kind::Command, SwitchProfile::NAME) => {
                 let switch: SwitchProfile = read(input)?;
-                let profiles = self.core.profiles(&switch.station);
-                if (profiles.and_then(|profiles| profiles.get(&switch.profile)))
-                    .is_some_and(|profile| profile.pin)
-                {
+                let profile = self.core.profile(&switch.profile);
+                if profile.is_some_and(|profile| profile.pin) {
                     return Err(not_for_integrations(format!(
                         "the profile '{}' asks for its PIN, and an integration may not switch to it",
                         switch.profile
                     )));
                 }
-                if self.private_profiles()?.contains(&switch.profile) {
+                if profile.is_some_and(|profile| profile.private) {
                     return Err(not_for_integrations(format!(
                         "the profile '{}' is private, and an integration may not switch to it",
                         switch.profile
@@ -123,29 +116,25 @@ impl Node {
             }
             (Kind::Query, Profile::NAME) => {
                 let query: Profile = read(input)?;
-                let mut profiles = self.station_profile(&caller, &query)?;
-                let private = self.private_profiles()?;
-                if private.contains(&profiles.active.key) {
+                // The station offers no private profile, so only the active one can be private.
+                let profiles = self.station_profile(&caller, &query)?;
+                if self.is_private(&profiles.active.key) {
                     return Err(not_for_integrations(format!(
                         "a private profile is active on the station '{}'",
                         query.station
                     )));
                 }
-                (profiles.selectable).retain(|profile| !private.contains(&profile.key));
                 Ok(json(profiles))
             }
             (Kind::Query, NowPlaying::NAME) => {
                 let query: NowPlaying = read(input)?;
-                let private = self.private_profiles()?;
-                let on_output = (self.config.stations.iter())
+                let private_there = (self.config.stations.iter())
                     .filter(|station| {
                         output_key(&station.output, &station.device).as_ref() == Some(&query.output)
                     })
-                    .filter_map(|station| self.core.active_profile(&station.key));
-                if on_output
-                    .into_iter()
-                    .any(|profile| private.contains(&profile.key))
-                {
+                    .filter_map(|station| self.core.active_profile(&station.key))
+                    .any(|profile| profile.private);
+                if private_there {
                     return Err(not_for_integrations(format!(
                         "a private profile is active on a station of the output '{}'",
                         query.output
@@ -157,17 +146,10 @@ impl Node {
         }
     }
 
-    /// The private profiles: the users' own (ADR 0013). When the users cannot be read, the node cannot tell which
-    /// profiles are private, and refuses what would need it.
-    fn private_profiles(&self) -> Result<BTreeSet<ConfigKey>, Error> {
-        let users = self.users.list().map_err(|refused| Error {
-            kind: ErrorKind::Unavailable,
-            message: format!("the node cannot tell which profiles are private: {refused}"),
-            reason: Some("users-unreadable".into()),
-        })?;
-        Ok((users.into_iter())
-            .flat_map(|user| user.own_profiles)
-            .collect())
+    /// Whether the profile `key` is private (F-PRF-3), as the configuration says: whom it belongs to does not make it
+    /// so.
+    fn is_private(&self, key: &ConfigKey) -> bool {
+        (self.core.profile(key)).is_some_and(|profile| profile.private)
     }
 
     /// Performs the operation of the API with this name and kind, with its input as JSON, as `caller` asked for it;

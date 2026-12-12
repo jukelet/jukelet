@@ -3,16 +3,14 @@
 //! answers with [`Integration::answered`](crate::integration::Integration::answered).
 //!
 //! Whoever reaches the integration's service reaches what it asks, so the node allows an integration only these
-//! operations, and performs them as the household's profile (ADR 0013): `surface.press` on a surface that neither
-//! asks for a PIN nor shows the station's profiles, `playback.stop`, `station.switch-profile` to a profile that is
-//! neither private nor asks for a PIN, and the queries `node.overview`,
-//! `station.mode`, `station.profile` and `playback.now-playing`. The last two are refused while a private profile is
-//! active on the station or on a station of the output, and `station.profile` leaves private profiles out of those
-//! the station offers. Every other operation of the API, also one added later, is answered `permission` with the
-//! reason `not-for-integrations`; a name the API does not have, or not of that kind, `validation` with the reason
-//! `no-such-operation`; an input that is not the operation's, `validation` with the reason `malformed`. A request
-//! made while as many of the instance's requests wait as the host keeps is answered `unavailable` with the reason
-//! `too-many-requests`.
+//! operations, and performs them as the household's profile (ADR 0013): `surface.press` on a surface that does not ask
+//! for a PIN, `playback.stop`, `station.switch-profile` to a profile that is neither private nor asks for a PIN, and
+//! the queries `node.overview`, `station.mode`, `station.profile` and `playback.now-playing`. The last two are refused
+//! while a private profile is active on the station or on a station of the output. Every other operation of the API,
+//! also one added later, is answered `permission` with the reason `not-for-integrations`; a name the API does not have,
+//! or not of that kind, `validation` with the reason `no-such-operation`; an input that is not the operation's,
+//! `validation` with the reason `malformed`. A request made while as many of the instance's requests wait as the host
+//! keeps is answered `unavailable` with the reason `too-many-requests`.
 
 use alloc::string::String;
 
