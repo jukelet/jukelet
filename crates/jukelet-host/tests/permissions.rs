@@ -99,6 +99,7 @@ fn table(name: &str) -> &'static str {
         | "account.sign-in.begin"
         | "account.sign-in.finish"
         | "account.sign-out"
+        | "plugin.restart"
         | "user.list"
         | "user.create"
         | "user.remove"
@@ -242,6 +243,7 @@ fn example(name: &str) -> Value {
         }
         "station.start-mode" => json!({ "station": "demo", "mode": "quiet" }),
         "station.switch-profile" => json!({ "station": "demo", "profile": "family" }),
+        "plugin.restart" => json!({ "kind": "output", "name": "nobody-here" }),
         "surface.press" => json!({ "surface": "deck", "key": 1 }),
         "surface.screen" => json!({ "surface": "deck" }),
         "user.create" => json!({ "name": "dan", "role": "guest", "password": "made-up password" }),
@@ -278,6 +280,7 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "node.overview" => done(node.overview(caller)),
         "playback.now-playing" => done(node.now_playing(caller, &given(name))),
         "playback.stop" => done(node.stop(caller, &given(name))),
+        "plugin.restart" => done(node.restart_plugin(caller, &given(name))),
         "profile.favourites" => done(node.favourites(caller, &given(name))),
         "history.list" => done(node.history_list(caller, &given(name))),
         "progress.finish" => done(node.finish_progress(caller, &given(name))),

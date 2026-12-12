@@ -11,7 +11,7 @@ use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::history;
-use jukelet_api::node::{Compatibility, Overview};
+use jukelet_api::node::{Compatibility, Overview, RestartPlugin};
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::rules;
 use jukelet_api::screen::Users;
@@ -189,6 +189,9 @@ impl Node {
             (Kind::Command, Refresh::NAME) => self.refresh_series(caller, &read(input)?).map(json),
             (Kind::Command, SwitchProfile::NAME) => {
                 self.switch_profile(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, RestartPlugin::NAME) => {
+                self.restart_plugin(caller, &read(input)?).map(json)
             }
             (Kind::Command, StartMode::NAME) => self.start_mode(caller, &read(input)?).map(json),
             (Kind::Command, StopMode::NAME) => self.stop_mode(caller, &read(input)?).map(json),

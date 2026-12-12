@@ -2584,6 +2584,30 @@
           }
         ]
       },
+      "PluginRestart": {
+        "additionalProperties": false,
+        "description": "`plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second,\nwhether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does\n(F-PLG-4). It is named as `failed` of `node.overview` names it. Refused with `conflict` (`not-failed`) for an\ninstance that does not fail now: it runs again, or the configuration has none so named.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/InstanceKind"
+          },
+          "name": {
+            "type": "string"
+          },
+          "station": {
+            "description": "The station of a surface; none for a source or an output.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "type": "object"
+      },
       "Press": {
         "additionalProperties": false,
         "description": "`surface.press`: a key of a surface was pressed.",
@@ -4844,6 +4868,72 @@
         ],
         "summary": "`playback.stop`: stop what Jukelet plays on an output",
         "x-permission": "control-playback"
+      }
+    },
+    "/api/v1/commands/plugin.restart": {
+      "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "operationId": "plugin.restart",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginRestart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second, whether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does (F-PLG-4)",
+        "x-permission": "administer"
       }
     },
     "/api/v1/commands/progress.finish": {

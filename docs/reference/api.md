@@ -136,6 +136,7 @@ with `control-profile`: also the owner of a private profile, who may activate it
 | `node.overview` | signed-in |
 | `playback.now-playing` | signed-in |
 | `playback.stop` | control-playback |
+| `plugin.restart` | administer |
 | `profile.favourites` | control-profile |
 | `progress.finish` | edit-rules |
 | `rules.explain` | view-profile |

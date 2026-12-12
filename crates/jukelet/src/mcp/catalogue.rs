@@ -123,6 +123,10 @@ pub const REFUSED: &[(&str, &str)] = &[
         "resetting a count lifts a limit, which waits for a confirmation outside the conversation",
     ),
     (
+        "plugin.restart",
+        "whoever looks after the node brings a plugin that failed back from the WebUI; no key on the device does it",
+    ),
+    (
         "progress.finish",
         "a profile's progress is edited by a person; no key on the device does it",
     ),

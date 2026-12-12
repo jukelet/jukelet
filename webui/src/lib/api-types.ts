@@ -144,6 +144,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/plugin.restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second, whether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does (F-PLG-4)
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
+        post: operations["plugin.restart"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/progress.finish": {
         parameters: {
             query?: never;
@@ -1868,6 +1888,18 @@ export interface components {
         };
         /** @description How much of a source an output plays. */
         Plays: "all" | "some" | "none" | "unknown";
+        /**
+         * @description `plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second,
+         *     whether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does
+         *     (F-PLG-4). It is named as `failed` of `node.overview` names it. Refused with `conflict` (`not-failed`) for an
+         *     instance that does not fail now: it runs again, or the configuration has none so named.
+         */
+        PluginRestart: {
+            kind: components["schemas"]["InstanceKind"];
+            name: string;
+            /** @description The station of a surface; none for a source or an output. */
+            station?: string | null;
+        };
         /** @description `surface.press`: a key of a surface was pressed. */
         Press: {
             /** @default press */
@@ -2870,6 +2902,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Stop"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "plugin.restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PluginRestart"];
             };
         };
         responses: {

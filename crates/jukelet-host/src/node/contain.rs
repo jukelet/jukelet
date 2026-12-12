@@ -36,7 +36,8 @@
 use super::{Node, Plugins, SourceInstance, new_output, new_surface};
 use crate::caller::Caller;
 use crate::watch;
-use jukelet_api::node::{FailedInstance, InstanceKind};
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::node::{FailedInstance, InstanceKind, RestartPlugin};
 use jukelet_core::Input;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_plugin_api::integration::Integration;
@@ -669,6 +670,15 @@ pub(super) struct LeftPlaying {
     at: Duration,
 }
 
+/// How a client names a plugin instance, as `failed` of `node.overview` does.
+#[derive(Debug, PartialEq, Eq)]
+struct Described {
+    kind: InstanceKind,
+    name: String,
+    station: Option<ConfigKey>,
+    plugin: String,
+}
+
 /// What follows a failure, for the log: when the instance is made anew, or that it is not.
 fn what_follows(next: Option<Duration>) -> String {
     match next {
@@ -1054,52 +1064,14 @@ impl Node {
             if !restarts.failed_now() {
                 continue;
             }
-            let (kind, name, station, plugin) = match named {
-                Named::Source(key) => {
-                    let Some(source) = self.sources.get(key) else {
-                        continue;
-                    };
-                    (
-                        InstanceKind::Source,
-                        key.to_string(),
-                        None,
-                        &source.instance.plugin,
-                    )
-                }
-                Named::Output(number) => {
-                    let Some(output) = self.outputs.get(number) else {
-                        continue;
-                    };
-                    (
-                        InstanceKind::Output,
-                        output.key.to_string(),
-                        None,
-                        &output.instance.plugin,
-                    )
-                }
-                Named::Integration(key) => {
-                    let Some(made) = self.integrations.get(key) else {
-                        continue;
-                    };
-                    (
-                        InstanceKind::Integration,
-                        key.to_string(),
-                        None,
-                        &made.instance.plugin,
-                    )
-                }
-                Named::Surface(number) => {
-                    let Some(surface) = self.surfaces.get(number) else {
-                        continue;
-                    };
-                    let station = Some(surface.station.clone());
-                    (
-                        InstanceKind::Surface,
-                        surface.place.clone(),
-                        station,
-                        &surface.instance.plugin,
-                    )
-                }
+            let Some(Described {
+                kind,
+                name,
+                station,
+                plugin,
+            }) = self.described(named)
+            else {
+                continue;
             };
             // A wait that is over and not acted on yet is said as none left, not as a wait that went negative.
             let again_in_s = (restarts.due)
@@ -1108,7 +1080,7 @@ impl Node {
                 kind,
                 name,
                 station,
-                plugin: plugin.to_string(),
+                plugin,
                 failure: match told {
                     true => restarts.last.clone(),
                     false => NOT_SHOWN.into(),
@@ -1126,6 +1098,110 @@ impl Node {
             ))
         });
         failed
+    }
+
+    /// How a client names the instance `named`, as `failed` of `node.overview` does; none when the configuration no
+    /// longer has it.
+    fn described(&self, named: &Named) -> Option<Described> {
+        let (kind, name, station, plugin) = match named {
+            Named::Source(key) => {
+                let source = self.sources.get(key)?;
+                (
+                    InstanceKind::Source,
+                    key.to_string(),
+                    None,
+                    &source.instance.plugin,
+                )
+            }
+            Named::Output(number) => {
+                let output = self.outputs.get(number)?;
+                (
+                    InstanceKind::Output,
+                    output.key.to_string(),
+                    None,
+                    &output.instance.plugin,
+                )
+            }
+            Named::Surface(number) => {
+                let surface = self.surfaces.get(number)?;
+                (
+                    InstanceKind::Surface,
+                    surface.place.clone(),
+                    Some(surface.station.clone()),
+                    &surface.instance.plugin,
+                )
+            }
+            Named::Integration(key) => {
+                let made = self.integrations.get(key)?;
+                (
+                    InstanceKind::Integration,
+                    key.to_string(),
+                    None,
+                    &made.instance.plugin,
+                )
+            }
+        };
+        Some(Described {
+            kind,
+            name,
+            station,
+            plugin: plugin.to_string(),
+        })
+    }
+
+    /// `plugin.restart`: makes the instance that `restart` names anew at the node's next step ([`Node::make_anew`]),
+    /// whether it waits for that or was given up, and forgets how often it failed, as a change of its settings does
+    /// (F-PLG-4). What happened to it last is said until then. Refused for an instance that does not fail now.
+    pub fn restart_plugin(
+        &mut self,
+        caller: &Caller,
+        restart: &RestartPlugin,
+    ) -> Result<(), Error> {
+        crate::permissions::check::<RestartPlugin>(caller, None)?;
+        let asked = |described: &Described| {
+            described.kind == restart.kind
+                && described.name == restart.name
+                && described.station == restart.station
+        };
+        let found = (self.restarts.iter())
+            .filter(|(_, restarts)| restarts.failed_now())
+            .map(|(named, _)| named)
+            .find(|named| {
+                self.described(named)
+                    .is_some_and(|described| asked(&described))
+            })
+            .cloned();
+        let what = match (restart.kind, &restart.station) {
+            (InstanceKind::Source, _) => format!("source '{}'", restart.name),
+            (InstanceKind::Output, _) => format!("output '{}'", restart.name),
+            (InstanceKind::Integration, _) => format!("integration '{}'", restart.name),
+            (InstanceKind::Surface, Some(station)) => {
+                format!("surface '{}' of station '{station}'", restart.name)
+            }
+            (InstanceKind::Surface, None) => {
+                format!("surface '{}' without a station", restart.name)
+            }
+        };
+        let Some(named) = found else {
+            return Err(Error {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "the {what} does not fail now: it runs again, or the configuration has none so named"
+                ),
+                reason: Some("not-failed".into()),
+            });
+        };
+        let now = self.running;
+        if let Some(restarts) = self.restarts.get_mut(&named) {
+            *restarts = Restarts {
+                due: Some(now),
+                last: std::mem::take(&mut restarts.last),
+                ..Restarts::default()
+            };
+        }
+        self.log
+            .push(format!("{what} is made anew, as asked through the API"));
+        Ok(())
     }
 
     /// Keeps the failures of an instance under the number of the instance made in its place.

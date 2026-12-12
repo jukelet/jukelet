@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use jukelet_api::account::SignOut;
-use jukelet_api::node::{FailedInstance, InstanceKind};
+use jukelet_api::node::{FailedInstance, InstanceKind, RestartPlugin};
 use jukelet_api::surface::{Gesture, Press, Screen};
 use jukelet_core::{Event, Refusal};
 use jukelet_domain::id::{ConfigKey, Slug};
@@ -560,6 +560,166 @@ fn an_instance_that_keeps_failing_waits_longer_each_time_and_is_given_up() {
                 && line.contains("made anew in 1 s")),
         "{log:#?}"
     );
+}
+
+/// Asks the node, as `plugin.restart` does, to make anew the instance of this kind and name, of `station` for a
+/// surface.
+fn restart(
+    node: &mut Node,
+    kind: InstanceKind,
+    name: &str,
+    station: Option<&str>,
+) -> Result<(), jukelet_api::error::Error> {
+    let restart = RestartPlugin {
+        kind,
+        name: name.into(),
+        station: station.map(key),
+    };
+    node.restart_plugin(&Caller::local(), &restart)
+}
+
+/// An instance given up is made anew at the node's next step when someone asks for it, and its failures count from
+/// none, as after a change of its settings: one more failure makes it wait a second, not give it up again.
+#[test]
+fn an_instance_given_up_is_made_anew_when_asked() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    plugins.faults("browser").arm("output.play", Fault::Panic);
+    press(&mut node, "deck", 0);
+    plugins.breaking.borrow_mut().insert("browser".into());
+    for waited in [1, 2, 4, 8] {
+        wait(&mut node, &plugins, Duration::from_secs(waited));
+    }
+    let failure = "panicked while it was made: browser made to panic while it is made";
+    let failed = |failures, again_in_s| FailedInstance {
+        kind: InstanceKind::Output,
+        name: "browser".into(),
+        station: None,
+        plugin: "simulated-output".into(),
+        failure: failure.into(),
+        failures,
+        again_in_s,
+    };
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().failed,
+        [failed(5, None)]
+    );
+    plugins.breaking.borrow_mut().clear();
+    node.take_log();
+
+    assert_eq!(
+        restart(&mut node, InstanceKind::Output, "browser", None),
+        Ok(())
+    );
+    assert_eq!(
+        node.take_log(),
+        ["output 'browser' is made anew, as asked through the API"]
+    );
+    // Until the node's next step it says what happened to it last, and that it is made anew now.
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().failed,
+        [failed(0, Some(0))]
+    );
+
+    wait(&mut node, &plugins, Duration::ZERO);
+    assert_eq!(
+        node.take_log(),
+        ["output 'browser' (plugin 'simulated-output') was made anew"]
+    );
+    let overview = node.overview(&Caller::local()).unwrap();
+    assert_eq!(overview.failed, []);
+    assert_eq!(overview.outputs, [key("browser/tab")]);
+    plugins.faults("browser").arm("output.play", Fault::Panic);
+    press(&mut node, "deck", 0);
+    let log = node.take_log();
+    assert!(
+        (log.iter())
+            .any(|line| line.contains("panicked in output.play")
+                && line.contains("made anew in 1 s")),
+        "{log:#?}"
+    );
+}
+
+/// An instance that waits to be made anew is made at the node's next step when someone asks for it, without waiting
+/// out the rest; a surface is named with its station.
+#[test]
+fn an_instance_that_waits_is_made_anew_without_its_wait_when_asked() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    plugins
+        .faults("deck")
+        .arm("surface.set-key-image", Fault::Panic);
+    press(&mut node, "hall", 0);
+    plugins.breaking.borrow_mut().insert("deck".into());
+    wait(&mut node, &plugins, Duration::from_secs(1));
+    plugins.breaking.borrow_mut().clear();
+    let failed = node.overview(&Caller::local()).unwrap().failed;
+    assert_eq!(
+        (failed.iter())
+            .map(|failed| (failed.name.as_str(), failed.again_in_s))
+            .collect::<Vec<_>>(),
+        [("virtual-surface/0", Some(2))]
+    );
+    node.take_log();
+
+    // Without its station, or with another, a surface is not one that failed.
+    for station in [None, Some("kitchen")] {
+        let refused = restart(
+            &mut node,
+            InstanceKind::Surface,
+            "virtual-surface/0",
+            station,
+        );
+        assert_eq!(refused.unwrap_err().reason.as_deref(), Some("not-failed"));
+    }
+    assert_eq!(
+        restart(
+            &mut node,
+            InstanceKind::Surface,
+            "virtual-surface/0",
+            Some("demo")
+        ),
+        Ok(())
+    );
+    wait(&mut node, &plugins, Duration::ZERO);
+    assert_eq!(
+        node.take_log(),
+        [
+            "surface 'virtual-surface/0' of station 'demo' is made anew, as asked through the API",
+            "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') was made anew",
+        ]
+    );
+    assert_eq!(node.overview(&Caller::local()).unwrap().failed, []);
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().surfaces,
+        [key("deck"), key("hall")]
+    );
+}
+
+/// An instance that runs, or that the configuration does not have, is not made anew: the answer says it does not fail
+/// now, which a page that showed it a moment ago meets when it came back by itself.
+#[test]
+fn an_instance_that_does_not_fail_now_is_not_made_anew() {
+    let plugins = Faulted::default();
+    let mut node = start(&plugins);
+    node.take_log();
+    for (kind, name) in [
+        (InstanceKind::Source, "catalogue"),
+        (InstanceKind::Source, "nowhere"),
+        (InstanceKind::Output, "browser"),
+    ] {
+        let refused = restart(&mut node, kind, name, None).unwrap_err();
+        assert_eq!(refused.kind, jukelet_api::error::ErrorKind::Conflict);
+        assert_eq!(refused.reason.as_deref(), Some("not-failed"));
+        assert!(
+            refused
+                .message
+                .contains(&format!("'{name}' does not fail now")),
+            "{}",
+            refused.message
+        );
+    }
+    assert_eq!(node.take_log(), Vec::<String>::new());
 }
 
 /// The household's change of the output's settings, which makes it anew.
