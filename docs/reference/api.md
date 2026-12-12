@@ -118,7 +118,10 @@ sends at night (`confirmation-needed`). A token's scene is checked by its own st
 by the rules that the press itself sets off. Rules set off by what a press or a scene causes, as an item that starts to
 play, a profile that becomes active or a timer that one of its steps starts and that runs out, are not held to the
 token: they are the household's rules, and act as they do whoever pressed or ran the scene. So a token runs a scene that
-only starts a timer, and the rule that the timer sets off may send a request that no key sends or start a mode.
+only starts a timer, and the rule that the timer sets off may send a request that no key sends or start a mode. A
+token's `playback.stop` and `playback.set-volume` are not held to the profile active on the station, as they play
+nothing into a history; its volume key and a scene that only sets the volume are, as every press and scene of a token
+is.
 
 A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
