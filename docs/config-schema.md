@@ -1285,7 +1285,9 @@ profiles:
 - A profile without history keeps its progress and the counters of its limits all the same (C-06).
 - Switching history off, for the household or for a profile, records nothing more from then on: what plays for the
   profile at that moment ends in its history then, with the time it was heard until then. What was recorded before
-  is kept until its period runs out or it is deleted.
+  stays. Switching it on records from the next item on; what plays at that moment is not recorded.
+- Nothing removes history yet, neither its periods nor a deletion: the periods below are read and checked, and apply
+  once the node trims history.
 - `retention.detail` and `retention.totals` are periods: a whole number above 0 and `d` for days or `y` for years, up
   to 100 years. A period of days keeps that many household dates, today among them; a period of years keeps the dates
   since the same date that many years before (the 1st of March for the 29th of February of a year without one).
@@ -1299,7 +1301,8 @@ profiles:
   item and its title, the speaker, the station, what started it (a press on the device, the remote, a rule, or a
   queue that went on by itself) and the time. When the playing ends, is replaced or the node shuts down, it notes
   how long the item was heard, pauses and announcements left out, and whether the profile finished it. Nothing is
-  noted for something that never became audible, for announcements, or for what another app plays on a speaker.
+  noted for something that was never heard (only ever paused, too), for announcements, or for what another app plays
+  on a speaker.
 
 ### Favourites as built
 
