@@ -128,6 +128,20 @@ pub fn active_profile_not_viewable(station: &ConfigKey) -> Error {
     )
 }
 
+/// Whether an edit of a profile makes it private: one that sets its `visibility` to `private`, or the whole profile
+/// to a map that does.
+fn makes_private(edit: &Edit) -> bool {
+    let Edit::Set { path, value } = edit else {
+        return false;
+    };
+    let private = |value: &serde_json::Value| value.as_str() == Some("private");
+    match path.as_slice() {
+        [_, _] => value.get("visibility").is_some_and(private),
+        [_, _, visibility] => visibility == "visibility" && private(value),
+        _ => false,
+    }
+}
+
 /// Whether `caller` may change the user `name`: administer the node, or be that user, as an operation of the
 /// permission [`Permission::AdministerOrSelf`] asks once it has read which user the call names.
 pub fn may_change_user(caller: &Caller, name: &str) -> Result<(), Error> {
@@ -166,8 +180,9 @@ fn section(first: Option<&str>) -> Section {
 }
 
 /// Whether `caller` may make every edit of a configuration change, each by the section it changes, as
-/// [`Permission::EditConfiguration`] describes. `private` says whether a profile is a user's own private profile,
-/// which only a caller that may manage every profile changes; an edit of the whole map of profiles may change one.
+/// [`Permission::EditConfiguration`] describes. `private` says whether a profile is private, which only a caller that
+/// may manage every profile changes; so does an edit that makes a profile private, and one of the whole map of
+/// profiles, which may change one.
 pub fn may_edit(
     caller: &Caller,
     edits: &[Edit],
@@ -191,7 +206,9 @@ pub fn may_edit(
                 "the permission to edit rules and limits",
             ),
             Section::Profiles => {
-                let public = path.get(1).is_some_and(|profile| !private(profile));
+                // An edit of one profile that is public, and that it leaves public.
+                let public =
+                    path.get(1).is_some_and(|profile| !private(profile)) && !makes_private(edit);
                 let granted = match grants.manage_profiles {
                     ProfileScope::Every => true,
                     ProfileScope::Public => public,
