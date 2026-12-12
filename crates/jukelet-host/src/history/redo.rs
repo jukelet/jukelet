@@ -76,9 +76,12 @@ pub enum Redone {
     /// Each deletion noted whose entry the copy's trail does not hold, made again once, with how many entries of the
     /// history it erased in the copy; none where none was noted or the copy holds the entry of each.
     Made(Vec<(Deletion, u64)>),
-    /// The copy is of another node than the database the deletions were noted in, or one of the two names no node:
-    /// none was made again. How many deletions were noted, each profile and period once.
+    /// The copy is of another node than the database the deletions were noted in: none was made again. How many
+    /// deletions were noted, each profile and period once.
     OtherNode(usize),
+    /// The copy, or the database the deletions were noted in, names no node, so that whether they are of one node
+    /// cannot be told: none was made again. How many deletions were noted, each profile and period once.
+    NoNode(usize),
 }
 
 impl Noted {
@@ -116,8 +119,12 @@ impl Noted {
         }
         let copy_node = node(copy.get(NODE, IDENTIFIER)?);
         let noted = once_each(&self.deletions).len();
-        if self.node.is_none() || copy_node != self.node {
-            return Ok(Redone::OtherNode(noted));
+        match (self.node, copy_node) {
+            (Some(replaced), Some(copy_node)) if replaced != copy_node => {
+                return Ok(Redone::OtherNode(noted));
+            }
+            (Some(_), Some(_)) => {}
+            _ => return Ok(Redone::NoNode(noted)),
         }
         let mut held = held(&*copy, &self.deletions)?;
         // Each entry the copy lacks once, should the trail hold it twice.

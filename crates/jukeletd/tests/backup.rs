@@ -1079,15 +1079,48 @@ fn a_restore_makes_no_deletion_again_in_a_copy_of_another_node() {
     let told = restored(&state, &another);
     assert!(
         told.contains(
-            "The copy was taken of another node than the state database it replaced, or one of them names no node, \
-             so the 2 deletions of history noted in that database's audit trail were not made again in it."
+            "The copy was taken of another node than the state database it replaced, so the 2 deletions of history \
+             noted in that database's audit trail were not made again in it."
         ),
         "{told}"
     );
+    assert!(!told.contains("which node"), "{told}");
     let database = state.join("state.db");
     assert_eq!(played(&database, "mia").len(), 6);
     assert_eq!(played(&database, "sam").len(), 6);
     assert!(deletions_audited(&database).is_empty());
+}
+
+/// A copy that does not say which node it is of, as one taken before nodes were named, is put back with no deletion
+/// made again in it either, which the restore says otherwise than for a copy of another node.
+#[test]
+fn a_restore_makes_no_deletion_again_in_a_copy_that_names_no_node() {
+    let made = deletions();
+    let state = state_of("deletions-no-node", &made.after);
+    let unnamed = state.with_file_name("unnamed.db");
+    std::fs::copy(&made.before, &unnamed).unwrap();
+    let mut store = SqliteStore::open(&unnamed).unwrap();
+    store
+        .apply(vec![Write::Delete {
+            collection: "node".into(),
+            key: "identifier".into(),
+        }])
+        .unwrap();
+    drop(store);
+
+    let told = restored(&state, &unnamed);
+    assert!(
+        told.contains(
+            "The copy, or the state database it replaced, does not say which node it is of, as one taken before \
+             nodes were named does not, so the 2 deletions of history noted in that database's audit trail were not \
+             made again in it. Delete again any history deleted since the copy was taken."
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("another node"), "{told}");
+    let database = state.join("state.db");
+    assert_eq!(played(&database, "mia").len(), 6);
+    assert_eq!(played(&database, "sam").len(), 6);
 }
 
 /// Writes at `path` a state database of the made-up node `nod_0000000000002` whose histories a deletion erases in more
