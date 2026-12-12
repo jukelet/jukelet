@@ -12,6 +12,7 @@ use jukelet_host::history::fold::{self, Rebuilt};
 use jukelet_host::storage::lock::{NotHeld, hold};
 use jukelet_host::storage::{Snapshot, SqliteStore};
 use std::path::Path;
+use std::time::SystemTime;
 
 /// Makes the totals of the histories in the state folder `state` again: the lines that tell the person who asked
 /// what was made, one a profile.
@@ -66,9 +67,10 @@ pub fn rebuild(state: &Path) -> Result<Vec<String>, String> {
         )]);
     }
     let mut store = SqliteStore::open(&database).map_err(|error| cannot(&error))?;
+    let present = fold::present(SystemTime::now());
     let mut said = Vec::new();
     for profile in profiles {
-        let rebuilt = fold::rebuild(&mut store, &profile).map_err(|error| {
+        let rebuilt = fold::rebuild(&mut store, &profile, present).map_err(|error| {
             let done = match said.is_empty() {
                 true => String::new(),
                 false => format!("{} Then ", said.join(" ")),
@@ -93,17 +95,26 @@ fn told(profile: &ConfigKey, rebuilt: &Rebuilt) -> String {
             "The totals of {profile} were made again from its history of {entries}: {} from {from} on",
             days(rebuilt.made)
         ),
-        None => format!("The history of {profile}, of {entries}, has no play with a date"),
+        None => format!(
+            "The history of {profile}, of {entries}, has no play dated up to {}: no totals were made",
+            rebuilt.present
+        ),
     };
-    if rebuilt.kept > 0 {
-        let before = if rebuilt.from.is_some() {
-            " before"
-        } else {
-            ""
+    if let (Some(first), Some(last)) = (rebuilt.kept.first(), rebuilt.kept.last()) {
+        let span = match (rebuilt.kept.len(), rebuilt.from.is_some()) {
+            (1, true) => format!("{first}, before it,"),
+            (1, false) => first.clone(),
+            (count, true) => format!("{count} days before it, {first} to {last},"),
+            (count, false) => format!("{count} days, {first} to {last},"),
         };
         line.push_str(&format!(
-            "; those of {}{before} were kept as they were",
-            days(rebuilt.kept)
+            "; those of {span} were kept as they were, as the history may no longer hold all their plays"
+        ));
+    }
+    if !rebuilt.unheld.is_empty() {
+        line.push_str(&format!(
+            "; those of {}, of which the history holds no play, were kept as they were",
+            listed(&rebuilt.unheld)
         ));
     }
     if rebuilt.unreadable > 0 {
@@ -119,9 +130,79 @@ fn told(profile: &ConfigKey, rebuilt: &Rebuilt) -> String {
     line
 }
 
+/// Days, named: at most [`NAMED`] of them, and how many more.
+fn listed(days: &[String]) -> String {
+    const NAMED: usize = 10;
+    let named = &days[..days.len().min(NAMED)];
+    let more = days.len() - named.len();
+    match (named, more) {
+        ([], _) => String::new(),
+        ([one], 0) => one.clone(),
+        ([first @ .., last], 0) => format!("{} and {last}", first.join(", ")),
+        (named, more) => format!("{} and {more} more", named.join(", ")),
+    }
+}
+
 fn days(count: usize) -> String {
     match count {
         1 => "1 day".to_owned(),
         count => format!("{count} days"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dates(from: u32, count: u32) -> Vec<String> {
+        (from..from + count)
+            .map(|day| format!("2026-10-{day:02}"))
+            .collect()
+    }
+
+    /// The rebuild says which days' totals it kept as they were: those before the first date it made, as a span, and
+    /// those after it that the history holds no play of, named.
+    #[test]
+    fn a_rebuild_says_which_days_it_kept() {
+        let rebuilt = Rebuilt {
+            entries: 1,
+            unreadable: 2,
+            present: "2026-12-13".parse().unwrap(),
+            from: Some("2026-10-02".parse().unwrap()),
+            made: 1,
+            kept: dates(1, 1),
+            unheld: dates(3, 2),
+        };
+        let mia = "mia".parse().unwrap();
+        assert_eq!(
+            told(&mia, &rebuilt),
+            "The totals of mia were made again from its history of 1 entry: 1 day from 2026-10-02 on; those of \
+             2026-10-01, before it, were kept as they were, as the history may no longer hold all their plays; those \
+             of 2026-10-03 and 2026-10-04, of which the history holds no play, were kept as they were; 2 entries \
+             could not be read and count to nothing."
+        );
+        let rebuilt = Rebuilt {
+            from: None,
+            unreadable: 0,
+            made: 0,
+            kept: dates(1, 12),
+            unheld: Vec::new(),
+            ..rebuilt
+        };
+        assert_eq!(
+            told(&mia, &rebuilt),
+            "The history of mia, of 1 entry, has no play dated up to 2026-12-13: no totals were made; those of 12 \
+             days, 2026-10-01 to 2026-10-12, were kept as they were, as the history may no longer hold all their \
+             plays."
+        );
+        assert_eq!(
+            listed(&dates(1, 12)),
+            "2026-10-01, 2026-10-02, 2026-10-03, 2026-10-04, 2026-10-05, 2026-10-06, 2026-10-07, 2026-10-08, \
+             2026-10-09, 2026-10-10 and 2 more"
+        );
+        assert_eq!(
+            listed(&dates(1, 3)),
+            "2026-10-01, 2026-10-02 and 2026-10-03"
+        );
     }
 }

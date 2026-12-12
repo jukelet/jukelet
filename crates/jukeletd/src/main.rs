@@ -131,10 +131,11 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--mad
                  log, and no identity data and no secret.
   history rebuild
                  Make the totals of each profile's history again from the plays the history holds, with
-                 its index by day: those of the days from the first day it holds on. The totals of
-                 earlier days, whose plays the household's retention erased, stay as they were. A node
-                 makes them as it runs; this is for totals it cannot read. Refused while a node runs on
-                 the folder, as restore is. Run it as the user the node runs as.
+                 its index by day: those of the days it holds plays of, from that of its first play
+                 dated up to the present on. The totals of other days, whose plays the household's
+                 retention may have erased, stay as they were, and it says which. A node makes them as it
+                 runs; this is for totals it cannot read. Refused while a node runs on the folder, as
+                 restore is. Run it as the user the node runs as.
   query          Ask a running node's API one of its queries, with its parameters as key=value, and
                  print the answer as JSON: `jukeletd query station.blocked station=living-room`.
                  The queries are those of schemas/openapi.json.

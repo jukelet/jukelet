@@ -13,13 +13,14 @@
 //! stays one at or before every play of that date that the journal still holds, whatever is erased after it, so the
 //! index is never wrong for a period, only less useful.
 
-use jukelet_core::history::{self as recorded, Day, Entry, Folded, TOTALS_VERSION};
+use super::trim::{TRIMMED, TRIMMED_KEY};
+use jukelet_core::history::{self as recorded, Day, Entry, Folded, TOTALS_VERSION, What};
 use jukelet_core::storage::{Store, StoreError, Write};
 use jukelet_core::time::Date;
 use jukelet_domain::id::ConfigKey;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// The collection of the records of the folds, by profile.
 pub(crate) const FOLDED: &str = "history-folded";
@@ -327,30 +328,65 @@ pub(crate) fn index_within(
 }
 
 /// What a rebuild of a profile's totals did.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rebuilt {
     /// How many entries of the journal it read.
     pub entries: u64,
     /// How many of them could not be read, which count to nothing.
     pub unreadable: u64,
-    /// The first date whose totals it made again: that of the first start with a date in the journal. None where the
-    /// journal has none.
+    /// The latest date a play can have had: the present date the rebuild was given, or that of the household's last
+    /// trim where it is later, as after a clock set back.
+    pub present: Date,
+    /// The first date whose totals it made again: that of the journal's first start, by position, dated no later than
+    /// the present. None where the journal has no such start.
     pub from: Option<Date>,
-    /// How many days' totals it made from that date on.
+    /// How many days' totals it made, each from the plays of it that the journal holds: those of every date from the
+    /// first on that it holds a play of.
     pub made: usize,
-    /// How many days' totals before that date it kept as they were.
-    pub kept: usize,
+    /// The days whose totals it kept as they were, as the retention may have erased plays of them: those before the
+    /// first date, or every one where there is none, in their order.
+    pub kept: Vec<String>,
+    /// The days from the first date on whose totals it kept as they were, as the journal holds no play of them.
+    pub unheld: Vec<String>,
+}
+
+/// The latest date a play can have had at `now`, in whatever time zone its household is: the day after the date of
+/// `now` in UTC, as no zone is a day or more ahead of UTC.
+pub fn present(now: SystemTime) -> Date {
+    let since = (now.duration_since(SystemTime::UNIX_EPOCH)).unwrap_or_default();
+    let days = i32::try_from(since.as_secs() / 86_400).unwrap_or(i32::MAX - 1);
+    Date::from_days(days.saturating_add(1))
 }
 
 /// Makes the totals of `profile`'s history, its day index and the record of its fold again from its journal, as the
 /// node's fold makes them, in a store that no node uses meanwhile, and names the profile among those with a history
-/// where anything of it is left. The totals of the dates from that of the journal's first start with a date on are
-/// those the journal gives, and those of earlier dates, whose plays the household's retention may have erased, stay as
-/// they were. One batch: a rebuild that fails changes nothing, and one made again changes nothing more.
-pub fn rebuild(store: &mut dyn Store, profile: &ConfigKey) -> Result<Rebuilt, StoreError> {
+/// where anything of it is left.
+///
+/// The household's retention erases a beginning of the journal, up to its first start of a date the household keeps,
+/// so that every play of a date from that start's on is still there, but plays of earlier dates may be gone. The
+/// rebuild makes the totals of every date the journal holds a play of from the date of its first start on, and keeps
+/// those of other days as they were. A start dated after `present`, the latest date a play can have had, is passed
+/// over in finding that first start: a clock that ran ahead for a while dates its plays ahead, and the retention, which
+/// erases no play of a date it keeps, leaves them at the journal's beginning, before plays of the days they hide. One
+/// batch: a rebuild that fails changes nothing, and one made again changes nothing more.
+pub fn rebuild(
+    store: &mut dyn Store,
+    profile: &ConfigKey,
+    present: Date,
+) -> Result<Rebuilt, StoreError> {
     let journal = recorded::journal(profile);
     let through = store.last(&journal)?;
-    let mut rebuilt = Rebuilt::default();
+    let trimmed = (store.get(TRIMMED, TRIMMED_KEY)?)
+        .and_then(|date| String::from_utf8(date).ok()?.parse::<Date>().ok());
+    let mut rebuilt = Rebuilt {
+        entries: 0,
+        unreadable: 0,
+        present: present.max(trimmed.unwrap_or(present)),
+        from: None,
+        made: 0,
+        kept: Vec::new(),
+        unheld: Vec::new(),
+    };
     let mut folded = Folded::default();
     let mut made: BTreeMap<Date, Day> = BTreeMap::new();
     let mut first: BTreeMap<Date, u64> = BTreeMap::new();
@@ -371,12 +407,15 @@ pub fn rebuild(store: &mut dyn Store, profile: &ConfigKey) -> Result<Rebuilt, St
                 Err(_) => rebuilt.unreadable += 1,
             }
         }
-        let folding = recorded::fold(&mut folded, &mut made, &entries, last);
         if rebuilt.from.is_none() {
-            rebuilt.from = (folding.first.iter())
-                .min_by_key(|(_, position)| **position)
-                .map(|(date, _)| *date);
+            rebuilt.from = (entries.iter()).find_map(|(_, entry)| match &entry.what {
+                What::Started { date, .. } => (date.as_deref())
+                    .and_then(|date| date.parse::<Date>().ok())
+                    .filter(|date| *date <= rebuilt.present),
+                What::Ended { .. } => None,
+            });
         }
+        let folding = recorded::fold(&mut folded, &mut made, &entries, last);
         for (date, position) in folding.first {
             first.entry(date).or_insert(position);
         }
@@ -385,22 +424,18 @@ pub fn rebuild(store: &mut dyn Store, profile: &ConfigKey) -> Result<Rebuilt, St
             break;
         }
     }
+    let totals_kept = keys(store, &totals(profile))?;
+    let index_kept = keys(store, &days(profile))?;
     folded.version = TOTALS_VERSION;
     folded.position = folded.position.max(through);
 
     let mut batch = Vec::new();
     let made_from = |date: &Date| rebuilt.from.is_some_and(|from| *date >= from);
-    for key in keys(store, &totals(profile))? {
+    for key in totals_kept {
         match key.parse::<Date>() {
-            Ok(date) if made_from(&date) => {
-                if !made.contains_key(&date) {
-                    batch.push(Write::Delete {
-                        collection: totals(profile),
-                        key,
-                    });
-                }
-            }
-            _ => rebuilt.kept += 1,
+            Ok(date) if made_from(&date) && made.contains_key(&date) => {}
+            Ok(date) if made_from(&date) => rebuilt.unheld.push(key),
+            _ => rebuilt.kept.push(key),
         }
     }
     for (date, day) in made.iter().filter(|(date, _)| made_from(date)) {
@@ -419,7 +454,7 @@ pub fn rebuild(store: &mut dyn Store, profile: &ConfigKey) -> Result<Rebuilt, St
                 .map(|position| (undated(*position), Vec::new())),
         )
         .collect();
-    for key in keys(store, &days(profile))? {
+    for key in index_kept {
         if !index.contains_key(&key) {
             batch.push(Write::Delete {
                 collection: days(profile),
@@ -440,7 +475,11 @@ pub fn rebuild(store: &mut dyn Store, profile: &ConfigKey) -> Result<Rebuilt, St
         value: serde_json::to_vec(&folded).expect("the record of a fold is written as JSON"),
     });
     // A profile is named while anything of its history is left, so that the node folds and trims it.
-    if rebuilt.entries > 0 || rebuilt.made > 0 || rebuilt.kept > 0 {
+    if rebuilt.entries > 0
+        || rebuilt.made > 0
+        || !rebuilt.kept.is_empty()
+        || !rebuilt.unheld.is_empty()
+    {
         batch.push(Write::Put {
             collection: recorded::PROFILES.into(),
             key: profile.to_string(),
