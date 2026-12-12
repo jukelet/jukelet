@@ -530,6 +530,17 @@ fn a_store_that_fails_is_said_and_the_core_is_told() {
         journal: "audit".into(),
         entry: vec![1],
     }];
+    // The core is given back the writes it lost, so that it writes again only what was not kept.
+    let mut failed = Vec::new();
+    node.keep(batch.clone(), &mut failed);
+    assert_eq!(
+        failed,
+        [(
+            "the store failed: the card is gone".to_owned(),
+            batch.clone()
+        )]
+    );
+    node.take_log();
     node.carry_out(vec![CoreOutput::Effect(Effect::Store { batch })], true);
     node.restore(&["progress"]);
 
@@ -700,7 +711,11 @@ fn a_blocked_interaction_not_journaled_is_said_and_told() {
         Blocking::Locked { seconds: 60 },
         &mut failed,
     );
-    assert_eq!(failed, ["the store failed: the card is gone"]);
+    // A journal of the node's own: the core is told that none of its writes was lost.
+    assert_eq!(
+        failed,
+        [("the store failed: the card is gone".to_owned(), Vec::new())]
+    );
     let log = node.take_log();
     assert!(
         log.iter()

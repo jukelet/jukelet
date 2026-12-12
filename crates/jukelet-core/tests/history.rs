@@ -137,6 +137,17 @@ fn recorded(outputs: &[Output]) -> Vec<(String, Entry)> {
         .collect()
 }
 
+/// The writes of the outputs' batch.
+fn batch(outputs: &[Output]) -> Vec<Write> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Store { batch }) => Some(batch.clone()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 /// Steps `core` through `inputs`, and the entries they add to history.
 fn record(core: &mut Core, inputs: impl IntoIterator<Item = Input>) -> Vec<(String, Entry)> {
     let mut entries = Vec::new();
@@ -513,13 +524,15 @@ fn what_plays_when_history_is_switched_on_is_not_recorded() {
 fn a_start_the_store_did_not_keep_is_written_again() {
     let mut core = node(true);
     let play = press(&mut core, STORY);
-    let lost = record(&mut core, [reported(play, Transport::Playing)]);
+    let outputs = core.step(reported(play, Transport::Playing));
+    let lost = recorded(&outputs);
     assert_eq!(lost.len(), 1, "{lost:?}");
     let entries = record(
         &mut core,
         [
             Input::StoreFailed {
                 reason: "disk full".into(),
+                writes: batch(&outputs),
             },
             pass(1_000),
             reported(play, Transport::Stopped),
@@ -536,6 +549,86 @@ fn a_start_the_store_did_not_keep_is_written_again() {
         entries[1].1.what,
         What::Ended {
             heard_ms: 1_000,
+            finished: false
+        }
+    );
+}
+
+/// A start the store kept is not written again when the store does not take other writes: a write of the host's own
+/// right after the step that wrote the start, which is told with none, or a later batch that held no start. The
+/// session keeps its one start, and its end comes with it.
+#[test]
+fn a_start_the_store_kept_is_not_written_again_when_other_writes_are_lost() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let kept = record(&mut core, [reported(play, Transport::Playing)]);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let progress = Write::Put {
+        collection: "progress".into(),
+        key: "mia".into(),
+        value: vec![1],
+    };
+    let entries = record(
+        &mut core,
+        [
+            Input::StoreFailed {
+                reason: "the journal of the host's own was not written".into(),
+                writes: Vec::new(),
+            },
+            pass(1_000),
+            Input::StoreFailed {
+                reason: "disk full".into(),
+                writes: vec![progress],
+            },
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert_eq!(entries.len(), 1, "only the end: {entries:?}");
+    assert_eq!(entries[0].1.session, kept[0].1.session);
+    assert_eq!(
+        entries[0].1.what,
+        What::Ended {
+            heard_ms: 2_000,
+            finished: false
+        }
+    );
+}
+
+/// Mia's history switched off while her story plays and on again while the same story still plays: the story has one
+/// start and the end the switch-off wrote, and nothing more is recorded of it, also once it stops (the session is not
+/// recorded again when the history is switched on mid-play).
+#[test]
+fn switching_history_off_and_on_while_a_story_plays_records_it_once() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let mut entries = record(&mut core, [reported(play, Transport::Playing), pass(2_000)]);
+    entries.extend(record(
+        &mut core,
+        [
+            Input::SetupChanged {
+                setup: Box::new(setup(false)),
+            },
+            pass(1_000),
+            Input::SetupChanged {
+                setup: Box::new(setup(true)),
+            },
+            pass(1_000),
+            reported(play, Transport::Paused),
+            reported(play, Transport::Playing),
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    ));
+    let starts = (entries.iter())
+        .filter(|(_, entry)| matches!(entry.what, What::Started { .. }))
+        .count();
+    assert_eq!((entries.len(), starts), (2, 1), "{entries:?}");
+    assert_eq!(entries[1].1.session, entries[0].1.session);
+    assert_eq!(
+        entries[1].1.what,
+        What::Ended {
+            heard_ms: 2_000,
             finished: false
         }
     );

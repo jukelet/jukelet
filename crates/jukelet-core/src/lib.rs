@@ -407,8 +407,13 @@ pub enum Input {
         collection: String,
         records: Vec<storage::Record>,
     },
-    /// The store did not take the writes of an [`Effect::Store`]: none of them was kept ([`Event::StateNotKept`]).
-    StoreFailed { reason: String },
+    /// The store did not take the writes of an [`Effect::Store`], given back as `writes`: none of them was kept
+    /// ([`Event::StateNotKept`]). A write of the host's own that the store did not take, as to a journal the host keeps,
+    /// is told with no writes, since the core's state was kept.
+    StoreFailed {
+        reason: String,
+        writes: Vec<storage::Write>,
+    },
     /// The incoming webhook `hook` was called with its token (F-ACT-4, D45): the rules it triggers fire, on each
     /// station they bind.
     WebhookCalled { hook: Slug },
@@ -7882,10 +7887,10 @@ impl Core {
                     .map(Output::Event)
                     .collect()
             }
-            Input::StoreFailed { reason } => {
+            Input::StoreFailed { reason, writes } => {
                 // The batch may have carried how far record identifiers go, and starts of history.
                 self.identifiers.not_kept();
-                self.history.not_kept();
+                self.history.not_kept(&writes);
                 vec![Output::Event(Event::StateNotKept { reason })]
             }
             Input::PinChecked {
@@ -9732,7 +9737,8 @@ mod tests {
         let mut core = core();
         assert_eq!(
             core.step(Input::StoreFailed {
-                reason: "disk full".into()
+                reason: "disk full".into(),
+                writes: Vec::new(),
             }),
             [Output::Event(Event::StateNotKept {
                 reason: "disk full".into()

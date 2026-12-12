@@ -11,7 +11,8 @@
 //! did not start. Where the owner's history is switched off while its session plays, the session ends in the history
 //! at that step, with the time heard until then, and nothing after it is recorded; what was recorded before stays.
 //! Where it is switched on while a session plays, that session is not recorded: recording starts with the next one.
-//! A start that the store did not keep is written again at the next step, so that no end is written without it.
+//! A start that the store did not keep is written again at the next step, so that no end is written without it; one
+//! that it kept is not, whatever else the store did not take, so that no session has two starts.
 //! Progress and the counters of limits are kept apart, also where history is off (C-06).
 
 use alloc::collections::BTreeMap;
@@ -136,8 +137,6 @@ pub(crate) struct Recorder {
     /// The sessions that played while their owner's history was off, by their outputs: they are not recorded, also
     /// once the history is switched on.
     passed_over: BTreeMap<ConfigKey, u64>,
-    /// The outputs whose sessions' starts the last settling wrote.
-    written: Vec<ConfigKey>,
 }
 
 impl Recorder {
@@ -158,12 +157,20 @@ impl Recorder {
         self.shut = true;
     }
 
-    /// The batch with the writes of the last settling was not kept: the starts it wrote are written again, so that no
-    /// end is written for a start the history does not have. The ends it wrote are lost, as to a power cut.
-    pub(crate) fn not_kept(&mut self) {
-        for output in core::mem::take(&mut self.written) {
-            self.open.remove(&output);
-        }
+    /// The store did not take `writes`: the sessions whose starts were among them are written again at the next
+    /// settling, so that no end is written for a start the history does not have. A start that is not among them was
+    /// kept, by this batch's settling or another's, and is not written again, so that no session has two starts in the
+    /// history. The ends among them are lost, as to a power cut.
+    pub(crate) fn not_kept(&mut self, writes: &[Write]) {
+        let lost: Vec<RecordId> = (writes.iter())
+            .filter_map(|write| match write {
+                Write::Append { entry, .. } => serde_json::from_slice::<Entry>(entry).ok(),
+                _ => None,
+            })
+            .filter(|entry| matches!(entry.what, What::Started { .. }))
+            .map(|entry| entry.session)
+            .collect();
+        self.open.retain(|_, open| !lost.contains(&open.id));
     }
 
     /// Follows the sessions as they are after a step, at `now`: the writes that add the entries of the sessions first
@@ -176,7 +183,6 @@ impl Recorder {
         mut id: impl FnMut() -> (RecordId, Option<Write>),
     ) -> Vec<Write> {
         let finished = core::mem::take(&mut self.finished);
-        self.written.clear();
         let mut writes = Vec::new();
         // A session ends in the history when it is gone, when its owner's history is switched off, and at shutdown.
         let gone: Vec<ConfigKey> = (self.open.iter())
@@ -237,7 +243,6 @@ impl Recorder {
                     date: now.map(|now| alloc::format!("{}", now.date)),
                 },
             ));
-            self.written.push(seen.output.clone());
             self.open.insert(
                 seen.output.clone(),
                 Open {
