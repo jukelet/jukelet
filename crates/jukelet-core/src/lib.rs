@@ -3145,9 +3145,11 @@ impl Core {
         self.stations.iter().map(|station| &station.key)
     }
 
-    /// Whether a profile can be chosen on some station of the node: one whose progress a user may correct.
+    /// Whether the household has the profile, whose progress, counts and favourites a user may correct: one a station
+    /// offers, a private one, which no station offers (F-PRF-3), or one only the remote or a rule plays for, the
+    /// household's own profile among them (F-SES-9). Whether the caller may see a private one is the API's to decide.
     pub fn knows_profile(&self, profile: &ConfigKey) -> bool {
-        (self.stations.iter()).any(|station| station.profiles.get(profile).is_some())
+        self.profiles.contains_key(profile)
     }
 
     /// Whether an item is an entry of some series, lost or not: its progress is kept even when no source lists it
