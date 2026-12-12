@@ -1,3 +1,7 @@
 /target
 # Personal instructions for Claude Code in one checkout
 CLAUDE.local.md
+# Claude Code settings and skills of one checkout
+.claude/
+# Output of cargo-mutants
+mutants.out/
