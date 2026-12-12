@@ -63,6 +63,21 @@ The times below are the usual ones; the household may change them.
 - Only where the household switched history on, the node notes what each profile listens to and for how long; a
   profile can be left out. Switched off, it notes nothing more; what it noted stays. The node does not remove old
   notes yet.
+- The now-playing key shows whose music plays, with the profile's emoji or the first letter of its name, when it
+  belongs to another profile than the one listening now. What was started for the whole household has no mark.
+
+### Private profiles
+
+A private profile is one that no device names: a parent's music on a child's station, for example.
+
+- No profile key or switcher offers it. It is made active through the API, by someone allowed to; that is for
+  makers until the WebUI can do it.
+- While it is active, the station shows its screens. The key of the active profile says "private" with 👤, and
+  "who is listening?" says that a private profile is listening. Its music shows 👤 on the now-playing key wherever
+  another profile is listening.
+- Keys that would switch to another profile show ⚠ and do nothing, unless the household lets devices switch back.
+- After 30 minutes without a press, or the time the household set, the station goes back to its usual profile.
+  What plays keeps playing.
 
 ## Favourites
 
