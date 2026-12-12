@@ -2019,9 +2019,9 @@ const LOUD: (u8, u8) = (1, 1);
 /// it through the speaker, and the volume keys work within the family's ceiling; the API's stop, which is of
 /// Jukelet's own requests, leaves it alone; and nothing of it counts towards a limit, the family's time heard among
 /// them, is kept in the store or is said as Jukelet's playback, while it plays for minutes, is paused and goes on.
-/// Once it is over, the key plays the story again (D19), whose time counts. The family's history has the story twice
-/// and nothing of the other's track. The scenario's last point, a session of Jukelet's resumed by its owner, waits for
-/// 0.5 (D91).
+/// Once it is over, the key plays the story again, whose time counts. The family's history has the story twice and
+/// nothing of the other's track. The scenario's last point, a session of Jukelet's resumed by its owner, waits for
+/// 0.5.
 #[test]
 fn s_22_playback_started_elsewhere() {
     let folder = std::env::temp_dir().join(format!("jukelet-s-22-{}", std::process::id()));
