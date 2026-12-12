@@ -105,7 +105,8 @@ secret is not set, does not stop the node: the log says why.
 
 An integration is never told which private profile listens, or what it plays. While one listens, and while what it
 started plays on, the integration is told `private` in place of the profile, of what plays and of what the station's
-keys show, and whether it plays or is paused; it cannot press that station's keys.
+keys show, and whether it plays or is paused; it cannot press that station's keys. Since it is told when each item
+starts, it can tell how long the items played, though not which they were.
 
 This version has no integration plugin for a household yet.
 
