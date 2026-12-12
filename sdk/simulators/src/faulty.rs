@@ -265,9 +265,9 @@ impl<P: Source + ?Sized> Source for Faulty<P> {
         self.plugin.accounts()
     }
 
-    fn begin_auth(&mut self, account: AccountId) -> Result<AuthBegun, Error> {
+    fn begin_auth(&mut self, account: AccountId, state: String) -> Result<AuthBegun, Error> {
         self.faults.strike("source.begin-auth");
-        self.plugin.begin_auth(account)
+        self.plugin.begin_auth(account, state)
     }
 
     fn continue_auth(&mut self, account: AccountId, input: String) -> Result<SignedIn, AuthError> {

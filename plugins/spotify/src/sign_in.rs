@@ -1,13 +1,13 @@
-//! The start of a sign-in and what the listener brings back from it (F-SRC-9, row B2 of the plan of 0.4).
+//! The start of a sign-in and what the listener brings back from it (F-SRC-9).
 //!
 //! The service signs a listener in with the authorisation code flow and a proof key ([`crate::pkce`]): the node makes
 //! an address, the listener opens it in a browser and agrees, and the service sends the browser to the redirect
-//! address the household registered for its app, with a code in its query. A node has no address the service would
-//! send a browser to: it takes HTTPS, or plain HTTP to a loopback address written as a number (`127.0.0.1`, `[::1]`),
-//! and nothing else. Until the project has a page that hands the code on (D86), the household registers a loopback
-//! address ([`REDIRECT`]). Nothing listens there on the listener's phone or computer, so the browser shows that it
-//! cannot open the page and keeps the address, which the listener copies and gives to the node: the paste fallback.
-//! The code is worth nothing without the verifier, which never leaves the node.
+//! address the household registered for its app, with a code and the sign-in's state in its query. A node has no
+//! address the service would send a browser to: it takes HTTPS, or plain HTTP to a loopback address written as a
+//! number (`127.0.0.1`, `[::1]`), and nothing else. The household registers a loopback address ([`REDIRECT`]).
+//! Nothing listens there on the listener's phone or computer, so the browser shows that it cannot open the page and
+//! keeps the address, which the listener copies and gives to the node. What comes back is taken only with the state
+//! the host gave the sign-in. The code is worth nothing without the verifier, which never leaves the node.
 
 use crate::http::{fields, form, sentence, word};
 use crate::pkce;
@@ -182,15 +182,16 @@ impl core::fmt::Debug for Pending {
     }
 }
 
-/// Starts a sign-in: makes the proof key and the state from random bytes and writes the address to open.
+/// Starts a sign-in: makes the proof key from random bytes and writes the address to open, with the state the host
+/// gave the sign-in.
 pub fn begin(
     app: &App,
     hosts: &Hosts,
     verifier: &[u8; pkce::VERIFIER_BYTES],
-    state: &[u8; pkce::STATE_BYTES],
+    state: &str,
 ) -> Pending {
     let verifier = pkce::verifier(verifier);
-    let state = pkce::base64url(state);
+    let state = state.to_owned();
     let scope = SCOPES.join(" ");
     let query = form(&[
         ("client_id", &app.client_id),
@@ -224,30 +225,38 @@ pub enum NotACode {
     Refused(String),
     /// The address has neither a code nor a refusal.
     NoCode,
+    /// A code alone, without the address it came in: it carries no state, so it could be the answer to anyone's
+    /// sign-in.
+    CodeAlone,
 }
 
 impl Pending {
-    /// The code in what the listener pasted: the whole address the browser was sent to, which is checked against
-    /// this sign-in, or the code alone, as someone who copied only that part gives it.
-    pub fn code(&self, pasted: &str) -> Result<String, NotACode> {
-        let pasted = pasted.trim();
-        if pasted.is_empty() {
+    /// The code in what was brought back: the whole address the browser was sent to, as the listener copies it
+    /// from the relay page or the address bar, or the fields of its query alone from the `?` on, as the node's page
+    /// that the relay page sent the browser to hands them over. Either is checked against this sign-in's state; a
+    /// code alone carries none and is not taken.
+    pub fn code(&self, brought: &str) -> Result<String, NotACode> {
+        let brought = brought.trim();
+        if brought.is_empty() {
             return Err(NotACode::Empty);
         }
-        let Some((address, query)) = pasted.split_once('?') else {
-            // A code alone: the service's codes are letters, digits, hyphens and underscores.
-            let code = pasted
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-            return match code {
-                true => Ok(pasted.to_owned()),
-                false => Err(NotACode::NotTheRedirect),
-            };
+        let query = match brought.split_once('?') {
+            Some(("", query)) => query,
+            Some((address, query)) => {
+                let scheme = self.redirect.split("://").next().unwrap_or_default();
+                if normal(address, scheme) != normal(&self.redirect, scheme) {
+                    return Err(NotACode::NotTheRedirect);
+                }
+                query
+            }
+            // The service's codes are letters, digits, hyphens and underscores.
+            None if (brought.chars())
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') =>
+            {
+                return Err(NotACode::CodeAlone);
+            }
+            None => return Err(NotACode::NotTheRedirect),
         };
-        let scheme = self.redirect.split("://").next().unwrap_or_default();
-        if normal(address, scheme) != normal(&self.redirect, scheme) {
-            return Err(NotACode::NotTheRedirect);
-        }
         let query = query.split('#').next().unwrap_or_default();
         let fields = fields(query);
         let field = |name: &str| {
@@ -255,7 +264,8 @@ impl Pending {
                 .find(|(field, _)| field == name)
                 .map(|(_, value)| value.as_str())
         };
-        if field("state") != Some(self.state.as_str()) {
+        // Compared in a time that does not say how much of a guess was right.
+        if !field("state").is_some_and(|state| same(state.as_bytes(), self.state.as_bytes())) {
             return Err(NotACode::AnotherSignIn);
         }
         if let Some(error) = field("error") {
@@ -271,6 +281,12 @@ impl Pending {
     pub fn state(&self) -> &str {
         &self.state
     }
+}
+
+/// Whether two byte strings are the same, compared in a time that depends on their lengths only.
+fn same(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && (left.iter().zip(right)).fold(0, |differ, (left, right)| differ | (left ^ right)) == 0
 }
 
 /// The fields of the address a sign-in is opened at; for tests and for showing them to a household that checks
@@ -291,13 +307,11 @@ mod tests {
         }
     }
 
+    /// The state the host gives a sign-in begun in the WebUI: a check and the origin of the page.
+    const STATE: &str = "q5Lr0ZbX8wVpT2dHn6cY1A.aHR0cDovLzE5Mi4wLjIuNzo3ODc4";
+
     fn pending() -> Pending {
-        begin(
-            &app(),
-            &Hosts::default(),
-            &[7; pkce::VERIFIER_BYTES],
-            &[9; pkce::STATE_BYTES],
-        )
+        begin(&app(), &Hosts::default(), &[7; pkce::VERIFIER_BYTES], STATE)
     }
 
     #[test]
@@ -331,14 +345,35 @@ mod tests {
     fn the_pasted_address_gives_its_code_to_the_sign_in_it_belongs_to() {
         let pending = pending();
         let state = pending.state();
+        assert_eq!(state, STATE);
         assert_eq!(
             pending.code(&format!("  {REDIRECT}?code=made-up_code-1&state={state}\n")),
             Ok("made-up_code-1".to_owned())
         );
+        // The fields alone, as the node's page hands them over, with the state.
         assert_eq!(
-            pending.code("made-up_code-1"),
+            pending.code(&format!("?code=made-up_code-1&state={state}")),
             Ok("made-up_code-1".to_owned())
         );
+        assert_eq!(
+            pending.code(&format!("?error=access_denied&state={state}")),
+            Err(NotACode::Refused("access_denied".to_owned()))
+        );
+        // A code alone carries no state: it is not taken, nor fields without the state or with another.
+        assert_eq!(pending.code("made-up_code-1"), Err(NotACode::CodeAlone));
+        for brought in [
+            "?code=made-up_code-1".to_owned(),
+            "?code=made-up_code-1&state=".to_owned(),
+            format!("?code=made-up_code-1&state={}", &state[..state.len() - 1]),
+            format!("?code=made-up_code-1&state={state}x"),
+            "?code=made-up_code-1&state=q5Lr0ZbX8wVpT2dHn6cY1A".to_owned(),
+        ] {
+            assert_eq!(
+                pending.code(&brought),
+                Err(NotACode::AnotherSignIn),
+                "{brought}"
+            );
+        }
         assert_eq!(
             pending.code(&format!("{REDIRECT}?code=made-up&state=someone-elses")),
             Err(NotACode::AnotherSignIn)
@@ -382,12 +417,7 @@ mod tests {
                 ..app()
             };
             assert_eq!(app.check(), Ok(()), "{redirect}");
-            begin(
-                &app,
-                &Hosts::default(),
-                &[7; pkce::VERIFIER_BYTES],
-                &[9; pkce::STATE_BYTES],
-            )
+            begin(&app, &Hosts::default(), &[7; pkce::VERIFIER_BYTES], STATE)
         };
         // A browser gives an address without a path the path `/`.
         let pending = with("https://example.org");
@@ -489,5 +519,18 @@ mod tests {
             ..app()
         };
         assert!(unnamed.check().is_err());
+    }
+
+    #[test]
+    fn states_are_compared_whole() {
+        assert!(same(b"", b""));
+        assert!(same(STATE.as_bytes(), STATE.as_bytes()));
+        assert!(!same(STATE.as_bytes(), &STATE.as_bytes()[1..]));
+        let mut other = STATE.as_bytes().to_vec();
+        for at in [0, 11, other.len() - 1] {
+            other[at] ^= 1;
+            assert!(!same(STATE.as_bytes(), &other), "a difference at {at}");
+            other[at] ^= 1;
+        }
     }
 }

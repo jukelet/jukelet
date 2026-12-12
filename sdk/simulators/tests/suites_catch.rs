@@ -42,6 +42,7 @@ enum SourceFault {
     SignsInWithNothing,
     SignsInOverHttp,
     NeverAnswersASignIn,
+    LeavesOutTheState,
     SaysADayItDoesNotKnow,
     AnswersForAnyAccount,
     RenamesForAnAccount,
@@ -267,6 +268,7 @@ impl Source for BrokenSource {
             SourceFault::SignsInWithNothing
             | SourceFault::SignsInOverHttp
             | SourceFault::NeverAnswersASignIn
+            | SourceFault::LeavesOutTheState
             | SourceFault::AnswersForAnyAccount => Ok(vec![kids(false)]),
             _ => self.inner.accounts(),
         }
@@ -275,23 +277,29 @@ impl Source for BrokenSource {
     fn begin_auth(
         &mut self,
         account: String,
+        state: String,
     ) -> Result<jukelet_plugin_api::source::AuthBegun, Error> {
         match self.fault {
             SourceFault::SignsInWithNothing
             | SourceFault::SignsInOverHttp
             | SourceFault::NeverAnswersASignIn
+            | SourceFault::LeavesOutTheState
                 if account == "kids" =>
             {
                 let scheme = match self.fault {
                     SourceFault::SignsInOverHttp => "http",
                     _ => "https",
                 };
+                let state = match self.fault {
+                    SourceFault::LeavesOutTheState => String::new(),
+                    _ => state,
+                };
                 Ok(jukelet_plugin_api::source::AuthBegun {
-                    open: format!("{scheme}://sign-in.example/"),
+                    open: format!("{scheme}://sign-in.example/?state={state}"),
                     bring_back: jukelet_plugin_api::source::BringBack::RedirectedAddress,
                 })
             }
-            _ => self.inner.begin_auth(account),
+            _ => self.inner.begin_auth(account, state),
         }
     }
 
@@ -346,7 +354,16 @@ fn a_source_that_signs_in_with_nothing() {
 }
 
 #[test]
-#[should_panic(expected = "is begun at an absolute `https` address, not 'http://sign-in.example/'")]
+#[should_panic(expected = "carries the state the host gave")]
+fn a_source_that_leaves_out_the_state() {
+    source::check(
+        &mut broken_source(SourceFault::LeavesOutTheState),
+        "nothing",
+    );
+}
+
+#[test]
+#[should_panic(expected = "is begun at an absolute `https` address, not 'http://sign-in.example/")]
 fn a_source_that_signs_in_over_http() {
     source::check(&mut broken_source(SourceFault::SignsInOverHttp), "nothing");
 }

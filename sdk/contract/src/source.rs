@@ -453,6 +453,9 @@ pub fn check_account_of_a_call(source: &mut dyn Source) {
     }
 }
 
+/// The state the suite gives the sign-ins it begins, as a host makes one: letters, digits, `-`, `_` and `.`.
+const STATE: &str = "Made-up_state.aHR0cDovLzE5Mi4wLjIuNw";
+
 /// How many times the same is brought back to a source that answers `timeout`, and how long is waited between
 /// two: longer than this no source lets a person wait for "that is not the answer".
 const TRIES: u32 = 300;
@@ -479,7 +482,7 @@ fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
         .map(|number| format!("no-such-account-{number}"))
         .find(|name| !accounts.iter().any(|state| state.account == *name))
         .expect("a name that no account has");
-    let begun = source.begin_auth(stranger.clone());
+    let begun = source.begin_auth(stranger.clone(), STATE.into());
     assert!(
         matches!(begun, Err(Error::NotFound | Error::NotSupported)),
         "a sign-in of an account the source does not name is not begun: {begun:?}"
@@ -500,7 +503,7 @@ fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
     let mut begins = None;
     for state in accounts {
         let account = &state.account;
-        let begun = match source.begin_auth(account.clone()) {
+        let begun = match source.begin_auth(account.clone(), STATE.into()) {
             Ok(begun) => begun,
             Err(Error::NotSupported) => {
                 assert_ne!(
@@ -525,6 +528,12 @@ fn check_sign_in(source: &mut dyn Source, accounts: &[AccountState]) {
                 .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
                 && !begun.open.contains(char::is_whitespace),
             "the sign-in of '{account}' is begun at an absolute `https` address, not '{}'",
+            begun.open
+        );
+        // The service gives the state back with its answer, by which the host knows the sign-in it is for.
+        assert!(
+            begun.open.contains(STATE),
+            "the address of the sign-in of '{account}' carries the state the host gave, '{STATE}': '{}'",
             begun.open
         );
         let finished = settled(source, account, "");

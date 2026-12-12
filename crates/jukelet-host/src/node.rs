@@ -15,6 +15,7 @@ mod integrations;
 mod keeping;
 mod marks;
 mod operate;
+mod sign_ins;
 mod trace;
 mod users;
 pub use api::Media;
@@ -651,8 +652,9 @@ impl Source for Watched {
     fn begin_auth(
         &mut self,
         account: String,
+        state: String,
     ) -> Result<jukelet_plugin_api::source::AuthBegun, PluginError> {
-        self.inner.begin_auth(account)
+        self.inner.begin_auth(account, state)
     }
 
     fn continue_auth(

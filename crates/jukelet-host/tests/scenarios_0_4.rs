@@ -399,7 +399,7 @@ fn s_19_authorisation_expired() {
         answer: answer.into(),
     };
     let refused = |error: jukelet_api::error::Error| (error.kind, error.reason.unwrap());
-    let answer = Accounts::answer("family");
+    let answer = Accounts::answer("https://sign-in.example/authorize?account=family&state=made-up");
     assert_eq!(
         refused(
             node.finish_sign_in(&Caller::local(), &finish("family", &answer))
@@ -425,17 +425,24 @@ fn s_19_authorisation_expired() {
         ),
         (ErrorKind::Validation, "unknown-account".into())
     );
-    // The node hands on the address to open and what to bring back from there.
+    // The node hands on the address to open and what to bring back from there; the state in the address is the
+    // node's, new for every sign-in.
     let begun = node
         .begin_sign_in(&Caller::local(), &sign_in("family"))
         .unwrap();
-    assert_eq!(
-        serde_json::to_value(&begun).unwrap(),
-        json!({
-            "open": "https://sign-in.example/authorize?account=family",
-            "bring-back": "redirected-address",
-        })
+    let begun = serde_json::to_value(&begun).unwrap();
+    let open = begun["open"].as_str().unwrap().to_owned();
+    let state = (open.strip_prefix("https://sign-in.example/authorize?account=family&state="))
+        .expect("the address of the simulated service with the node's state");
+    assert!(
+        state.len() >= 22
+            && state
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+        "{state}"
     );
+    assert_eq!(begun["bring-back"], json!("redirected-address"));
+    let answer = Accounts::answer(&open);
     // What is not the answer leaves the sign-in waiting and the account as it was; a refusal of the service ends
     // the sign-in.
     assert_eq!(
@@ -447,8 +454,11 @@ fn s_19_authorisation_expired() {
     );
     assert_eq!(
         refused(
-            node.finish_sign_in(&Caller::local(), &finish("family", Accounts::REFUSAL))
-                .unwrap_err()
+            node.finish_sign_in(
+                &Caller::local(),
+                &finish("family", &Accounts::refusal(&open))
+            )
+            .unwrap_err()
         ),
         (ErrorKind::Permission, "refused-by-service".into())
     );
@@ -479,10 +489,14 @@ fn s_19_authorisation_expired() {
     // Begun again and finished with what the service sent back, the account is signed in: the answer names who
     // signed in, and the tiles recover at the node's next step, without a restart and without waiting for the
     // node to ask its sources in its own time.
-    node.begin_sign_in(&Caller::local(), &sign_in("family"))
+    let begun = node
+        .begin_sign_in(&Caller::local(), &sign_in("family"))
         .unwrap();
     let finished = node
-        .finish_sign_in(&Caller::local(), &finish("family", &answer))
+        .finish_sign_in(
+            &Caller::local(),
+            &finish("family", &Accounts::answer(&begun.open)),
+        )
         .unwrap();
     assert_eq!(
         serde_json::to_value(&finished).unwrap(),
@@ -636,7 +650,7 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
     let finish = FinishSignIn {
         source: "streaming".parse().unwrap(),
         account: "kids".into(),
-        answer: Accounts::answer("kids"),
+        answer: Accounts::answer("https://sign-in.example/authorize?account=kids&state=made-up"),
     };
     let refused = node.finish_sign_in(&Caller::local(), &finish).unwrap_err();
     assert_eq!(refused.reason.as_deref(), Some("not-begun"));
@@ -1103,20 +1117,21 @@ fn the_listings_of_an_account_are_forgotten_when_it_is_signed_out_or_in() {
     press(&mut node, &plugins, SONGS);
     assert_eq!(listed(&node), ["Anthem", "Lullaby"]);
     assert_eq!(open_offline(&mut node, &plugins), "Anthem");
-    node.begin_sign_in(
-        &Caller::local(),
-        &BeginSignIn {
-            source: "streaming".parse().unwrap(),
-            account: "kids".into(),
-        },
-    )
-    .unwrap();
+    let begun = node
+        .begin_sign_in(
+            &Caller::local(),
+            &BeginSignIn {
+                source: "streaming".parse().unwrap(),
+                account: "kids".into(),
+            },
+        )
+        .unwrap();
     node.finish_sign_in(
         &Caller::local(),
         &FinishSignIn {
             source: "streaming".parse().unwrap(),
             account: "kids".into(),
-            answer: Accounts::answer("kids"),
+            answer: Accounts::answer(&begun.open),
         },
     )
     .unwrap();

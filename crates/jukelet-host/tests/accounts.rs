@@ -1150,20 +1150,21 @@ fn a_favourite_set_through_the_api_heeds_every_station_where_the_profile_is_acti
 #[test]
 fn a_mark_kept_for_an_account_is_not_sent_after_a_new_sign_in() {
     let sign_in = |node: &mut Node| {
-        node.begin_sign_in(
-            &Caller::local(),
-            &jukelet_api::account::BeginSignIn {
-                source: "streaming".parse().unwrap(),
-                account: "home".into(),
-            },
-        )
-        .expect("begun");
+        let begun = node
+            .begin_sign_in(
+                &Caller::local(),
+                &jukelet_api::account::BeginSignIn {
+                    source: "streaming".parse().unwrap(),
+                    account: "home".into(),
+                },
+            )
+            .expect("begun");
         node.finish_sign_in(
             &Caller::local(),
             &jukelet_api::account::FinishSignIn {
                 source: "streaming".parse().unwrap(),
                 account: "home".into(),
-                answer: jukelet_plugin_simulators::Accounts::answer("home"),
+                answer: jukelet_plugin_simulators::Accounts::answer(&begun.open),
             },
         )
         .expect("signed in");

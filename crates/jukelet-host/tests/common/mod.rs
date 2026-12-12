@@ -541,9 +541,10 @@ impl Source for Remote {
     fn begin_auth(
         &mut self,
         account: String,
+        state: String,
     ) -> Result<jukelet_plugin_api::source::AuthBegun, Error> {
         self.called();
-        self.catalogue.begin_auth(account)
+        self.catalogue.begin_auth(account, state)
     }
     fn continue_auth(
         &mut self,

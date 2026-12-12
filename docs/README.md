@@ -64,7 +64,7 @@ To be merged into the next revision of `requirements.md`.
 
 1. ADRs 0002 to 0007, 0009 to 0024 and 0026 to 0037 are accepted; 0001, 0008, 0025 and 0038 to 0041 await the
    owner's acceptance.
-2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.17, is valid WIT in
+2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.18, is valid WIT in
    `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft; the part that is read is listed
    in its section 10. Its JSON Schema, `schemas/config.json`, is generated from the types the core reads a document
    into; it describes the merge of the layers, not yet a document that overrides or removes part of an entity, with

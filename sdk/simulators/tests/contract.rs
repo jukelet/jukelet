@@ -1201,68 +1201,90 @@ fn a_simulated_account_is_signed_in_with_what_its_service_sends_back() {
     accounts.runs_out_at("family", Some(1_800_000_000));
 
     let kids = || "kids".to_owned();
+    let state = |number: u32| format!("made-up-state-{number}");
+    let before = "https://sign-in.example/authorize?account=kids&state=made-up-state-0";
     assert_eq!(
-        source.continue_auth(kids(), Accounts::answer("kids")),
+        source.continue_auth(kids(), Accounts::answer(before)),
         Err(AuthError::NotBegun)
     );
-    let begun = source.begin_auth(kids()).unwrap();
+    let begun = source.begin_auth(kids(), state(1)).unwrap();
     assert!(begun.open.starts_with("https://"));
+    assert!(begun.open.contains("state=made-up-state-1"));
     assert_eq!(begun.bring_back, BringBack::RedirectedAddress);
-    // The answer of another account's sign-in is not this one's, and the sign-in still waits.
-    assert!(matches!(
-        source.continue_auth(kids(), Accounts::answer("family")),
-        Err(AuthError::NotTheAnswer(_))
-    ));
+    // The answer of another account's sign-in is not this one's, nor one with another state or with no state, nor a
+    // code alone; and the sign-in still waits.
+    let family_begun = begun.open.replace("account=kids", "account=family");
+    for brought in [
+        Accounts::answer(&family_begun),
+        Accounts::answer(before),
+        Accounts::answer(&begun.open).replace("&state=made-up-state-1", ""),
+        Accounts::code("kids"),
+    ] {
+        assert!(
+            matches!(
+                source.continue_auth(kids(), brought.clone()),
+                Err(AuthError::NotTheAnswer(_))
+            ),
+            "{brought}"
+        );
+    }
     let signed_in = source
-        .continue_auth(kids(), Accounts::answer("kids"))
+        .continue_auth(kids(), Accounts::answer(&begun.open))
         .unwrap();
     assert_eq!(signed_in.who.as_deref(), Some("simulated kids"));
     assert_eq!(source.accounts(), Ok(vec![family, kids_are(true)]));
     // That the account is signed in stays the answer, whatever is brought, until a sign-in is begun again.
-    for brought in [Accounts::answer("kids"), "something else".to_owned()] {
+    for brought in [Accounts::answer(&begun.open), "something else".to_owned()] {
         let again = source.continue_auth(kids(), brought).unwrap();
         assert_eq!(again.who.as_deref(), Some("simulated kids"));
     }
     // Not after the account's sign-in ran out: then nothing was begun.
     accounts.run_out("kids");
     assert_eq!(
-        source.continue_auth(kids(), Accounts::answer("kids")),
+        source.continue_auth(kids(), Accounts::answer(&begun.open)),
         Err(AuthError::NotBegun)
     );
     accounts.sign_in("kids");
     assert_eq!(
-        source.continue_auth(kids(), Accounts::answer("kids")),
+        source.continue_auth(kids(), Accounts::answer(&begun.open)),
         Err(AuthError::NotBegun)
     );
+    // The fields of the answer alone, as a page that it was handed on to gives them, with the state.
+    source.begin_auth(kids(), state(2)).unwrap();
+    let fields = format!("?code={}&state=made-up-state-2", Accounts::code("kids"));
+    assert!(source.continue_auth(kids(), fields).is_ok());
     // A refusal ends the sign-in.
-    source.begin_auth(kids()).unwrap();
+    let begun = source.begin_auth(kids(), state(3)).unwrap();
     assert!(matches!(
-        source.continue_auth(kids(), Accounts::REFUSAL.into()),
+        source.continue_auth(kids(), Accounts::refusal(&begun.open)),
         Err(AuthError::Refused(_))
     ));
     assert_eq!(
-        source.continue_auth(kids(), Accounts::answer("kids")),
+        source.continue_auth(kids(), Accounts::answer(&begun.open)),
         Err(AuthError::NotBegun)
     );
-    assert_eq!(source.begin_auth("nobody".into()), Err(Error::NotFound));
+    assert_eq!(
+        source.begin_auth("nobody".into(), state(4)),
+        Err(Error::NotFound)
+    );
     // A source without accounts has no sign-in.
     let mut plain = SimulatedSource::new(catalogue());
-    assert_eq!(plain.begin_auth(kids()), Err(Error::NotSupported));
+    assert_eq!(plain.begin_auth(kids(), state(5)), Err(Error::NotSupported));
     source::check(&mut source, "no-such-item");
 
     // A source that asks its service says `timeout` meanwhile, and answers when the same is brought again; the
     // suite brings it again.
     accounts.answer_after(2);
-    source.begin_auth(kids()).unwrap();
+    let begun = source.begin_auth(kids(), state(6)).unwrap();
     for _ in 0..2 {
         assert_eq!(
-            source.continue_auth(kids(), Accounts::answer("kids")),
+            source.continue_auth(kids(), Accounts::answer(&begun.open)),
             Err(AuthError::Failed(Error::Timeout))
         );
     }
     assert!(
         source
-            .continue_auth(kids(), Accounts::answer("kids"))
+            .continue_auth(kids(), Accounts::answer(&begun.open))
             .is_ok()
     );
     source::check(&mut source, "no-such-item");

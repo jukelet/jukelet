@@ -517,8 +517,10 @@ impl Source for Contained<dyn Source> {
         self.ask("source.accounts", |source| source.accounts())
     }
 
-    fn begin_auth(&mut self, account: AccountId) -> Result<AuthBegun, PluginError> {
-        self.ask("source.begin-auth", |source| source.begin_auth(account))
+    fn begin_auth(&mut self, account: AccountId, state: String) -> Result<AuthBegun, PluginError> {
+        self.ask("source.begin-auth", |source| {
+            source.begin_auth(account, state)
+        })
     }
 
     fn continue_auth(&mut self, account: AccountId, input: String) -> Result<SignedIn, AuthError> {

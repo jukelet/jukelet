@@ -32,13 +32,14 @@ pub mod integration;
 pub mod log;
 pub mod naming;
 pub mod output;
+pub mod sign_in;
 pub mod source;
 pub mod surface;
 pub mod tree_provider;
 pub mod types;
 
 /// The version of the contract, as in the `package` line of the WIT.
-pub const VERSION: &str = "0.17.0";
+pub const VERSION: &str = "0.18.0";
 
 /// The contract itself, for hosts and tools that need the text.
 pub const WIT: &str = include_str!("../wit/plugin.wit");

@@ -11,6 +11,15 @@ use std::rc::Rc;
 /// When an account's sign-in runs out, why it is not kept, and why the source cannot say when it runs out.
 type Said = (Option<u64>, Option<String>, Option<String>);
 
+/// Where the simulated service sends a browser back to after a sign-in.
+const BACK: &str = "https://sign-in.example/back";
+
+/// Whether two states are the same, compared in a time that depends on their lengths only, as the contract asks.
+fn same(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && (left.iter().zip(right)).fold(0, |differ, (left, right)| differ | (left ^ right)) == 0
+}
+
 /// The accounts of a simulated source and whether each is signed in (F-SRC-9, F-SRC-10). A copy is a hand on the
 /// same accounts: a test keeps one, and lets a sign-in run out or signs in again while the source is in use.
 #[derive(Debug, Clone, Default)]
@@ -21,8 +30,8 @@ pub struct Accounts {
     /// What the source says of an account beside whether it is signed in: when its sign-in runs out, and why it
     /// is not kept.
     said: Rc<RefCell<BTreeMap<String, Said>>>,
-    /// The accounts a sign-in was begun for and not finished.
-    begun: Rc<RefCell<std::collections::BTreeSet<String>>>,
+    /// The accounts a sign-in was begun for and not finished, each with the state the host gave it.
+    begun: Rc<RefCell<BTreeMap<String, String>>>,
     /// The accounts that the sign-in begun last for them signed in.
     done: Rc<RefCell<std::collections::BTreeSet<String>>>,
     /// How many times the source answers `timeout` to what is brought back before it answers, as a source that
@@ -84,10 +93,38 @@ impl Accounts {
             .1 = reason.map(str::to_owned);
     }
 
-    /// What a person brings back from the simulated service's page to finish the sign-in of `account`: the address
-    /// its browser ends at. Anything else is not the answer, but for [`Accounts::REFUSAL`].
-    pub fn answer(account: &str) -> String {
-        format!("https://sign-in.example/back?signed-in={account}")
+    /// What a person brings back from the simulated service's page to finish the sign-in begun at `open`, the
+    /// address [`Source::begin_auth`] gave: the address its browser ends at, with the code that signs the account in
+    /// and the sign-in's state. Anything else is not the answer, but for [`Accounts::refusal`].
+    pub fn answer(open: &str) -> String {
+        let (account, state) = Self::begun_at(open);
+        format!("{BACK}?code={}&state={state}", Self::code(&account))
+    }
+
+    /// What a person brings back when the simulated service refuses the sign-in begun at `open`.
+    pub fn refusal(open: &str) -> String {
+        let (_, state) = Self::begun_at(open);
+        format!("{BACK}?error=access_denied&state={state}")
+    }
+
+    /// The code the simulated service answers with for `account`, which a page that the answer was handed on to
+    /// gives with the state alone: `?code=<code>&state=<state>`.
+    pub fn code(account: &str) -> String {
+        format!("signed-in-{account}")
+    }
+
+    /// The account and the state of the address a sign-in was begun at.
+    fn begun_at(open: &str) -> (String, String) {
+        let field = |name: &str| {
+            (open
+                .split_once('?')
+                .map_or("", |(_, query)| query)
+                .split('&'))
+            .filter_map(|pair| pair.split_once('='))
+            .find_map(|(field, value)| (field == name).then(|| value.to_owned()))
+            .unwrap_or_default()
+        };
+        (field("account"), field("state"))
     }
 
     /// The source answers `timeout` this many times to what is brought back for a sign-in before it answers, from
@@ -96,20 +133,20 @@ impl Accounts {
         self.slow.set(timeouts);
     }
 
-    /// What a person brings back when the simulated service refuses the sign-in.
-    pub const REFUSAL: &'static str = "https://sign-in.example/back?error=access_denied";
-
-    fn begin(&self, account: &str) -> Result<AuthBegun, Error> {
+    fn begin(&self, account: &str, state: &str) -> Result<AuthBegun, Error> {
         if self.states.borrow().is_empty() {
             return Err(Error::NotSupported);
         }
         if !self.states.borrow().contains_key(account) {
             return Err(Error::NotFound);
         }
-        self.begun.borrow_mut().insert(account.to_owned());
+        if !jukelet_plugin_api::sign_in::valid_state(state) {
+            return Err(Error::Other("not a state the host gives".into()));
+        }
+        (self.begun.borrow_mut()).insert(account.to_owned(), state.to_owned());
         self.done.borrow_mut().remove(account);
         Ok(AuthBegun {
-            open: format!("https://sign-in.example/authorize?account={account}"),
+            open: format!("https://sign-in.example/authorize?account={account}&state={state}"),
             bring_back: BringBack::RedirectedAddress,
         })
     }
@@ -131,9 +168,9 @@ impl Accounts {
                 who: Some(format!("simulated {account}")),
             });
         }
-        if !self.begun.borrow().contains(account) {
+        let Some(state) = self.begun.borrow().get(account).cloned() else {
             return Err(AuthError::NotBegun);
-        }
+        };
         if self.slow.get() > 0 {
             let mut asking = self.asking.borrow_mut();
             match asking.as_mut() {
@@ -150,14 +187,26 @@ impl Accounts {
                 }
             }
         }
-        if input == Self::REFUSAL {
+        // The address the simulated service sends a browser to, or its fields alone, as a page handed them on.
+        let not_the_answer = |why: &str| Err(AuthError::NotTheAnswer(why.into()));
+        let Some(query) = (input.strip_prefix(BACK).unwrap_or(input)).strip_prefix('?') else {
+            return not_the_answer(
+                "it is not the address the simulated service sends a browser to",
+            );
+        };
+        let fields: BTreeMap<&str, &str> = (query.split('&'))
+            .filter_map(|pair| pair.split_once('='))
+            .collect();
+        let given = fields.get("state").copied().unwrap_or_default();
+        if !same(given.as_bytes(), state.as_bytes()) {
+            return not_the_answer("it is not the answer to the sign-in begun last");
+        }
+        if fields.contains_key("error") {
             self.begun.borrow_mut().remove(account);
             return Err(AuthError::Refused("the sign-in was not agreed to".into()));
         }
-        if input != Self::answer(account) {
-            return Err(AuthError::NotTheAnswer(
-                "it is not the address the simulated service sends a browser to".into(),
-            ));
+        if fields.get("code").copied() != Some(Self::code(account).as_str()) {
+            return not_the_answer("the simulated service signed in no such account");
         }
         self.begun.borrow_mut().remove(account);
         self.done.borrow_mut().insert(account.to_owned());
@@ -890,8 +939,8 @@ impl Source for SimulatedSource {
         self.accounts.states()
     }
 
-    fn begin_auth(&mut self, account: String) -> Result<AuthBegun, Error> {
-        self.accounts.begin(&account)
+    fn begin_auth(&mut self, account: String, state: String) -> Result<AuthBegun, Error> {
+        self.accounts.begin(&account, &state)
     }
 
     fn continue_auth(&mut self, account: String, input: String) -> Result<SignedIn, AuthError> {

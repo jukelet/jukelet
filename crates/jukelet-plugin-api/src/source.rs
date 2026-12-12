@@ -16,7 +16,10 @@
 //!
 //! A sign-in is begun and finished through the source (contract 0.10): `begin_auth` gives the address a person opens
 //! in a browser and says what they bring back from there, and `continue_auth` takes what they brought. The source
-//! keeps what the service gives; the host keeps none of it.
+//! keeps what the service gives; the host keeps none of it. The host gives the sign-in its state (contract 0.18),
+//! which the service sends back with its answer: the host finds the sign-in an answer is for by it, and a page that
+//! the answer was handed on to, as the WebUI's, gives the host the answer's fields alone. [`crate::sign_in`] says
+//! what a state may be.
 //!
 //! A source may search its catalogue (contract 0.13), as its service searches, and may mark an item as a favourite at
 //! an account, as a listener's "like" or "save" is there. The host asks a source to mark one only when the
@@ -150,12 +153,18 @@ pub trait Source {
     /// Begins a sign-in of the account (contract 0.10), in place of one begun before for it: what is brought back
     /// for the earlier one signs nobody in from now on, even if the source was asking its service about it. A
     /// source without sign-ins answers `not-supported`, as this does; an account the source does not have is
-    /// `not-found`. The service is not asked.
-    fn begin_auth(&mut self, account: AccountId) -> Result<AuthBegun, Error> {
-        let _ = account;
+    /// `not-found`. The service is not asked. `state` is the host's (contract 0.18), as
+    /// [`crate::sign_in::valid_state`] says it may be: the address carries it as it is where the service gives it
+    /// back with its answer (OAuth's `state`), and the source takes an answer with nothing else.
+    fn begin_auth(&mut self, account: AccountId, state: String) -> Result<AuthBegun, Error> {
+        let _ = (account, state);
         Err(Error::NotSupported)
     }
-    /// Finishes the sign-in begun for the account with what the person brought back (contract 0.10). A source that
+    /// Finishes the sign-in begun for the account with what the person brought back (contract 0.10): what
+    /// [`AuthBegun::bring_back`] names, or, as a page that the answer was handed on to gives it, the fields the
+    /// service answered with alone, as a query from its `?` (contract 0.18). Either is the answer only with the state
+    /// the sign-in was begun with, compared in a time that does not depend on where the two differ; a code without it
+    /// is not. A source that
     /// asks its service for this does not make the host wait: it answers `failed(timeout)` until the service has
     /// answered, and the host calls again with the same input. Once the sign-in has signed the account in, that is
     /// the answer to every further call for the account, whatever its input, while the account stays signed in and
