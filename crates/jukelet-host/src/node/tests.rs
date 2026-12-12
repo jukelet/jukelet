@@ -164,6 +164,13 @@ impl Plugins for Simulated {
             let turns = self.turns.clone();
             return Ok(Box::new(Eager { host, turns }));
         }
+        // One that refuses its settings and quotes them, as a plugin may quote a setting it cannot read.
+        if plugin.as_str() == "quoting-integration" {
+            return Err(format!(
+                "these settings will not do: {}",
+                serde_json::Value::Object(settings.clone())
+            ));
+        }
         if plugin.as_str() != "simulated-integration" {
             return Err(format!("no integration '{plugin}' here"));
         }
@@ -2273,6 +2280,29 @@ fn what_a_failed_integration_said_is_shown_without_secrets() {
             .map(|failed| failed.failure.as_str())
             .collect::<Vec<_>>(),
         [format!("panicked while it was made: {shown}")]
+    );
+}
+
+/// Why an integration cannot be made, as its plugin says it, is said in the log without a secret it was handed.
+#[test]
+fn why_an_integration_cannot_be_made_is_said_without_secrets() {
+    let named = "  bridge: { plugin: quoting-integration, settings: { password: { secret: broker-password } } }";
+    let config = parse(&format!("{HOUSEHOLD}integrations:\n{named}\n"), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let folder = scratch("integration-quoting");
+    let mut identity = crate::identity::Identity::open(&folder.0).unwrap();
+    identity
+        .set_secret("broker-password", "made-up-password")
+        .unwrap();
+    node.use_identity(identity);
+    node.take_lines();
+    node.integrate(&plugins);
+    let lines = node.take_lines();
+    assert!(
+        matches!(lines.as_slice(), [line] if line.contains(r#"{"password":"[secret]"}"#)
+            && !line.contains("made-up-password")),
+        "{lines:?}"
     );
 }
 

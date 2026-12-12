@@ -321,7 +321,10 @@ impl Node {
                          starts"
                     ));
                 }
+                // What the plugin says may hold what it was handed, as a password.
                 Err(Unmade::Plugin(reason)) => {
+                    let secrets = secrets_named(&instance.settings, self.identity.as_deref());
+                    let reason = super::redacted(reason, &secrets);
                     let said = unavailable("integration", key, &instance.plugin, &reason);
                     self.log.push(said);
                 }
