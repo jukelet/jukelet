@@ -608,7 +608,8 @@ const PLAYS_A_DAY: u64 = 30;
 /// How many days of detail the household of the test of the fold keeps.
 const DETAIL_DAYS: i32 = 30;
 
-/// The present household date, in UTC, as the test's household has it.
+/// The present household date, in UTC, as the test's household has it. A run across midnight reads two dates, and the
+/// node trims for the date it reads.
 fn today() -> Date {
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -723,7 +724,8 @@ impl Disk {
 
 /// Checks what a kill left of `everyone`'s history, `history` as seeded: the totals, the index and the record of the
 /// fold are those of a fold at once up to the record, every entry after it is still in the journal, and the trim took
-/// only a beginning of it, none of the days kept. The position the fold had got to.
+/// only a beginning of it, none of the days kept on `today`, the latest date the node can have read. The position the
+/// fold had got to.
 fn check_history(kept: &Kept, history: &[serde_json::Value], today: Date) -> u64 {
     let last = history.len() as u64;
     let through = kept.folded.as_ref().map_or(0, |folded| folded.position);
@@ -793,8 +795,8 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
     let disk = Disk::from_environment(&folder);
     let state = disk.state.clone();
     std::fs::create_dir_all(&state).unwrap();
-    let today = today();
-    let history = long_history(today);
+    let seeded = today();
+    let history = long_history(seeded);
     {
         let mut store =
             SqliteStore::open(state.join("state.db")).expect("the state database opens");
@@ -819,7 +821,7 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
         program.0.wait().unwrap();
         disk.cut();
         let kept = disk.history();
-        let now = check_history(&kept, &history, today);
+        let now = check_history(&kept, &history, today());
         eprintln!(
             "kill {kill} after {moment:?}: folded to {now} of {}, the journal begins at {:?}",
             history.len(),
@@ -831,6 +833,12 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
 
     let (program, _) = start(&file, &state);
     let last = history.len() as u64;
+    // The first play kept on the date the history was seeded up to, or on the next where the run went past midnight.
+    let trimmed_to = |first: u64| {
+        [seeded, today()]
+            .into_iter()
+            .any(|date| first == first_kept(&history, date))
+    };
     let done = within(60, || {
         let reader = reading(&state);
         let folded: Option<Vec<u8>> = reader
@@ -849,16 +857,19 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
                 |row| row.get(0),
             )
             .ok();
-        position == last && first == i64::try_from(first_kept(&history, today)).ok()
+        position == last
+            && first
+                .and_then(|first| u64::try_from(first).ok())
+                .is_some_and(trimmed_to)
     });
     drop(program);
     assert!(done, "the last run folds the whole history and trims it");
     let kept = disk.history();
-    assert_eq!(check_history(&kept, &history, today), last);
-    assert_eq!(
-        kept.positions.first(),
-        Some(&first_kept(&history, today)),
-        "the journal begins with the first play of the month kept"
+    assert_eq!(check_history(&kept, &history, today()), last);
+    assert!(
+        kept.positions.first().copied().is_some_and(trimmed_to),
+        "the journal begins with the first play of the month kept: {:?}",
+        kept.positions.first()
     );
     assert_eq!(
         kept.totals.len() as i32,
