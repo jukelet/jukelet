@@ -19,7 +19,7 @@ use jukelet_api::session::{Session, SessionCaller, SessionSignIn};
 use jukelet_api::setup::FinishSetup;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// `session.sign-in`: the user of the name, if the password is its own, gets a new session and its cookie, and the
 /// browser is remembered as one the user signed in on. A session the request carried is ended, so that a browser holds
@@ -56,6 +56,7 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         return failed(api, asked, &tried);
     }
     let users = api.access.users.clone();
+    let clock = api.access.clock.clone();
     let ending = asked.token.clone();
     let brought = asked.device.clone();
     let secure = asked.secure;
@@ -73,7 +74,7 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         if let Err(not) = user.caller() {
             return Ok(Signed::CannotAct(not.to_string()));
         }
-        let opened = users.open_session(&user.name, access::now(), brought.as_deref(), secure)?;
+        let opened = users.open_session(&user.name, clock.unix(), brought.as_deref(), secure)?;
         if let Some(ending) = ending {
             users.end_session(&ending)?;
         }
@@ -121,7 +122,7 @@ fn counted(name: &str, from: std::net::IpAddr, device: Option<String>) -> Vec<Tr
 /// The answer to a failed sign-in, which the log says with its sender and how long its next try waits. The name is
 /// not said: it may be a password typed into the wrong field.
 fn failed(api: &Api, asked: &Asked, tried: &[Tried]) -> Response {
-    let wait = throttle(api).wait(tried, Instant::now());
+    let wait = throttle(api).wait(tried, api.access.clock.instant());
     let _ = api.node.send(Ask::Note(match wait {
         Some(wait) => format!(
             "a sign-in from {} failed; its next try waits {} s",
@@ -149,7 +150,7 @@ impl Checking {
     fn failed(&self, user: bool) {
         (self.access.throttle.lock())
             .unwrap_or_else(PoisonError::into_inner)
-            .failed(&self.tried, Instant::now(), user);
+            .failed(&self.tried, self.access.clock.instant(), user);
     }
 }
 
@@ -166,13 +167,13 @@ impl Drop for Checking {
 /// that are, or says how long it must wait. Only the request waits: neither the node nor the server's thread does.
 async fn begin(api: &Api, tried: &[Tried]) -> Result<Checking, Duration> {
     let access = &api.access;
-    let until = Instant::now() + access::WAITED_AT_MOST;
+    let until = access.clock.instant() + access::WAITED_AT_MOST;
     let mut waits = None;
     loop {
         // Told of every check that ends from here on, also of one that ends before this try waits.
         let mut checked = std::pin::pin!(access.checked.notified());
         checked.as_mut().enable();
-        match throttle(api).begin(tried, Instant::now()) {
+        match throttle(api).begin(tried, access.clock.instant()) {
             Ok(()) => {
                 return Ok(Checking {
                     access: access.clone(),
@@ -185,7 +186,7 @@ async fn begin(api: &Api, tried: &[Tried]) -> Result<Checking, Duration> {
         if waits.is_none() {
             waits = Some(Waiting::new(access).ok_or(AGAIN)?);
         }
-        let left = until.saturating_duration_since(Instant::now());
+        let left = until.saturating_duration_since(access.clock.instant());
         if left.is_zero() || tokio::time::timeout(left, checked).await.is_err() {
             return Err(AGAIN);
         }
@@ -217,8 +218,8 @@ impl Drop for Waiting<'_> {
 async fn known_device(api: &Api, device: &str, name: &str) -> Result<Option<String>, Error> {
     let users = api.access.users.clone();
     let (device, name) = (device.to_owned(), name.to_owned());
-    match tokio::task::spawn_blocking(move || users.device_of(&device, &name, access::now())).await
-    {
+    let now = api.access.clock.unix();
+    match tokio::task::spawn_blocking(move || users.device_of(&device, &name, now)).await {
         Ok(Ok(device)) => Ok(device),
         Ok(Err(refused)) => Err(not_kept(&refused)),
         Err(_) => Err(Error {
@@ -317,9 +318,10 @@ pub(super) async fn finish_setup(
         Ok(user) => {
             drop(checking);
             let users = api.access.users.clone();
+            let now = api.access.clock.unix();
             let (brought, secure) = (asked.device.clone(), asked.secure);
             let opened = tokio::task::spawn_blocking(move || {
-                users.open_session(&name, access::now(), brought.as_deref(), secure)
+                users.open_session(&name, now, brought.as_deref(), secure)
             })
             .await;
             let response = Json(user).into_response();
