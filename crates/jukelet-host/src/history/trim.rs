@@ -11,9 +11,15 @@
 //!
 //! A trim begins at the first tick at which the node knows the household date, and again at each tick whose date is
 //! another. A clock that jumps ahead would have one trim erase every play older than the wrong date, so a date more
-//! than a day past the last trim's, beyond the days the node ran since, is used only once the clock has kept to it,
-//! moving with the node's running time, for [`DATE_CONFIRMED_AFTER`]; a store keeps the last trim's date
-//! ([`TRIMMED`]) for the next start. The first trim of a store, which has none, is not held back.
+//! than a day past the last trim's, beyond the days the node ran since, is used only once the node has run with a
+//! trusted time that moves on for [`DATE_CONFIRMED_AFTER`], counted across starts and across the step forward with
+//! which a time that was uncertain becomes trusted. A trusted time that steps forward begins the count again, and so
+//! do a synchronised clock behind the node's time and a trusted date earlier than the latest one counted, which is
+//! how a wrong clock put right looks.
+//! A store keeps the last trim's date ([`TRIMMED`]) for the next start, and the running time counted ([`WAITING_KEY`]),
+//! written every [`WAITING_KEPT_EVERY`] and when the node stops, so that a node switched off every night, or used at
+//! weekends only, confirms the date over some days. The first trim of a store, which has no date kept, is not held
+//! back.
 //!
 //! Both run on the node's thread, where a press waits for them, so each reads and erases a bounded part of a journal
 //! at a time: trimming goes on at the next step, a deletion at the next call.
@@ -43,12 +49,26 @@ const PROFILES_AT_ONCE: usize = 500;
 pub(crate) const TRIMMED: &str = "history-trimmed";
 pub(crate) const TRIMMED_KEY: &str = "date";
 
-/// How long the clock must keep to a date that jumped ahead, as the node runs, before a trim uses it: a day, so that a
-/// clock that is wrong but steady for hours erases nothing. A node that was off for longer trims a day after it starts.
+/// The record of [`TRIMMED`] that keeps a date that jumped ahead, while the node waits to confirm it, with the running
+/// time counted towards it: `<date> <seconds>`. None while the node waits for no date, or has counted too little of
+/// one to keep.
+pub(crate) const WAITING_KEY: &str = "waiting";
+
+/// How long the node must run with a trusted time that moves on, past a date that jumped ahead, before a trim uses it:
+/// a day of running, counted across starts, so that a time server that is wrong for hours erases nothing. A node that
+/// was off for longer trims a day after it starts, or over some days of running for some hours each.
 pub(crate) const DATE_CONFIRMED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// How far the clock may move apart from the node's running time while it confirms a date, for the corrections of a
-/// clock that is synchronised.
+/// How much running time goes by between two looks at whether the time moved on with it while the node waits for a
+/// date: the time is read every few seconds, so a shorter look could not tell a time held from one read late.
+pub(crate) const WAITING_LOOKS_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// How often the running time counted towards a date that jumped ahead is written to the store, besides when the node
+/// stops: a power cut loses less than this of it. One write an hour stays within the budget of writes to the medium.
+pub(crate) const WAITING_KEPT_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// How much less than the running time a trusted time may move on in [`WAITING_LOOKS_EVERY`] and still count: the
+/// corrections of a clock that is synchronised, and the time between two readings of it.
 pub(crate) const DATE_DRIFT_MS: u64 = 60_000;
 
 /// How long no key moved and nothing sounded before the node purges: a purge holds the node's thread for a time that
@@ -73,7 +93,10 @@ pub(crate) struct Keeping {
     /// Whether a trim began in this run.
     pub(crate) trimmed_in_this_run: bool,
     /// A date that jumped ahead, while the clock confirms it.
-    pub(crate) jump: Option<Jump>,
+    pub(crate) waiting: Option<Waiting>,
+    /// Whether the last reading of the clock was synchronised and more than [`DATE_DRIFT_MS`] behind the node's
+    /// trusted time, which the node then holds: the date it counted towards was wrong.
+    pub(crate) held_back: bool,
     /// The trim under way: its present date, the first household date it keeps so far, and the profiles whose
     /// histories it has yet to trim, the one in hand last.
     pub(crate) trimming: Option<(Date, Date, Vec<ConfigKey>)>,
@@ -88,11 +111,37 @@ pub(crate) struct Keeping {
     pub(crate) deleting: Option<Deleting>,
 }
 
-/// A household date that jumped ahead of the last trim's: when the node saw it, by its running time and by the clock.
+/// A household date that jumped ahead of the last trim's, while the node counts the running time in which its time is
+/// trusted and moves on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Jump {
-    pub(crate) running: Duration,
-    pub(crate) unix_ms: u64,
+pub(crate) struct Waiting {
+    /// The latest household date of a trusted time that counted; a trusted date earlier than it begins the count again.
+    pub(crate) date: Date,
+    /// The running time counted, in earlier runs among it.
+    pub(crate) counted: Duration,
+    /// Where the stretch not looked at yet began: the node's running time, its time then, and whether that time was
+    /// trusted. None for a record the start read, until the first tick of the run that waits.
+    pub(crate) from: Option<(Duration, u64, bool)>,
+    /// The running time counted that the store keeps: none when it keeps none.
+    pub(crate) kept: Option<Duration>,
+    /// The node's running time when it last tried to write the record, or when it began to wait in this run.
+    pub(crate) tried: Duration,
+}
+
+impl Waiting {
+    /// What the store keeps of a date waited for: `<date> <seconds counted>`.
+    pub(crate) fn record(date: Date, counted: Duration) -> Vec<u8> {
+        format!("{date} {}", counted.as_secs()).into_bytes()
+    }
+
+    /// The date and the running time counted that a record of [`WAITING_KEY`] keeps; none for one that says neither.
+    pub(crate) fn read(record: &[u8]) -> Option<(Date, Duration)> {
+        let (date, seconds) = std::str::from_utf8(record).ok()?.split_once(' ')?;
+        Some((
+            date.parse().ok()?,
+            Duration::from_secs(seconds.parse().ok()?),
+        ))
+    }
 }
 
 /// A deletion of history that the audit trail has, and that a further part goes on from: who asked for it, what it

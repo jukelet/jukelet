@@ -69,8 +69,12 @@ and the node makes no totals yet. The history of a profile taken out of the
 configuration is erased the same way, until nothing is left of it.
 
 When the date has moved on by more than a day since the node last erased, and the node did not run all that time, as
-after a clock that jumped ahead, the node erases nothing until the clock has kept to that date for a day of running. A
-node that was off for longer, as for a month, so erases a day after it starts.
+after a clock that jumped ahead, the node erases nothing until it has run for a day with a synchronised clock after that
+date, counted across restarts. A node that was off for longer, as for a month, so erases a day after it starts; one
+switched off every night, or used at weekends only, counts the hours it runs and erases once they make a day. The count
+begins again when a synchronised clock jumps ahead once more, or is put right to an earlier time, which the node waits
+for while it keeps its own time ahead. A time server that gives a wrong date for a whole day of running still has the
+node erase by that date.
 
 ## Deleting it
 
