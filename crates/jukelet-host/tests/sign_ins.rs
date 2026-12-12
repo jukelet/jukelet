@@ -367,6 +367,32 @@ fn finish(account: &str, answer: &str) -> FinishSignIn {
 }
 
 #[test]
+fn an_answer_the_source_could_not_ask_its_service_about_leaves_room_for_another() {
+    let (mut node, plugins) = node();
+    let local = Caller::local();
+    let begun = node
+        .begin_sign_in_from(&local, &begin("kids", Some(PAGE)), Some(PAGE))
+        .unwrap();
+    let state = state_of(&begun.open);
+    plugins.unanswered.set(1);
+    assert_eq!(
+        reason(node.complete_sign_in(&local, &code(&state, "made-up-code-1"))),
+        (ErrorKind::Unavailable, "unreachable".into())
+    );
+    // A fresh code for the same sign-in is taken, from the page as from the command line.
+    plugins.unanswered.set(1);
+    let fresh = format!("https://sign-in.example/back?code=made-up-code-2&state={state}");
+    assert_eq!(
+        reason(node.finish_sign_in(&local, &finish("kids", &fresh))),
+        (ErrorKind::Unavailable, "unreachable".into())
+    );
+    let completed = node
+        .complete_sign_in(&local, &code(&state, &Accounts::code("kids")))
+        .unwrap();
+    assert_eq!(completed.state, SignInState::SignedIn);
+}
+
+#[test]
 fn a_sign_in_whose_source_asks_its_service_waits_as_long_again_at_most() {
     let (mut node, plugins) = node();
     let local = Caller::local();

@@ -6,7 +6,8 @@
 //!
 //! The node keeps, for each account, the sign-in begun last, for [`WAITS`], and for as long again at most while its
 //! source asks its service about an answer. An answer given with a state is taken once: the first answer is the one
-//! handed to the source, and another one with the same state is refused.
+//! handed to the source, and another one with the same state is refused until the source found the first not to be the
+//! answer or could not ask its service about it.
 
 use jukelet_domain::id::ConfigKey;
 use std::time::Duration;
@@ -273,8 +274,9 @@ impl Waiting {
         now < self.until || (self.asking && now < self.until + WAITS)
     }
 
-    /// The answer it took is not the answer: it takes another.
-    pub(super) fn not_the_answer(&mut self) {
+    /// The answer it took did not sign the account in, as it was not the answer or the source could not ask its
+    /// service about it: it takes another, or the same again.
+    pub(super) fn take_another(&mut self) {
         self.answer = None;
         self.asking = false;
     }
@@ -443,7 +445,7 @@ mod tests {
         sign_ins
             .answered("check-1.origin", "code=a", now)
             .unwrap()
-            .not_the_answer();
+            .take_another();
         assert!(sign_ins.answered("check-1.origin", "code=b", now).is_ok());
 
         // A sign-in begun again for the account takes the place of the one before.
