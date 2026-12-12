@@ -4796,9 +4796,13 @@ impl Core {
         let output = self.stations[s].output.clone();
         let restart =
             |played: Option<u64>, first: bool| played.unwrap_or(0) >= PREVIOUS_RESTARTS || first;
-        let step = match self.playback.step_queue(&output, 0) {
+        // Next and previous are keys of the station: what they play carries the press's mark (ADR 0043).
+        let pressed = self.chain.pressed;
+        let step = match self.playback.step_queue(&output, 0, pressed) {
             Some((here, played)) if by < 0 && restart(played, here.queue.at == 0) => Some(here),
-            Some(_) => (self.playback.step_queue(&output, by)).map(|(following, _)| following),
+            Some(_) => {
+                (self.playback.step_queue(&output, by, pressed)).map(|(following, _)| following)
+            }
             None => None,
         };
         let Some(following) = step else {
@@ -7136,11 +7140,15 @@ impl Core {
                 self.playback.follow_again(awaited.following);
                 Vec::new()
             }
-            // What it plays is the press's on next or previous, which waited for the entry.
+            // What it plays is the press's on next or previous, which waited for the entry, with the mark the press
+            // gave it.
             GoingOn::Skip { surface, key, by } => match self.station_of(surface) {
-                Some(s) => self.marked_as_pressed(true, |core| {
-                    core.skip_to(s, surface, key, by, awaited.following)
-                }),
+                Some(s) => {
+                    let pressed = awaited.following.pressed;
+                    self.marked_as_pressed(pressed, |core| {
+                        core.skip_to(s, surface, key, by, awaited.following)
+                    })
+                }
                 // The surface is gone, and with it the press: the answer is not kept for a later queue, which asks
                 // again.
                 None => {
