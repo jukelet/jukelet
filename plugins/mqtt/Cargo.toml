@@ -12,9 +12,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+jukelet-plugin-api = { workspace = true }
 rumqttc = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 bytes = { workspace = true }
+jukelet-sdk = { workspace = true }
 rumqttc = { workspace = true }

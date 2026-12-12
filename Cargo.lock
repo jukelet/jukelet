@@ -1355,7 +1355,10 @@ name = "jukelet-plugin-mqtt"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "jukelet-plugin-api",
+ "jukelet-sdk",
  "rumqttc",
+ "serde",
  "serde_json",
 ]
 

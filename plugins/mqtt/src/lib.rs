@@ -23,9 +23,12 @@
 //!   lasted as long as the longest pause.
 
 pub mod client;
+pub mod integration;
 pub mod settings;
+pub mod state;
 
 pub use client::{Client, Timing};
+pub use integration::Mqtt;
 pub use settings::{Broker, Password, Settings};
 
 use std::fmt;

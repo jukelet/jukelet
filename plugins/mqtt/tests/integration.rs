@@ -1,0 +1,251 @@
+//! The plugin as an integration: the contract suite, and what it keeps on the broker for a station and an output, of a
+//! private profile too (S-08), over a connection that a test drives.
+
+use jukelet_plugin_api::integration::Integration;
+use jukelet_plugin_mqtt::{Event, Link, Mqtt, Refused};
+use jukelet_sdk::integration::{self, Asked, Harness};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// A connection to a made-up broker: what it keeps, by topic, and whether it is connected.
+#[derive(Clone, Default)]
+struct Wire(Rc<RefCell<Kept>>);
+
+#[derive(Default)]
+struct Kept {
+    connected: bool,
+    events: Vec<Event>,
+    retained: BTreeMap<String, String>,
+    /// Every payload published, retained or not.
+    sent: Vec<String>,
+}
+
+impl Wire {
+    fn connect(&self) {
+        let mut kept = self.0.borrow_mut();
+        kept.connected = true;
+        kept.events.push(Event::Connected);
+    }
+
+    fn disconnect(&self) {
+        self.0.borrow_mut().connected = false;
+    }
+
+    fn retained(&self, topic: &str) -> Option<serde_json::Value> {
+        let kept = self.0.borrow();
+        (kept.retained.get(topic)).map(|payload| serde_json::from_str(payload).unwrap())
+    }
+
+    fn sent(&self) -> Vec<String> {
+        self.0.borrow().sent.clone()
+    }
+}
+
+impl Link for Wire {
+    fn publish(&self, _topic: &str, payload: &[u8]) -> Result<(), Refused> {
+        let mut kept = self.0.borrow_mut();
+        if !kept.connected {
+            return Err(Refused::NotConnected);
+        }
+        kept.sent.push(String::from_utf8(payload.to_vec()).unwrap());
+        Ok(())
+    }
+
+    fn publish_retained(&self, topic: &str, payload: &[u8]) -> Result<(), Refused> {
+        let mut kept = self.0.borrow_mut();
+        if !kept.connected {
+            return Err(Refused::NotConnected);
+        }
+        let payload = String::from_utf8(payload.to_vec()).unwrap();
+        kept.sent.push(payload.clone());
+        match payload.is_empty() {
+            true => kept.retained.remove(topic),
+            false => kept.retained.insert(topic.into(), payload),
+        };
+        Ok(())
+    }
+
+    fn subscribe(&self, _filter: &str) -> Result<(), Refused> {
+        Ok(())
+    }
+
+    fn events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.0.borrow_mut().events)
+    }
+}
+
+struct Plugin {
+    mqtt: Mqtt<Wire>,
+    wire: Wire,
+}
+
+impl Plugin {
+    fn new() -> Self {
+        let wire = Wire::default();
+        wire.connect();
+        let mqtt = Mqtt::new(wire.clone(), "jukelet");
+        Plugin { mqtt, wire }
+    }
+
+    /// Hands the plugin an event of the stream, and lets it publish what follows.
+    fn changed(&mut self, event: serde_json::Value) {
+        self.mqtt.changed(event.to_string());
+        self.mqtt.poll();
+    }
+}
+
+impl Harness for Plugin {
+    fn integration(&mut self) -> &mut dyn Integration {
+        &mut self.mqtt
+    }
+
+    /// The plugin asks the node nothing.
+    fn asked(&mut self) -> Vec<Asked> {
+        Vec::new()
+    }
+
+    fn settle(&mut self) {
+        self.mqtt.poll();
+    }
+}
+
+#[test]
+fn the_plugin_keeps_the_contract_of_an_integration() {
+    integration::check(&mut Plugin::new());
+}
+
+fn profile_changed(active: (&str, &str), selectable: &[(&str, &str)]) -> serde_json::Value {
+    let named = |(key, name): (&str, &str)| serde_json::json!({ "key": key, "name": name });
+    serde_json::json!({
+        "event": "profile-changed",
+        "profiles": {
+            "station": "made-up-room",
+            "active": named(active),
+            "default": "family",
+            "selectable": selectable.iter().copied().map(named).collect::<Vec<_>>(),
+        },
+    })
+}
+
+fn playback_changed(now: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "event": "playback-changed",
+        "playing": { "output": "made-up/speaker", "now": now },
+    })
+}
+
+/// S-08: while a private profile listens, the node hands an integration `private` in its place and in place of what
+/// its session plays, and the plugin publishes that as it is handed: `private`, and never more.
+#[test]
+fn a_private_session_is_published_as_the_node_hands_it() {
+    let mut plugin = Plugin::new();
+    // As the node hands it to an integration: the profile, the title and the owner `private`, and an item that names
+    // none.
+    plugin.changed(profile_changed(
+        ("private", "private"),
+        &[("family", "Family")],
+    ));
+    plugin.changed(playback_changed(serde_json::json!({
+        "item": "itm_00000000000000000000000000",
+        "title": "private",
+        "state": "playing",
+        "owner": "private",
+    })));
+    assert_eq!(
+        plugin.wire.retained("jukelet/station/made-up-room"),
+        Some(serde_json::json!({
+            "profile": { "key": "private", "name": "private" },
+            "selectable": [{ "key": "family", "name": "Family" }],
+        }))
+    );
+    assert_eq!(
+        plugin.wire.retained("jukelet/output/made-up/speaker"),
+        Some(serde_json::json!({
+            "state": "playing",
+            "title": "private",
+            "item": "itm_00000000000000000000000000",
+            "owner": "private",
+        }))
+    );
+}
+
+/// A profile that is not private is published with its name, and what plays for it with its title; what the plugin
+/// does not publish, as the stream's address, is left out, and an output that plays nothing of the node's is idle.
+#[test]
+fn a_profile_that_is_not_private_is_published_with_what_plays() {
+    let mut plugin = Plugin::new();
+    plugin.changed(profile_changed(
+        ("family", "Family"),
+        &[("family", "Family"), ("guests", "Guests")],
+    ));
+    assert_eq!(
+        plugin.wire.retained("jukelet/station/made-up-room"),
+        Some(serde_json::json!({
+            "profile": { "key": "family", "name": "Family" },
+            "selectable": [{ "key": "family", "name": "Family" }, { "key": "guests", "name": "Guests" }],
+        }))
+    );
+    plugin.changed(playback_changed(serde_json::json!({
+        "item": "itm_0000000000000000000000000a",
+        "title": "A made-up story",
+        "state": "playing",
+        "owner": "family",
+        "stream": 1,
+    })));
+    assert_eq!(
+        plugin.wire.retained("jukelet/output/made-up/speaker"),
+        Some(serde_json::json!({
+            "state": "playing",
+            "title": "A made-up story",
+            "item": "itm_0000000000000000000000000a",
+            "owner": "family",
+        }))
+    );
+    plugin.changed(playback_changed(serde_json::Value::Null));
+    assert_eq!(
+        plugin.wire.retained("jukelet/output/made-up/speaker"),
+        Some(serde_json::json!({ "state": "idle" }))
+    );
+}
+
+/// A change that says the same as the last is not published again, and an event the plugin does not read changes
+/// nothing.
+#[test]
+fn only_what_changes_is_published() {
+    let mut plugin = Plugin::new();
+    plugin.changed(profile_changed(
+        ("family", "Family"),
+        &[("family", "Family")],
+    ));
+    plugin.changed(profile_changed(
+        ("family", "Family"),
+        &[("family", "Family")],
+    ));
+    plugin.changed(serde_json::json!({ "event": "something-new", "what": 1 }));
+    plugin.changed(serde_json::json!({ "event": "profile-changed", "profiles": "unreadable" }));
+    assert_eq!(plugin.wire.sent().len(), 1, "{:?}", plugin.wire.sent());
+}
+
+/// What the broker is to keep is sent when the client is connected, and all of it again on every connection.
+#[test]
+fn the_state_is_sent_again_on_every_connection() {
+    let mut plugin = Plugin::new();
+    plugin.wire.disconnect();
+    plugin.changed(profile_changed(("private", "private"), &[]));
+    assert!(plugin.wire.sent().is_empty());
+
+    plugin.wire.connect();
+    plugin.mqtt.poll();
+    let station = r#"{"profile":{"key":"private","name":"private"},"selectable":[]}"#;
+    assert_eq!(plugin.wire.sent(), [station]);
+
+    plugin.wire.disconnect();
+    plugin.wire.0.borrow_mut().retained.clear();
+    plugin.wire.connect();
+    plugin.mqtt.poll();
+    assert_eq!(
+        plugin.wire.retained("jukelet/station/made-up-room"),
+        Some(serde_json::from_str(station).unwrap())
+    );
+}
