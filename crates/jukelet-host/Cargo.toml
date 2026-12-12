@@ -91,3 +91,8 @@ harness = false
 [[bench]]
 name = "history"
 harness = false
+
+# The cost of a call of a plugin on a thread of its own (ADR 0042), without a budget; not run by CI.
+[[bench]]
+name = "plugin_calls"
+harness = false
