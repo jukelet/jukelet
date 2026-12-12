@@ -600,7 +600,12 @@ fn the_api_runs_a_scene_as_a_key_does() {
     assert_eq!(logged(&outputs), []);
     let session = core.session(&output()).expect("the song is the session's");
     assert_eq!(session.owner, key("mia"));
-    assert_eq!(session.origin, SessionOrigin::User { user: "ada".into() });
+    assert_eq!(
+        session.origin,
+        SessionOrigin::User {
+            user: Some("ada".into())
+        }
+    );
 }
 
 /// A scene with a step a rule denies the station's active profile is refused as a whole, as a key's would be: no

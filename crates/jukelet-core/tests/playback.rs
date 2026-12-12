@@ -622,6 +622,7 @@ fn stopping_asks_the_output_and_waits_for_its_report() {
     let mut core = with_deck_and_speaker();
     let stop = || Input::StopRequested {
         output: living_room(),
+        user: jukelet_core::User::default(),
     };
 
     // Nothing of Jukelet's plays: there is nothing to stop.
@@ -664,7 +665,8 @@ fn stopping_asks_the_output_and_waits_for_its_report() {
     );
     assert_eq!(
         core.step(Input::StopRequested {
-            output: "kitchen".parse().unwrap()
+            output: "kitchen".parse().unwrap(),
+            user: jukelet_core::User::default(),
         }),
         [],
         "an output that is not attached"
@@ -701,7 +703,8 @@ fn an_output_that_declares_anew_keeps_what_it_plays() {
     );
     assert_eq!(
         core.step(Input::StopRequested {
-            output: living_room()
+            output: living_room(),
+            user: jukelet_core::User::default(),
         }),
         [Output::Effect(Effect::Stop {
             output: living_room()

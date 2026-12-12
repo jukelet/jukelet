@@ -779,7 +779,10 @@ fn playback_that_starts_ends_or_is_stopped_sets_off_the_rules_that_select_its_it
     let (episode, outputs) = play(&mut core, EPISODE_KEY);
     assert_eq!(fired(&outputs), ["a-episode-started"]);
     assert_eq!(volumes(&outputs), [30]);
-    core.step(Input::StopRequested { output: output() });
+    core.step(Input::StopRequested {
+        output: output(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(
         fired(&transport(&mut core, episode, Transport::Stopped)),
         ["c-stopped"]
@@ -957,7 +960,10 @@ fn what_played_before_a_stop_does_not_count_towards_what_plays_next() {
     let (play, _) = play(&mut core, SONG_KEY);
     pass(&mut core, 15);
     // Stopped through the API, with no key pressed.
-    core.step(Input::StopRequested { output: output() });
+    core.step(Input::StopRequested {
+        output: output(),
+        user: jukelet_core::User::default(),
+    });
     transport(&mut core, play, Transport::Stopped);
     clock(&mut core, at(12, 59), true);
     let outputs = clock(&mut core, at(13, 0) + 1_000, true);
@@ -968,8 +974,8 @@ fn what_played_before_a_stop_does_not_count_towards_what_plays_next() {
     assert_eq!(fired(&pass(&mut core, 14)), ["sleep"]);
 }
 
-/// What a rule plays is a session that the rule started, with no surface (ADR 0014). It still belongs to the profile
-/// active on the station.
+/// What a rule plays is a session that the rule started, with no surface (ADR 0014). A rule of the household names no
+/// profile, so it belongs to the household's profile (F-SES-9).
 #[test]
 fn a_rule_s_play_is_a_session_the_rule_started() {
     let config = config(json!({
@@ -991,17 +997,18 @@ fn a_rule_s_play_is_a_session_the_rule_started() {
                 rule: key("song-at-one")
             },
             None,
-            key("mia")
+            key("household")
         )
     );
 }
 
-/// What a rule plays is in the history of the profile it plays for as started by the rule (F-STAT-2).
+/// What a rule plays is in the history of the profile it plays for as started by the rule (F-STAT-2): here Mia's, whose
+/// rule it is.
 #[test]
 fn a_rule_s_play_is_in_the_history_as_the_rule_s() {
     let mut written = document(json!({
         "song-at-one": {
-            "scope": "household",
+            "scope": { "profile": "mia" },
             "when": { "time": "13:00" },
             "then": [ { "do": "play", "with": { "item": SONG } } ]
         }
@@ -1077,9 +1084,10 @@ fn inactivity_whose_condition_does_not_hold_yet_fires_once_it_holds() {
 
 #[test]
 fn a_rules_play_of_what_already_plays_goes_on_from_where_it_is() {
+    // Mia's rule, so that what it plays is Mia's, as what her press plays is.
     let config = config(json!({
         "song-again": {
-            "scope": "household",
+            "scope": { "profile": "mia" },
             "when": { "press": "home/up" },
             "then": [ { "do": "play", "with": { "item": SONG } } ]
         }
@@ -1141,7 +1149,10 @@ fn a_session_an_announcement_interrupted_is_stopped_for_the_rules_when_it_ends()
             surface: None,
         },
     });
-    let outputs = core.step(Input::StopRequested { output: output() });
+    let outputs = core.step(Input::StopRequested {
+        output: output(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(fired(&outputs), ["after-a-stop"]);
 }
 

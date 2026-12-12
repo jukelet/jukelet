@@ -341,6 +341,7 @@ fn an_entry_stopped_by_jukelet_or_failed_is_not_followed() {
     at(&mut core, play, 10_000);
     core.step(Input::StopRequested {
         output: key("speaker"),
+        user: jukelet_core::User::default(),
     });
     assert_eq!(asked(&report(&mut core, play, Transport::Stopped)), None);
 }
@@ -898,6 +899,7 @@ fn the_albums_of_an_artist_that_come_after_its_session_ended_are_shuffled_too() 
     report(&mut core, play, Transport::Playing);
     core.step(Input::StopRequested {
         output: key("speaker"),
+        user: jukelet_core::User::default(),
     });
     report(&mut core, play, Transport::Stopped);
 
