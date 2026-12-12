@@ -153,6 +153,30 @@ describe("the accounts at music services", () => {
     expect(sent(fetch, "account.sign-in.complete")).toEqual([]);
   });
 
+  it("names a signed-in account by its label when the sign-in completes before the accounts are read", async () => {
+    let read: (value: unknown) => void = () => {};
+    const overviewRead = new Promise((done) => (read = done));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (address: string) => {
+        const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+        if (address.includes("node.overview")) {
+          await overviewRead;
+          return answer(overview(true));
+        }
+        if (address.includes("account.notices")) {
+          return answer({ notices: [] });
+        }
+        return answer({ source: "music", account: "family", state: "signed-in", who: "Ada (made up)" });
+      }),
+    );
+    render(Accounts, { answer: { state: "check", code: "made-up" } });
+    const signedIn = (label: string) => `The account “${label}” of the source music is signed in as Ada (made up).`;
+    expect(await screen.findByText(signedIn("family"))).toBeTruthy();
+    read(undefined);
+    expect(await screen.findByText(signedIn("The family's account"))).toBeTruthy();
+  });
+
   it("says when a sign-in runs out", async () => {
     node({
       "node.overview": [[200, overview(true)]],
