@@ -260,6 +260,7 @@ fn s_19_authorisation_expired() {
     let streaming = |family: bool, kids: bool| {
         json!([{
             "source": "streaming",
+            "plugin": "simulated-source",
             "accounts": [
                 account("family", "The family's plan", true, family),
                 account("kids", "kids", false, kids),
