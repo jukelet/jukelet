@@ -179,7 +179,9 @@ fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
     };
     let owner = |home: &Household, caller: &Caller| {
         let playing = home.node.now_playing(caller, &output).unwrap();
-        playing.now.expect("a rule plays").owner
+        let now = playing.now.expect("the radio plays");
+        assert_eq!(now.title, "Trójka");
+        now.owner
     };
 
     for caller in [member(&[]), member(&["mia"])] {
