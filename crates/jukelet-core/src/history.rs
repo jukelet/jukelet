@@ -2,14 +2,14 @@
 //!
 //! The recorder follows the sessions of Jukelet's outputs after each step, as the counters do. A session's owner whose
 //! history is kept ([`Profile::history`](crate::profile::Profile::history)) gets two entries in its journal,
-//! [`journal`]: one when the session's item first becomes audible, and one when the session ends, is replaced or the
-//! node shuts down. Both name the session by a record identifier (ADR 0020) and go into the step's batch, so that a
+//! [`journal`]: one when the session's item is first heard, and one when the session ends, is replaced or the node
+//! shuts down. Both name the session by a record identifier (ADR 0020) and go into the step's batch, so that a
 //! power cut loses at most the end of what was playing; whoever reads the journal pairs them by the session.
 //!
-//! Nothing is recorded for a profile whose history is off, for a session that ended before it was audible, for
-//! Jukelet's own announcements, which play no session, or for what an output plays that Jukelet did not start. Where
-//! the owner's history is switched off while its session plays, the session ends in the history at that step, with
-//! the time heard until then, and nothing after it is recorded; what was recorded before stays.
+//! Nothing is recorded for a profile whose history is off, for a session that ended before it was heard (one only
+//! ever paused too), for Jukelet's own announcements, which play no session, or for what an output plays that Jukelet
+//! did not start. Where the owner's history is switched off while its session plays, the session ends in the history
+//! at that step, with the time heard until then, and nothing after it is recorded; what was recorded before stays.
 //! Progress and the counters of limits are kept apart, also where history is off (C-06).
 
 use alloc::collections::BTreeMap;
@@ -53,7 +53,7 @@ pub struct Entry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", tag = "entry")]
 pub enum What {
-    /// The session's item became audible.
+    /// The session's item was first heard.
     #[serde(rename_all = "kebab-case")]
     Started {
         item: ItemId,
@@ -106,8 +106,6 @@ pub(crate) struct Seen<'a> {
     pub(crate) owner: &'a ConfigKey,
     pub(crate) station: Option<&'a ConfigKey>,
     pub(crate) origin: Origin,
-    /// Whether its item has been audible.
-    pub(crate) audible: bool,
     /// Whether it is heard now: playing, not paused or interrupted.
     pub(crate) heard: bool,
     /// Whether its owner keeps history.
@@ -153,8 +151,8 @@ impl Recorder {
         self.shut = true;
     }
 
-    /// Follows the sessions as they are after a step, at `now`: the writes that add the entries of the sessions that
-    /// became audible, and of those that ended. `id` makes the identifier of a session, with the write that keeps how
+    /// Follows the sessions as they are after a step, at `now`: the writes that add the entries of the sessions first
+    /// heard, and of those that ended. `id` makes the identifier of a session, with the write that keeps how
     /// far identifiers go.
     pub(crate) fn settle(
         &mut self,
@@ -197,7 +195,7 @@ impl Recorder {
                 open.heard = seen.heard;
                 continue;
             }
-            if !(seen.recorded && seen.audible) {
+            if !(seen.recorded && seen.heard) {
                 continue;
             }
             let (session, reserved) = id();

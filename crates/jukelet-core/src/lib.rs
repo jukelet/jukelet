@@ -8347,7 +8347,7 @@ impl Core {
         }
         // What the rules' actions stopped or replaced is kept with the step too.
         self.keep_notes();
-        // What became audible and what ended goes to its owner's history, with the step (ADR 0017).
+        // What was first heard and what ended goes to its owner's history, with the step (ADR 0017).
         self.record_history();
         // What the rules did goes to their log (D104).
         let logged = core::mem::take(&mut self.logged);
@@ -8650,7 +8650,6 @@ impl Core {
                     owner: &session.whose.owner,
                     station,
                     origin,
-                    audible: session.was_audible(),
                     heard: session.state() == SessionState::Playing,
                     recorded: (self.profiles.get(&session.whose.owner))
                         .is_some_and(|profile| profile.history),

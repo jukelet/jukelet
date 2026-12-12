@@ -382,7 +382,7 @@ fn shutting_down_ends_what_plays() {
     assert_eq!(record(&mut core, [pass(1_000), Input::ShuttingDown]), []);
 }
 
-/// Nothing is recorded for a profile without history (F-STAT-6), nor for a start that never became audible.
+/// became audible, or one the output only ever reported paused.
 #[test]
 fn nothing_is_recorded_without_history_or_without_sound() {
     let mut core = node(false);
@@ -403,6 +403,18 @@ fn nothing_is_recorded_without_history_or_without_sound() {
         &mut core,
         [
             reported(play, Transport::Transitioning),
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert_eq!(entries, []);
+
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let entries = record(
+        &mut core,
+        [
+            reported(play, Transport::Paused),
             pass(1_000),
             reported(play, Transport::Stopped),
         ],
