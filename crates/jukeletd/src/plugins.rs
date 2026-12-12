@@ -21,7 +21,7 @@ use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surfa
 use jukelet_plugin_api::types::Error;
 use jukelet_plugin_local_files::LocalFiles;
 use jukelet_plugin_local_output::{LocalOutput, START_VOLUME};
-use jukelet_plugin_mqtt::Mqtt;
+use jukelet_plugin_mqtt::{Mqtt, Said};
 use jukelet_plugin_podcasts::{Feed, Podcasts};
 use jukelet_plugin_radio::{RADIO_BROWSER, Radio, Station};
 use jukelet_plugin_simulators::{SimulatedIntegration, SimulatedOutput, VirtualSurface};
@@ -941,11 +941,13 @@ impl Plugins for Linked {
                 None => Ok(Box::new(SimulatedIntegration::new(host))),
             },
             // The client connects on a thread of its own, so a broker that cannot be reached keeps no one waiting:
-            // the plugin publishes once it is connected. It asks the node nothing, so it is not handed the host.
+            // the plugin publishes once it is connected, and the log says what became of the connection. It asks
+            // the node nothing, so it is not handed the host.
             "mqtt" => {
                 let settings = jukelet_plugin_mqtt::Settings::read(settings)?;
                 let client = jukelet_plugin_mqtt::Client::start(&settings)?;
-                Ok(Box::new(Mqtt::new(client, settings.base.clone())))
+                let said = Said::new(client, settings.broker.to_string(), crate::say);
+                Ok(Box::new(Mqtt::new(said, settings.base.clone())))
             }
             _ => Err("this program has no such integration plugin".into()),
         }
