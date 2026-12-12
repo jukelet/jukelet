@@ -3,7 +3,7 @@
 - Status: proposed (the owner chose this option on 2026-12-12; acceptance of this ADR is the owner's, by changing this
   line himself)
 - Date: 2026-12-12
-- Requirements: F-SES-1, F-SES-9, F-RULE-1, F-OUT-6; D501 and D502 of `plan-0.5.md`; changes ADR 0014
+- Requirements: F-SES-1, F-SES-9, F-RULE-1, F-OUT-6; changes ADR 0014
 
 ## Context and problem statement
 
@@ -42,12 +42,15 @@ what it costs where a rule that names no profile is set off by someone at a stat
 Option 2. It replaces the sentence of ADR 0014 quoted above; the rest of ADR 0014 stays.
 
 - **Set off by a person.** A rule whose trigger is a press on a key of a station, and every rule in the chain that
-  such a rule begins, plays for the profile active on the station at its play. So does a rule set off by a profile
-  switch that the press made. A card is a press of this kind when cards come. The core cannot tell who pressed a key:
-  a press through a virtual surface or by an integration counts as a press.
-- **Not set off by a person.** A rule set off by the clock, a timer, an incoming webhook, an integration, what plays
-  (`playback`), inactivity, or a profile switch made through the API plays for the household profile, which keeps no
-  history (ADR 0014).
+  such a rule begins, plays for the profile active on the station at its play. So does a rule set off by what the
+  press did: a profile switch that it made, and what it played or stopped (`playback`), directly or through the rules
+  it set off. Whatever a person's press started carries this mark, also what the press waited for, as the entries of
+  a container, and what a queue plays next by itself after it. A card is a press of this kind when cards come. The
+  core cannot tell who pressed a key: a press through a virtual surface or by an integration counts as a press.
+- **Not set off by a person.** A rule set off by the clock, a timer, an incoming webhook, an integration, inactivity,
+  or a profile switch made through the API plays for the household profile, which keeps no history (ADR 0014). So
+  does a rule set off by what plays (`playback`) where no person's press started it: what such a rule, a user of the
+  remote or the API played.
 - **Said in the rule.** `profile` in a rule's `play` names a profile, or is `active` for the station's active profile
   at the play or `household` for the household profile, whatever set the rule off. A rule written for a profile
   (`scope: { profile }`) plays for that profile unless its `play` names another.

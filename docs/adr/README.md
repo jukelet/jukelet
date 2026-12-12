@@ -65,7 +65,7 @@ of a period of history needed more of the storage port than ADR 0006 gives (D276
 ADR 0041 was added when the owner asked which documentation the project keeps from 1.0 on. ADR 0042 was added
 when the owner asked for the options of containing a plugin call that hangs (D293 and row M4 of
 [`plan-0.5.md`][plan-0.5]). ADR 0043 was added when building ADR 0014's owner of a rule's play showed what it
-costs, and the owner chose another (D501 of [`plan-0.5.md`][plan-0.5]).
+costs, and the owner chose another.
 
 [plan-0.1]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.1.md
 [plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md
