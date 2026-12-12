@@ -234,10 +234,15 @@ impl Moments {
 
     /// The next moment from `from` milliseconds on, within `span` more.
     fn within(&mut self, from: u64, span: u64) -> Duration {
+        Duration::from_millis(self.number(from, span))
+    }
+
+    /// The next number from `from` on, within `span` more.
+    fn number(&mut self, from: u64, span: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
-        Duration::from_millis(from + self.0 % span)
+        from + self.0 % span
     }
 }
 
@@ -608,6 +613,63 @@ const PLAYS_A_DAY: u64 = 30;
 /// How many days of detail the household of the test of the fold keeps.
 const DETAIL_DAYS: i32 = 30;
 
+/// How many entries the fold, or the trim, has at least still to go when the test of the fold begins to kill the node:
+/// four steps, each a tick of 20 ms at least, against the millisecond in which the test sees how far it got and the
+/// moment of up to 15 ms that it waits after.
+const LEFT: u64 = 4_000;
+
+/// Puts in the state folder `state` a new state database that holds `history` as the history of `everyone`, and nothing
+/// else: each round of the test of the fold begins from it, so that the fold and the trim are still ahead of the kill.
+fn seed_history(state: &Path, history: &[serde_json::Value]) {
+    let _ = std::fs::remove_dir_all(state);
+    std::fs::create_dir_all(state).unwrap();
+    let mut store = SqliteStore::open(state.join("state.db")).expect("the state database opens");
+    let batch = (history.iter())
+        .map(|entry| Written::Append {
+            journal: "history/everyone".into(),
+            entry: serde_json::to_vec(entry).unwrap(),
+        })
+        .collect();
+    store.apply(batch).expect("the history is kept");
+}
+
+/// How far the fold and the trim of `everyone`'s history have got in the state database of `state`, read without
+/// writing while the node runs: the position of the fold's record, and the first position the journal holds; 0 for
+/// either that cannot be read.
+fn progress(state: &Path) -> (u64, u64) {
+    let reader = reading(state);
+    let folded: Option<Vec<u8>> = reader
+        .query_row(
+            "SELECT value FROM records WHERE collection = 'history-folded' AND key = CAST('everyone' AS BLOB)",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+    let position = (folded.and_then(|folded| serde_json::from_slice::<Folded>(&folded).ok()))
+        .map_or(0, |folded| folded.position);
+    let first: Option<i64> = reader
+        .query_row(
+            "SELECT min(position) FROM entries WHERE journal = 'history/everyone'",
+            [],
+            |row| row.get(0),
+        )
+        .ok();
+    let first = first.and_then(|first| u64::try_from(first).ok());
+    (position, first.unwrap_or(0))
+}
+
+/// Polls `reached` every millisecond for up to a minute.
+fn until_reached(mut reached: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < until {
+        if reached() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    reached()
+}
+
 /// The present household date, in UTC, as the test's household has it. A run across midnight reads two dates, and the
 /// node trims for the date it reads.
 fn today() -> Date {
@@ -768,9 +830,10 @@ fn check_history(kept: &Kept, history: &[serde_json::Value], today: Date) -> u64
     through
 }
 
-/// A long history, folded into its totals and trimmed to a month while the node is killed again and again: what the
-/// fold made is kept with its record in each batch, so the totals hold each entry up to the record once, whatever the
-/// moment; the trim erases nothing the fold has not read; a last run brings both to their end.
+/// A long history, folded into its totals and trimmed to a month while the node is killed again and again, each time
+/// from the history as seeded, by turns while it folds and while it trims: what the fold made is kept with its record
+/// in each batch, so the totals hold each entry up to the record once, whatever the moment; the trim erases nothing the
+/// fold has not read; a last run brings both to their end.
 #[test]
 fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
     let _turn = ONE_AT_A_TIME
@@ -794,45 +857,55 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
     std::fs::write(&file, configuration).unwrap();
     let disk = Disk::from_environment(&folder);
     let state = disk.state.clone();
-    std::fs::create_dir_all(&state).unwrap();
     let seeded = today();
     let history = long_history(seeded);
-    {
-        let mut store =
-            SqliteStore::open(state.join("state.db")).expect("the state database opens");
-        let batch = (history.iter())
-            .map(|entry| Written::Append {
-                journal: "history/everyone".into(),
-                entry: serde_json::to_vec(entry).unwrap(),
-            })
-            .collect();
-        store.apply(batch).expect("the history is kept");
-    }
+    let last = history.len() as u64;
+    let trimmed_by = first_kept(&history, seeded);
 
     let mut moments = Moments(seed());
     let kills =
         std::env::var("JUKELET_POWER_CUT_KILLS").map_or(KILLS, |kills| kills.parse().unwrap());
-    let mut through = 0;
     for kill in 1..=kills {
+        seed_history(&state, &history);
         let (mut program, _) = start(&file, &state);
-        let moment = moments.within(50, 1_500);
+        // Odd kills come while the node folds, even ones while it trims: once the fold, or the trim, has gone past a
+        // position picked at random that leaves it some steps more, and a moment after that.
+        let folding = kill % 2 == 1;
+        let point = match folding {
+            true => moments.number(1, last - LEFT),
+            false => moments.number(2, trimmed_by - LEFT - 2),
+        };
+        let reached = until_reached(|| {
+            let (folded, begins) = progress(&state);
+            match folding {
+                true => folded >= point,
+                false => begins >= point,
+            }
+        });
+        assert!(reached, "the node gets past {point}");
+        let moment = moments.within(0, 15);
         std::thread::sleep(moment);
         program.0.kill().expect("the program is killed");
         program.0.wait().unwrap();
         disk.cut();
         let kept = disk.history();
         let now = check_history(&kept, &history, today());
+        let begins = kept.positions.first().copied();
         eprintln!(
-            "kill {kill} after {moment:?}: folded to {now} of {}, the journal begins at {:?}",
-            history.len(),
-            kept.positions.first()
+            "kill {kill}, {moment:?} after {} reached {point}: folded to {now} of {last}, the journal begins at \
+             {begins:?}",
+            if folding { "the fold" } else { "the trim" }
         );
-        assert!(now >= through, "the fold went back from {through} to {now}");
-        through = now;
+        match folding {
+            true => assert!(now < last, "the kill came while the node folded"),
+            false => assert!(
+                begins.is_some_and(|begins| begins < trimmed_by),
+                "the kill came while the node trimmed"
+            ),
+        }
     }
 
     let (program, _) = start(&file, &state);
-    let last = history.len() as u64;
     // The first play kept on the date the history was seeded up to, or on the next where the run went past midnight.
     let trimmed_to = |first: u64| {
         [seeded, today()]
@@ -840,27 +913,8 @@ fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
             .any(|date| first == first_kept(&history, date))
     };
     let done = within(60, || {
-        let reader = reading(&state);
-        let folded: Option<Vec<u8>> = reader
-            .query_row(
-                "SELECT value FROM records WHERE collection = 'history-folded' AND key = CAST('everyone' AS BLOB)",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        let position = (folded.and_then(|folded| serde_json::from_slice::<Folded>(&folded).ok()))
-            .map_or(0, |folded| folded.position);
-        let first: Option<i64> = reader
-            .query_row(
-                "SELECT min(position) FROM entries WHERE journal = 'history/everyone'",
-                [],
-                |row| row.get(0),
-            )
-            .ok();
-        position == last
-            && first
-                .and_then(|first| u64::try_from(first).ok())
-                .is_some_and(trimmed_to)
+        let (position, first) = progress(&state);
+        position == last && trimmed_to(first)
     });
     drop(program);
     assert!(done, "the last run folds the whole history and trims it");
