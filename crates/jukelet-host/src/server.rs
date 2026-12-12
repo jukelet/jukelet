@@ -1275,10 +1275,11 @@ async fn tile(
     .await
     {
         Ok(Some(png)) => {
-            // The hash names the pixels, so the image at this address never changes.
+            // The hash names the pixels, so the image at this address never changes. Only a caller sees it, so only
+            // the browser keeps it, and no cache it passes through.
             let headers = [
                 (CONTENT_TYPE, "image/png"),
-                (CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                (CACHE_CONTROL, "private, max-age=31536000, immutable"),
             ];
             (headers, png).into_response()
         }

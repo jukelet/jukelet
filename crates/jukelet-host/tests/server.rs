@@ -110,10 +110,11 @@ fn a_tile_is_served_as_an_image_that_never_changes() {
         "{}",
         image.head
     );
+    // Only a caller sees a tile: the browser keeps it, and no shared cache.
     assert!(
         image
             .head
-            .contains("cache-control: public, max-age=31536000, immutable"),
+            .contains("cache-control: private, max-age=31536000, immutable"),
         "{}",
         image.head
     );
