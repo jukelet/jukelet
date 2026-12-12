@@ -127,7 +127,7 @@ The node writes only into its state folder, named with `--state` (`/var/lib/juke
 | `backups/` | The node's own snapshots of `state.db`, one a day, the newest seven kept. See [backups](backups.md). |
 | `state-damaged-….db`, `-wal` | A damaged `state.db` and its log, kept for a closer look; the newest three. |
 | `state-replacing.json` | A replacement of a damaged `state.db` that the node finishes at its next start. |
-| `state-replaced.json` | How a damaged `state.db` was replaced; shown until you delete it and the node restarts. |
+| `state-replaced.json` | How a damaged `state.db` was replaced; shown until removed in the WebUI, or deleted and restarted. |
 
 Without `--state` the node keeps its state in memory only, and refuses changes from the WebUI.
 

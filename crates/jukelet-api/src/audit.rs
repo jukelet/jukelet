@@ -124,6 +124,13 @@ pub enum Audited {
     /// The change of the users that the entry at the position `entry` says was not made after all: it was written to
     /// the trail once it was found possible, and the users could then not be kept. They are as they were before it.
     UsersNotChanged { entry: u64 },
+    /// What `state-replaced` of `node.overview` said was cleared (`node.clear-state-replaced`): the file that said it
+    /// is deleted from the state folder. Written before it is deleted; a file that then cannot be deleted is followed
+    /// by `state-replaced-not-cleared`.
+    StateReplacedCleared,
+    /// The clearing that the entry at the position `entry` says was not made after all: the file could not be deleted,
+    /// and `node.overview` still says the replacement.
+    StateReplacedNotCleared { entry: u64 },
 }
 
 /// One edit of a change of the managed layer, by its path alone.

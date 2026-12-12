@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/node.clear-state-replaced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the node has read it, by deleting the file `state-replaced.json` of the node's state folder, and nothing else
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
+        post: operations["node.clear-state-replaced"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/playback.stop": {
         parameters: {
             query?: never;
@@ -1077,6 +1097,14 @@ export interface components {
             entry: number;
             /** @constant */
             kind: "users-not-changed";
+        } | {
+            /** @constant */
+            kind: "state-replaced-cleared";
+        } | {
+            /** Format: uint64 */
+            entry: number;
+            /** @constant */
+            kind: "state-replaced-not-cleared";
         };
         /** @description Who did what an entry says. */
         AuditWho: {
@@ -1164,6 +1192,14 @@ export interface components {
             /** @description The edits, made in this order. */
             edits: components["schemas"]["Edit"][];
         };
+        /**
+         * @description `node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the
+         *     node has read it, by deleting the file `state-replaced.json` of the node's state folder, and nothing else. The
+         *     damaged database the node kept stays where it is. The audit trail records it before the file is deleted, and the
+         *     file is not deleted when it cannot (`not-audited`). A node that says no replacement answers that it is done and
+         *     changes nothing; one whose file is gone already only forgets the replacement.
+         */
+        ClearStateReplaced: Record<string, never>;
         /**
          * @description `node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5,
          *     ADR 0015). An output's side is what it declared that it accepts, and the transformers are those the node runs. A
@@ -1274,9 +1310,9 @@ export interface components {
             /**
              * @description How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as
              *     the file `state-replaced.json` in its state folder said when the node started; none when there was no such file.
-             *     Someone who deletes the file to clear it sees it gone once the node starts again. An integration that asks is
-             *     told that the node replaced it, and whether from a snapshot, with `not shown to an integration` in place of each
-             *     text.
+             *     `node.clear-state-replaced` clears it at once; someone who deletes the file instead sees it gone once the node
+             *     starts again. An integration that asks is told that the node replaced it, and whether from a snapshot, with
+             *     `not shown to an integration` in place of each text.
              */
             "state-replaced"?: components["schemas"]["StateReplaced"] | null;
             /**
@@ -2851,6 +2887,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SetFavourite"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "node.clear-state-replaced": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClearStateReplaced"];
             };
         };
         responses: {

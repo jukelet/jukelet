@@ -15,7 +15,7 @@ use crate::config::{Change, Overrides, Schema};
 use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
-use crate::node::{Compatibility, Overview, RestartPlugin};
+use crate::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
 use crate::playback::{NowPlaying, Stop};
 use crate::rules;
 use crate::screen::Users;
@@ -74,6 +74,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Compatibility>(schemas),
         describe::<Overview>(schemas),
         describe::<RestartPlugin>(schemas),
+        describe::<ClearStateReplaced>(schemas),
         describe::<NowPlaying>(schemas),
         describe::<Stop>(schemas),
         describe::<Profile>(schemas),

@@ -17,7 +17,8 @@
 //!   the newest snapshot that passes the integrity check, or from a new state when none does. A snapshot that does not
 //!   pass is passed over and left for the count of [`KEPT`] to delete in its turn: a check that fails says nothing
 //!   certain of the file, and the node deletes nothing on its word. The node says so in its log, and writes how it
-//!   replaced the database into [`REPLACED`] in the state folder, which `node.overview` shows until someone deletes it.
+//!   replaced the database into [`REPLACED`] in the state folder, which `node.overview` shows until someone clears it
+//!   with `node.clear-state-replaced` or deletes it.
 //!
 //! A snapshot is named `state-<number>-<moment>Z.db`. The number is one past the highest of the snapshots and the
 //! damaged databases kept, so that it gives the order in which they were made, and the node orders them by it alone:
@@ -502,6 +503,25 @@ pub fn at_start(state: &Path, now: SystemTime) -> Result<Option<StateReplaced>, 
         ));
     }
     Ok(replaced)
+}
+
+/// Deletes [`REPLACED`] of the state folder `state`, and nothing else, once whoever looks after the node read what it
+/// says (`node.clear-state-replaced`): one that is gone already is no error. Anything else under its name, as a folder,
+/// is left as it is and refused. The damaged database the node kept stays where it is.
+pub fn clear_replaced(state: &Path) -> std::io::Result<()> {
+    let path = state.join(REPLACED);
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+        Ok(found) if found.is_dir() => {
+            return Err(std::io::Error::other(format!(
+                "'{REPLACED}' in the state folder is a folder, not the file the node wrote, and is left as it is"
+            )));
+        }
+        Ok(_) => {}
+    }
+    backup::remove(&path)?;
+    backup::sync_folder(&path)
 }
 
 /// How the node last replaced the damaged state database of the state folder `state`, as [`REPLACED`] says, until
@@ -1340,6 +1360,31 @@ mod tests {
             free_name(&state, HIGHEST, day(3)),
             Some(state.join(name(HIGHEST, day(3), Some("4")).replacen(NAMED, DAMAGED, 1)))
         );
+    }
+
+    /// Clearing what says how a damaged database was replaced deletes that file alone: one that is gone already is no
+    /// error, and a folder under its name is left as it is and refused.
+    #[test]
+    fn clearing_a_replacement_deletes_its_record_alone() {
+        let state = folder("cleared");
+        let (damaged, _) = damaged_with_log(&state);
+        snapshot(&state, 1, day(1), b"the snapshot");
+        let made = at_start(&state, day(2)).unwrap().unwrap();
+        let mut before = names(&state);
+        assert!(state.join(REPLACED).exists());
+
+        clear_replaced(&state).unwrap();
+        before.retain(|name| name != REPLACED);
+        assert_eq!(names(&state), before);
+        assert_eq!(replaced(&state), None);
+        assert_eq!(std::fs::read(state.join(&made.kept_as)).unwrap(), damaged);
+        clear_replaced(&state).unwrap();
+
+        std::fs::create_dir(state.join(REPLACED)).unwrap();
+        std::fs::write(state.join(REPLACED).join("inside"), "kept").unwrap();
+        let refused = clear_replaced(&state).unwrap_err();
+        assert!(refused.to_string().contains("is a folder"), "{refused}");
+        assert!(state.join(REPLACED).join("inside").exists());
     }
 
     /// A state database with the record `marker`.

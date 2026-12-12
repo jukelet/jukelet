@@ -156,6 +156,8 @@ pub fn start(
     (replaced, snapshots): (Option<StateReplaced>, Option<SnapshotsFailed>),
 ) -> Result<(Server, Vec<String>), Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+    // A replacement is said with the state folder whose record of it the node clears when asked.
+    let replaced = replaced.zip(state.map(Path::to_path_buf));
     let packs = state.map(|folder| folder.join(PACKS_FOLDER));
     let layers = Layers::read_with_packs(files, managed, packs.as_deref()).map_err(said)?;
     for line in layers.passed_over() {
@@ -250,8 +252,11 @@ pub fn start(
         // An integration whose settings name a secret is made now that the node has them, or said not to be.
         node.integrate(&*plugins);
         node.use_users(users);
-        if let Some(replaced) = replaced {
-            node.say_state_replaced(replaced);
+        if let Some((replaced, state)) = replaced {
+            node.say_state_replaced(
+                replaced,
+                Box::new(move || crate::snapshots::clear_replaced(&state)),
+            );
         }
         if let Some(failed) = snapshots {
             node.watch_snapshots(failed);

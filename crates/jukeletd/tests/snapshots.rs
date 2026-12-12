@@ -95,8 +95,13 @@ fn start(file: &Path, state: &Path) -> (Running, String, String) {
 
 /// The answer of the running node at `address` to `node.overview`.
 fn overview(address: &str) -> Value {
+    query(address, "node.overview")
+}
+
+/// The answer of the running node at `address` to the query `name` without its fields.
+fn query(address: &str, name: &str) -> Value {
     let asked = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["query", "node.overview", "--node", address])
+        .args(["query", name, "--node", address])
         .output()
         .expect("the program runs");
     assert!(asked.status.success(), "{asked:?}");
@@ -330,6 +335,42 @@ fn a_damaged_state_database_without_a_snapshot_is_kept_and_a_new_state_begins() 
     let kept = state.join(replaced["kept-as"].as_str().unwrap());
     assert!(storage::damage(&kept).unwrap().is_some());
     assert_eq!(marked(&database), None);
+
+    // Cleared through the API, the node no longer says it, and only the file that said it is gone: the damaged
+    // database stays where it was kept, and the audit trail says who cleared it.
+    assert_eq!(command(&address, "node.clear-state-replaced", "{}"), 200);
+    assert!(!state.join("state-replaced.json").exists());
+    assert!(overview(&address).get("state-replaced").is_none());
+    assert!(storage::damage(&kept).unwrap().is_some());
+    let trail = query(&address, "audit.log");
+    let entries = trail["entries"].as_array().unwrap();
+    assert!(
+        (entries.iter()).any(|entry| entry["what"]["kind"] == "state-replaced-cleared"),
+        "{trail}"
+    );
+    // Asked again, there is nothing to clear, and that is no error.
+    assert_eq!(command(&address, "node.clear-state-replaced", "{}"), 200);
+}
+
+/// Sends the command `name` with the JSON `body` to the running node at `address`, as whoever uses its machine, and
+/// returns the status of the answer.
+fn command(address: &str, name: &str, body: &str) -> u16 {
+    use std::io::Read as _;
+    let mut stream = std::net::TcpStream::connect(address).unwrap();
+    write!(
+        stream,
+        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    (answer
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok()))
+    .unwrap_or_else(|| panic!("{answer}"))
 }
 
 /// A node killed while its log holds what it wrote starts again from that state: the check at the start reads the log as

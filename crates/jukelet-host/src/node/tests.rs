@@ -2473,11 +2473,15 @@ fn an_integration_is_told_no_text_of_the_host() {
     bridge_faults(&plugins).arm("integration.poll", Fault::Panic);
     node.pump();
     node.pump();
-    node.say_state_replaced(jukelet_api::node::StateReplaced {
-        damage: "*** in database main ***\nPage 7: btreeInitPage() returns error code 11".into(),
-        kept_as: "state.sqlite.damaged-2026-12-12".into(),
-        snapshot: Some("state-2026-12-11.sqlite".into()),
-    });
+    node.say_state_replaced(
+        jukelet_api::node::StateReplaced {
+            damage: "*** in database main ***\nPage 7: btreeInitPage() returns error code 11"
+                .into(),
+            kept_as: "state.sqlite.damaged-2026-12-12".into(),
+            snapshot: Some("state-2026-12-11.sqlite".into()),
+        },
+        Box::new(|| Ok(())),
+    );
     let failed = jukelet_api::node::SnapshotFailed {
         kind: jukelet_api::node::SnapshotKind::Daily,
         reason: "backups/state-2026-12-12.sqlite: no space left on device".into(),

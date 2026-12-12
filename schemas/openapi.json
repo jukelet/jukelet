@@ -430,6 +430,40 @@
               "entry"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "What `state-replaced` of `node.overview` said was cleared (`node.clear-state-replaced`): the file that said it\nis deleted from the state folder. Written before it is deleted; a file that then cannot be deleted is followed\nby `state-replaced-not-cleared`.",
+            "properties": {
+              "kind": {
+                "const": "state-replaced-cleared",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The clearing that the entry at the position `entry` says was not made after all: the file could not be deleted,\nand `node.overview` still says the replacement.",
+            "properties": {
+              "entry": {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "kind": {
+                "const": "state-replaced-not-cleared",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "entry"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -684,6 +718,11 @@
         ],
         "type": "object"
       },
+      "ClearStateReplaced": {
+        "additionalProperties": false,
+        "description": "`node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the\nnode has read it, by deleting the file `state-replaced.json` of the node's state folder, and nothing else. The\ndamaged database the node kept stays where it is. The audit trail records it before the file is deleted, and the\nfile is not deleted when it cannot (`not-audited`). A node that says no replacement answers that it is done and\nchanges nothing; one whose file is gone already only forgets the replacement.",
+        "type": "object"
+      },
       "Compatibility": {
         "additionalProperties": false,
         "description": "`node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5,\nADR 0015). An output's side is what it declared that it accepts, and the transformers are those the node runs. A\nsource declares nothing of its own: its side is the forms of the items the node knows of it now, those the\nconfiguration names and those the source listed for a screen that is still kept, so it is a sample that grows and\nshrinks as lists are shown and forgotten, and it says nothing of a source of which the node knows no item. Nothing\nin the answer depends on which connection is away.",
@@ -884,7 +923,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as\nthe file `state-replaced.json` in its state folder said when the node started; none when there was no such file.\nSomeone who deletes the file to clear it sees it gone once the node starts again. An integration that asks is\ntold that the node replaced it, and whether from a snapshot, with `not shown to an integration` in place of each\ntext."
+            "description": "How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as\nthe file `state-replaced.json` in its state folder said when the node started; none when there was no such file.\n`node.clear-state-replaced` clears it at once; someone who deletes the file instead sees it gone once the node\nstarts again. An integration that asks is told that the node replaced it, and whether from a snapshot, with\n`not shown to an integration` in place of each text."
           },
           "station-details": {
             "default": [],
@@ -4802,6 +4841,72 @@
         ],
         "summary": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away",
         "x-permission": "control-profile"
+      }
+    },
+    "/api/v1/commands/node.clear-state-replaced": {
+      "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "operationId": "node.clear-state-replaced",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearStateReplaced"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the node has read it, by deleting the file `state-replaced.json` of the node's state folder, and nothing else",
+        "x-permission": "administer"
       }
     },
     "/api/v1/commands/playback.stop": {
