@@ -317,8 +317,10 @@ pub fn diff(files: &Path, managed: &Path, packs: Option<&Path>) -> Said {
 
 /// `config schema`: the JSON Schema of the configuration, whole or one section. Without `node` it is this program's,
 /// from its own build; with `node` it is what that node answers to `config.schema`, the schema of the program that
-/// reads the household's configuration, where the two are of different builds.
+/// reads the household's configuration, where the two are of different builds. A node of another version than this
+/// program is named in a note, so that the schema on standard output stays what the node answered.
 pub fn schema(section: Option<&str>, node: Option<&str>) -> Said {
+    let mut notes = String::new();
     let printed = match (node, section) {
         // The generated file, as it is written.
         (None, None) => Ok(schema::TEXT.to_owned()),
@@ -334,7 +336,10 @@ pub fn schema(section: Option<&str>, node: Option<&str>) -> Said {
             };
             argument.and_then(|argument| {
                 crate::status::query_or_reason(node, "config.schema", &argument)
-                    .map(|schema| pretty(&schema))
+                    .map(|schema| {
+                        notes = other_version(&schema);
+                        pretty(&schema)
+                    })
                     .map_err(|problem| problem.said)
             })
         }
@@ -342,12 +347,25 @@ pub fn schema(section: Option<&str>, node: Option<&str>) -> Said {
     match printed {
         Ok(out) => Said {
             out,
+            notes,
             ..Said::default()
         },
         Err(problem) => Said {
             problems: format!("jukelet: {problem}\n"),
             ..Said::default()
         },
+    }
+}
+
+/// A word about a node's schema of another version than this program's: the node's is the one that counts for the
+/// household's configuration, and this program's own may differ from it.
+fn other_version(schema: &Value) -> String {
+    let ours = env!("CARGO_PKG_VERSION");
+    match schema.get(schema::VERSION).and_then(Value::as_str) {
+        Some(theirs) if theirs != ours => format!(
+            "jukelet: the node runs Jukelet {theirs} and this program is of {ours}; the schema is the node's\n"
+        ),
+        _ => String::new(),
     }
 }
 
