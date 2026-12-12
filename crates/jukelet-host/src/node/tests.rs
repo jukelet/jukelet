@@ -2404,8 +2404,9 @@ fn fields(
         kind => Some(kind.clone()),
     };
     match kind.as_ref().and_then(serde_json::Value::as_str) {
-        None | Some("null") => {}
-        Some("object") => {
+        // The alternative `null` of an optional field holds nothing.
+        Some("null") => {}
+        Some("object") if schema["properties"].is_object() => {
             for (name, schema) in schema["properties"].as_object().unwrap() {
                 let path = match path {
                     "" => name.clone(),
@@ -2415,16 +2416,22 @@ fn fields(
             }
         }
         Some("array") => fields(&schema["items"], schemas, &format!("{path}[]"), found),
-        Some(_) => found.push(path.to_owned()),
+        // A value of any form, as a field of no type or an object of no fields, is one value that needs a rule.
+        _ => found.push(path.to_owned()),
     }
 }
 
-/// Each value of a document with its path, arrays as `[]`.
+/// Each value of a document with its path, arrays as `[]`; a field that has a rule of its own is one value, whatever
+/// its form.
 fn values<'a>(
     value: &'a serde_json::Value,
     path: &str,
     found: &mut Vec<(String, &'a serde_json::Value)>,
 ) {
+    if OVERVIEW.iter().any(|(field, _)| *field == path) {
+        found.push((path.to_owned(), value));
+        return;
+    }
     match value {
         serde_json::Value::Object(fields) => {
             for (name, value) in fields {
