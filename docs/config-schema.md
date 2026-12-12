@@ -2571,16 +2571,17 @@ are a layer of its configuration, each in its namespace, and since row B3 (2026-
 sources of the plugins they name. Since row B4 (2026-12-12) `jukelet pack import` puts a pack into the folder of packs
 (below). The archive of section 7 is not read yet: a pack is a folder.
 
-- The folder has the manifest, `pack.yaml`, at the top, and the pack's documents in and below it: every other file
-  whose name ends in `.yaml` or `.yml`, found as the layer `files` finds its documents, with names that start with a dot
+- The folder has the manifest, `pack.yaml`, at the top, and the pack's documents in and below it: every other file whose
+  name ends in `.yaml` or `.yml`, found as the layer `files` finds its documents, with names that start with a dot
   passed over. Unlike in `files`, a folder of the pack that cannot be read is an error, since all of a pack is its
   author's. A pack without a document besides its manifest is refused. Everything of a pack is inside its folder: a
   link, to a file or a folder, and anything that is neither a file nor a folder, as a named pipe or a device, are
   refused wherever they are in it, and nothing is read through one. So is a file with another name too, a hard link,
-  whose other name may be outside the pack, where the system says how many names a file has: Unix-like systems do,
-  and on Windows the standard library does not, so there it is not checked. A pack unpacked from an archive (row B8)
-  is written by the node, each file under one name. A document, the manifest included, has at most 1 MiB, and the
-  files of a pack together, its pictures and recordings included, at most 256 MiB in at most 4096 files.
+  whose other name may be outside the pack, where the system says how many names a file has: Unix-like systems do, and
+  on Windows the standard library does not, so there it is not checked. A pack unpacked from an archive (row B8) is
+  written by the node, each file under one name. A document, the manifest included, has at most 1 MiB, and the files of
+  a pack together, its pictures and recordings included, at most 256 MiB in at most 4096 files and folders, an empty
+  folder counted too.
 - The manifest:
 
   ```yaml
@@ -2765,12 +2766,12 @@ The import (row B4), `jukelet pack import <folder> <configuration> --state <fold
   packs, a name with a dot that no node reads, made durable, checked again, and renamed to `<id>` in one step, so a node
   that watches the folder sees the pack whole or not at all. Only what a node reads is copied: files and folders whose
   names start with a dot stay behind. Each file is opened again without following a link as it is copied, and a link, a
-  file with a second name, anything that is neither a file nor a folder, more than 4096 files or more than 256 MiB end
-  the copy; so does a copy that is not, read and checked, the pack that was shown. Nothing is put in place then, and the
-  folder is taken away; one that an import left when it was stopped is taken away by the next import of the pack. An
-  import holds `.import.lock` in the folder of packs while it puts a pack in or takes one out, and one that finds it
-  held is refused, so that two imports never write one `.import-<id>`. Should the folder of packs not be made durable
-  once the pack has its name, the pack is taken out again.
+  file with a second name, anything that is neither a file nor a folder, more than 4096 files and folders or more than
+  256 MiB end the copy; so does a copy that is not, read and checked, the pack that was shown. Nothing is put in place
+  then, and the folder is taken away; one that an import left when it was stopped is taken away by the next import, of
+  any pack. An import holds `.import.lock` in the folder of packs while it puts a pack in or takes one out, and one that
+  finds it held is refused, so that two imports never write one `.import-<id>`. Should the folder of packs not be made
+  durable once the pack has its name, the pack is taken out again.
 - Which profiles show the pack (S-13, F-COL-3, F-SCR-1): a profile without `screens` has every screen, the pack's among
   them, and one with `screens` has only those it lists; the preview names both. `--attach <profile>` adds every screen
   of the pack to the list of a profile that has one, the screens its screens open included, since a screen that is not

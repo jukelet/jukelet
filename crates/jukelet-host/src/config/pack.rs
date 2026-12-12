@@ -30,8 +30,9 @@ pub const DOCUMENT_BYTES: u64 = 1 << 20;
 /// The most bytes all the files of a pack may have together, its pictures and recordings included: 256 MiB.
 pub const PACK_BYTES: u64 = 256 << 20;
 
-/// The most files a pack may have, its documents, pictures and recordings together: many times the tiles of a
-/// household's screens, each with a picture.
+/// The most files and folders a pack may have, its documents, pictures and recordings and the folders they are in
+/// together: many times the tiles of a household's screens, each with a picture. A folder counts, so that a pack of
+/// empty folders is bounded too.
 pub const PACK_FILES: usize = 4096;
 
 /// How the folder that an import copies a pack into, in the folder of packs, begins, before the namespace of the pack:
@@ -120,6 +121,10 @@ pub fn check(folder: &Path) -> Result<Checked, Vec<Diagnostic>> {
         &mut diagnostics,
     );
     size.said(folder, &mut diagnostics);
+    // A pack with more files and folders than it may have is not walked whole: what else it lacks would mislead.
+    if size.files > PACK_FILES {
+        return Err(diagnostics);
+    }
     // Whether a document was missed, whose entities the rest would miss too.
     let mut unread = !diagnostics.is_empty();
     let manifest_found = found.iter().any(|path| path == Path::new(MANIFEST));
@@ -299,7 +304,7 @@ pub(super) fn manifest(name: &str, text: &str) -> Result<Manifest, Vec<Diagnosti
     })
 }
 
-/// How much a pack has: its files and their bytes.
+/// How much a pack has: its files and folders, and the bytes of its files.
 #[derive(Debug, Default)]
 struct Size {
     files: usize,
@@ -311,8 +316,9 @@ impl Size {
     fn said(&self, folder: &Path, diagnostics: &mut Vec<Diagnostic>) {
         let Size { files, bytes } = *self;
         if files > PACK_FILES {
-            let message =
-                format!("the pack has {files} files, more than the {PACK_FILES} a pack may have");
+            let message = format!(
+                "the pack has more than the {PACK_FILES} files and folders a pack may have"
+            );
             diagnostics.push(about(folder, message));
         }
         if bytes > PACK_BYTES {
@@ -349,6 +355,10 @@ fn files_below(
         if entry.file_name().to_string_lossy().starts_with('.') {
             continue;
         }
+        // A pack with more than it may have is not looked at further: it is refused whatever else it has.
+        if size.files > PACK_FILES {
+            return;
+        }
         let path = inside.join(entry.file_name());
         let shown = folder.join(&path);
         // What the entry is itself: a link is not followed.
@@ -364,6 +374,7 @@ fn files_below(
                 "a link, which a pack does not have: everything of a pack is in its folder".into();
             diagnostics.push(about(&shown, message));
         } else if kind.is_dir() {
+            size.files += 1;
             files_below(folder, &path, documents, size, diagnostics);
         } else if !kind.is_file() {
             let message = "neither a file nor a folder, which is all a pack has".into();
@@ -431,16 +442,16 @@ fn read_document(folder: &Path, inside: &Path) -> Result<String, String> {
 /// Copies the pack in `folder`, which was read and checked as `checked`, into the folder of packs `packs`, in its
 /// namespace, and returns where it stands there. The copy is written into a folder of its own whose name starts with
 /// [`IMPORTING`], which no node reads as a pack, made durable, and then given the pack's name in one step: a node sees
-/// the pack whole or not at all, and an import that stops on the way leaves only that folder, which the next import of
-/// the pack takes away. A pack that is there already is not replaced. The import holds [`IMPORT_LOCK`] meanwhile, and
+/// the pack whole or not at all, and an import that stops on the way leaves only that folder, which the next import, of
+/// any pack, takes away. A pack that is there already is not replaced. The import holds [`IMPORT_LOCK`] meanwhile, and
 /// one that finds it held by another import is refused. Should the folder of packs not be made durable once the pack
 /// has its name, the pack is taken out again ([`withdraw`]), so that an import that fails leaves no pack behind.
 ///
 /// Only what a node reads of a pack is copied: every file and folder whose name does not start with a dot. A pack comes
 /// from someone else, and it may change while it is copied, so each file is looked at again as it is copied: a link, a
-/// file with another name too, anything that is neither a file nor a folder, more than [`PACK_FILES`] files and more
-/// than [`PACK_BYTES`] bytes together end the copy, and nothing is put in place. So does a copy that is not the pack as
-/// it was checked: what was shown of it is what is imported.
+/// file with another name too, anything that is neither a file nor a folder, more than [`PACK_FILES`] files and folders
+/// and more than [`PACK_BYTES`] bytes together end the copy, and nothing is put in place. So does a copy that is not
+/// the pack as it was checked: what was shown of it is what is imported.
 #[cfg(feature = "native")]
 pub fn install(folder: &Path, packs: &Path, checked: &Checked) -> Result<PathBuf, String> {
     let namespace = &checked.manifest.namespace;
@@ -457,14 +468,22 @@ pub fn install(folder: &Path, packs: &Path, checked: &Checked) -> Result<PathBuf
             at.display()
         ));
     }
+    // What an import left that was stopped on the way, of any pack: no other import runs while this one holds the lock.
+    let entries = std::fs::read_dir(packs)
+        .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
+        .map_err(|error| failed("the folder of packs cannot be read:", packs, error))?;
+    for entry in entries {
+        if entry.file_name().to_string_lossy().starts_with(IMPORTING) {
+            take_away(&entry.path()).map_err(|error| {
+                failed(
+                    "what an earlier import left cannot be taken away:",
+                    &entry.path(),
+                    error,
+                )
+            })?;
+        }
+    }
     let copy = packs.join(format!("{IMPORTING}{namespace}"));
-    take_away(&copy).map_err(|error| {
-        failed(
-            "what an earlier import left cannot be taken away:",
-            &copy,
-            error,
-        )
-    })?;
     std::fs::create_dir(&copy)
         .map_err(|error| failed("the copy cannot be made in", &copy, error))?;
     let copied = copy_below(folder, Path::new(""), &copy, &mut Size::default())
@@ -559,6 +578,15 @@ fn sync(folder: &Path) -> std::io::Result<()> {
 
 /// Copies the files and folders below `inside`, a folder of the pack at `folder` given by its path inside it, to the
 /// same paths below `to`, as [`install`] says, with `size` what was copied before.
+/// Why the copy of the pack in `folder` ends where it has more files and folders than a pack may have.
+#[cfg(feature = "native")]
+fn too_many(folder: &Path) -> String {
+    format!(
+        "{}: the pack has more than the {PACK_FILES} files and folders a pack may have",
+        folder.display()
+    )
+}
+
 #[cfg(feature = "native")]
 fn copy_below(folder: &Path, inside: &Path, to: &Path, size: &mut Size) -> Result<(), String> {
     let at = folder.join(inside);
@@ -582,6 +610,10 @@ fn copy_below(folder: &Path, inside: &Path, to: &Path, size: &mut Size) -> Resul
                 "{shown}: a link, which a pack does not have: everything of a pack is in its folder"
             ));
         } else if kind.is_dir() {
+            size.files += 1;
+            if size.files > PACK_FILES {
+                return Err(too_many(folder));
+            }
             std::fs::create_dir(&target)
                 .map_err(|error| format!("{}: {error}", target.display()))?;
             copy_below(folder, &path, to, size)?;
@@ -603,10 +635,7 @@ fn copy_below(folder: &Path, inside: &Path, to: &Path, size: &mut Size) -> Resul
             }
             size.files += 1;
             if size.files > PACK_FILES {
-                return Err(format!(
-                    "{}: the pack has more than the {PACK_FILES} files a pack may have",
-                    folder.display()
-                ));
+                return Err(too_many(folder));
             }
             // The file may grow while it is copied; no more than what the pack may still have is taken.
             let left = PACK_BYTES - size.bytes;

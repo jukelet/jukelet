@@ -1466,7 +1466,10 @@ fn an_import_is_refused_while_another_writes_the_folder_of_packs() {
     assert_eq!(install(&handed, &packs, &checked).unwrap_err(), busy);
     assert_eq!(names(&packs), [".import.lock"]);
     drop(other);
+    // What an import of another pack left when it was stopped is taken away by the next import, of any pack.
+    std::fs::create_dir_all(packs.join(".import-other-tales/screens")).unwrap();
     install(&handed, &packs, &checked).unwrap();
+    assert_eq!(names(&packs), [".import.lock", "classic-tales"]);
 
     let other = hold_file(&packs.join(IMPORT_LOCK)).ok().unwrap();
     assert_eq!(withdraw(&packs, &namespace).unwrap_err(), busy);
@@ -1491,11 +1494,17 @@ fn a_pack_of_more_files_than_a_pack_may_have_is_refused() {
         std::fs::write(handed.join(format!("icons/{number}.png")), "").unwrap();
     }
     let refused = jukelet_host::config::pack::check(&handed).unwrap_err();
-    assert_eq!(
-        said(&refused),
-        [format!(
-            "{}: the pack has 4098 files, more than the 4096 a pack may have",
-            handed.display()
-        )]
+    let too_many = format!(
+        "{}: the pack has more than the 4096 files and folders a pack may have",
+        handed.display()
     );
+    assert_eq!(said(&refused), std::slice::from_ref(&too_many));
+
+    // Folders count too, empty ones as well.
+    std::fs::remove_dir_all(handed.join("icons")).unwrap();
+    for number in 0..jukelet_host::config::pack::PACK_FILES {
+        std::fs::create_dir_all(handed.join(format!("empty/{number}"))).unwrap();
+    }
+    let refused = jukelet_host::config::pack::check(&handed).unwrap_err();
+    assert_eq!(said(&refused), [too_many]);
 }
