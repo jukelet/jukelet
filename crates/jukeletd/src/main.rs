@@ -722,9 +722,13 @@ fn pin(profile: &str, state: &std::path::Path, clear: bool) -> Result<(), String
 
 /// Gives a user a new password in the identity data of the state folder `state`, as when it is lost: the only way to
 /// one, for whoever can log in to the machine. The password is the first line of standard input; from a terminal it is
-/// not shown and is asked twice, so that a slip of a finger does not lock the user out.
+/// not shown and is asked twice, so that a slip of a finger does not lock the user out. The change is written to the
+/// node's audit trail, in the state database of the folder, before the identity data, as the node writes its own
+/// changes of users: by this machine, never the password. One the trail cannot record is not made.
 fn user_password(name: &str, state: &std::path::Path) -> Result<(), String> {
-    use jukelet_host::users::{Users, valid_password};
+    use jukelet_api::audit::Audited;
+    use jukelet_host::audit;
+    use jukelet_host::users::{Refused, Users, valid_password};
     let users = Users::in_folder(state);
     // Asked first, so that no one types a password for a name that is no user's.
     if users
@@ -756,9 +760,45 @@ fn user_password(name: &str, state: &std::path::Path) -> Result<(), String> {
     if terminal && read("The same again: ")? != password {
         return Err("the two passwords differ; nothing was changed".into());
     }
-    users
-        .set_password(name, &password)
-        .map_err(|refused| refused.to_string())?;
+    let database = state.join(run::STATE_DATABASE);
+    let mut trail = run::open_state(&database)
+        .map_err(|problems| format!("nothing was changed: {}", problems.join("; ")))?;
+    let mut entry = None;
+    let mut untraced = None;
+    let set = users.set_password_traced(name, &password, &mut || {
+        let given = Audited::UserPasswordSet { user: name.into() };
+        match audit::write_local(&mut trail, given) {
+            Ok(position) => {
+                entry = Some(position);
+                Ok(())
+            }
+            Err(error) => {
+                untraced = Some(error);
+                Err(Refused::Untraced)
+            }
+        }
+    });
+    match (set, entry, untraced) {
+        (Ok(()), _, _) => {}
+        (Err(_), _, Some(error)) => {
+            return Err(format!(
+                "nothing was changed: the audit trail in '{}' cannot record the change: {error}",
+                database.display()
+            ));
+        }
+        // Written to the trail and then not kept: the trail says that the change it has was not made.
+        (Err(refused), Some(entry), None) => {
+            return Err(
+                match audit::write_local(&mut trail, Audited::UsersNotChanged { entry }) {
+                    Ok(_) => refused.to_string(),
+                    Err(error) => format!(
+                        "{refused}; the audit trail has the change, and could not be told it was not made: {error}"
+                    ),
+                },
+            );
+        }
+        (Err(refused), None, None) => return Err(refused.to_string()),
+    }
     println!("The user '{name}' has a new password.");
     Ok(())
 }

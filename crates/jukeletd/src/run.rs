@@ -213,7 +213,7 @@ pub const SPEECH_FOLDER: &str = "speech";
 pub const STATE_DATABASE: &str = "state.db";
 
 /// Opens the state database at `path`, creating its folder and the file when there are none.
-fn open_state(path: &Path) -> Result<SqliteStore, Vec<String>> {
+pub(crate) fn open_state(path: &Path) -> Result<SqliteStore, Vec<String>> {
     let cannot = |reason: String| {
         vec![format!(
             "the state database '{}' cannot be opened: {reason}",
