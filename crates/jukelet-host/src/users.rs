@@ -233,7 +233,7 @@ fn administrators(users: &BTreeMap<String, Record>) -> usize {
 /// What a change of the users is given to do once it is found possible and before it is kept: a node writes the change
 /// to its audit trail there (ADR 0023), and refuses it, so that it is not made, when the trail cannot have it. A change
 /// that changes nothing, as a role a user has already, is not given to it.
-pub(crate) type Trace<'a> = &'a mut dyn FnMut() -> Result<(), Refused>;
+pub type Trace<'a> = &'a mut dyn FnMut() -> Result<(), Refused>;
 
 /// The [`Trace`] of a change that nothing traces, as of a program beside the node.
 fn untraced() -> Result<(), Refused> {
@@ -458,8 +458,9 @@ impl Users {
         self.set_password_traced(name, password, &mut untraced)
     }
 
-    /// [`set_password`](Self::set_password), traced.
-    pub(crate) fn set_password_traced(
+    /// [`set_password`](Self::set_password), traced: by the node, and by a program beside it, as `jukeletd user
+    /// password`, which writes to the node's audit trail itself.
+    pub fn set_password_traced(
         &self,
         name: &str,
         password: &str,
