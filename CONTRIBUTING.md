@@ -57,6 +57,14 @@ what `jukelet mcp` offers. After a change to either, write it again and commit i
 JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools
 ```
 
+The pictures of the WebUI in the documentation, as `docs/use/needs-attention.png`, are made by its end-to-end tests
+in English, UTC and the light theme. After a change to what one shows, make them again, look at them, and commit them
+with the change; CI does not compare them, as browsers draw text a little differently on each system:
+
+```sh
+(cd webui && JUKELET_UPDATE_SCREENS=1 npm run e2e)
+```
+
 The JSON Schema of the configuration, `schemas/config.json`, is generated from the types in `crates/jukelet-core`
 that a configuration document is read into, with the core's feature `schema`. After a change to them, regenerate it
 and commit it with the change:
