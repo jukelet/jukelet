@@ -9263,8 +9263,18 @@ impl Core {
                 let owner = profile.clone().unwrap_or_else(|| owner.clone());
                 let active = self.stations[s].active.clone();
                 // A rule written for a private profile fires only where that profile is active, and it plays for the
-                // profile only while it still is: an action before this one may have switched the station.
-                if owner != active && self.profiles.get(&owner).is_some_and(|known| known.private) {
+                // profile only while it still is: an action before this one may have switched the station. The
+                // household's profile owns what every rule that names no profile plays, on stations where it is never
+                // active, so it is left out even where it is private: what plays for it is masked as any private
+                // owner's session is.
+                let private = |profile: &ConfigKey| {
+                    *profile != self.household
+                        && self
+                            .profiles
+                            .get(profile)
+                            .is_some_and(|known| known.private)
+                };
+                if owner != active && private(&owner) {
                     return vec![Output::Event(Event::PlayRefused {
                         surface: None,
                         item: *item,
