@@ -257,7 +257,13 @@ Then press **Sign in** beside the account. Spotify asks you to sign in and to ag
 to Jukelet's page at `auth.jukelet.org`, which passes it straight on to this node, and the WebUI shows the account
 as signed in. That page keeps nothing and sends nothing of its own; it passes the browser on only to an address of a
 local network. So open the WebUI under the machine's address or a local name, as `http://192.168.1.20:7878` or
-`http://jukebox.local:7878`, and sign in at home, on the network the node is on.
+`http://jukebox.local:7878`, and sign in at home, on the network the node is on. Under another address, the WebUI
+opens Spotify in a tab of its own, Jukelet's page shows the address to copy afterwards, and you paste it back into
+the WebUI.
+
+An app registered before with another Redirect URI keeps working when the source's setting `redirect` names that
+address: the WebUI shows it under "Register the app at Spotify", and after you agree, the browser ends at that address,
+where nothing may answer. Copy the whole address from the browser's address bar and paste it into the WebUI.
 
 `jukelet accounts spotify-app` and `jukelet accounts sign-in spotify <account>` do the same on the machine, over SSH,
 for those who prefer a terminal. There the page shows the address to copy into the terminal instead ("Accounts as
