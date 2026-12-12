@@ -62,7 +62,8 @@ The times below are the usual ones; the household may change them.
   household set it otherwise.
 - Only where the household switched history on, the node notes what each profile listens to and for how long; a
   profile can be left out. Switched off, it notes nothing more; what it noted stays. The node does not remove old
-  notes yet.
+  notes yet. Reading the notes needs a terminal for now, so it is for makers until the panel shows them: see
+  [History](../run/history.md).
 - The now-playing key shows whose music plays, with the profile's emoji or the first letter of its name, when it
   belongs to another profile than the one listening now. What was started for the whole household has no mark.
 

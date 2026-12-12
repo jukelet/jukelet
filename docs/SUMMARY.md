@@ -39,6 +39,7 @@
 - [Updates]()
 - [The log](run/log.md)
 - [The audit trail](run/audit.md)
+- [History](run/history.md)
 - [An AI assistant](run/assistant.md)
 - [Network, security and privacy]()
 
