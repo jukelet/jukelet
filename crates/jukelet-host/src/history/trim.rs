@@ -98,6 +98,9 @@ pub(crate) struct Keeping {
     pub(crate) trimmed_on: Option<(Date, Duration)>,
     /// Whether a trim began in this run.
     pub(crate) trimmed_in_this_run: bool,
+    /// The household date of the trim due for which the node began a fold, which the trim waits for: it so erases the
+    /// plays recorded since the fold before, which a trim erases only once the totals hold them.
+    pub(crate) folded_for: Option<Date>,
     /// A date that jumped ahead, while the clock confirms it.
     pub(crate) waiting: Option<Waiting>,
     /// Whether the last reading of the clock was synchronised and more than [`DATE_DRIFT_MS`] behind the node's
