@@ -24,6 +24,9 @@ flowchart LR
   through a tunnel to another port. A request from the machine under another name, the machine's own name too, signs
   in, as one a reverse proxy passed on must. `jukeletd demo --require-sign-in` has every program sign in all the
   same.
+- **An integration** of the configuration asks through the plugin contract, not over HTTP, and only the few
+  operations the node lets integrations ask. It is no user and is granted only to control playback, so it is held
+  to the column of that grant too: it views no profile's history and changes no configuration.
 - **Anyone else** may only sign in and ask whom the node takes it for; while the node has no user, it may set it up
   with the setup code too. Everything else is refused with 401.
 
