@@ -1090,6 +1090,115 @@ fn a_restore_makes_no_deletion_again_in_a_copy_of_another_node() {
     assert!(deletions_audited(&database).is_empty());
 }
 
+/// Writes at `path` a state database of the made-up node `nod_0000000000002` whose histories a deletion erases in more
+/// than one part: sam's of 1500 plays three days ago, mia's of 600 plays two days ago and one the day after. Returns
+/// the date of mia's 600 plays.
+fn large(path: &Path) -> String {
+    let mut store = SqliteStore::open(path).unwrap();
+    let mut batch = vec![
+        put("node", "identifier", br#""nod_0000000000002""#),
+        put("history-profiles", "mia", b""),
+        put("history-profiles", "sam", b""),
+    ];
+    batch.extend(plays("sam", 3, 1500, 0));
+    batch.extend(plays("mia", 2, 600, 2000));
+    batch.extend(plays("mia", 1, 1, 3000));
+    store.apply(batch).unwrap();
+    day(2).0
+}
+
+/// How many entries the history of `profile` in the state database at `database` holds.
+fn entries_of(database: &Path, profile: &str) -> usize {
+    let store = SqliteStore::open(database).unwrap();
+    (store
+        .read(&format!("history/{profile}"), 0, 10_000)
+        .unwrap())
+    .len()
+}
+
+/// A deletion of more entries than one part of it reads is made again part after part to its end: of a whole history,
+/// and of a day.
+#[test]
+fn a_large_deletion_is_made_again_in_parts() {
+    let folder = folder("deletions-in-parts");
+    let copy = folder.join("copy.db");
+    let day_of_mia = large(&copy);
+    let state = folder.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let database = state.join("state.db");
+    std::fs::copy(&copy, &database).unwrap();
+    note_deletion(&database, "sam", None, None);
+    note_deletion(&database, "mia", Some(&day_of_mia), Some(&day_of_mia));
+
+    let told = restored(&state, &copy);
+    assert!(
+        told.contains(
+            "The whole history of sam, deleted after the copy was taken, is deleted again: 3000 entries."
+        ),
+        "{told}"
+    );
+    assert!(
+        told.contains(&format!(
+            "The history of mia from {day_of_mia} to {day_of_mia}, deleted after the copy was taken, is deleted \
+             again: 1200 entries."
+        )),
+        "{told}"
+    );
+    assert_eq!(entries_of(&database, "sam"), 0);
+    let day_after = day(1).0;
+    assert_eq!(played(&database, "mia"), [day_after]);
+}
+
+/// A deletion that fails half-way, as a part of it that the database refuses, leaves the state database as it was and
+/// no copy beside it: nothing is put back.
+#[test]
+fn a_restore_whose_deletion_fails_half_way_puts_nothing_back() {
+    let folder = folder("deletions-half-way");
+    let copy = folder.join("copy.db");
+    large(&copy);
+    let state = folder.join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let database = state.join("state.db");
+    std::fs::copy(&copy, &database).unwrap();
+    note_deletion(&database, "sam", None, None);
+    // The copy refuses the erasure of the second thousand of sam's entries, which the second part of the deletion
+    // makes; the copy that the restore makes of it has the trigger too.
+    rusqlite::Connection::open(&copy)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refused BEFORE DELETE ON entries
+             WHEN OLD.journal = 'history/sam' AND OLD.position > 1000
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;",
+        )
+        .unwrap();
+
+    let restore = jukeletd(
+        &[
+            "restore".as_ref(),
+            "--state".as_ref(),
+            state.as_os_str(),
+            "--from".as_ref(),
+            copy.as_os_str(),
+        ],
+        "",
+    );
+    assert_eq!(restore.status.code(), Some(1), "{}", said(&restore));
+    let told = said(&restore);
+    assert!(
+        told.contains(
+            "cannot be put back: the deletions of history made after the copy was taken cannot be made again in it:"
+        ) && told.contains("refused by the test"),
+        "{told}"
+    );
+    assert_eq!(entries_of(&database, "sam"), 3000);
+    assert_eq!(deletions_audited(&database).len(), 1);
+    let left: Vec<String> = (std::fs::read_dir(&state).unwrap())
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("state.db.restored"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// A state database that cannot be read, as one that is not there or one of a schema this program does not know, does
 /// not keep the copy from being put back; the restore says that deletions could not be looked for.
 #[test]
