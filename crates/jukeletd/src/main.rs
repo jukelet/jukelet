@@ -8,6 +8,8 @@ mod backup;
 mod demo;
 mod export;
 mod log;
+#[cfg(feature = "spotify")]
+mod made_up;
 mod plugins;
 mod query;
 mod run;
@@ -19,7 +21,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in]
+Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--made-up-service]
        jukeletd run <configuration> [--state <folder>] [--port <port>] [--loopback]
                     [--media <address>:<port>] [--hooks <address>:<port>]
                     [--untrusted-clock]
@@ -39,6 +41,11 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in]
   --require-sign-in
                  Have every caller of the demo sign in, a browser of this machine too, as one of the local
                  network must on a node that runs; the setup code of its first user is printed.
+  --made-up-service
+                 Give the demo a Spotify source with the account `family` at a made-up service that this
+                 program answers for itself, so that signing in from the WebUI can be tried without an
+                 account at the service or a network. Its sign-in page is not served: a browser sent
+                 there finds nothing, unless a test answers it.
   run            Start a node with a configuration and the devices of this machine. The configuration is
                  a file, or a folder with every *.yaml and *.yml file in and below it. An edit to it is
                  applied while the node runs, or reported and left out if it is not valid. Its WebUI and
@@ -166,6 +173,8 @@ enum Command {
         folder: Option<PathBuf>,
         /// Whether a caller of this machine signs in too.
         require_sign_in: bool,
+        /// Whether the demo has a Spotify source at a made-up service.
+        made_up_service: bool,
     },
     Run {
         files: PathBuf,
@@ -233,10 +242,12 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
         Some("--version" | "-V") => Ok(Command::Version),
         Some("demo") => {
             let (mut port, mut folder, mut require_sign_in) = (7878, None, false);
+            let mut made_up_service = false;
             while let Some(option) = arguments.next() {
                 let mut value = || arguments.next().ok_or(format!("{option} needs a value"));
                 match option {
                     "--require-sign-in" => require_sign_in = true,
+                    "--made-up-service" => made_up_service = true,
                     "--port" => {
                         let text = value()?;
                         port = text
@@ -251,6 +262,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 port,
                 folder,
                 require_sign_in,
+                made_up_service,
             })
         }
         Some(command @ ("pin" | "secret" | "hook")) => {
@@ -594,8 +606,9 @@ fn main() -> ExitCode {
             port,
             folder,
             require_sign_in,
+            made_up_service,
         }) => {
-            if let Err(problems) = demo::run(port, folder, require_sign_in) {
+            if let Err(problems) = demo::run(port, folder, require_sign_in, made_up_service) {
                 for problem in problems {
                     say(&problem);
                 }
@@ -940,6 +953,7 @@ mod tests {
                 port: 7878,
                 folder: None,
                 require_sign_in: false,
+                made_up_service: false,
             })
         );
         assert_eq!(
@@ -948,6 +962,7 @@ mod tests {
                 port: 0,
                 folder: Some("/tmp/jukelet".into()),
                 require_sign_in: false,
+                made_up_service: false,
             })
         );
         assert_eq!(
@@ -956,6 +971,16 @@ mod tests {
                 port: 0,
                 folder: None,
                 require_sign_in: true,
+                made_up_service: false,
+            })
+        );
+        assert_eq!(
+            command("demo --made-up-service --port 0"),
+            Ok(Command::Demo {
+                port: 0,
+                folder: None,
+                require_sign_in: false,
+                made_up_service: true,
             })
         );
         assert_eq!(command("demo --port"), Err("--port needs a value".into()));

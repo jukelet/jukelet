@@ -62,8 +62,13 @@ pub fn pages() -> Pages {
 }
 
 /// Starts the demo and serves it until the program is stopped. With `require_sign_in`, a caller of this machine signs
-/// in too.
-pub fn run(port: u16, folder: Option<PathBuf>, require_sign_in: bool) -> Result<(), Vec<String>> {
+/// in too; with `made_up_service`, the demo has a Spotify source at a made-up service.
+pub fn run(
+    port: u16,
+    folder: Option<PathBuf>,
+    require_sign_in: bool,
+    made_up_service: bool,
+) -> Result<(), Vec<String>> {
     let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("jukelet-demo"));
     let pages = pages();
     let ending = crate::listen_for_the_end();
@@ -71,7 +76,7 @@ pub fn run(port: u16, folder: Option<PathBuf>, require_sign_in: bool) -> Result<
         true => Local::SignsIn,
         false => Local::Trusted,
     };
-    let (server, console) = start(port, &folder, pages.clone(), local)?;
+    let (server, console) = start(port, &folder, pages.clone(), local, made_up_service)?;
     ending.serving();
     let address = server.address();
     let media = folder.join("media");
@@ -121,12 +126,14 @@ pub fn run(port: u16, folder: Option<PathBuf>, require_sign_in: bool) -> Result<
 
 /// Writes the tunes, reads the configuration and starts a server with the node on this machine only, taking a caller of
 /// this machine as `local` says. The node keeps its users in memory, so that it starts without one each time and its
-/// setup can be tried; what it had to say on the console, its setup code, comes with the server.
+/// setup can be tried; what it had to say on the console, its setup code, comes with the server. With
+/// `made_up_service`, the configuration has a Spotify source whose service is made up ([`crate::made_up`]).
 pub fn start(
     port: u16,
     folder: &Path,
     pages: Pages,
     local: Local,
+    made_up_service: bool,
 ) -> Result<(Server, Vec<String>), Vec<String>> {
     let media = folder.join("media");
     for (name, beat, tune) in TUNES {
@@ -142,8 +149,11 @@ pub fn start(
         )]
     })?;
     // The folder goes into a YAML string in double quotes.
-    let configuration =
+    let mut configuration =
         CONFIGURATION.replace("{media}", &media.replace('\\', "\\\\").replace('"', "\\\""));
+    if made_up_service {
+        configuration = with_made_up_service(&configuration)?;
+    }
     let config = parse(&configuration, "the demo configuration")
         .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
 
@@ -157,7 +167,7 @@ pub fn start(
         ..Listen::at(address)
     };
     let server = Server::start_with(listen, move |media| {
-        let plugins = Linked::default();
+        let plugins = Linked::default().with_made_up_service(made_up_service);
         let mut node = Node::start(&config, &plugins, Some(media))?;
         node.log_in_detail(crate::log::detailed());
         node.use_clock(Box::new(jukelet_host::clock::SystemClock::new()));
@@ -175,4 +185,25 @@ pub fn start(
     })?;
     let console = std::mem::take(&mut *console.lock().unwrap_or_else(PoisonError::into_inner));
     Ok((server, console))
+}
+
+/// The demo's configuration with a Spotify source at the made-up service: the source `music`, with the account
+/// `family`, which nothing signed in yet.
+fn with_made_up_service(configuration: &str) -> Result<String, Vec<String>> {
+    #[cfg(feature = "spotify")]
+    {
+        let source = format!(
+            "sources:\n  music:\n    plugin: spotify\n    settings: {{ client-id: {} }}\n    accounts:\n      \
+             family: {{ label: \"The family's account\" }}\n    default-account: family\n",
+            crate::made_up::CLIENT_ID
+        );
+        Ok(configuration.replacen("sources:\n", &source, 1))
+    }
+    #[cfg(not(feature = "spotify"))]
+    {
+        let _ = configuration;
+        Err(vec![
+            "the made-up service is one of the Spotify plugin, which this program was built without".into(),
+        ])
+    }
 }
