@@ -6,6 +6,7 @@ use jukelet_core::config::pack::{
     self, Gathered, Manifest, ManifestDocument, Misfit, Namespacing, PluginRequirement, Written,
     gather, provided,
 };
+use jukelet_domain::id::Slug;
 use serde_json::{Map, Value, json};
 
 /// A manifest read from JSON, as a host reads it from YAML.
@@ -56,8 +57,17 @@ fn validated(documents: &[Value]) -> Vec<String> {
 /// What a pack may not say, and what is wrong with what it defines, as a host finds them: each template made into a
 /// rule as it is, the rules of templates made, the model read and validated.
 fn checked(documents: &[Value]) -> (Vec<String>, Vec<String>) {
+    checked_requiring(documents, &[])
+}
+
+/// What a pack that requires `plugins` may not say, and what is wrong with what it defines, as [`checked`] finds them.
+fn checked_requiring(documents: &[Value], plugins: &[&str]) -> (Vec<String>, Vec<String>) {
     let gathered = gathered(documents);
-    let defined = pack::defined(gathered.document.clone(), |document| {
+    let plugins: Vec<Slug> = plugins
+        .iter()
+        .map(|plugin| plugin.parse().unwrap())
+        .collect();
+    let defined = pack::defined(gathered.document.clone(), &plugins, |document| {
         serde_path_to_error::deserialize::<_, Document>(document).map_err(|error| Misfit {
             keys: (error.path().iter())
                 .filter_map(|segment| match segment {
@@ -485,16 +495,250 @@ fn a_pack_refers_to_nothing_the_household_defines() {
     assert_eq!(
         validated(&[pack]),
         [
+            "screens.stories.placements.radio.item.source: the pack requires no plugin 'radio': a pack names the \
+             plugin of an item's source, one that its manifest requires (`requires.plugins`), and the node plays the \
+             item from the household's source of it",
             "screens.stories.placements.home.screen: there is no screen 'home'",
-            "screens.stories.placements.music.explore: there is no source or tree 'files'",
+            "screens.stories.placements.music.explore: there is no tree 'files' in the pack: a pack explores only its \
+             own trees, as a source's tree is the household's library",
             "screens.stories.placements.other.collection: there is no collection 'other-pack/ours'",
-            "screens.stories.placements.radio.item.source: there is no source 'radio'",
             "screens.stories.template: there is no template 'household-template'",
             "collections.mine.smart.favourites-of: there is no profile 'dad'; `profile` is the active one",
             "modes.bedtime.rules.quiet.scope.profile: there is no profile 'mia'",
             "modes.bedtime.screens.0: there is no screen 'music' in screens",
         ]
     );
+}
+
+/// A pack that plays from sources: an item of a placement, of a tree and of a scene, a series made from a feed, a
+/// collection of a feed's newest episodes, an item a template plays by default and one a rule of its mode gives the
+/// template, each at the plugin the pack requires.
+fn playing_from_sources() -> Value {
+    json!({
+        "schema": 1,
+        "screens": {
+            "stories": {
+                "name": "Stories",
+                "placements": {
+                    "news": { "order": 10, "item": { "source": "radio", "path": "station/1" } },
+                    "grimm": { "order": 20, "series": "grimm" },
+                    "newest": { "order": 30, "collection": "newest" },
+                    "tales": { "order": 40, "explore": "tales" },
+                },
+            },
+        },
+        "series": {
+            "grimm": {
+                "name": "Grimm",
+                "recipe": { "from": { "source": "podcasts", "uri": "https://feeds.example/grimm.xml" } },
+            },
+        },
+        "collections": {
+            "newest": {
+                "name": "Newest",
+                "smart": {
+                    "latest-children-of": { "source": "podcasts", "uri": "https://feeds.example/grimm.xml" },
+                    "limit": 3,
+                },
+            },
+        },
+        "trees": {
+            "tales": {
+                "roots": [{ "key": "radio", "name": "Radio", "items": [{ "source": "radio", "path": "station/2" }] }],
+            },
+        },
+        "scenes": {
+            "news": { "steps": [{ "do": "play", "with": { "item": { "source": "radio", "path": "station/1" } } }] },
+        },
+        "rule-templates": {
+            "wake": {
+                "parameters": {
+                    "at": { "type": "time" },
+                    "story": { "type": "item", "default": { "source": "radio", "path": "station/3" } },
+                },
+                "rule": { "when": { "time": "$at" }, "then": [{ "do": "play", "with": { "item": "$story" } }] },
+            },
+        },
+        "modes": {
+            "morning": {
+                "name": "Morning",
+                "rules": {
+                    "wake": {
+                        "scope": "household",
+                        "template": "wake",
+                        "with": { "at": "07:00", "story": { "source": "radio", "path": "station/4" } },
+                    },
+                },
+            },
+        },
+    })
+}
+
+#[test]
+fn a_pack_plays_from_the_plugins_it_requires() {
+    let pack = playing_from_sources();
+    assert_eq!(
+        checked_requiring(std::slice::from_ref(&pack), &["podcasts", "radio"]),
+        (Vec::new(), Vec::new())
+    );
+    // What it plays of a plugin it does not require is refused where it is, and said once.
+    let (refused, validated) = checked_requiring(&[pack], &["podcasts"]);
+    assert_eq!(refused, Vec::<String>::new());
+    let unrequired = "the pack requires no plugin 'radio': a pack names the plugin of an item's source, one that its \
+                      manifest requires (`requires.plugins`), and the node plays the item from the household's source \
+                      of it";
+    let mut expected: Vec<String> = [
+        "modes.morning.rules.wake.with.story.source",
+        "rule-templates.wake.parameters.story.default.source",
+        "scenes.news.steps.0.with.item.source",
+        "screens.stories.placements.news.item.source",
+        "trees.tales.roots.0.items.0.source",
+    ]
+    .iter()
+    .map(|path| format!("{path}: {unrequired}"))
+    .collect();
+    expected.sort();
+    let mut validated = validated;
+    validated.sort();
+    assert_eq!(validated, expected);
+}
+
+#[test]
+fn a_pack_explores_no_source_s_tree() {
+    // A source's tree is the household's library: the pack's placements, its trees and the restrictions of its rules
+    // name nodes of the pack's own trees only, whichever plugin it requires, and the source that stands for the
+    // household's while the pack is checked is out of reach too.
+    let pack = json!({
+        "schema": 1,
+        "screens": {
+            "stories": {
+                "name": "Stories",
+                "placements": {
+                    "all": { "order": 10, "explore": "files" },
+                    "music": { "order": 20, "explore": "files/Music" },
+                    "stand-in": { "order": 30, "explore": "plugin/files" },
+                    "other": { "order": 40, "explore": "other-pack/tales" },
+                    "own": { "order": 50, "explore": "tales/grimm" },
+                },
+            },
+        },
+        "trees": {
+            "tales": {
+                "roots": [{
+                    "key": "grimm",
+                    "name": "Grimm",
+                    "items": ["itm_00000000000000000000000000"],
+                    "children": [{ "key": "music", "name": "Music", "from": ["files/Music"] }],
+                }],
+            },
+        },
+        "modes": {
+            "quiet": {
+                "name": "Quiet",
+                "rules": {
+                    "deny": {
+                        "scope": "household",
+                        "then": [{ "restrict": { "explore": "deny", "nodes": ["files/Music", "tales/grimm"] } }],
+                    },
+                },
+            },
+        },
+    });
+    let (refused, validated) = checked_requiring(&[pack], &["files"]);
+    assert_eq!(
+        refused,
+        [
+            "0: trees.tales.roots.0.children.0.from: a pack's tree lists no node of a source's tree: a source's tree is \
+             the household's library, and of a source a pack reaches only the items and the containers it names",
+        ]
+    );
+    let elsewhere = |path: &str, tree: &str| {
+        format!(
+            "{path}: there is no tree '{tree}' in the pack: a pack explores only its own trees, as a source's tree is \
+             the household's library"
+        )
+    };
+    let mut validated = validated;
+    validated.sort();
+    let mut expected = vec![
+        elsewhere("modes.quiet.rules.deny.then.0.restrict.nodes.0", "files"),
+        elsewhere("screens.stories.placements.all.explore", "files"),
+        elsewhere("screens.stories.placements.music.explore", "files"),
+        elsewhere("screens.stories.placements.other.explore", "other-pack"),
+        elsewhere("screens.stories.placements.stand-in.explore", "plugin"),
+        // The node whose `from` is taken out lists nothing else.
+        "trees.tales.roots.0.children.0: a node has children, items or nodes to list `from`".into(),
+    ];
+    expected.sort();
+    assert_eq!(validated, expected);
+}
+
+#[test]
+fn a_pack_s_template_writes_the_plugin_of_a_source_itself() {
+    // A hole in `source` would be filled with one of the household's sources by the rule the household makes; the
+    // whole item may be a hole, as the household's item is the household's to give.
+    let pack = json!({
+        "schema": 1,
+        "rule-templates": {
+            "wake": {
+                "parameters": {
+                    "at": { "type": "time" },
+                    "source": { "type": "key", "default": "radio" },
+                    "story": { "type": "item" },
+                },
+                "rule": {
+                    "when": { "time": "$at" },
+                    "then": [
+                        { "do": "play", "with": { "item": { "source": "$source", "path": "station/1" } } },
+                        { "do": "play", "with": { "item": "$story" } },
+                    ],
+                },
+            },
+        },
+    });
+    let (refused, _) = checked_requiring(&[pack], &["radio"]);
+    assert_eq!(
+        refused,
+        [
+            "0: rule-templates.wake.rule.then.0.with.item.source: a pack writes the plugin of an item's source itself: \
+             the rule a household makes from the template would put a source of the household's in a hole",
+        ]
+    );
+}
+
+#[test]
+fn the_plugins_a_pack_names_are_bound_to_the_household_s_sources() {
+    let mut pack = playing_from_sources().as_object().unwrap().clone();
+    assert_eq!(
+        pack::named(&pack).into_iter().collect::<Vec<_>>(),
+        ["podcasts", "radio"]
+    );
+    let bound = [("radio".to_owned(), "fm".to_owned())].into();
+    pack::bind(&mut pack, &bound);
+    // Every item and container at a source of the plugin, wherever it is written; a plugin not bound stays.
+    assert_eq!(
+        pack::named(&pack).into_iter().collect::<Vec<_>>(),
+        ["fm", "podcasts"]
+    );
+    assert_eq!(
+        pack["rule-templates"]["wake"]["parameters"]["story"]["default"]["source"],
+        "fm"
+    );
+    assert_eq!(
+        pack["modes"]["morning"]["rules"]["wake"]["with"]["story"]["source"],
+        "fm"
+    );
+    assert_eq!(
+        pack["series"]["grimm"]["recipe"]["from"]["source"],
+        "podcasts"
+    );
+    // A key of the pack named `source` is no source: it has neither a path nor a URI beside it.
+    let mut keyed = json!({ "modes": { "m": { "rules": { "r": { "template": "t", "with": { "source": "radio" } } } } } })
+        .as_object()
+        .unwrap()
+        .clone();
+    pack::bind(&mut keyed, &bound);
+    assert_eq!(keyed["modes"]["m"]["rules"]["r"]["with"]["source"], "radio");
 }
 
 #[test]

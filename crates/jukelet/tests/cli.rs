@@ -728,7 +728,8 @@ node puts them in the pack's own
 "
     );
 
-    // A reference to an entity of the household's, and to a source of it.
+    // A reference to an entity of the household's, and to a plugin the pack does not require: it names the plugin of
+    // the source it plays from, one it requires.
     let household = "\
 schema: 1
 screens:
@@ -737,12 +738,15 @@ screens:
     placements:
       home: { order: 10, screen: home }
       radio: { order: 20, item: { source: radio, uri: \"radio:station/1\" } }
+      grimm: { order: 30, item: { source: podcasts, uri: \"https://feeds.example/grimm.xml\" } }
 ";
     assert_eq!(
         check("household", &[("extra.yaml", household)]),
         "\
+classic-tales/extra.yaml:7:43: screens.extra.placements.radio.item.source: the pack requires no plugin 'radio': a pack \
+names the plugin of an item's source, one that its manifest requires (`requires.plugins`), and the node plays the item \
+from the household's source of it
 classic-tales/extra.yaml:6:34: screens.extra.placements.home.screen: there is no screen 'home'
-classic-tales/extra.yaml:7:43: screens.extra.placements.radio.item.source: there is no source 'radio'
 2 problems; the pack cannot be imported
 "
     );
@@ -799,7 +803,8 @@ a number, in `$n`)
 classic-tales/cover.yaml:7:3: scenes.bad.steps[0].with.request: there is no request 'front-door' in http-requests
 classic-tales/cover.yaml:7:3: scenes.bad.steps[1].with.profile: there is no profile 'parent'
 classic-tales/cover.yaml:15:34: screens.extra.placements.home.screen: there is no screen 'home'
-classic-tales/cover.yaml:16:36: screens.extra.placements.music.explore: there is no source or tree 'files'
+classic-tales/cover.yaml:16:36: screens.extra.placements.music.explore: there is no tree 'files' in the pack: a pack \
+explores only its own trees, as a source's tree is the household's library
 5 problems; the pack cannot be imported
 "
     );

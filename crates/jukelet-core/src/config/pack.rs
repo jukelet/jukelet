@@ -11,6 +11,8 @@
 //!   or an item by its identifier. A node puts every key of a pack in the pack's namespace when it reads the pack as a
 //!   layer, so that a pack can neither change nor name what the household or another pack defines.
 //! - They remove nothing: the layers below a pack's are not its own.
+//! - An item or a container at a source names the plugin the manifest requires, not one of the household's sources,
+//!   and the node binds it to one of them ([`bind`]); a pack explores no source's tree.
 //!
 //! [`manifest`] checks a manifest as written; [`gather`] reads a pack's documents as one layer and refuses what a pack
 //! may not say; [`defined`] reads what it defines into the model, with the rules of the pack's templates beside it,
@@ -18,8 +20,10 @@
 //! provides against what it defines. Hosts read the files.
 
 mod namespace;
+mod sources;
 
 pub use namespace::Namespacing;
+pub use sources::{bind, named};
 
 use super::layers::REMOVE;
 use super::templates::{self, SECTION as TEMPLATES};
@@ -452,6 +456,10 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                         actions(&value, &at, section == TEMPLATES, &mut problem);
                         if section == TEMPLATES {
                             holes_only(&value, &at, &mut problem);
+                            source_holes(&value, &at, &mut problem);
+                        }
+                        if section == "trees" {
+                            tree_from(&mut value, &at, &mut problem);
                         }
                         let section = (document.entry(section.clone()))
                             .or_insert_with(|| Value::Object(Map::new()));
@@ -601,6 +609,65 @@ fn holes_only(template: &Value, path: &str, problem: &mut impl FnMut(String, Str
             }
         }
         conditions.push((condition.get("not"), format!("{at}.not")));
+    }
+}
+
+/// Refuses a hole in the `source` of an item or a container in the rule of a pack's template, written at `path`: the
+/// rule a household makes from the template would fill it with a source of the household's, not with the plugin that
+/// the pack names and the node binds.
+fn source_holes(template: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
+    fn walk(value: &Value, at: &str, problem: &mut impl FnMut(String, String)) {
+        match value {
+            Value::Object(map) => {
+                let at_source = map.contains_key("path") || map.contains_key("uri");
+                if at_source
+                    && let Some(source) = map.get("source").and_then(Value::as_str)
+                    && templates::hole(source).is_some()
+                {
+                    let message = "a pack writes the plugin of an item's source itself: the rule a household makes \
+                                   from the template would put a source of the household's in a hole";
+                    problem(format!("{at}.source"), message.into());
+                }
+                for (key, inner) in map {
+                    walk(inner, &format!("{at}.{key}"), problem);
+                }
+            }
+            Value::Array(values) => {
+                for (number, inner) in values.iter().enumerate() {
+                    walk(inner, &format!("{at}.{number}"), problem);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(rule) = template.get("rule") {
+        walk(rule, &format!("{path}.rule"), problem);
+    }
+}
+
+/// Refuses the nodes of sources' trees that the nodes of a pack's tree, written at `path`, list (`from`), and takes them
+/// out: a source's tree is the household's library, and of a source a pack reaches only the items and the containers it
+/// writes.
+fn tree_from(tree: &mut Value, path: &str, problem: &mut impl FnMut(String, String)) {
+    fn node(written: &mut Value, at: &str, problem: &mut impl FnMut(String, String)) {
+        let Value::Object(written) = written else {
+            return;
+        };
+        if written.remove("from").is_some() {
+            let message = "a pack's tree lists no node of a source's tree: a source's tree is the household's \
+                           library, and of a source a pack reaches only the items and the containers it names";
+            problem(format!("{at}.from"), message.into());
+        }
+        if let Some(Value::Array(children)) = written.get_mut("children") {
+            for (number, child) in children.iter_mut().enumerate() {
+                node(child, &format!("{at}.children.{number}"), problem);
+            }
+        }
+    }
+    if let Some(Value::Array(roots)) = tree.get_mut("roots") {
+        for (number, root) in roots.iter_mut().enumerate() {
+            node(root, &format!("{path}.roots.{number}"), problem);
+        }
     }
 }
 
@@ -779,18 +846,47 @@ pub struct Misfit {
 /// rules its templates make in place (`templates::expand`) and a rule of each template made with a value in every
 /// hole, by `read` into the model and then validated (see [`validate`]).
 ///
+/// An item or a container at a source names one of `plugins`, those the pack requires, which a source of the
+/// household's plays from once the node binds it ([`bind`]); here a source of each stands in for the household's. One
+/// that names another is refused.
+///
 /// Where `read` finds a value that does not fit, that is said, and the entity it is in is left out and the rest read
 /// again, until the rest fits: a pack that cannot be read whole is never valid, and what else is wrong with it is
 /// still said. A reference to an entity left out is not said again as one to something that is not there.
 pub fn defined(
     mut document: Map<String, Value>,
+    plugins: &[Slug],
     mut read: impl FnMut(&Value) -> Result<Document, Misfit>,
 ) -> Vec<Problem> {
+    let mut problems = Vec::new();
+    let mut unrequired = Vec::new();
+    for (section, value) in document.iter_mut() {
+        sources::each(value, section, &mut |source, at| {
+            if plugins.iter().any(|plugin| plugin.as_str() == source) {
+                *source = sources::stand_in(source);
+                return;
+            }
+            unrequired.push(source.clone());
+            let message = format!(
+                "the pack requires no plugin '{source}': a pack names the plugin of an item's source, one that its \
+                 manifest requires (`requires.plugins`), and the node plays the item from the household's source of it"
+            );
+            problems.push(Problem { path: at, message });
+        });
+    }
+    let stand_ins: Map<String, Value> = (plugins.iter())
+        .map(|plugin| {
+            let source = Map::from_iter([("plugin".into(), Value::from(plugin.as_str()))]);
+            (sources::stand_in(plugin.as_str()), Value::Object(source))
+        })
+        .collect();
+    if !stand_ins.is_empty() {
+        document.insert("sources".into(), Value::Object(stand_ins));
+    }
     let sampled = sample_templates(&mut document);
     let expanded = templates::expand(&mut document);
-    let mut problems: Vec<Problem> = (expanded.problems.into_iter())
-        .filter_map(|problem| placed(&sampled, problem))
-        .collect();
+    problems
+        .extend((expanded.problems.into_iter()).filter_map(|problem| placed(&sampled, problem)));
     let mut document = Value::Object(document);
     // The entities left out, by the word a reference to one of their kind is said with, and their keys.
     let mut left_out: Vec<(Option<&str>, String)> = Vec::new();
@@ -806,6 +902,15 @@ pub fn defined(
                 problems.extend(
                     (validate(&model).into_iter())
                         .filter(|problem| !names_left_out(problem))
+                        // A plugin refused already is not said again as a source that is not there, wherever the
+                        // templates put it.
+                        .filter(|problem| {
+                            !(unrequired.iter()).any(|source| {
+                                problem
+                                    .message
+                                    .starts_with(&format!("there is no source '{source}'"))
+                            })
+                        })
                         .filter_map(|problem| placed(&sampled, problem)),
                 );
                 break;
@@ -995,14 +1100,43 @@ fn misshapen(sampled: &Sampled, problem: Problem) -> Problem {
 ///
 /// A node needs a station, and that is the household's, which a pack does not bring: that it has none is not the
 /// pack's problem.
+///
+/// A pack names no source but by its plugin in an item or a container, and explores no source's tree: what names a
+/// source otherwise is said so.
 #[must_use]
 pub fn validate(document: &Document) -> Vec<Problem> {
     match super::validate(document) {
         Ok(_) => Vec::new(),
         Err(problems) => (problems.into_iter())
             .filter(|problem| !(problem.path == "stations" && document.stations.is_empty()))
+            .map(|problem| Problem {
+                message: in_pack(&problem.message),
+                ..problem
+            })
             .collect(),
     }
+}
+
+/// A message of the validation of a pack as it is said of a pack: what names a source otherwise than a pack does.
+fn in_pack(message: &str) -> String {
+    let named = |prefix: &str| {
+        let rest = message.strip_prefix(prefix)?;
+        let (name, after) = rest.split_once('\'')?;
+        after.is_empty().then_some(name)
+    };
+    if let Some(name) = named("there is no source or tree '") {
+        return format!(
+            "there is no tree '{name}' in the pack: a pack explores only its own trees, as a source's tree is the \
+             household's library"
+        );
+    }
+    if let Some(name) = named("there is no source '") {
+        return format!(
+            "there is no source '{name}': a pack names a source only as the plugin of an item or a container it \
+             writes, one it requires"
+        );
+    }
+    String::from(message)
 }
 
 /// What is wrong with the list of what a pack provides: an entity it names that the pack does not define.
