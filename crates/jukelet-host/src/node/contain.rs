@@ -336,13 +336,25 @@ impl<P: ?Sized> Contained<P> {
 
     /// Drops the instance now, so that what it holds, as a device that only one instance can open, is let go; a
     /// panic in its drop is let go as well, as nothing of the node depends on it, and so is a thread of its own that
-    /// does not drop it in time.
+    /// does not drop it in time. What went wrong on such a thread is kept for the node to say ([`Self::dropped`]).
     fn let_go(&mut self) {
         let Some(plugin) = self.plugin.take() else {
             return;
         };
         watch::during(&self.fuse.what(), DROP, || quietly(move || drop(plugin)));
-        self.fuse.take_dropped();
+    }
+
+    /// What went wrong as the instance, which failed, was let go on its thread, once, as the log says it: it panicked
+    /// there, or its thread did not drop it within the deadline.
+    pub(super) fn dropped(&self) -> Option<String> {
+        let happened = match self.fuse.take_dropped()? {
+            Dropped::Panicked(said) => format!("panicked as it was let go after it failed: {said}"),
+            Dropped::Unanswered(deadline) => format!(
+                "did not let go within {} after it failed, and is left to end by itself",
+                within(deadline)
+            ),
+        };
+        Some(format!("{} {happened}", self.fuse.what()))
     }
 
     /// Drops the instance as the configuration lets it go, and says what went wrong, if something did, for the log
@@ -898,6 +910,22 @@ impl Node {
             let next = self.note_failure(Named::Surface(number), &failure);
             self.surface_failed(number, &failure, next);
         }
+        // An instance that failed on a thread of its own and was not let go well there is said after its failure, an
+        // integration's without the secrets it was handed.
+        let mut dropped: Vec<String> = (self.sources.values())
+            .filter_map(|source| source.plugin.inner.dropped())
+            .collect();
+        dropped.extend((self.outputs.values()).filter_map(|output| output.plugin.dropped()));
+        dropped.extend((self.surfaces.values()).filter_map(|surface| surface.plugin.dropped()));
+        let integrations: Vec<(ConfigKey, String)> = (self.integrations.iter())
+            .filter_map(|(key, made)| Some((key.clone(), made.plugin.dropped()?)))
+            .collect();
+        for (key, line) in integrations {
+            dropped.push(self.without_secrets(&key, line));
+        }
+        for line in dropped {
+            self.log.push(line);
+        }
     }
 
     /// Notes a failure of `named`, and says how long until it is made anew: none if it failed too often.
@@ -1194,11 +1222,14 @@ impl Node {
         }
     }
 
-    /// Says in the log, as the configuration lets an instance go, a failure of it that was not said yet and a panic
-    /// as it is dropped.
+    /// Says in the log, as the configuration lets an instance go, a failure of it that was not said yet, with what
+    /// went wrong as it was let go on its thread then, and a panic as it is dropped.
     pub(super) fn let_go_of<P: ?Sized>(&mut self, what: &str, plugin: &mut Contained<P>) {
         if let Some(failure) = plugin.take_failure() {
             self.log.push(failure.let_go(what));
+        }
+        if let Some(line) = plugin.dropped() {
+            self.log.push(line);
         }
         if let Some(happened) = plugin.release() {
             self.log.push(format!("{what} {happened}"));
@@ -1696,6 +1727,45 @@ mod tests {
         let faults = Faults::new();
         assert_eq!(apart(&faults).release(), None);
         assert!(faults.dropped());
+    }
+
+    /// What goes wrong as an instance on a thread of its own is let go after it failed is kept, once, for the node to
+    /// say after the failure.
+    #[test]
+    fn a_failure_as_an_instance_on_its_thread_is_let_go_after_it_failed_is_kept() {
+        let faults = Faults::new();
+        let mut panicking = apart(&faults);
+        faults.arm("surface.clear", Fault::Panic);
+        faults.arm("drop", Fault::Panic);
+        assert_eq!(panicking.clear("deck".into()), Err(failed()));
+        assert!(panicking.take_failure().is_some());
+        assert_eq!(
+            panicking.dropped().as_deref(),
+            Some("surface 'deck' panicked as it was let go after it failed: made to panic in drop")
+        );
+        assert_eq!(panicking.dropped(), None, "it is said once");
+        let faults = Faults::new();
+        let mut slow = apart(&faults);
+        faults.arm("surface.clear", Fault::Panic);
+        faults.arm("drop", Fault::Stall(QUICK * 3));
+        assert_eq!(slow.clear("deck".into()), Err(failed()));
+        assert!(slow.take_failure().is_some());
+        assert_eq!(
+            slow.dropped().as_deref(),
+            Some(
+                "surface 'deck' did not let go within 200 ms after it failed, and is left to end by itself"
+            )
+        );
+        let faults = Faults::new();
+        let mut abandoned = apart(&faults);
+        faults.arm("surface.clear", Fault::Stall(QUICK * 2));
+        assert_eq!(abandoned.clear("deck".into()), Err(failed()));
+        assert!(abandoned.take_failure().is_some());
+        assert_eq!(
+            abandoned.dropped(),
+            None,
+            "an abandoned instance is not waited for"
+        );
     }
 
     #[test]
