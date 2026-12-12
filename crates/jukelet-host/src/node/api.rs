@@ -1403,6 +1403,7 @@ impl Node {
                 .map(|(key, source)| SourceDetails {
                     source: key.clone(),
                     plugin: source.plugin.to_string(),
+                    redirect: self.redirects.get(key).cloned(),
                     refuses: self.refusing.contains(key),
                     accounts: (source.accounts.iter())
                         .map(|(account, written)| AccountDetails {

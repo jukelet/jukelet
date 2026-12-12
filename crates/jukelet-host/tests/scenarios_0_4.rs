@@ -261,6 +261,7 @@ fn s_19_authorisation_expired() {
         json!([{
             "source": "streaming",
             "plugin": "simulated-source",
+            "redirect": "https://sign-in.example/back",
             "accounts": [
                 account("family", "The family's plan", true, family),
                 account("kids", "kids", false, kids),

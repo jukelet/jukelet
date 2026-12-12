@@ -538,6 +538,9 @@ impl Source for Remote {
         self.catalogue.accounts()
     }
     /// A sign-in is the service's own page: the catalogue being out of reach says nothing of it.
+    fn redirect_address(&mut self) -> Result<Option<String>, Error> {
+        self.catalogue.redirect_address()
+    }
     fn begin_auth(
         &mut self,
         account: String,
