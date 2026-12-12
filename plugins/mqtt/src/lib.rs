@@ -2,7 +2,7 @@
 //! discovers them.
 //!
 //! This part is the client: [`Client`] keeps a connection to the broker of the [`Settings`] on a thread of its own,
-//! so that a call from the node's thread never waits for the network, and the rest of the plugin uses it through
+//! so that a call from the host never waits for the network, and the rest of the plugin uses it through
 //! [`Link`]. MQTT 3.1.1 over TCP, without TLS.
 //!
 //! - The node says whether it is connected at `<base>/status`, retained: the broker publishes `offline` there for it

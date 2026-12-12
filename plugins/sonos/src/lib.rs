@@ -3,7 +3,8 @@
 //!
 //! [`Sonos`] finds the speakers, hands them Jukelet's requests and tells the host what they do. It works with the
 //! speakers on threads of its own, so that a call from the host never waits for the network: the program calls
-//! [`Sonos::poll`] regularly on the node's thread, and that is when what the speakers did reaches the host.
+//! [`Sonos::poll`] regularly, on the thread it calls the plugin on, and that is when what the speakers did reaches
+//! the host.
 //!
 //! A speaker is named by its room, as a word (see [`device_id`]). It plays HTTP streams with the scheme `http`: a
 //! live one as a radio station, any other as a track. It plays an item of the Spotify service with its own client
