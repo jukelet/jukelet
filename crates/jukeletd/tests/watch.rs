@@ -458,6 +458,56 @@ fn a_pack_that_fails_its_checks_is_left_out_at_the_start_and_on_a_change() {
     assert!(overview.contains(r#""study""#), "{overview}");
 }
 
+/// A change through the API says what the node then says of its packs, as a change of the files does: a pack left out
+/// for want of a source plays from the one chosen through the API, and the log says so once, as the watcher, told what
+/// the node wrote, finds nothing new in the files, and a change that leaves the pack as it was says nothing of it.
+#[test]
+fn what_a_change_through_the_api_makes_of_a_pack_is_said_once() {
+    let (folder, configuration) = household("packs-noted-api");
+    // A second source of the plugin, so that the household names the one the pack plays from.
+    let second = configuration.replace(
+        "\noutputs:",
+        "  old-files:\n    plugin: local-files\n    settings: { roots: [\"/media/old\"] }\n\noutputs:",
+    );
+    std::fs::write(folder.join("home.yaml"), &second).unwrap();
+    let state = folder.join(".state");
+    let pack = state.join("packs/classic-tales");
+    std::fs::create_dir_all(&pack).unwrap();
+    let manifest = "schema: 1\nid: classic-tales\nname: { en: A pack }\nversion: 1.0.0\n\
+                    requires: { plugins: [{ id: local-files }] }\n";
+    std::fs::write(pack.join("pack.yaml"), manifest).unwrap();
+    let screens = "schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements:\n      \
+                   wolf: { order: 10, label: The wolf, item: { source: local-files, path: tune.wav } }\n";
+    std::fs::write(pack.join("stories.yaml"), screens).unwrap();
+
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    let place = pack.display();
+    until("the log says the pack is left out", || {
+        node.log()
+            .contains(&format!("{place} is left out of the configuration"))
+    });
+    node.request(
+        "POST",
+        "/api/v1/commands/config.change",
+        r#"{"edits":[{"set":{"path":["packs","classic-tales","sources","local-files"],"value":"files"}}]}"#,
+    );
+    let noted = format!(
+        "{place} plays from the household's source 'files' of the plugin 'local-files', and names there 'tune.wav'"
+    );
+    until("the log says what the pack plays from", || {
+        node.log().contains(&noted)
+    });
+    node.request(
+        "POST",
+        "/api/v1/commands/config.change",
+        r#"{"edits":[{"set":{"path":["screens","tunes","placements","first","label"],"value":"From the panel"}}]}"#,
+    );
+    assert!(node.screen().contains(r#""label":"From the panel""#));
+    // Longer than the watcher takes to look at the files.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(node.log().matches(&noted).count(), 1, "{}", node.log());
+}
+
 /// The node says which of the household's sources a pack plays from, and what it names there, when it starts; a change
 /// of the files says it again only where it changed.
 #[test]

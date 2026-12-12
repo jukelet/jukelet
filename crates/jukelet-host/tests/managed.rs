@@ -71,7 +71,7 @@ fn running(name: &str) -> Running {
 
 impl Running {
     fn change(&mut self, edits: &[Edit]) -> Result<Layers, Error> {
-        self.managed.change(&mut self.node, &self.plugins, edits)
+        (self.managed.change(&mut self.node, &self.plugins, edits)).map(|(layers, _)| layers)
     }
 
     /// What the second key of the deck shows: the radio's tile.

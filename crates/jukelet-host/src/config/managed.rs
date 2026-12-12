@@ -8,7 +8,7 @@
 //! A person may edit the managed document as well; it is watched like the others. What they write there is
 //! kept, except comments: the program writes the document from its data.
 
-use super::{Diagnostic, Layer, Layers, Written};
+use super::{Diagnostic, Layer, Layers, Running, Written};
 use crate::node::{Node, Plugins};
 use jukelet_api::config::{Edit, Effect as Told, Overridden, Override as ToldOverride, Place};
 use jukelet_api::error::{Error, ErrorKind};
@@ -138,7 +138,7 @@ impl Managed {
 
     /// Makes a change: edits the managed document, validates the configuration that results as a whole, has
     /// the node apply it, and puts the document in its place. Returns the layers as they are now, for whoever
-    /// watches the files.
+    /// watches the files, and what runs of them, with the packs left out and what is said of those that run.
     ///
     /// Everything that can fail without touching the node comes first: the document is written beside its
     /// place, and made durable, before the node is asked. A state folder that cannot be written is therefore
@@ -150,7 +150,7 @@ impl Managed {
         node: &mut Node,
         plugins: &dyn Plugins,
         edits: &[Edit],
-    ) -> Result<Layers, Error> {
+    ) -> Result<(Layers, Running), Error> {
         let invalid = |problems: Vec<Diagnostic>| Error {
             kind: ErrorKind::Validation,
             message: lines(problems.iter().map(ToString::to_string)),
@@ -161,7 +161,8 @@ impl Managed {
             Refusal::Unreadable(problems) => unreadable(&problems),
         })?;
         // A pack that fails its checks is left out, as it is when the files change.
-        let config = layers.running().map_err(invalid)?.config;
+        let running = layers.running().map_err(invalid)?;
+        let config = &running.config;
         let not_kept = |error: std::io::Error, then: &str| Error {
             kind: ErrorKind::Unavailable,
             message: format!(
@@ -175,7 +176,7 @@ impl Managed {
             return Err(not_kept(error, "nothing was changed"));
         }
         let before = node.config().clone();
-        if let Err(reasons) = node.apply(&config, plugins) {
+        if let Err(reasons) = node.apply(config, plugins) {
             let _ = std::fs::remove_file(self.beside());
             return Err(Error {
                 kind: ErrorKind::Unavailable,
@@ -195,7 +196,7 @@ impl Managed {
             };
             return Err(not_kept(error, &back));
         }
-        Ok(layers)
+        Ok((layers, running))
     }
 
     /// What the managed document overrides in the layers below it, as the API tells it.
