@@ -234,7 +234,8 @@ fn entries_without_their_pair_are_taken_as_they_are() {
 }
 
 /// A period gives the plays that started on its household dates, both ends in it; a play from before the node read a
-/// clock is in none. A date that is not one is refused.
+/// clock is in none, and the answer counts it. A date that is not one, and a period that ends before it begins, are
+/// refused.
 #[test]
 fn a_period_gives_the_plays_that_started_on_its_dates() {
     let entries = [
@@ -270,17 +271,41 @@ fn a_period_gives_the_plays_that_started_on_its_dates() {
         titles(&mut node, Some("2026-12-02"), Some("2026-12-02")),
         ["Song 3"]
     );
-    let refused = node.history_list(
-        &Caller::local(),
-        &List {
-            from: Some("yesterday".into()),
+    // The answer counts the play without a date that it left out, and one without a period gives it.
+    let undated = |node: &mut Node, from: Option<&str>| {
+        let query = List {
+            from: from.map(Into::into),
             ..list("mia")
-        },
-    );
-    let refused = refused.expect_err("a date is refused");
+        };
+        read(node, &query).undated
+    };
+    assert_eq!(undated(&mut node, Some("2026-12-02")), Some(1));
+    assert_eq!(undated(&mut node, None), None);
+    let mut refused = |from: &str, to: Option<&str>| {
+        let query = List {
+            from: Some(from.into()),
+            to: to.map(Into::into),
+            ..list("mia")
+        };
+        let refused = node.history_list(&Caller::local(), &query);
+        let refused = refused.expect_err("the period is refused");
+        (refused.kind, refused.reason, refused.message)
+    };
     assert_eq!(
-        (refused.kind, refused.reason.as_deref()),
-        (ErrorKind::Validation, Some("not-a-date"))
+        refused("yesterday", None),
+        (
+            ErrorKind::Validation,
+            Some("not-a-date".into()),
+            "'from' is a date as in 2026-12-03, not 'yesterday'".into()
+        )
+    );
+    assert_eq!(
+        refused("2026-12-03", Some("2026-12-01")),
+        (
+            ErrorKind::Validation,
+            Some("not-a-period".into()),
+            "the period from 2026-12-03 to 2026-12-01 ends before it begins".into()
+        )
     );
 }
 
