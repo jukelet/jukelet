@@ -739,7 +739,7 @@ fn json(value: impl Serialize) -> serde_json::Value {
 }
 
 /// Opens the listener of the API at `address`. `[::]` takes both families where the system can, and every IPv4
-/// interface where it has no IPv6.
+/// interface where it has no IPv6; any other failure, as a port in use, is answered as it is.
 fn bind(address: SocketAddr) -> std::io::Result<std::net::TcpListener> {
     use socket2::{Domain, Protocol, Socket, Type};
     if !(address.is_ipv6() && address.ip().is_unspecified()) {
@@ -755,7 +755,20 @@ fn bind(address: SocketAddr) -> std::io::Result<std::net::TcpListener> {
         socket.listen(1024)?;
         Ok::<_, std::io::Error>(std::net::TcpListener::from(socket))
     })();
-    both.or_else(|_| std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, address.port())))
+    both.or_else(|error| match no_ipv6(&error) {
+        true => std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, address.port())),
+        false => Err(error),
+    })
+}
+
+/// Whether `error`, of opening a socket of IPv6, says that the system has no IPv6: no such family
+/// (`EAFNOSUPPORT`), or no such address (`EADDRNOTAVAIL`, as where IPv6 is turned off).
+fn no_ipv6(error: &std::io::Error) -> bool {
+    #[cfg(unix)]
+    let no_family = error.raw_os_error() == Some(nix::errno::Errno::EAFNOSUPPORT as i32);
+    #[cfg(not(unix))]
+    let no_family = false;
+    no_family || error.kind() == std::io::ErrorKind::AddrNotAvailable
 }
 
 fn router(api: Api, pages: Pages) -> Router {
@@ -1916,7 +1929,7 @@ mod local {
 #[cfg(test)]
 mod callers {
     use super::access::{Access, Local, Network, Subnet};
-    use super::{Api, Ask, Call, Message, Pages, router};
+    use super::{Api, Ask, Call, Message, Pages, bind, no_ipv6, router};
     use crate::caller::Caller;
     use crate::users::{Role, Users};
     use axum::body::Body;
@@ -2126,6 +2139,26 @@ mod callers {
         assert_eq!(answered(tile), (401, None));
         let media = sent_from("192.0.2.20:50000", "GET", "/media/anything.mp3", &lan, "");
         assert_eq!(answered(media), (401, None));
+    }
+
+    #[test]
+    fn every_interface_falls_back_to_ipv4_only_where_the_system_has_no_ipv6() {
+        use std::io::{Error, ErrorKind};
+        #[cfg(unix)]
+        assert!(no_ipv6(&Error::from_raw_os_error(
+            nix::errno::Errno::EAFNOSUPPORT as i32
+        )));
+        assert!(no_ipv6(&Error::from(ErrorKind::AddrNotAvailable)));
+        assert!(!no_ipv6(&Error::from(ErrorKind::AddrInUse)));
+        assert!(!no_ipv6(&Error::from(ErrorKind::PermissionDenied)));
+        // A port in use is said, not taken on IPv4 alone.
+        let first = bind("[::]:0".parse().unwrap()).unwrap();
+        let port = first.local_addr().unwrap().port();
+        let again = bind(SocketAddr::new(
+            std::net::Ipv6Addr::UNSPECIFIED.into(),
+            port,
+        ));
+        assert_eq!(again.unwrap_err().kind(), ErrorKind::AddrInUse);
     }
 
     #[test]
