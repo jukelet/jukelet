@@ -57,7 +57,7 @@ other sessions numbered theirs.
 | D321 | The address: `docs.jukelet.org` or `jukelet.org/docs` | `docs.jukelet.org` | B1 | decided by the owner on 2026-12-11: `docs.jukelet.org` |
 | D322 | Accepted ADRs that name a plan get a link to it at a fixed revision, the one change of an accepted ADR besides its status | Allow it once | A1 | decided by the owner on 2026-12-11: allowed |
 | D323 | When what the plans know moves to the site: from now on, or in 0.8 as the roadmap says | From now on | A2 | decided by the owner on 2026-12-11: from now on |
-| D324 | Accept ADR 0041 (publication from this repository by Cloudflare Workers, two versions, generated reference, tested recipes) | Accept | B1 | open |
+| D324 | Accept ADR 0041 (publication from this repository by Cloudflare Workers, two versions, generated reference, tested recipes) | Accept | B1 | decided by the owner on 2026-12-12: accepted |
 
 ## 3. Rules for every row
 
