@@ -1,7 +1,7 @@
-//! `jukelet config`: a configuration on disk, read as a node reads it (ADR 0005).
+//! `jukelet config`: a configuration on disk, read as a node reads it (ADR 0005), and the schema it is written to.
 
 use crate::Said;
-use jukelet_host::config::{Diagnostic, Effect, Layers, LeftOut, Overridden, folder_of};
+use jukelet_host::config::{Diagnostic, Effect, Layers, LeftOut, Overridden, folder_of, schema};
 use jukelet_host::pictures;
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -313,4 +313,46 @@ pub fn diff(files: &Path, managed: &Path, packs: Option<&Path>) -> Said {
         problems,
         notes,
     }
+}
+
+/// `config schema`: the JSON Schema of the configuration, whole or one section. Without `node` it is this program's,
+/// from its own build; with `node` it is what that node answers to `config.schema`, the schema of the program that
+/// reads the household's configuration, where the two are of different builds.
+pub fn schema(section: Option<&str>, node: Option<&str>) -> Said {
+    let printed = match (node, section) {
+        // The generated file, as it is written.
+        (None, None) => Ok(schema::TEXT.to_owned()),
+        (None, Some(section)) => (schema::section(section))
+            .map(|schema| pretty(&schema))
+            .map_err(|refused| refused.to_string()),
+        (Some(node), section) => {
+            let argument = match section {
+                None => Ok(String::new()),
+                Some(section) => serde_urlencoded::to_string([("section", section)])
+                    .map(|encoded| format!("?{encoded}"))
+                    .map_err(|error| error.to_string()),
+            };
+            argument.and_then(|argument| {
+                crate::status::query_or_reason(node, "config.schema", &argument)
+                    .map(|schema| pretty(&schema))
+                    .map_err(|problem| problem.said)
+            })
+        }
+    };
+    match printed {
+        Ok(out) => Said {
+            out,
+            ..Said::default()
+        },
+        Err(problem) => Said {
+            problems: format!("jukelet: {problem}\n"),
+            ..Said::default()
+        },
+    }
+}
+
+/// A schema as indented JSON, as the generated file writes it, with a line's end after it.
+fn pretty(schema: &Value) -> String {
+    let text = serde_json::to_string_pretty(schema).expect("a schema is plain data");
+    format!("{text}\n")
 }

@@ -2,7 +2,8 @@
 //!
 //! `jukelet config` reads the documents of a configuration from disk, as `jukeletd run` does, and needs no
 //! running node: `check` says whether they would be applied, `show` prints what they merge to, and `diff`
-//! lists what the managed layer overrides (ADR 0005). `jukelet status` asks a running node what it has,
+//! lists what the managed layer overrides (ADR 0005); `schema` prints the JSON Schema they are written to, this
+//! program's or a node's (F-CFG-2). `jukelet status` asks a running node what it has,
 //! `jukelet matrix` which of the items it knows of its sources each of its outputs plays (F-OUT-5),
 //! `jukelet counters reset` sets a count of a limit to 0 there (D108), and `jukelet rules log` prints what its rules
 //! did (D104). `jukelet accounts` lists what the node has to say about the accounts of its sources, signs one in,
@@ -31,6 +32,7 @@ const USAGE: &str = "\
 Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>]
        jukelet config show [--effective] <configuration> [--managed <file>] [--packs <folder>] [--origins]
        jukelet config diff <configuration> --managed <file> [--packs <folder>]
+       jukelet config schema [--section <section>] [--node <host:port>]
        jukelet pack check <folder>
        jukelet status [--node <host:port>]
        jukelet matrix [--node <host:port>]
@@ -52,6 +54,10 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
   config show    Print the effective configuration: what the layers merge to. It is printed as JSON, which
                  is YAML too. With --origins, one line per value, with the document and line that says it.
   config diff    List what the managed file overrides in the configuration, value by value.
+  config schema  Print the JSON Schema of the configuration, with which an editor of YAML checks and completes
+                 it: the whole, or with --section one section, as rules, with the definitions it uses. Without
+                 --node it is this program's and no node is asked; with --node it is that node's, the one that
+                 reads the household's configuration, which may be of another version than this program.
   pack check     Read a content pack in a folder, its manifest pack.yaml and its documents, and say whether it
                  may be imported, or what is wrong with it, with file and line. Nothing is imported.
   status         Ask a running node for its surfaces and outputs and what they do now.
@@ -115,6 +121,10 @@ enum Command {
         files: PathBuf,
         managed: PathBuf,
         packs: Option<PathBuf>,
+    },
+    Schema {
+        section: Option<String>,
+        node: Option<String>,
     },
     PackCheck {
         folder: PathBuf,
@@ -418,7 +428,23 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
         Some("config") => {
             let action = arguments
                 .next()
-                .ok_or("config needs one of: check, show, diff")?;
+                .ok_or("config needs one of: check, show, diff, schema")?;
+            if action == "schema" {
+                let (mut section, mut node) = (None, None);
+                while let Some(argument) = arguments.next() {
+                    match argument {
+                        "--section" => {
+                            section =
+                                Some(arguments.next().ok_or("--section needs a value")?.into());
+                        }
+                        "--node" => {
+                            node = Some(arguments.next().ok_or("--node needs a value")?.into())
+                        }
+                        other => return Err(format!("config schema has no argument '{other}'")),
+                    }
+                }
+                return Ok(Command::Schema { section, node });
+            }
             if !["check", "show", "diff"].contains(&action) {
                 return Err(format!("there is no command 'config {action}'"));
             }
@@ -510,6 +536,9 @@ fn main() -> ExitCode {
             managed,
             packs,
         }) => config::diff(&files, &managed, packs.as_deref()),
+        Ok(Command::Schema { section, node }) => {
+            config::schema(section.as_deref(), node.as_deref())
+        }
         Ok(Command::PackCheck { folder }) => pack::check(&folder),
         Ok(Command::Status { node }) => status::status(&node),
         Ok(Command::Matrix { node }) => matrix::matrix(&node),
@@ -587,6 +616,22 @@ mod tests {
     #[test]
     fn the_command_line() {
         assert_eq!(command(""), Ok(Command::Help));
+        assert_eq!(
+            command("config schema"),
+            Ok(Command::Schema {
+                section: None,
+                node: None
+            })
+        );
+        assert_eq!(
+            command("config schema --node box.lan:7878 --section rules"),
+            Ok(Command::Schema {
+                section: Some("rules".into()),
+                node: Some("box.lan:7878".into())
+            })
+        );
+        assert!(command("config schema rules").is_err());
+        assert!(command("config schema --section").is_err());
         assert_eq!(command("--version"), Ok(Command::Version));
         assert_eq!(
             command("accounts notices --node box.lan:7878"),
@@ -691,7 +736,7 @@ mod tests {
         );
         assert_eq!(
             command("config"),
-            Err("config needs one of: check, show, diff".into())
+            Err("config needs one of: check, show, diff, schema".into())
         );
         assert_eq!(
             command("config undo"),
