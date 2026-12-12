@@ -2494,7 +2494,7 @@ fn an_integration_cannot_press_its_way_to_a_profile() {
 
 /// Every field of `node.overview`, as its OpenAPI schema has it, and whether an integration is told it as it is or is
 /// told `not shown to an integration` in place of a text of the host's.
-const OVERVIEW: [(&str, Told); 33] = [
+const OVERVIEW: [(&str, Told); 34] = [
     ("default-output", Told::AsItIs),
     ("failed[].again-in-s", Told::AsItIs),
     ("failed[].failure", Told::NotShown),
@@ -2517,6 +2517,7 @@ const OVERVIEW: [(&str, Told); 33] = [
     ("sources[].accounts[].known", Told::AsItIs),
     ("sources[].accounts[].label", Told::AsItIs),
     ("sources[].accounts[].signed-in", Told::AsItIs),
+    ("sources[].plugin", Told::AsItIs),
     ("sources[].refuses", Told::AsItIs),
     ("sources[].source", Told::AsItIs),
     ("state-replaced.damage", Told::NotShown),

@@ -1402,6 +1402,7 @@ impl Node {
                 .filter(|(key, source)| !source.accounts.is_empty() || self.refusing.contains(*key))
                 .map(|(key, source)| SourceDetails {
                     source: key.clone(),
+                    plugin: source.plugin.to_string(),
                     refuses: self.refusing.contains(key),
                     accounts: (source.accounts.iter())
                         .map(|(account, written)| AccountDetails {

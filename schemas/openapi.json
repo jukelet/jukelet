@@ -4190,6 +4190,10 @@
             },
             "type": "array"
           },
+          "plugin": {
+            "description": "The plugin that runs it, as the configuration names it: what the source's service asks of a household, as an\napp of its own at the service, depends on it.",
+            "type": "string"
+          },
           "refuses": {
             "description": "Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is\nsigned out, the tiles of all its items show \"authorisation needed\", whoever listens: the source has no\naccounts in the configuration, or reports as signed in an account that its service refuses.",
             "type": "boolean"
@@ -4200,6 +4204,7 @@
         },
         "required": [
           "source",
+          "plugin",
           "accounts",
           "refuses"
         ],

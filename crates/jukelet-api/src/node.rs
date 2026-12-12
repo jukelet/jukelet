@@ -233,6 +233,9 @@ pub struct SourceRequests {
 pub struct SourceDetails {
     #[schemars(with = "String")]
     pub source: ConfigKey,
+    /// The plugin that runs it, as the configuration names it: what the source's service asks of a household, as an
+    /// app of its own at the service, depends on it.
+    pub plugin: String,
     /// Its accounts, in the order of their keys.
     pub accounts: Vec<AccountDetails>,
     /// Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is

@@ -2583,6 +2583,11 @@ export interface components {
             /** @description Its accounts, in the order of their keys. */
             accounts: components["schemas"]["AccountDetails"][];
             /**
+             * @description The plugin that runs it, as the configuration names it: what the source's service asks of a household, as an
+             *     app of its own at the service, depends on it.
+             */
+            plugin: string;
+            /**
              * @description Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is
              *     signed out, the tiles of all its items show "authorisation needed", whoever listens: the source has no
              *     accounts in the configuration, or reports as signed in an account that its service refuses.
