@@ -1291,7 +1291,7 @@
             ]
           },
           "failure": {
-            "description": "What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew.",
+            "description": "What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew, as\nthe log says it: without what grants access to an address or a secret an integration was handed, and cut to\n500 characters. An integration that asks is told `not shown to an integration` in its place.",
             "type": "string"
           },
           "failures": {

@@ -1183,7 +1183,11 @@ export interface components {
              *     makes it anew only when it starts again or the configuration changes the instance.
              */
             "again-in-s"?: number | null;
-            /** @description What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew. */
+            /**
+             * @description What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew, as
+             *     the log says it: without what grants access to an address or a secret an integration was handed, and cut to
+             *     500 characters. An integration that asks is told `not shown to an integration` in its place.
+             */
             failure: string;
             /**
              * Format: uint32

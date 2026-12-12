@@ -160,6 +160,31 @@ fn with_secrets(settings: &Settings, identity: Option<&Identity>) -> Result<Sett
         .collect()
 }
 
+/// The secrets that the settings name with `{ secret: <name> }`, at any depth, as the identity data holds them; none
+/// that it does not hold.
+fn secrets_named(settings: &Settings, identity: Option<&Identity>) -> Vec<String> {
+    fn find(value: &serde_json::Value, identity: &Identity, secrets: &mut Vec<String>) {
+        use serde_json::Value;
+        match value {
+            Value::Object(map) => match (map.len(), map.get("secret")) {
+                (1, Some(Value::String(name))) => {
+                    secrets.extend(identity.secret(name).map(str::to_owned));
+                }
+                _ => (map.values()).for_each(|value| find(value, identity, secrets)),
+            },
+            Value::Array(values) => {
+                (values.iter()).for_each(|value| find(value, identity, secrets))
+            }
+            _ => {}
+        }
+    }
+    let mut secrets = Vec::new();
+    if let Some(identity) = identity {
+        (settings.values()).for_each(|value| find(value, identity, &mut secrets));
+    }
+    secrets
+}
+
 /// The topic an event of the stream is of.
 fn topic(event: &Event) -> Topic {
     match event {
@@ -240,6 +265,17 @@ impl Node {
             asked,
             started: false,
         })
+    }
+
+    /// `said` without the secrets that the settings of the integration `key` name and the identity data holds, each
+    /// left out as from the reason an HTTP request of the configuration failed: what an integration says when it
+    /// fails may hold what it was handed, as a password, and the node says it in its log and in `node.overview`.
+    pub(super) fn without_secrets(&self, key: &ConfigKey, said: String) -> String {
+        let Some(made) = self.integrations.get(key) else {
+            return said;
+        };
+        let secrets = secrets_named(&made.instance.settings, self.identity.as_deref());
+        super::redacted(said, &secrets)
     }
 
     /// Hands every integration what changed since the last step, a new one the state the node last reported first;

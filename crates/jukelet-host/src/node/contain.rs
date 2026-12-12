@@ -34,6 +34,7 @@
 //! hangs is not contained here: it holds the node's thread until it returns.
 
 use super::{Node, Plugins, SourceInstance, new_output, new_surface};
+use crate::caller::Caller;
 use crate::watch;
 use jukelet_api::node::{FailedInstance, InstanceKind};
 use jukelet_core::Input;
@@ -73,6 +74,23 @@ pub(super) fn repeats_a_failure(line: &str) -> bool {
 const MAKING: &str = "making";
 /// The call of a failure of an instance that the program could not make anew, for a reason it gave.
 const REMAKING: &str = "remaking";
+
+/// How many characters of what happened to an instance `node.overview` says at most; the log says all of it.
+const SHOWN_AT_MOST: usize = 500;
+
+/// What `node.overview` says to an integration in place of what happened to an instance.
+pub(super) const NOT_SHOWN: &str = "not shown to an integration";
+
+/// What happened to an instance as `node.overview` says it: as the log says it, without what grants access to an
+/// address ([`jukelet_plugin_api::log::text`]), and cut to [`SHOWN_AT_MOST`] characters and `…`, as a panic may say
+/// anything at any length.
+fn shown(happened: &str) -> String {
+    let shown = jukelet_plugin_api::log::text(happened);
+    match shown.char_indices().nth(SHOWN_AT_MOST) {
+        Some((end, _)) => format!("{}…", &shown[..end]),
+        None => shown,
+    }
+}
 
 /// The call, for the watchdog, that drops an instance: a plugin may let go of a device or a connection there, and take
 /// its time.
@@ -691,7 +709,11 @@ impl Node {
             .collect();
         // An integration has nothing the node must take for gone: what it asked and was not performed is dropped
         // with it, unanswered, and the instance made anew is handed the state the node last reported, as a new one is.
-        for (key, failure) in integrations {
+        // What it said may hold a secret it was handed in its settings, which is said neither in the log nor in
+        // `node.overview`.
+        for (key, Failure { call, said }) in integrations {
+            let said = self.without_secrets(&key, said);
+            let failure = Failure { call, said };
             let next = self.note_failure(Named::Integration(key.clone()), &failure);
             let plugin = &self.integrations[&key].instance.plugin;
             self.log.push(format!(
@@ -718,7 +740,7 @@ impl Node {
     fn note_failure(&mut self, named: Named, failure: &Failure) -> Option<Duration> {
         let now = self.running;
         let restarts = self.restarts.entry(named).or_default();
-        restarts.failed(now, failure.happened())
+        restarts.failed(now, shown(&failure.happened()))
     }
 
     /// The items the configuration places of a source that failed are unavailable, as items it does not have, and are
@@ -1001,7 +1023,10 @@ impl Node {
                     self.log.push(format!("{what} was made anew"));
                 }
             }
-            Err(unmade) => self.not_made_anew(Named::Integration(key), &what, unmade.reason()),
+            Err(unmade) => {
+                let reason = self.without_secrets(&key, unmade.reason());
+                self.not_made_anew(Named::Integration(key), &what, reason);
+            }
         }
     }
 
@@ -1018,8 +1043,11 @@ impl Node {
         }
     }
 
-    /// The instances that failed and do not run now, as `node.overview` describes them.
-    pub(super) fn failed_instances(&self) -> Vec<FailedInstance> {
+    /// The instances that failed and do not run now, as `node.overview` describes them to `caller`. What happened to
+    /// each is said to an integration as [`NOT_SHOWN`]: what a plugin said may hold anything it was handed or saw, as
+    /// the key of a private profile in an event, and whoever reaches an integration's service reads what it is told.
+    pub(super) fn failed_instances(&self, caller: &Caller) -> Vec<FailedInstance> {
+        let told = caller.integration_key().is_none();
         let now = self.running;
         let mut failed: Vec<FailedInstance> = Vec::new();
         for (named, restarts) in &self.restarts {
@@ -1081,7 +1109,10 @@ impl Node {
                 name,
                 station,
                 plugin: plugin.to_string(),
-                failure: restarts.last.clone(),
+                failure: match told {
+                    true => restarts.last.clone(),
+                    false => NOT_SHOWN.into(),
+                },
                 failures: u32::try_from(restarts.failures()).unwrap_or(u32::MAX),
                 again_in_s,
             });

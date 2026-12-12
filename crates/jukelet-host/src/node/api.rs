@@ -1014,7 +1014,7 @@ impl Node {
     }
 
     /// `node.overview`: the surfaces and outputs of the node.
-    pub fn overview(&self, _caller: &Caller) -> Described {
+    pub fn overview(&self, caller: &Caller) -> Described {
         let surfaces = self
             .surfaces
             .values()
@@ -1057,7 +1057,7 @@ impl Node {
                 .expect("the node runs only a configuration whose outputs are named"),
             station_details,
             keeps_changes: self.configuration.is_some(),
-            failed: self.failed_instances(),
+            failed: self.failed_instances(caller),
             state_replaced: self.state_replaced.clone(),
             snapshots_failed: (self.snapshots_failed.as_ref())
                 .map(|failed| {

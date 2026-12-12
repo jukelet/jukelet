@@ -121,7 +121,9 @@ pub struct FailedInstance {
     pub station: Option<ConfigKey>,
     /// Its plugin, as the configuration names it.
     pub plugin: String,
-    /// What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew.
+    /// What happened to it last: the call it panicked in and what the panic said, or why it could not be made anew, as
+    /// the log says it: without what grants access to an address or a secret an integration was handed, and cut to
+    /// 500 characters. An integration that asks is told `not shown to an integration` in its place.
     pub failure: String,
     /// How many times it failed within ten minutes of its last failure.
     pub failures: u32,

@@ -28,7 +28,8 @@ minutes, up to five minutes. After five failures within ten minutes it gives up 
 plugin's own settings change; reloading the same configuration does not bring it back. An output that is back within
 ten minutes of its last failure is asked to stop what Jukelet was playing on its speakers when it failed; whether it
 can depends on the plugin. The API's `node.overview` lists each plugin that is set aside under `failed`, with what
-happened and when it is tried again; the WebUI does not show it yet.
+happened and when it is tried again; the WebUI does not show it yet. What happened is said as the log says it, without
+passwords, and cut short; an integration that asks is told which plugin it is, not what happened.
 
 A plugin that hangs is not set aside: the node waits until it answers, and takes no press meanwhile. Once a call has
 held the node for a second, the log names the plugin and the call, and says so again when the call returns. A request

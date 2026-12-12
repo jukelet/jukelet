@@ -43,8 +43,8 @@ struct Simulated {
     bridge: RefCell<Option<Made>>,
     /// How many turns the eager integration was given.
     turns: Rc<std::cell::Cell<u32>>,
-    /// Whether the simulated integration panics as it is made.
-    breaking: std::cell::Cell<bool>,
+    /// What the simulated integration panics with as it is made, if it does.
+    breaking: RefCell<Option<String>>,
 }
 
 /// An integration that asks the node to switch the profile at every turn.
@@ -166,8 +166,8 @@ impl Plugins for Simulated {
         if plugin.as_str() != "simulated-integration" {
             return Err(format!("no integration '{plugin}' here"));
         }
-        if self.breaking.get() {
-            panic!("the bridge is broken");
+        if let Some(said) = self.breaking.borrow().as_deref() {
+            panic!("{said}");
         }
         let bridge = Rc::new(RefCell::new(SimulatedIntegration::new(host)));
         let faults = Faults::new();
@@ -1987,7 +1987,7 @@ fn an_integration_that_keeps_failing_is_given_up() {
     node.pump();
     node.pump();
     node.take_lines();
-    plugins.breaking.set(true);
+    *plugins.breaking.borrow_mut() = Some("the bridge is broken".into());
     for (waited, next) in [(1, 2), (2, 4), (4, 8)] {
         wait_and_make_anew(&mut node, &plugins, Duration::from_secs(waited));
         assert_eq!(
@@ -2020,7 +2020,7 @@ fn an_integration_that_keeps_failing_is_given_up() {
     );
 
     // Given up, it is not made anew as time goes by, also once it could be.
-    plugins.breaking.set(false);
+    *plugins.breaking.borrow_mut() = None;
     let before = plugins.bridge();
     wait_and_make_anew(&mut node, &plugins, Duration::from_secs(15 * 60));
     assert!(Rc::ptr_eq(&plugins.bridge(), &before));
@@ -2037,6 +2037,104 @@ fn an_integration_that_keeps_failing_is_given_up() {
     assert_eq!(node.apply(&changed, &plugins), Ok(true));
     assert!(!Rc::ptr_eq(&plugins.bridge(), &before));
     assert_eq!(node.overview(&Caller::local()).failed, []);
+}
+
+/// A node whose integration 'bridge', with the secret 'broker-password' in its settings, panicked in its turn and
+/// then, as it was made anew, with `said`; with the scratch folder of its identity data.
+fn bridge_that_said(said: &str) -> (Node, Simulated, Scratch) {
+    let named = ", settings: { login: { user: jukelet, password: { secret: broker-password } } }";
+    let config = parse(&bridged(named), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let folder = scratch(&format!("integration-said-{}", said.len()));
+    let mut identity = crate::identity::Identity::open(&folder.0).unwrap();
+    identity
+        .set_secret("broker-password", "made-up-password")
+        .unwrap();
+    node.use_identity(identity);
+    node.integrate(&plugins);
+    node.pump();
+    bridge_faults(&plugins).arm("integration.poll", Fault::Panic);
+    node.pump();
+    node.pump();
+    node.take_lines();
+    *plugins.breaking.borrow_mut() = Some(said.into());
+    wait_and_make_anew(&mut node, &plugins, Duration::from_secs(1));
+    (node, plugins, folder)
+}
+
+/// What an integration said when it failed is said in the log and in `node.overview` without a secret it was handed
+/// and without what grants access to an address, as the log says every line.
+#[test]
+fn what_a_failed_integration_said_is_shown_without_secrets() {
+    let said = "lost mqtt://jukelet:made-up-password@broker.example:1883/?token=made-up-token: refused \
+                made-up-password";
+    let (node, _plugins, _folder) = bridge_that_said(said);
+    let mut node = node;
+    let lines = node.take_lines();
+    let shown = "lost mqtt://…@broker.example:1883/?…: refused [secret]";
+    assert!(
+        matches!(lines.as_slice(), [line] if line.contains(shown)),
+        "{lines:?}"
+    );
+    let failed = node.overview(&Caller::local()).failed;
+    assert_eq!(
+        (failed.iter())
+            .map(|failed| failed.failure.as_str())
+            .collect::<Vec<_>>(),
+        [format!("panicked while it was made: {shown}")]
+    );
+}
+
+/// What a plugin said when it failed is cut to 500 characters in `node.overview`, however long it is; the log says
+/// all of it.
+#[test]
+fn what_a_failed_plugin_said_is_bounded_in_the_overview() {
+    let said = "x".repeat(10_000);
+    let (mut node, _plugins, _folder) = bridge_that_said(&said);
+    let lines = node.take_lines();
+    assert!(
+        matches!(lines.as_slice(), [line] if line.contains(&said)),
+        "{lines:?}"
+    );
+    let failed = node.overview(&Caller::local()).failed;
+    let [failed] = failed.as_slice() else {
+        panic!("{failed:?}");
+    };
+    let shown = format!("panicked while it was made: {}", "x".repeat(10_000));
+    let shown: String = shown.chars().take(500).collect();
+    assert_eq!(failed.failure, format!("{shown}…"));
+}
+
+/// An integration is not told what a plugin said when it failed, whatever it said: it is told which instance failed,
+/// and `not shown to an integration` in place of what happened.
+#[test]
+fn an_integration_is_not_told_what_a_failed_plugin_said() {
+    let said = "the profile 'made-up-private-profile' was not expected";
+    let (mut node, _plugins, _folder) = bridge_that_said(said);
+    let bridge: ConfigKey = "bridge".parse().unwrap();
+    let failed = node.overview(&Caller::integration(bridge.clone())).failed;
+    assert!(
+        matches!(failed.as_slice(), [FailedInstance { kind: InstanceKind::Integration, name, failure, .. }]
+            if name == "bridge" && failure == "not shown to an integration"),
+        "{failed:?}"
+    );
+    // As an integration asks it, through the plugin contract.
+    let other: ConfigKey = "other".parse().unwrap();
+    let asked = node
+        .operate_for_integration(&other, Kind::Query, "node.overview", "{}")
+        .unwrap();
+    let asked = asked.to_string();
+    assert!(
+        asked.contains("not shown to an integration") && !asked.contains("made-up-private-profile"),
+        "{asked}"
+    );
+    // A person who may see the node is told it.
+    let failed = node.overview(&Caller::local()).failed;
+    assert!(
+        failed[0].failure.contains("made-up-private-profile"),
+        "{failed:?}"
+    );
 }
 
 /// An integration that asks at every turn is given one turn at each step, though what it asks steps the node too.
