@@ -52,11 +52,14 @@ function span(seconds: number): string {
 }
 
 /** What happened to an instance, and what Jukelet does about it. */
-export function instanceSays(instance: FailedInstance): string {
+export function instanceSays(instance: FailedInstance, administers = true): string {
   const again = instance["again-in-s"];
   const times = instance.failures > 1 ? ` ${instance.failures} times within ten minutes` : "";
   if (again == null) {
-    return `It stopped working${times}, so Jukelet stopped trying. Press “Try again” when it should work again.`;
+    const what = administers
+      ? "Press “Try again” when it should work again."
+      : "Whoever looks after Jukelet can have it try again.";
+    return `It stopped working${times}, so Jukelet stopped trying. ${what}`;
   }
   if (instance.failures === 0 || again === 0) {
     return "Jukelet is starting it again.";

@@ -6,7 +6,8 @@ should know about. When nothing is wrong, there is no box. The page looks again 
 ![The box "Needs attention", with a speaker that stopped working, a repair and a copy not made](needs-attention.png)
 
 Each part says what happened and what to do. **Details** under it keeps Jukelet's own words, for whoever set up the
-jukebox.
+jukebox. The buttons **Try again** and **Remove notice** are there for whoever looks after Jukelet and signs in as its
+administrator; everyone else is told who can do it.
 
 ## A speaker, a music source, a button panel or a link stopped working
 
