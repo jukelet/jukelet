@@ -2,10 +2,18 @@
 //! namespace, below what the household writes, and refused where it says what a pack may not. A node leaves out a pack
 //! that fails its checks, whole, and runs the rest; a check of the configuration reports it.
 
+mod common;
+
+use common::Simulators;
+use jukelet_api::station::{Mode, StartMode};
 use jukelet_core::config::layers::Layer;
+use jukelet_core::{Event, ModeEnding};
 use jukelet_domain::id::ConfigKey;
+use jukelet_host::caller::Caller;
+use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Diagnostic, Layers, LeftOut};
+use jukelet_host::node::{Node, READ_CLOCK_EVERY};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -188,6 +196,151 @@ fn a_pack_s_folder_is_named_after_its_namespace() {
     assert_eq!(running.left_out.len(), 1);
     assert_eq!(running.left_out[0].path, misnamed);
     assert_eq!(said(&running.left_out[0].problems), expected);
+}
+
+/// A synchronised clock that stands at a time.
+struct At(u64);
+
+impl Clock for At {
+    fn read(&self) -> WallClock {
+        WallClock {
+            unix_ms: self.0,
+            synchronised: true,
+        }
+    }
+}
+
+/// 2026-12-03 12:00 UTC.
+const NOON: u64 = 1_796_299_200_000;
+const MINUTE: u64 = 60_000;
+
+/// A household with a deck, whose own screens name nothing of a pack.
+const WITH_A_DECK: &str = "\
+schema: 1
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Family, home: music }
+screens:
+  music: { name: Music }
+";
+
+/// A pack that ran and fails its checks on a change: a node leaves it out and runs on. Its screens leave the surfaces,
+/// which show the household's home; its mode that was active ends, as one the configuration no longer has; a timer it
+/// started runs on, and runs out at its time, as a timer is the station's. When it passes its checks again, it is back,
+/// and its mode is not active again until it is started.
+#[test]
+fn a_pack_that_ran_and_fails_on_a_change_leaves_and_comes_back() {
+    let folder = folder("reload", WITH_A_DECK);
+    let stories = STORIES.replace(
+        "    name: Quiet\n",
+        "    name: Quiet\n    screens: [stories]\n",
+    );
+    pack(
+        &folder,
+        "classic-tales",
+        &[("pack.yaml", MANIFEST), ("stories.yaml", &stories)],
+    );
+    let running = |folder: &Path| {
+        let running = read(folder).unwrap().running();
+        running.map_err(|problems| said(&problems)).unwrap()
+    };
+    let plugins = Simulators::default();
+    let mut node = Node::start(&running(&folder).config, &plugins, None).expect("the node starts");
+    node.use_clock(Box::new(At(NOON)));
+    node.advance(READ_CLOCK_EVERY);
+    let quiet = key("classic-tales/quiet");
+    let start = StartMode {
+        station: key("demo"),
+        mode: quiet.clone(),
+        until: None,
+        lasting: None,
+    };
+    node.start_mode(&Caller::local(), &start)
+        .expect("the mode starts");
+    node.pump();
+    let shown = |events: &[Event], screen: &str| {
+        events.iter().any(|event| {
+            matches!(event, Event::ScreenShown { screen: shown, .. } if shown.to_string() == screen)
+        })
+    };
+    let events = node.take_events();
+    assert!(shown(&events, "classic-tales/stories"), "{events:#?}");
+    // `calm` runs the pack's scene, which stops playback in 20 minutes with the pack's own timer.
+    let surface = plugins.surface.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    // A key with gestures waits to see whether a second press follows.
+    node.advance(Duration::from_secs(1));
+    let events = node.take_events();
+    let sleep = key("classic-tales/sleep");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::TimerStarted { timer, .. } if *timer == sleep
+        )),
+        "{events:#?}"
+    );
+
+    // The pack now names the household's screen, which a pack may not.
+    let outward = folder.join("state/packs/classic-tales/outward.yaml");
+    std::fs::write(&outward, BROKEN).unwrap();
+    let left = running(&folder);
+    assert_eq!(left.left_out.len(), 1);
+    assert_eq!(node.apply(&left.config, &plugins), Ok(true));
+    node.pump();
+    let events = node.take_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::ModeEnded { mode, why: ModeEnding::Removed, .. } if *mode == quiet
+        )),
+        "{events:#?}"
+    );
+    assert!(shown(&events, "music"), "{events:#?}");
+    let modes = node
+        .station_mode(
+            &Caller::local(),
+            &Mode {
+                station: key("demo"),
+            },
+        )
+        .unwrap();
+    assert_eq!(modes.active, None);
+
+    node.use_clock(Box::new(At(NOON + 21 * MINUTE)));
+    node.advance(READ_CLOCK_EVERY);
+    let events = node.take_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::TimerRanOut { timer, .. } if *timer == sleep
+        )),
+        "{events:#?}"
+    );
+
+    // It passes its checks again.
+    std::fs::remove_file(&outward).unwrap();
+    let back = running(&folder);
+    assert!(back.left_out.is_empty());
+    assert_eq!(node.apply(&back.config, &plugins), Ok(true));
+    node.pump();
+    let modes = node
+        .station_mode(
+            &Caller::local(),
+            &Mode {
+                station: key("demo"),
+            },
+        )
+        .unwrap();
+    assert_eq!(modes.active, None);
+    assert!(modes.modes.iter().any(|mode| mode.key == quiet));
 }
 
 /// A pack that refers to `music`, which the household defines, and a screen that is right.
