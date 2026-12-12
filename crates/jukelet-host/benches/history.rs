@@ -36,8 +36,8 @@
 //! - **a tick that folds the year**: the node folds a history a step of at most 1,000 entries at a tick until it has
 //!   caught up, and this measures every tick from the first until the year is folded, five times over, the totals
 //!   taken away before each;
-//! - **a tick that folds a minute**: ten plays of the last day, twenty entries, recorded in a minute, which the node
-//!   folds at the next fold of every minute;
+//! - **a tick that folds a quarter of an hour**: ten plays of the last day, twenty entries, recorded between two folds,
+//!   which the node makes every quarter of an hour;
 //! - **the last day from the start, with the index**: the same period as above, which the day index now begins at the
 //!   day's first play.
 //!
@@ -103,10 +103,11 @@ const ENDS_AHEAD: u64 = 500;
 /// How often the server lets the node take a step of its own.
 const TICK: Duration = Duration::from_millis(100);
 /// How often the node folds the histories into their totals.
+const FOLD_EVERY: Duration = Duration::from_secs(15 * 60);
 const MINUTE: Duration = Duration::from_secs(60);
-/// How many times the year is folded from the start, and how many minutes of plays are folded.
+/// How many times the year is folded from the start, and how many quarters of an hour of plays are folded.
 const CATCH_UPS: usize = 5;
-const MINUTES: u64 = 60;
+const FOLDS: u64 = 60;
 
 /// A household whose history is on, with Mia, whose history is the year, and Leo, whose history makes an answer read
 /// all it may.
@@ -523,7 +524,7 @@ fn forget_totals(reader: &mut SqliteStore) {
 /// The time of each tick from a fold that begins until the node has folded the histories of Mia and Leo.
 fn catch_up(node: &mut Node, reader: &SqliteStore) -> Vec<Duration> {
     let mut ticks = Vec::new();
-    let mut tick = MINUTE;
+    let mut tick = FOLD_EVERY;
     while !(folded(reader, "mia") && folded(reader, "leo")) {
         assert!(ticks.len() < 100, "the node folds the year");
         let started = Instant::now();
@@ -534,14 +535,14 @@ fn catch_up(node: &mut Node, reader: &SqliteStore) -> Vec<Duration> {
     ticks
 }
 
-/// The time of the tick at which the node folds the plays of Mia's that `reader` records in a minute, [`MINUTES`]
+/// The time of the tick at which the node folds the plays of Mia's that `reader` records between two folds, [`FOLDS`]
 /// times.
-fn minutes(node: &mut Node, reader: &mut SqliteStore) -> Vec<Duration> {
+fn quarters(node: &mut Node, reader: &mut SqliteStore) -> Vec<Duration> {
     let last_day = date(DAYS - 1);
     let mut session = DAYS * PLAYS_A_DAY;
     let mut ticks = Vec::new();
-    for minute in 0..MINUTES {
-        let at = NEW_YEAR + DAYS * DAY_MS - DAY_MS / 2 + minute * 60_000;
+    for fold in 0..FOLDS {
+        let at = NEW_YEAR + DAYS * DAY_MS - DAY_MS / 2 + fold * 900_000;
         let mut batch = Vec::new();
         for play in 0..10 {
             session += 1;
@@ -556,11 +557,11 @@ fn minutes(node: &mut Node, reader: &mut SqliteStore) -> Vec<Duration> {
             }
         }
         reader.apply(batch).unwrap();
-        let mut tick = MINUTE;
+        let mut tick = FOLD_EVERY;
         while !folded(reader, "mia") {
             assert!(
-                ticks.len() < 10 * MINUTES as usize,
-                "the node folds each minute"
+                ticks.len() < 10 * FOLDS as usize,
+                "the node folds every quarter of an hour"
             );
             let started = Instant::now();
             node.advance(tick);
@@ -948,16 +949,16 @@ fn main() -> ExitCode {
     }
     let indexed = measure(&mut node, &query("mia", Some(&last_day), None));
     let (answers, took, plays) = walk(&mut node, query("mia", Some(&last_day), None));
-    let minutes = minutes(&mut node, &mut reader);
+    let quarters = quarters(&mut node, &mut reader);
     println!(
-        "\nThe totals of the year, folded {CATCH_UPS} times from the start, and {MINUTES} minutes of ten plays each; in \
-         milliseconds.\n"
+        "\nThe totals of the year, folded {CATCH_UPS} times from the start, and {FOLDS} quarters of an hour of ten plays \
+         each; in milliseconds.\n"
     );
     println!("| Measured | Times | p50 | p95 | max | Budget (p95) |");
     println!("|---|---|---|---|---|---|");
     for (name, mut samples) in [
         ("A tick that folds the year", years),
-        ("A tick that folds a minute", minutes),
+        ("A tick that folds a quarter of an hour", quarters),
         ("The last day from the start, with the index", indexed),
     ] {
         samples.sort();

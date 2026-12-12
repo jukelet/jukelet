@@ -51,11 +51,11 @@ plays as JSON.
 
 ## Totals
 
-Every minute, and as it stops, the node adds what was played to each profile's totals: for each day, how many plays
-started and how long they were heard, in all and for each item, artist and series. A play counts to the day it started
-on, also when it ends after midnight. One with no end recorded counts no time, and one from before the node knew the
-time counts to no day. A day names at most 100 items, 100 artists and 100 series; what comes after them that day counts
-as *other*. Nothing shows the totals yet.
+Every quarter of an hour, and as it stops, the node adds what was played to each profile's totals: for each day, how
+many plays started and how long they were heard, in all and for each item, artist and series. A play counts to the day
+it started on, also when it ends after midnight. One with no end recorded counts no time, and one from before the node
+knew the time counts to no day. A day names at most 100 items, 100 artists and 100 series; what comes after them that
+day counts as *other*. Nothing shows the totals yet.
 
 The node goes on from where its totals stopped, after a power cut too, so a play is never counted twice, and it erases
 no play before the play counts in them. Where it cannot read a profile's totals, it says so in its log and adds nothing

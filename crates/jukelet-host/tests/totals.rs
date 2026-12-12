@@ -1,5 +1,5 @@
 //! The totals of each profile's history and its day index (ADR 0017, F-STAT-3, NF-REL-2): the node folds its
-//! histories at the start, every minute and as it shuts down, a bounded step at a tick, and keeps the totals with the
+//! histories at the start, every quarter of an hour and as it shuts down, a bounded step at a tick, and keeps the totals with the
 //! record of how far they go in one batch, so that each entry counts once; `history.list` begins a period where the
 //! day index says, with the same plays; a rebuild makes the totals again from the history.
 
@@ -49,7 +49,8 @@ screens:
 "#;
 
 const TICK: Duration = Duration::from_millis(20);
-const MINUTE: Duration = Duration::from_secs(60);
+/// How often the node folds its histories while it runs.
+const FOLD_EVERY: Duration = Duration::from_secs(15 * 60);
 
 /// A store the test shares with the node: it reads what the node kept, and may have the store refuse the batches of the
 /// fold.
@@ -191,10 +192,10 @@ fn plays(from: u64, to: u64, date: &str) -> Vec<Json> {
         .collect()
 }
 
-/// A minute of running, and the ticks after it at which the node folds the histories of Leo, Mia and the household,
-/// one a tick.
-fn a_minute(node: &mut Node) {
-    node.advance(MINUTE);
+/// A quarter of an hour of running, and the ticks after it at which the node folds the histories of Leo, Mia and the
+/// household, one a tick.
+fn a_fold(node: &mut Node) {
+    node.advance(FOLD_EVERY);
     for _ in 0..3 {
         node.advance(TICK);
     }
@@ -219,10 +220,10 @@ fn node_on(name: &str, store: &Watched) -> Node {
 }
 
 /// The node folds at its start a step of a thousand entries, and a step at each tick until the history is folded;
-/// then every minute what was recorded since, and as it shuts down what was recorded after that. The totals are those
+/// then every quarter of an hour what was recorded since, and as it shuts down what was recorded after that. The totals are those
 /// that a fold of the whole history at once gives.
 #[test]
-fn the_node_folds_at_its_start_every_minute_and_as_it_shuts_down() {
+fn the_node_folds_at_its_start_every_quarter_of_an_hour_and_as_it_shuts_down() {
     let store = Watched::default();
     store.record("mia", &plays(1, 1_200, "2026-12-03"));
     store.record("leo", &plays(1, 3, "2026-12-03"));
@@ -249,9 +250,9 @@ fn the_node_folds_at_its_start_every_minute_and_as_it_shuts_down() {
     assert_eq!(store.folded("mia"), Some(whole));
     assert_eq!(days[&"2026-12-03".parse().unwrap()].all.plays, 1_200);
 
-    // What is recorded afterwards waits for the next minute.
+    // What is recorded afterwards waits for the next fold.
     store.record("mia", &plays(1_201, 1_210, "2026-12-04"));
-    node.advance(MINUTE / 2);
+    node.advance(FOLD_EVERY - Duration::from_secs(60));
     for _ in 0..3 {
         node.advance(TICK);
     }
@@ -259,7 +260,7 @@ fn the_node_folds_at_its_start_every_minute_and_as_it_shuts_down() {
         store.folded("mia").map(|folded| folded.position),
         Some(2_400)
     );
-    node.advance(MINUTE / 2);
+    node.advance(Duration::from_secs(60));
     for _ in 0..3 {
         node.advance(TICK);
     }
@@ -296,8 +297,8 @@ fn a_fold_the_store_did_not_keep_is_made_again_once() {
     let _ = node.take_log();
     store.record("mia", &plays(11, 20, "2026-12-03"));
     store.refusing.set(true);
-    a_minute(&mut node);
-    a_minute(&mut node);
+    a_fold(&mut node);
+    a_fold(&mut node);
     assert_eq!(store.folded("mia").map(|folded| folded.position), Some(20));
     let said = node.take_log();
     let failed: Vec<&String> = (said.iter())
@@ -307,7 +308,7 @@ fn a_fold_the_store_did_not_keep_is_made_again_once() {
     assert!(failed[0].contains("the disk is full"), "{said:?}");
 
     store.refusing.set(false);
-    a_minute(&mut node);
+    a_fold(&mut node);
     assert_eq!(store.folded("mia").map(|folded| folded.position), Some(40));
     let (_, days) = store.folded_at_once("mia");
     assert_eq!(store.totals("mia"), days);
@@ -334,7 +335,7 @@ fn an_unreadable_record_of_the_fold_waits_for_a_rebuild() {
         .unwrap();
     let mut node = node_on("unreadable", &store);
     node.advance(TICK);
-    a_minute(&mut node);
+    a_fold(&mut node);
     assert_eq!(store.folded("leo").map(|folded| folded.position), Some(6));
     let said = node.take_log();
     let stopped: Vec<&String> = (said.iter())
@@ -354,7 +355,7 @@ fn an_unreadable_record_of_the_fold_waits_for_a_rebuild() {
         Some(date("2026-12-03"))
     );
     store.record("mia", &plays(4, 4, "2026-12-03"));
-    a_minute(&mut node);
+    a_fold(&mut node);
     let (whole, days) = store.folded_at_once("mia");
     assert_eq!(store.totals("mia"), days);
     assert_eq!(store.folded("mia"), Some(whole));
