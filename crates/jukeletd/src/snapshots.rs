@@ -428,7 +428,8 @@ fn migrates(found: i64, known: i64) -> bool {
 ///
 /// 1. What a start that a power cut stopped left is cleared first: the second name it tried for the database
 ///    ([`second_names`]), which holds the household's state as the database does, is taken away, and a replacement
-///    under way is finished.
+///    under way is finished. With none under way, the copy that a restore cut off was writing beside the database is
+///    taken away too: it holds a state that was never put in place, as history that the restore was to delete again.
 /// 2. When SQLite's quick check finds the database damaged, it is kept under another name and replaced, as this module
 ///    says. A database that a replacement put in place is checked too, unless the snapshot it was copied from passed
 ///    the integrity check just before.
@@ -463,6 +464,21 @@ pub fn at_start(state: &Path, now: SystemTime) -> Result<Option<StateReplaced>, 
             told(state, &decided)
         ));
         replaced = Some(decided);
+    } else {
+        // No restore runs while a node does, and a replacement writes the copy before it decides, so that a copy is
+        // left by one that was cut off; the database it was to replace is as it was.
+        let copy = backup::beside(&state.join(STATE_DATABASE), ".restored");
+        for leftover in
+            ["", "-wal", "-shm", "-journal", PARTIAL].map(|suffix| backup::beside(&copy, suffix))
+        {
+            if let Err(error) = backup::remove(&leftover) {
+                crate::say(&format!(
+                    "'{}', left by a restore or a replacement of the state database that stopped half-way, cannot \
+                     be deleted: {error}. It is not the state the node runs on: delete it",
+                    leftover.display()
+                ));
+            }
+        }
     }
     let database = state.join(STATE_DATABASE);
     if !exists(&database) {
@@ -1918,6 +1934,30 @@ mod tests {
         );
         // With none left, the start goes as before.
         assert_eq!(at_start(&state, day(1)).unwrap(), None);
+    }
+
+    /// The copy that a restore, or a replacement before it was decided, was writing when a power cut stopped it goes at
+    /// the next start, with the files SQLite keeps beside it: it holds a state that was never put in place. The
+    /// database stays as it was.
+    #[test]
+    fn a_copy_left_by_a_restore_cut_off_goes_at_the_next_start() {
+        let state = folder("restore-cut-off");
+        let database_path = state.join(STATE_DATABASE);
+        database(&database_path, b"the household's");
+        let copy = backup::beside(&database_path, ".restored");
+        database(&copy, b"put back");
+        let leftovers = ["", "-wal", "-shm", PARTIAL].map(|suffix| backup::beside(&copy, suffix));
+        for leftover in &leftovers[1..] {
+            std::fs::write(leftover, "left").unwrap();
+        }
+        assert_eq!(at_start(&state, day(1)).unwrap(), None);
+        for leftover in &leftovers {
+            assert!(!leftover.exists(), "{}", leftover.display());
+        }
+        assert_eq!(
+            marker(&database_path).as_deref(),
+            Some(&b"the household's"[..])
+        );
     }
 
     /// A replacement that a power cut stopped is finished at the next start, and the database it put in place is
