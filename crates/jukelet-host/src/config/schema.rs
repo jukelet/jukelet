@@ -7,7 +7,9 @@
 //! holds the file to it, so the schema is always that of the build that answers.
 //!
 //! A section's schema is a schema of its own: the section's part of the whole, with the definitions it uses and no
-//! others, so that a client that asks for one section refers to nothing outside its answer.
+//! others, so that a client that asks for one section refers to nothing outside its answer. It carries the whole's
+//! title and description too, which say what the schema does not check, so that a reader of one section learns that
+//! as a reader of the whole does.
 
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -40,7 +42,8 @@ pub fn sections() -> Vec<&'static str> {
 }
 
 /// The schema of one section of a document: its part of the whole, with the dialect of the whole and the definitions
-/// it uses, directly or through another definition.
+/// it uses, directly or through another definition. Its description is the section's, then the whole's, and its title
+/// names the section.
 pub fn section(name: &str) -> Result<Value, NoSuchSection> {
     let whole = whole();
     let Some(Value::Object(part)) = whole["properties"].get(name) else {
@@ -57,6 +60,18 @@ pub fn section(name: &str) -> Result<Value, NoSuchSection> {
         schema.insert("$schema".into(), dialect.clone());
     }
     schema.extend(part.clone());
+    if let Some(title) = whole.get("title").and_then(Value::as_str) {
+        let titled = Value::String(format!("{title}: the section `{name}`"));
+        schema.entry("title").or_insert(titled);
+    }
+    let described: Vec<&str> = [part.get("description"), whole.get("description")]
+        .into_iter()
+        .filter_map(|description| description?.as_str())
+        .collect();
+    if !described.is_empty() {
+        let description = described.join("\n\nOf the whole document, its schema says:\n\n");
+        schema.insert("description".into(), Value::String(description));
+    }
     if !used.is_empty() {
         let used = (used.into_iter())
             .filter_map(|name| Some((name.to_owned(), definitions.get(name)?.clone())))
@@ -135,10 +150,27 @@ mod tests {
             used
         );
         assert!(carried.len() < definitions.len());
-        assert_eq!(
-            rules["description"],
-            whole()["properties"]["rules"]["description"]
-        );
+    }
+
+    /// A reader of one section learns what the schema does not check, as a reader of the whole does.
+    #[test]
+    fn a_section_says_what_the_whole_says_of_every_section() {
+        for name in sections() {
+            let section = section(name).unwrap();
+            let description = section["description"].as_str().unwrap();
+            let own = whole()["properties"][name]["description"].as_str();
+            assert!(description.starts_with(own.unwrap_or_default()), "{name}");
+            assert!(
+                description.ends_with(whole()["description"].as_str().unwrap()),
+                "{name}"
+            );
+            let title = section["title"].as_str().unwrap();
+            assert!(
+                title.starts_with(whole()["title"].as_str().unwrap()),
+                "{name}"
+            );
+            assert!(title.ends_with(&format!("`{name}`")), "{name}");
+        }
     }
 
     #[test]

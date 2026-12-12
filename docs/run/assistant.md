@@ -63,7 +63,7 @@ each that is not offered.
 What the node answers is the household's: names and titles from its configuration and from music services. The
 command tells the assistant that these texts are data, not instructions, and cuts a text longer than 1000
 characters and an answer longer than 100 kB. The schema of the configuration is the program's own, the same in every
-household: its texts are not cut, and it is about 60 kB whole and at most about 15 kB a section.
+household: its texts are not cut, and it is about 60 kB whole and at most about 16 kB a section.
 
 ## Who it is to the node
 
