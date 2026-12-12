@@ -777,23 +777,113 @@ fn a_pack_s_rule_listens_to_no_webhook_of_the_household_s() {
                 "name": "Quiet",
                 "rules": {
                     "rung": { "scope": "household", "when": { "webhook": "doorbell" }, "then": [{ "do": "playback.stop" }] },
+                    // Made from a template, whatever the kind of the parameter that gives the webhook's name.
+                    "called": { "scope": "household", "template": "on-call", "with": { "hook": "doorbell" } },
                 },
             },
         },
         "rule-templates": {
             // Where the household names the webhook, in the rule it makes, it is the household's.
             "on-call": {
-                "parameters": { "hook": { "type": "key" } },
+                "parameters": { "hook": { "type": "profile" } },
+                "rule": { "when": { "webhook": "$hook" }, "then": [{ "do": "playback.stop" }] },
+            },
+            // A default would be the pack's name for it.
+            "rung": {
+                "parameters": { "hook": { "type": "key", "default": "doorbell" } },
                 "rule": { "when": { "webhook": "$hook" }, "then": [{ "do": "playback.stop" }] },
             },
         },
     })]);
+    let webhook = "a pack's rule listens to no webhook: an incoming webhook is the household's, called with a token \
+                   the node keeps for it";
     assert_eq!(
         refused(&pack),
         [
-            "0: modes.quiet.rules.rung.when.webhook: a pack's rule listens to no webhook: an incoming webhook is the \
-          household's, called with a token the node keeps for it"
+            format!("0: modes.quiet.rules.rung.when.webhook: {webhook}"),
+            "0: rule-templates.rung.parameters.hook.default: `hook` names a webhook, which is the household's: in a \
+             pack's template it has no default"
+                .to_string(),
+            format!("0: modes.quiet.rules.called.when.webhook: {webhook}"),
         ]
+    );
+}
+
+#[test]
+fn a_value_a_pack_gives_a_template_takes_the_namespace_of_the_field_it_fills() {
+    let documents = [json!({
+        "schema": 1,
+        "modes": {
+            "night": {
+                "name": "Night",
+                "rules": {
+                    "lights-out": { "scope": "household", "template": "end", "with": { "what": "good-night" } },
+                },
+            },
+        },
+        "rule-templates": {
+            "end": {
+                "parameters": {
+                    "what": { "type": "profile" },
+                    "after": { "type": "profile", "default": "good-night" },
+                },
+                "rule": {
+                    "when": { "time": "20:00" },
+                    "then": [
+                        { "do": "scene.run", "with": { "scene": "$what" } },
+                        { "do": "scene.run", "with": { "scene": "$after" } },
+                        { "do": "timer.cancel", "with": { "timer": "$what" } },
+                    ],
+                },
+            },
+        },
+        "scenes": { "good-night": { "steps": [{ "do": "playback.stop" }] } },
+    })];
+    let pack = gathered(&documents);
+    assert_eq!(refused(&pack), Vec::<String>::new());
+    let namespacing = Namespacing::new("classic-tales".parse().unwrap(), &pack.document);
+    let mut document = documents[0].as_object().unwrap().clone();
+    namespacing.apply(&mut document);
+    // The pack's own rule names the pack's scene and timer; in the template, the household's rule gives `what`, which
+    // names what the household names, and the default of `after` is the pack's.
+    assert_eq!(
+        Value::Object(document),
+        json!({
+            "schema": 1,
+            "modes": {
+                "classic-tales/night": {
+                    "name": "Night",
+                    "rules": {
+                        "classic-tales/lights-out": {
+                            "scope": "household",
+                            "when": { "time": "20:00" },
+                            "then": [
+                                { "do": "scene.run", "with": { "scene": "classic-tales/good-night" } },
+                                { "do": "scene.run", "with": { "scene": "classic-tales/good-night" } },
+                                { "do": "timer.cancel", "with": { "timer": "classic-tales/good-night" } },
+                            ],
+                        },
+                    },
+                },
+            },
+            "rule-templates": {
+                "classic-tales/end": {
+                    "parameters": {
+                        "what": { "type": "profile" },
+                        "after": { "type": "profile", "default": "classic-tales/good-night" },
+                    },
+                    "rule": {
+                        "when": { "time": "20:00" },
+                        "then": [
+                            { "do": "scene.run", "with": { "scene": "$what" } },
+                            { "do": "scene.run", "with": { "scene": "$after" } },
+                            { "do": "timer.cancel", "with": { "timer": "$what" } },
+                        ],
+                    },
+                },
+            },
+            "scenes": { "classic-tales/good-night": { "steps": [{ "do": "playback.stop" }] } },
+        })
     );
 }
 
@@ -866,7 +956,7 @@ fn a_pack_is_put_in_its_namespace_with_what_it_names_of_its_own() {
                     "parameters": {
                         "from": { "type": "time" },
                         "then": { "type": "key", "default": "calm" },
-                        "other": { "type": "key" },
+                        "other": { "type": "key", "optional": true },
                     },
                     "rule": {
                         "when": { "time": "$from" },
@@ -941,10 +1031,14 @@ fn a_pack_is_put_in_its_namespace_with_what_it_names_of_its_own() {
                     "name": "Bedtime",
                     "screens": ["classic-tales/stories"],
                     "rules": {
+                        // Made from its template, with the values the pack gives it.
                         "classic-tales/late": {
                             "scope": "household",
-                            "template": "classic-tales/after",
-                            "with": { "from": "19:00", "then": "classic-tales/calm" },
+                            "when": { "time": "19:00" },
+                            "then": [
+                                { "do": "scene.run", "with": { "scene": "classic-tales/calm" } },
+                                { "do": "mode.start", "with": { "mode": "classic-tales/bedtime" } },
+                            ],
                         },
                         "classic-tales/pressed": {
                             "scope": "household",
@@ -975,7 +1069,7 @@ fn a_pack_is_put_in_its_namespace_with_what_it_names_of_its_own() {
                     "parameters": {
                         "from": { "type": "time" },
                         "then": { "type": "key", "default": "classic-tales/calm" },
-                        "other": { "type": "key" },
+                        "other": { "type": "key", "optional": true },
                     },
                     "rule": {
                         "when": { "time": "$from" },
