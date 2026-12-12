@@ -33,6 +33,10 @@ pub const ACTIVE_IS_PRIVATE: &str = "Not answered: the answer is about the stati
 pub const PRESS_FOR_PRIVATE: &str = "Not pressed: a press acts for the active profile of the surface's station, which \
                                      is a private profile. Nothing is done for a private profile for an assistant.";
 
+/// Why a command is not made: it acts on a station whose active profile is private, for which it would be made.
+pub const ON_PRIVATE: &str = "Not done: the command acts on a station for its active profile, which is a private \
+                              profile. Nothing is done for a private profile for an assistant.";
+
 /// Why a call that names no profile is not asked: it is about a station's active profile, which is private.
 pub const ACTIVE_NOT_ASKED: &str = "Not asked: without a profile, the question is about the station's active profile, \
                                     which is a private profile. An assistant is not told about a private profile.";
@@ -70,6 +74,11 @@ pub enum Rule {
     /// its answer tells the assistant nothing of the profile. Closing the moment would take a press that the node makes
     /// only while a given profile is active, which the API does not have.
     Press,
+    /// A command on the station its field `station` names, or on the one that plays on the output its field `output`
+    /// names: `scene.run`, whose steps act for the station's active profile, and `playback.set-volume`, which the
+    /// ceiling of that profile bounds. It is not made while that is a private profile, as a press is not, and its
+    /// answer names nothing.
+    OnStation,
     /// `surface.screen`: the keys of a surface. While its station listens as a private profile, which the surface
     /// shows the screens of, it is not asked. While the station's output plays a private profile's session, the keys
     /// it lights say nothing of what plays: the now-playing key reads as playing for `private`, without its title or
@@ -130,6 +139,8 @@ pub const RULES: &[(&str, Rule)] = &[
         Rule::NamesNone("a stop answers nothing but that it was made"),
     ),
     ("favourite.set", Rule::AboutProfile),
+    ("playback.set-volume", Rule::OnStation),
+    ("scene.run", Rule::OnStation),
 ];
 
 /// Which profiles the stations offer, and which of the profiles active on a station none offers.
@@ -160,6 +171,17 @@ impl Offer {
         (station.or(self.first.as_deref()))
             .and_then(|station| self.stations.get(station))
             .is_some_and(|station| self.unnamed.contains(&station.active))
+    }
+
+    /// The station a call names by its key, or else by its output.
+    fn station_named(&self, station: Option<&str>, output: Option<&str>) -> Option<&Station> {
+        match (station, output) {
+            (Some(station), _) => self.stations.get(station),
+            (None, Some(output)) => {
+                (self.stations.values()).find(|station| station.output.as_deref() == Some(output))
+            }
+            (None, None) => None,
+        }
     }
 
     /// The station a surface belongs to.
@@ -199,6 +221,12 @@ pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Opti
         (Rule::AboutActive, None | Some(Value::Null)) if offer.listens_unnamed(text("station")) => {
             Some(ACTIVE_NOT_ASKED)
         }
+        (Rule::OnStation, _)
+            if (offer.station_named(text("station"), text("output")))
+                .is_some_and(|station| offer.unnamed.contains(&station.active)) =>
+        {
+            Some(ON_PRIVATE)
+        }
         (Rule::Screen | Rule::Press, _)
             if (text("surface").and_then(|surface| offer.station_of(surface)))
                 .is_some_and(|station| offer.unnamed.contains(&station.active)) =>
@@ -222,7 +250,7 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
     };
     match rule {
         // What a surface shows is given by [`screen`], which needs what its output plays.
-        Rule::NamesNone(_) | Rule::Screen | Rule::Press => {}
+        Rule::NamesNone(_) | Rule::Screen | Rule::Press | Rule::OnStation => {}
         Rule::AboutProfile | Rule::AboutActive => {
             if hidden(&answer["profile"]) {
                 return Err(ACTIVE_IS_PRIVATE);
@@ -686,6 +714,33 @@ mod tests {
         // A surface the node does not name is the node's to refuse.
         let attic = arguments(json!({ "surface": "attic" }));
         assert_eq!(before(Rule::Press, &attic, &offered()), None);
+    }
+
+    /// A scene and a volume act on a station for its active profile: neither is asked while that is a private profile,
+    /// whether the call names the station or its output.
+    #[test]
+    fn nothing_is_done_on_a_station_of_a_private_profile() {
+        let asking = |given: Value| before(Rule::OnStation, &arguments(given), &offered());
+        assert_eq!(
+            asking(json!({ "station": "hall", "scene": "calm" })),
+            Some(ON_PRIVATE)
+        );
+        assert_eq!(
+            asking(json!({ "output": "speaker", "percent": 20 })),
+            Some(ON_PRIVATE)
+        );
+        assert_eq!(
+            asking(json!({ "station": "kitchen", "scene": "calm" })),
+            None
+        );
+        assert_eq!(asking(json!({ "output": "radio", "percent": 20 })), None);
+        // A station or an output the node does not name is the node's to refuse.
+        assert_eq!(asking(json!({ "station": "attic", "scene": "calm" })), None);
+        assert_eq!(asking(json!({ "output": "attic", "percent": 20 })), None);
+        assert_eq!(
+            after(Rule::OnStation, Value::Null, &offered()),
+            Ok(Value::Null)
+        );
     }
 
     /// A screen as the node words it while the speaker plays the radio: its key and the now-playing key are lit.

@@ -184,6 +184,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/playback.set-volume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
+        post: operations["playback.set-volume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/playback.stop": {
         parameters: {
             query?: never;
@@ -238,6 +258,26 @@ export interface paths {
          * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.
          */
         post: operations["progress.finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/scene.run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `scene.run`: run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it does (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one would be refused, none runs and the call is refused with `step-refused`, saying which step and why
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
+        post: operations["scene.run"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1486,6 +1526,10 @@ export interface components {
             /** @constant */
             event: "profile-changed";
             profiles: components["schemas"]["Profiles"];
+        } | {
+            /** @constant */
+            event: "mode-changed";
+            modes: components["schemas"]["Modes"];
         };
         /**
          * @description `behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on,
@@ -2060,6 +2104,12 @@ export interface components {
             /** @description The item and its state, or nothing if the output plays nothing of Jukelet's. */
             now?: components["schemas"]["Now"] | null;
             output: string;
+            /**
+             * Format: uint8
+             * @description The output's volume in per cent, as the output last reported it, whoever set it; none while it has reported
+             *     none, as before it attached.
+             */
+            volume?: number | null;
         };
         /** @description How much of a source an output plays. */
         Plays: "all" | "some" | "none" | "unknown";
@@ -2311,6 +2361,19 @@ export interface components {
             rule?: string | null;
             station?: string | null;
         };
+        /**
+         * @description `scene.run`: run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it
+         *     does (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one
+         *     would be refused, none runs and the call is refused with `step-refused`, saying which step and why. A scene that no
+         *     key runs is refused with `not-for-a-key` before any step: one that starts or stops a mode, switches the profile
+         *     before its last step, switches to a profile that asks for its PIN, or switches while the station's active profile
+         *     keeps its devices from switching. A station or a scene the configuration does not have is refused with
+         *     `no-such-station` or `no-such-scene`.
+         */
+        RunScene: {
+            scene: string;
+            station: string;
+        };
         /** @description A step of a scene that a rule ran, by its name in the configuration, and what became of it. */
         SceneStep: {
             action: string;
@@ -2473,6 +2536,20 @@ export interface components {
         SetRole: {
             name: string;
             role: components["schemas"]["Role"];
+        };
+        /**
+         * @description `playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it
+         *     does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and
+         *     a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that
+         *     ceiling. The answer is the volume the output was asked for, below the one asked where a ceiling held it; what the
+         *     output reports it took is told in `playback.now-playing` and in the stream. An output that is not attached is
+         *     refused with `no-such-output`, one on which no station plays with `no-station`, and a volume above 100 with
+         *     `malformed`.
+         */
+        SetVolume: {
+            output: string;
+            /** Format: uint8 */
+            percent: number;
         };
         SetupNeeded: {
             /** @description Whether the node has no user yet: `setup.finish` makes the first, an administrator. */
@@ -2749,6 +2826,10 @@ export interface components {
             station: string;
             /** @constant */
             topic: "station";
+        } | {
+            station: string;
+            /** @constant */
+            topic: "mode";
         };
         /** @description Items of a source that an output does not play for one reason. */
         Unplayable: {
@@ -2789,6 +2870,11 @@ export interface components {
          */
         Users: {
             screen: string;
+        };
+        /** @description What `playback.set-volume` asked the output for: the volume asked, or the ceiling that held it back. */
+        VolumeSet: {
+            /** Format: uint8 */
+            percent: number;
         };
     };
     responses: never;
@@ -3258,6 +3344,57 @@ export interface operations {
             };
         };
     };
+    "playback.set-volume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetVolume"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VolumeSet"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "playback.stop": {
         parameters: {
             query?: never;
@@ -3370,6 +3507,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["Finish"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "scene.run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunScene"];
             };
         };
         responses: {

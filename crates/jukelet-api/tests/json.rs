@@ -5,8 +5,9 @@ use jukelet_api::node::{
     Cell, Compatibility, Compatible, Described, NotPlayableBecause, OutputAccepts, Overview, Plays,
     SourceOffers, Unplayable,
 };
-use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
+use jukelet_api::playback::{Now, NowPlaying, Playing, SetVolume, State, Stop, VolumeSet};
 use jukelet_api::rules::RefusedBecause;
+use jukelet_api::station::{Modes, Named};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Gesture, Key, KeyRefusal, Live, Press, Screen, Shown};
 use jukelet_api::{Kind, Operation};
@@ -59,6 +60,7 @@ fn shown() -> Shown {
 fn playing() -> Playing {
     Playing {
         output: "living-room".parse().unwrap(),
+        volume: Some(35),
         now: Some(Now {
             item: "itm_72x8ws9vs0ytzn5rbpe61m8ngr".parse().unwrap(),
             title: "Trójka".into(),
@@ -166,16 +168,32 @@ fn now_playing() {
         &playing(),
         json!({
             "output": "living-room",
+            "volume": 35,
             "now": {
                 "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "title": "Trójka", "state": "starting", "owner": "mia",
             },
         }),
     );
+    // An output that has reported no volume is written without one.
     let silent = Playing {
         output: "living-room".parse().unwrap(),
+        volume: None,
         now: None,
     };
     is_written_as(&silent, json!({ "output": "living-room", "now": null }));
+}
+
+#[test]
+fn a_volume_and_what_was_set() {
+    is_written_as(
+        &SetVolume {
+            output: "living-room".parse().unwrap(),
+            percent: 80,
+        },
+        json!({ "output": "living-room", "percent": 80 }),
+    );
+    // A ceiling of 45 held it back: the answer says so.
+    is_written_as(&VolumeSet { percent: 45 }, json!({ "percent": 45 }));
 }
 
 #[test]
@@ -224,6 +242,28 @@ fn the_stream() {
     let document = serde_json::to_value(&surface).unwrap();
     assert_eq!(document["event"], "surface-changed");
     assert_eq!(document["screen"]["keys"][0]["live"], "playing");
+
+    let mode = Topic::Mode {
+        station: "hall".parse().unwrap(),
+    };
+    is_written_as(&mode, json!({ "topic": "mode", "station": "hall" }));
+    let modes = Event::ModeChanged {
+        modes: Modes {
+            station: "hall".parse().unwrap(),
+            active: None,
+            modes: vec![Named {
+                key: "calm".parse().unwrap(),
+                name: "Calm".into(),
+            }],
+        },
+    };
+    is_written_as(
+        &modes,
+        json!({
+            "event": "mode-changed",
+            "modes": { "station": "hall", "modes": [{ "key": "calm", "name": "Calm" }] },
+        }),
+    );
 }
 
 #[test]

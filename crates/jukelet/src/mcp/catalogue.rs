@@ -88,6 +88,15 @@ pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
         "favourite.set",
         "the heart key on the device marks a favourite and takes the mark away, and a mark is undone by another",
     ),
+    (
+        "playback.set-volume",
+        "a volume key on the device sets it, within the same ceiling, and another volume undoes it",
+    ),
+    (
+        "scene.run",
+        "a key on the device runs the household's scenes, each step checked as that key's are; a scene that starts or \
+         stops a mode, or switches to a profile with a PIN, is refused",
+    ),
 ];
 
 /// The operations an assistant is not offered, each with the reason it is told when it asks for one.
@@ -588,7 +597,13 @@ mod tests {
             .collect();
         assert_eq!(
             commands,
-            ["favourite.set", "playback.stop", "surface.press"]
+            [
+                "favourite.set",
+                "playback.set-volume",
+                "playback.stop",
+                "scene.run",
+                "surface.press"
+            ]
         );
         let queries = tools.iter().filter(|tool| tool.kind == Kind::Query).count();
         assert_eq!(queries, OFFERED_QUERIES.len());

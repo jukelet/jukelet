@@ -41,19 +41,21 @@ favourites, series, searches of the sources, and the [history](history.md) of wh
 the household keeps it, so that it can answer "what did Mia listen to this week?". It reads the shape of the
 configuration, the JSON Schema with every option, whole or one section, to say what a setting does or how one is
 written. What it reads goes to the assistant's model, wherever that runs. It presses keys, stops what an output
-plays, and marks favourites.
+plays, sets an output's volume, runs the household's scenes, and marks favourites.
 
-Rules and limits refuse a press as they refuse a finger's. A PIN is for a person: while a surface shows the screen
-that asks for a profile's PIN, the command presses none of its keys and tells the assistant why. It looks at the
-screen just before each press, so a person who opens the PIN screen in that moment is not seen.
+Rules and limits refuse a press as they refuse a finger's, and a scene's steps as they would refuse them from a key of
+the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. A PIN is for a
+person: while a surface shows the screen that asks for a profile's PIN, the command presses none of its keys and tells
+the assistant why. It looks at the screen just before each press, so a person who opens the PIN screen in that moment is
+not seen.
 
-A private profile stays private: the command calls it `private` where the node names it, says of what it plays only
-that it plays or is paused, on the keys of a surface too, and answers nothing about a profile that no station offers,
-its history included, in the same words whether the profile is private or the household has none of that name. While
-a station listens as a private profile, an assistant does not act as it: the command neither reads nor presses the
-station's surfaces, and does not ask what the node would do as the station's profile, such as a search that names no
-profile. The household's own profile, where no station offers it, and a profile the household no longer has, whose
-session plays on, count as private too.
+A private profile stays private: the command calls it `private` where the node names it, says of what it plays only that
+it plays or is paused, on the keys of a surface too, and answers nothing about a profile that no station offers, its
+history included, in the same words whether the profile is private or the household has none of that name. While a
+station listens as a private profile, an assistant does not act as it: the command neither reads nor presses the
+station's surfaces, sets its volume or runs a scene there, and does not ask what the node would do as the station's
+profile, such as a search that names no profile. The household's own profile, where no station offers it, and a profile
+the household no longer has, whose session plays on, count as private too.
 
 The rest is not offered: changing the configuration, reading what it overrides, setting the node up, managing or
 listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit. An assistant that

@@ -1339,6 +1339,24 @@
               "profiles"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The station's modes are these now: another mode became active, the active one ended or took another end, or\nthe configuration changed which there are. A mode belongs to the station, whichever profile listens there.",
+            "properties": {
+              "event": {
+                "const": "mode-changed",
+                "type": "string"
+              },
+              "modes": {
+                "$ref": "#/components/schemas/Modes"
+              }
+            },
+            "required": [
+              "event",
+              "modes"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -2753,6 +2771,16 @@
           },
           "output": {
             "type": "string"
+          },
+          "volume": {
+            "description": "The output's volume in per cent, as the output last reported it, whoever set it; none while it has reported\nnone, as before it attached.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3590,6 +3618,23 @@
         },
         "type": "object"
       },
+      "RunScene": {
+        "additionalProperties": false,
+        "description": "`scene.run`: run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it\ndoes (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one\nwould be refused, none runs and the call is refused with `step-refused`, saying which step and why. A scene that no\nkey runs is refused with `not-for-a-key` before any step: one that starts or stops a mode, switches the profile\nbefore its last step, switches to a profile that asks for its PIN, or switches while the station's active profile\nkeeps its devices from switching. A station or a scene the configuration does not have is refused with\n`no-such-station` or `no-such-scene`.",
+        "properties": {
+          "scene": {
+            "type": "string"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station",
+          "scene"
+        ],
+        "type": "object"
+      },
       "SceneStep": {
         "additionalProperties": false,
         "description": "A step of a scene that a rule ran, by its name in the configuration, and what became of it.",
@@ -3940,6 +3985,26 @@
         "required": [
           "name",
           "role"
+        ],
+        "type": "object"
+      },
+      "SetVolume": {
+        "additionalProperties": false,
+        "description": "`playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it\ndoes with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and\na volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that\nceiling. The answer is the volume the output was asked for, below the one asked where a ceiling held it; what the\noutput reports it took is told in `playback.now-playing` and in the stream. An output that is not attached is\nrefused with `no-such-output`, one on which no station plays with `no-station`, and a volume above 100 with\n`malformed`.",
+        "properties": {
+          "output": {
+            "type": "string"
+          },
+          "percent": {
+            "format": "uint8",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "output",
+          "percent"
         ],
         "type": "object"
       },
@@ -4527,6 +4592,24 @@
               "station"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The mode active on a station.",
+            "properties": {
+              "station": {
+                "type": "string"
+              },
+              "topic": {
+                "const": "mode",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "station"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -4641,6 +4724,22 @@
         },
         "required": [
           "screen"
+        ],
+        "type": "object"
+      },
+      "VolumeSet": {
+        "additionalProperties": false,
+        "description": "What `playback.set-volume` asked the output for: the volume asked, or the ceiling that held it back.",
+        "properties": {
+          "percent": {
+            "format": "uint8",
+            "maximum": 100,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "percent"
         ],
         "type": "object"
       }
@@ -5265,6 +5364,72 @@
         "x-permission": "administer"
       }
     },
+    "/api/v1/commands/playback.set-volume": {
+      "post": {
+        "description": "Who may call it: A caller that may control playback: an administrator or a member.",
+        "operationId": "playback.set-volume",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetVolume"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolumeSet"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling",
+        "x-permission": "control-playback"
+      }
+    },
     "/api/v1/commands/playback.stop": {
       "post": {
         "description": "Who may call it: A caller that may control playback: an administrator or a member.",
@@ -5461,6 +5626,72 @@
         ],
         "summary": "`progress.finish`: mark an item finished for a profile (F-PRG-5)",
         "x-permission": "edit-rules"
+      }
+    },
+    "/api/v1/commands/scene.run": {
+      "post": {
+        "description": "Who may call it: A caller that may control playback: an administrator or a member.",
+        "operationId": "scene.run",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunScene"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`scene.run`: run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it does (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one would be refused, none runs and the call is refused with `step-refused`, saying which step and why",
+        "x-permission": "control-playback"
       }
     },
     "/api/v1/commands/series.refresh": {

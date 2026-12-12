@@ -280,13 +280,23 @@ fn a_pack_that_ran_and_fails_on_a_change_leaves_and_comes_back() {
     node.advance(Duration::from_secs(1));
     let events = node.take_events();
     let sleep = key("classic-tales/sleep");
-    assert!(
-        events.iter().any(|event| matches!(
-            event,
-            Event::TimerStarted { timer, .. } if *timer == sleep
-        )),
-        "{events:#?}"
-    );
+    let started = |events: &[Event]| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                Event::TimerStarted { timer, .. } if *timer == sleep
+            )
+        })
+    };
+    assert!(started(&events), "{events:#?}");
+    // The API runs the pack's scene as the key does.
+    let calm = jukelet_api::rules::RunScene {
+        station: key("demo"),
+        scene: key("classic-tales/calm"),
+    };
+    assert_eq!(node.run_scene(&Caller::local(), &calm), Ok(()));
+    let events = node.take_events();
+    assert!(started(&events), "{events:#?}");
 
     // The pack now names the household's screen, which a pack may not.
     let outward = folder.join("state/packs/classic-tales/outward.yaml");

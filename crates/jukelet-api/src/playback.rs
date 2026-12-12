@@ -28,6 +28,10 @@ impl Operation for NowPlaying {
 pub struct Playing {
     #[schemars(with = "String")]
     pub output: ConfigKey,
+    /// The output's volume in per cent, as the output last reported it, whoever set it; none while it has reported
+    /// none, as before it attached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u8>,
     /// The item and its state, or nothing if the output plays nothing of Jukelet's.
     pub now: Option<Now>,
 }
@@ -64,6 +68,37 @@ impl Operation for Stop {
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::ControlPlayback;
     type Output = ();
+}
+
+/// `playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it
+/// does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and
+/// a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that
+/// ceiling. The answer is the volume the output was asked for, below the one asked where a ceiling held it; what the
+/// output reports it took is told in `playback.now-playing` and in the stream. An output that is not attached is
+/// refused with `no-such-output`, one on which no station plays with `no-station`, and a volume above 100 with
+/// `malformed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SetVolume {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+    #[schemars(range(max = 100))]
+    pub percent: u8,
+}
+
+impl Operation for SetVolume {
+    const NAME: &'static str = "playback.set-volume";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
+    type Output = VolumeSet;
+}
+
+/// What `playback.set-volume` asked the output for: the volume asked, or the ceiling that held it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct VolumeSet {
+    #[schemars(range(max = 100))]
+    pub percent: u8,
 }
 
 /// The state of what is playing.

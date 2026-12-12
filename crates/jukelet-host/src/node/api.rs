@@ -34,8 +34,8 @@ use jukelet_api::node::{
     OutputAccepts, Plays, PurgeOwed, SnapshotFailed, SourceDetails, SourceOffers, SourceRequests,
     StateReplaced, StationDetails, Unplayable,
 };
-use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
-use jukelet_api::rules::{self, LogEntry, Logged, RuleDid};
+use jukelet_api::playback::{Now, NowPlaying, Playing, SetVolume, State, Stop, VolumeSet};
+use jukelet_api::rules::{self, LogEntry, Logged, RuleDid, RunScene};
 use jukelet_api::screen::{Used, Users};
 use jukelet_api::search::{FoundItem, SEARCH_LIMIT, SEARCH_PAGE, Search, SearchPage, SearchState};
 use jukelet_api::series::{
@@ -50,7 +50,7 @@ use jukelet_api::stream;
 use jukelet_api::surface::{Gesture, Key, KeyRefusal, Live, Press, Screen, Shown};
 use jukelet_core::behaviour::{BehaviourKey, Context};
 use jukelet_core::rules::Limit;
-use jukelet_core::{Event, Input, SurfaceId, Transport};
+use jukelet_core::{Event, Input, NotForAKey, SurfaceId, Transport};
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::ItemType;
 use jukelet_domain::playback::{Form, NotPlayable, Scheme, Transformer};
@@ -165,6 +165,7 @@ impl Node {
                 }
                 Ok(Playing {
                     output: query.output.clone(),
+                    volume: self.core.volume(&query.output),
                     now,
                 })
             }
@@ -193,6 +194,136 @@ impl Node {
         });
         self.pump();
         Ok(())
+    }
+
+    /// `playback.set-volume`: sets an output's volume as a `volume.set` key of the station on the output does, within
+    /// the ceiling of the station's active profile and of the rules that bind it (ADR 0009). The answer is the volume the
+    /// output was asked for, the ceiling where one held it back; what the output reports it took shows in
+    /// `playback.now-playing` and the stream.
+    pub fn set_output_volume(
+        &mut self,
+        caller: &Caller,
+        set: &SetVolume,
+    ) -> Result<VolumeSet, Error> {
+        crate::permissions::check::<SetVolume>(caller, None)?;
+        if set.percent > 100 {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("a volume is from 0 to 100 per cent; found {}", set.percent),
+                reason: Some("malformed".into()),
+            });
+        }
+        if !self.playing.contains_key(&set.output) {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("there is no output '{}'", set.output),
+                reason: Some("no-such-output".into()),
+            });
+        }
+        // The ceiling is a station's: an output on which none plays has none to set it within.
+        if self.core.station_of_output(&set.output).is_none() {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("no station plays on the output '{}'", set.output),
+                reason: Some("no-station".into()),
+            });
+        }
+        let before = self.events.len();
+        self.step(Input::SetVolume {
+            output: set.output.clone(),
+            percent: set.percent,
+        });
+        self.pump();
+        let events = &self.events[before.min(self.events.len())..];
+        let refused = (events.iter())
+            .filter(|event| matches!(event, Event::VolumeRefused { output, .. } if *output == set.output))
+            .find_map(step_refusal);
+        if let Some((kind, why)) = refused {
+            return Err(Error {
+                kind,
+                message: format!("the volume of '{}' was not set: {why}", set.output),
+                reason: None,
+            });
+        }
+        // A ceiling that held the volume back says so; otherwise the output was asked for the volume asked.
+        let percent = (events.iter())
+            .rev()
+            .find_map(|event| match event {
+                Event::VolumeCapped {
+                    output,
+                    asked,
+                    ceiling,
+                    ..
+                } if *output == set.output && *asked == set.percent => Some(*ceiling),
+                _ => None,
+            })
+            .unwrap_or(set.percent);
+        Ok(VolumeSet { percent })
+    }
+
+    /// `scene.run`: runs a scene on a station as a key of the station that runs it does (F-ACT-5): for the station's
+    /// active profile, each step checked as that key's is, and none run if one would be refused. What it leads to shows
+    /// on the surfaces and in [`take_changes`](Self::take_changes).
+    pub fn run_scene(&mut self, caller: &Caller, run: &RunScene) -> Result<(), Error> {
+        crate::permissions::check::<RunScene>(caller, None)?;
+        self.station(&run.station)?;
+        let Some(steps) = self.core.scene(&run.scene) else {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("there is no scene '{}'", run.scene),
+                reason: Some("no-such-scene".into()),
+            });
+        };
+        if let Some((step, why)) = self.core.not_for_a_key(&run.station, steps) {
+            let why = match why {
+                NotForAKey::Mode => "starts or stops a mode, which a key does not",
+                NotForAKey::SwitchBeforeLast => {
+                    "switches the profile before the last step, and every step of a key acts for one profile"
+                }
+                NotForAKey::Pin => "switches to a profile that asks for its PIN on a device",
+                NotForAKey::Held => {
+                    "switches the profile, and the station's active profile keeps its devices from switching"
+                }
+            };
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("the scene '{}' at its step {} {why}", run.scene, step + 1),
+                reason: Some("not-for-a-key".into()),
+            });
+        }
+        let before = self.events.len();
+        self.step(Input::RunScene {
+            station: run.station.clone(),
+            scene: run.scene.clone(),
+            user: caller.user_name().map(str::to_owned),
+        });
+        self.pump();
+        let events = &self.events[before.min(self.events.len())..];
+        let refused = (events.iter()).find_map(|event| match event {
+            Event::SceneRefused {
+                station,
+                scene,
+                step,
+            } if *station == run.station && *scene == run.scene => Some(*step),
+            _ => None,
+        });
+        match refused {
+            Some(step) => {
+                let (kind, why) = (events.iter())
+                    .find_map(step_refusal)
+                    .unwrap_or((ErrorKind::Conflict, "it would be refused".to_owned()));
+                Err(Error {
+                    kind,
+                    message: format!(
+                        "the scene '{}' was refused at its step {}, and none of its steps ran: {why}",
+                        run.scene,
+                        step + 1
+                    ),
+                    reason: Some("step-refused".into()),
+                })
+            }
+            None => Ok(()),
+        }
     }
 
     /// `series.entries`: a series' list, and how far a profile got in each entry.
@@ -735,7 +866,12 @@ impl Node {
     pub fn station_mode(&self, caller: &Caller, query: &Mode) -> Result<Modes, Error> {
         crate::permissions::check::<Mode>(caller, None)?;
         self.station(&query.station)?;
-        let active = (self.core.mode(&query.station)).map(|(mode, until_ms)| ActiveMode {
+        Ok(self.modes(&query.station))
+    }
+
+    /// A station's modes as the core has them now: `station.mode`'s answer and the stream's `mode-changed`.
+    pub(super) fn modes(&self, station: &ConfigKey) -> Modes {
+        let active = (self.core.mode(station)).map(|(mode, until_ms)| ActiveMode {
             key: mode.key.clone(),
             name: mode.name.clone(),
             until: until_ms.map(utc),
@@ -746,11 +882,11 @@ impl Node {
                 name: mode.name.clone(),
             })
             .collect();
-        Ok(Modes {
-            station: query.station.clone(),
+        Modes {
+            station: station.clone(),
             active,
             modes,
-        })
+        }
     }
 
     /// `station.start-mode`: makes a mode the station's active one (D158). What it leads to shows on the surfaces and in
@@ -2315,28 +2451,47 @@ impl Node {
             .cloned()
             .collect();
         for output in outputs {
-            // An output that is silent and one that is gone both play nothing.
+            // An output that is silent and one that is gone both play nothing, and one that is gone has no volume.
             let now = self.playing.get(&output).cloned().flatten();
+            let volume = (self.playing.contains_key(&output))
+                .then(|| self.core.volume(&output))
+                .flatten();
             let before = self.published.get(&output).cloned().flatten();
-            if now != before {
-                let playing = Playing { output, now };
+            let volume_before = self.published_volumes.get(&output).copied().flatten();
+            if now != before || volume != volume_before {
+                let playing = Playing {
+                    output,
+                    volume,
+                    now,
+                };
                 self.changes
                     .push(stream::Event::PlaybackChanged { playing });
             }
         }
         self.published = self.playing.clone();
+        self.published_volumes = (self.playing.keys())
+            .map(|output| (output.clone(), self.core.volume(output)))
+            .collect();
         // Each station's profiles: another one active, or another list of those that can be chosen.
         let stations: Vec<ConfigKey> = (self.config.stations.iter())
             .map(|station| station.key.clone())
             .collect();
         // A station that left is forgotten, so that one that comes back is told again.
         (self.published_profiles).retain(|station, _| stations.contains(station));
+        (self.published_modes).retain(|station, _| stations.contains(station));
         for station in stations {
             let profiles = self.profiles(&station);
             if self.published_profiles.get(&station) != Some(&profiles) {
-                self.published_profiles.insert(station, profiles.clone());
+                self.published_profiles
+                    .insert(station.clone(), profiles.clone());
                 self.changes
                     .push(stream::Event::ProfileChanged { profiles });
+            }
+            // Each station's modes: another one active, the active one ended or took another end, or another list.
+            let modes = self.modes(&station);
+            if self.published_modes.get(&station) != Some(&modes) {
+                self.published_modes.insert(station, modes.clone());
+                self.changes.push(stream::Event::ModeChanged { modes });
             }
         }
     }
@@ -2457,6 +2612,54 @@ pub(super) fn hash(image: &Image) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// Why a step of a scene was refused, as the API's answer to `scene.run` says it: the kind of the error and the words
+/// of its message; none for an event that refuses nothing.
+fn step_refusal(event: &Event) -> Option<(ErrorKind, String)> {
+    use jukelet_core::Refusal;
+    use jukelet_core::VolumeRefusal;
+    Some(match event {
+        Event::PlayRefused { reason, .. } => {
+            let kind = match reason {
+                Refusal::Restricted { .. } | Refusal::NoAlarm { .. } => ErrorKind::Restriction,
+                Refusal::UnknownItem | Refusal::NotPlayable(_) => ErrorKind::NotPlayable,
+                Refusal::OutputUnavailable { .. }
+                | Refusal::Offline
+                | Refusal::AuthorisationNeeded { .. }
+                | Refusal::AccountBusy { .. } => ErrorKind::Unavailable,
+            };
+            let said = key_refusal(reason);
+            let because = serde_json::to_value(said.because)
+                .ok()
+                .and_then(|value| value.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let rule = (said.rule)
+                .map(|rule| format!(" by the rule '{rule}'"))
+                .unwrap_or_default();
+            (kind, format!("an item was not played: {because}{rule}"))
+        }
+        Event::VolumeRefused { reason, output, .. } => match reason {
+            VolumeRefusal::OutputUnavailable => (
+                ErrorKind::Unavailable,
+                format!("the output '{output}' is not attached"),
+            ),
+            VolumeRefusal::Unknown => (
+                ErrorKind::Unavailable,
+                format!("the output '{output}' has not reported its volume"),
+            ),
+            VolumeRefusal::Ceiling | VolumeRefusal::Silent => return None,
+        },
+        Event::ProfileSwitchRefused { profile, .. } => (
+            ErrorKind::Validation,
+            format!("the station does not offer the profile '{profile}' now"),
+        ),
+        Event::TimerNotStarted { .. } => (
+            ErrorKind::Unavailable,
+            "a timer needs the time, and the node has not read a clock yet".to_owned(),
+        ),
+        _ => return None,
+    })
 }
 
 /// Why a press on a key did not play, as the API says it (F-OUT-5).

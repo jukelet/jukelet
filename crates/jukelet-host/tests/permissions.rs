@@ -86,6 +86,8 @@ fn table(name: &str) -> &'static str {
         // The profile the call names is checked once it is read.
         "series.entries" | "rules.explain" | "history.list" => "yyyyay",
         "surface.press" | "playback.stop" | "station.switch-profile" => "yyypay",
+        // What a key of the station does: a guest, who has no grant to control playback, uses the device itself.
+        "playback.set-volume" | "scene.run" => "yyypay",
         // Favourites are read by whoever may mark them: the profile the call names is checked once it is read.
         "favourite.set" | "profile.favourites" => "yyypay",
         "series.refresh" => "yyypap",
@@ -233,6 +235,8 @@ fn example(name: &str) -> Value {
         "counters.reset" => json!({ "profile": "family", "counter": "daily" }),
         "favourite.set" => json!({ "profile": "family", "item": item, "favourite": true }),
         "playback.now-playing" | "playback.stop" => json!({ "output": "browser/tab" }),
+        "playback.set-volume" => json!({ "output": "browser/tab", "percent": 30 }),
+        "scene.run" => json!({ "station": "demo", "scene": "evening" }),
         "profile.favourites" | "history.list" | "history.delete" => json!({ "profile": "family" }),
         "progress.finish" => json!({ "profile": "family", "item": item }),
         "screen.users" => json!({ "screen": "stories" }),
@@ -289,6 +293,8 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "playback.now-playing" => done(node.now_playing(caller, &given(name))),
         "playback.stop" => done(node.stop(caller, &given(name))),
         "plugin.restart" => done(node.restart_plugin(caller, &given(name))),
+        "playback.set-volume" => done(node.set_output_volume(caller, &given(name))),
+        "scene.run" => done(node.run_scene(caller, &given(name))),
         "profile.favourites" => done(node.favourites(caller, &given(name))),
         "history.list" => done(node.history_list(caller, &given(name))),
         "history.delete" => done(node.history_delete(caller, &given(name))),

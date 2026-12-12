@@ -59,7 +59,7 @@ use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
-use jukelet_api::playback::{NowPlaying, Stop};
+use jukelet_api::playback::{NowPlaying, SetVolume, Stop, VolumeSet};
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
@@ -126,6 +126,11 @@ enum Ask {
 enum Call {
     Press(Press, oneshot::Sender<Result<(), Error>>),
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
+    SetVolume(SetVolume, oneshot::Sender<Result<VolumeSet, Error>>),
+    RunScene(
+        jukelet_api::rules::RunScene,
+        oneshot::Sender<Result<(), Error>>,
+    ),
     Finish(Finish, oneshot::Sender<Result<(), Error>>),
     SetFavourite(SetFavourite, oneshot::Sender<Result<(), Error>>),
     ResetCounter(
@@ -639,6 +644,8 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
     match call {
         Call::Press(press, answer) => drop(answer.send(node.press(caller, &press))),
         Call::Stop(stop, answer) => drop(answer.send(node.stop(caller, &stop))),
+        Call::SetVolume(set, answer) => drop(answer.send(node.set_output_volume(caller, &set))),
+        Call::RunScene(run, answer) => drop(answer.send(node.run_scene(caller, &run))),
         Call::Finish(finish, answer) => drop(answer.send(node.finish_progress(caller, &finish))),
         Call::SetFavourite(set, answer) => drop(answer.send(node.set_favourite(caller, &set))),
         Call::ResetCounter(reset, answer) => drop(answer.send(node.reset_counter(caller, &reset))),
@@ -751,6 +758,17 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
                         )
                         .ok()?;
                     Some(Event::ProfileChanged { profiles })
+                }
+                Topic::Mode { station } => {
+                    let modes = node
+                        .station_mode(
+                            caller,
+                            &Mode {
+                                station: station.clone(),
+                            },
+                        )
+                        .ok()?;
+                    Some(Event::ModeChanged { modes })
                 }
             });
             drop(answer.send((position, state.collect())));
@@ -1020,6 +1038,22 @@ async fn command(
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        SetVolume::NAME => match serde_json::from_slice::<SetVolume>(&body) {
+            Ok(set) => answer(&api, caller, |reply| Call::SetVolume(set, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        jukelet_api::rules::RunScene::NAME => {
+            match serde_json::from_slice::<jukelet_api::rules::RunScene>(&body) {
+                Ok(run) => answer(&api, caller, |reply| Call::RunScene(run, reply))
+                    .await
+                    .map(json)
+                    .into_response_or_error(),
+                Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+            }
+        }
         jukelet_api::rules::Reset::NAME => {
             match serde_json::from_slice::<jukelet_api::rules::Reset>(&body) {
                 Ok(reset) => answer(&api, caller, |reply| Call::ResetCounter(reset, reply))
@@ -1907,6 +1941,7 @@ fn wanted(topics: &[Topic], event: &Event) -> bool {
         (Topic::Station { station }, Event::ProfileChanged { profiles }) => {
             *station == profiles.station
         }
+        (Topic::Mode { station }, Event::ModeChanged { modes }) => *station == modes.station,
         _ => false,
     })
 }
