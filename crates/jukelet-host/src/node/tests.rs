@@ -184,6 +184,46 @@ impl Plugins for Simulated {
         *self.bridge.borrow_mut() = Some((bridge.clone(), settings.clone(), faults.clone()));
         Ok(Box::new(Faulty::new(Box::new(Bridge(bridge)), faults)))
     }
+
+    /// `telling-integration` on a thread of its own, with the setting `password`; the others as `integration`
+    /// makes them.
+    fn fused_integration(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostApi>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Integration>, String> {
+        if plugin.as_str() != "telling-integration" {
+            return self.integration(plugin, settings, host);
+        }
+        let password = (settings.get("password"))
+            .and_then(|password| password.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let telling = Apart::make(fuse, move || {
+            Ok(Box::new(Telling(password)) as Box<dyn Integration>)
+        })?;
+        Ok(Box::new(telling))
+    }
+}
+
+/// An integration that panics at its first turn and again as it is dropped, each time saying the password it was
+/// handed, as a plugin may say what it could not use.
+struct Telling(String);
+
+impl Integration for Telling {
+    fn changed(&mut self, _: String) {}
+    fn answered(&mut self, _: u64, _: Result<String, String>) {}
+    fn poll(&mut self) {
+        panic!("refused {}", self.0);
+    }
+}
+
+impl Drop for Telling {
+    fn drop(&mut self) {
+        panic!("still refused {}", self.0);
+    }
 }
 
 impl Simulated {
@@ -2298,6 +2338,44 @@ fn what_a_failed_integration_said_is_shown_without_secrets() {
             .map(|failed| failed.failure.as_str())
             .collect::<Vec<_>>(),
         [format!("panicked while it was made: {shown}")]
+    );
+}
+
+/// What an integration on a thread of its own says as it is let go there after it failed is said in the log after its
+/// failure, and without a secret it was handed, as what it said as it failed is.
+#[test]
+fn what_an_integration_says_as_it_is_let_go_after_it_failed_is_said_without_secrets() {
+    let named = "  bridge: { plugin: telling-integration, settings: { password: { secret: broker-password } } }";
+    let config = parse(&format!("{HOUSEHOLD}integrations:\n{named}\n"), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let folder = scratch("integration-telling");
+    let mut identity = crate::identity::Identity::open(&folder.0).unwrap();
+    identity
+        .set_secret("broker-password", "made-up-password")
+        .unwrap();
+    node.use_identity(identity);
+    node.integrate(&plugins);
+    node.pump();
+    node.pump();
+    let lines = node.take_lines();
+    assert!(
+        (lines.iter()).all(|line| !line.contains("made-up-password")),
+        "{lines:?}"
+    );
+    let failed = "integration 'bridge' (plugin 'telling-integration') panicked in integration.poll: refused [secret]";
+    let dropped = "integration 'bridge' (plugin 'telling-integration') panicked as it was let go after it failed: \
+                   still refused [secret]";
+    let at = |said: &str| lines.iter().position(|line| line.starts_with(said));
+    assert!(
+        at(failed).is_some() && at(failed) < at(dropped),
+        "{lines:?}"
+    );
+    assert_eq!(
+        (lines.iter())
+            .filter(|line| line.starts_with(dropped))
+            .count(),
+        1
     );
 }
 
