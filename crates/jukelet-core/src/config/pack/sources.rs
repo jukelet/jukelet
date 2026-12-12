@@ -90,14 +90,18 @@ fn source_of(map: &Map<String, Value>) -> Option<&str> {
     (at_source && templates::hole(source).is_none()).then_some(source)
 }
 
-/// Refuses the items and the containers at a source in `value`, written at `path`, whose `path` or `uri` is empty: a
-/// pack names a folder or an item of a source, and an empty one would be the whole source, the household's library.
+/// Refuses the items and the containers at a source in `value`, written at `path`, whose `path` or `uri` names the
+/// whole source ([`is_whole`]): a pack names a folder or an item of a source, and the whole source is the household's
+/// library. A hole (`$name`) is the household's to fill.
 pub(super) fn whole(value: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
     match value {
         Value::Object(map) => {
             if source_of(map).is_some() {
                 for field in ["path", "uri"] {
-                    if map.get(field).and_then(Value::as_str) == Some("") {
+                    if let Some(name) = map.get(field).and_then(Value::as_str)
+                        && templates::hole(name).is_none()
+                        && is_whole(name)
+                    {
                         let message = "a pack names a folder or an item of a source, not the whole source: that is \
                                        the household's library";
                         problem(format!("{path}.{field}"), message.into());
@@ -115,6 +119,14 @@ pub(super) fn whole(value: &Value, path: &str, problem: &mut impl FnMut(String, 
         }
         _ => {}
     }
+}
+
+/// Whether `name`, as an item's or a container's `path` or `uri`, is the whole of its source, however it is written:
+/// empty, spaces, `/`, `.`, `./` and the like, which have no part but empty ones, `.` and spaces between their `/`.
+fn is_whole(name: &str) -> bool {
+    name.split('/')
+        .map(str::trim)
+        .all(|part| part.is_empty() || part == ".")
 }
 
 /// Puts in a pack's document, in place of the plugin each item and container names in its `source`, the key of the
