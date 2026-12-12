@@ -103,6 +103,29 @@ impl Operation for Reset {
     type Output = ();
 }
 
+/// `scene.run`: run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it
+/// does (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one
+/// would be refused, none runs and the call is refused with `step-refused`, saying which step and why. A scene that no
+/// key runs is refused with `not-for-a-key` before any step: one that starts or stops a mode, switches the profile
+/// before its last step, switches to a profile that asks for its PIN, or switches while the station's active profile
+/// keeps its devices from switching. A station or a scene the configuration does not have is refused with
+/// `no-such-station` or `no-such-scene`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct RunScene {
+    #[schemars(with = "String")]
+    pub station: ConfigKey,
+    #[schemars(with = "String")]
+    pub scene: ConfigKey,
+}
+
+impl Operation for RunScene {
+    const NAME: &'static str = "scene.run";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
+    type Output = ();
+}
+
 /// A restriction that applies.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

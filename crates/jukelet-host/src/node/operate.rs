@@ -12,7 +12,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::history;
 use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
-use jukelet_api::playback::{NowPlaying, Stop};
+use jukelet_api::playback::{NowPlaying, SetVolume, Stop};
 use jukelet_api::rules;
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
@@ -175,6 +175,12 @@ impl Node {
                 self.change_configuration(caller, &read(input)?).map(json)
             }
             (Kind::Command, Stop::NAME) => self.stop(caller, &read(input)?).map(json),
+            (Kind::Command, SetVolume::NAME) => {
+                self.set_output_volume(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, rules::RunScene::NAME) => {
+                self.run_scene(caller, &read(input)?).map(json)
+            }
             (Kind::Command, rules::Reset::NAME) => {
                 self.reset_counter(caller, &read(input)?).map(json)
             }

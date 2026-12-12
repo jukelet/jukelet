@@ -824,14 +824,14 @@ be in the output's lists.
 An integration (F-ACT-12) has no devices: it follows what the node does and asks the node to act, through the
 application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host calls it on the node's thread only.
 
-- **What it is handed.** The events of the API's stream (`surface-changed`, `playback-changed`, `profile-changed`), as
-  the JSON a client of the stream gets, except for what they show of a private profile (below). A new instance is first
-  handed what it is shown of each surface, output and station, so that it starts from the state a client that subscribes
-  now would have; then each of them again whenever what it is shown of it changes, as the node is at the end of a
-  step. A change it is not shown hands it nothing, and two changes of one thing in one step reach it as the
-  second: it cannot rely on a state that lasted less than a step, as a key that lit and cleared or an item that became
-  audible and ended or was paused at once, which a client of the stream is told of. An event of a kind it does not know
-  is passed over.
+- **What it is handed.** The events of the API's stream (`surface-changed`, `playback-changed`, `profile-changed`,
+  `mode-changed`), as the JSON a client of the stream gets, except for what they show of a private profile (below). A
+  new instance is first handed what it is shown of each surface, output and station, and of each station's mode, so that
+  it starts from the state a client that subscribes now would have; then each of them again whenever what it is shown of
+  it changes, as the node is at the end of a step. A change it is not shown hands it nothing, and two changes of one
+  thing in one step reach it as the second: it cannot rely on a state that lasted less than a step, as a key that lit
+  and cleared or an item that became audible and ended or was paused at once, which a client of the stream is told of.
+  An event of a kind it does not know is passed over.
 - **What it asks.** `command` and `query` take an operation's name and its input as JSON and return the request's
   number at once. The node performs the request at its next step and hands the answer to `answered`: the output as
   JSON (`null` for a command that returns nothing) or the API's error as JSON. Each request is answered once, at a
@@ -859,7 +859,7 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
     also after its station left the profile, says how it plays (`starting`, `playing`, `paused`, or nothing), with the
     item `itm_00000000000000000000000000`, the title and the owner `private` and no stream. How it plays still says when
     each item starts, from which an integration can estimate how long the tracks of a private session are, though not
-    which they are.
+    which they are. The volume is shown as it is: it is heard in the room, whoever listens.
   - `surface-changed` of a surface whose station is in a private profile or whose output is not shown, or that asks
     for a private profile's PIN, shows the screen `private` on one page, with as many keys, each without image
     (`tile` empty), label or state. What the keys would show of the profile's library, of what plays, of favourites,
@@ -868,6 +868,7 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
     `not-selectable`). `station.profile` of a station whose active profile is private, `playback.now-playing` of an
     output it is not shown, a switch of such a station and a press on a surface it is not shown are answered alike,
     `permission` with the reason `not-shown`, whichever profile, station, output or surface it is.
+  - `mode-changed` is shown as it is: a mode is the station's, whichever profile listens there, and names no profile.
 
   Every kind of event has its rule in the host, which does not build without one for a kind the stream adds. An
   integration that passes the node's state on, as the MQTT plugin does to a broker, passes on what it is handed.

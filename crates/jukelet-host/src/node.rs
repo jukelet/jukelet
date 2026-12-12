@@ -1207,6 +1207,10 @@ pub struct Node {
     published: BTreeMap<ConfigKey, Option<Now>>,
     /// Each station's profiles as clients of the stream were last told them.
     published_profiles: BTreeMap<ConfigKey, jukelet_api::station::Profiles>,
+    /// The volume of each output, as clients of the stream were last told it.
+    published_volumes: BTreeMap<ConfigKey, Option<u8>>,
+    /// Each station's modes as clients of the stream were last told them.
+    published_modes: BTreeMap<ConfigKey, jukelet_api::station::Modes>,
     /// The address of the stream each output was last handed, for outputs that are played by a client.
     streams: BTreeMap<ConfigKey, String>,
     /// What changed for clients of the API since they last asked.
@@ -1543,6 +1547,8 @@ impl Node {
             shutting_down: false,
             published: BTreeMap::new(),
             published_profiles: BTreeMap::new(),
+            published_volumes: BTreeMap::new(),
+            published_modes: BTreeMap::new(),
             streams: BTreeMap::new(),
             changes: Vec::new(),
             integrations: BTreeMap::new(),
@@ -4528,6 +4534,15 @@ impl Node {
                         }
                         Event::StepsRefused { step, .. } => self.log.push(format!(
                             "a press was refused at its step {}, and none of its steps ran",
+                            step + 1
+                        )),
+                        Event::SceneRefused {
+                            station,
+                            scene,
+                            step,
+                        } => self.log.push(format!(
+                            "the scene '{scene}' asked for on the station '{station}' was refused at its step {}, \
+                             and none of its steps ran",
                             step + 1
                         )),
                         Event::TimeWentBack {

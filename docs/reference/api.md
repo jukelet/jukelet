@@ -140,12 +140,14 @@ of its own.
 | `node.compatibility` | signed-in |
 | `node.overview` | signed-in |
 | `playback.now-playing` | signed-in |
+| `playback.set-volume` | control-playback |
 | `playback.stop` | control-playback |
 | `plugin.restart` | administer |
 | `profile.favourites` | control-profile |
 | `progress.finish` | edit-rules |
 | `rules.explain` | view-profile |
 | `rules.log` | view-every-profile |
+| `scene.run` | control-playback |
 | `screen.users` | signed-in |
 | `series.entries` | view-profile |
 | `series.refresh` | edit-screens |

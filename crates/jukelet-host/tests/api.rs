@@ -5,7 +5,8 @@ mod common;
 use common::*;
 use jukelet_api::error::ErrorKind;
 use jukelet_api::node::Described;
-use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
+use jukelet_api::playback::{Now, NowPlaying, Playing, SetVolume, State, Stop, VolumeSet};
+use jukelet_api::rules::RunScene;
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Live, Press, Screen, Shown};
 use jukelet_domain::id::ConfigKey;
@@ -327,6 +328,133 @@ fn a_client_can_stop_what_plays() {
         (error.kind, error.reason.as_deref()),
         (ErrorKind::Unavailable, Some("no-such-output"))
     );
+}
+
+/// A client sets an output's volume as a volume key of the output's station does, within the ceiling of the station's
+/// active profile; what the output reports it took is told in `playback.now-playing` and in the stream.
+#[test]
+fn a_client_sets_the_volume_within_the_ceiling() {
+    let document = HOUSEHOLD
+        .replacen(
+            "  browser: { plugin: simulated-output }\n",
+            "  browser: { plugin: simulated-output, settings: { volume: true } }\n  kitchen: { plugin: \
+             simulated-output, settings: { volume: true } }\n",
+            1,
+        )
+        .replacen(
+            "  family: { name: Rodzina, home: stories }\n",
+            "  family: { name: Rodzina, home: stories, volume: { max: 45 } }\n",
+            1,
+        );
+    let mut home = household(&document);
+    home.node.pump();
+    assert_eq!(
+        playing(&home).volume,
+        Some(jukelet_plugin_simulators::START_VOLUME)
+    );
+    home.node.take_changes();
+    let set = |output: &str, percent| SetVolume {
+        output: key(output),
+        percent,
+    };
+    // The answer says the ceiling held the volume back, without the stream.
+    assert_eq!(
+        home.node
+            .set_output_volume(&Caller::local(), &set("browser/tab", 80)),
+        Ok(VolumeSet { percent: 45 })
+    );
+    home.node.pump();
+    assert_eq!(playing(&home).volume, Some(45), "held at the ceiling");
+    assert_eq!(
+        home.node.take_changes(),
+        [Event::PlaybackChanged {
+            playing: playing(&home)
+        }]
+    );
+    assert_eq!(
+        home.node
+            .set_output_volume(&Caller::local(), &set("browser/tab", 25)),
+        Ok(VolumeSet { percent: 25 })
+    );
+    home.node.pump();
+    assert_eq!(playing(&home).volume, Some(25));
+
+    let refused = |home: &mut Household, output: &str, percent| {
+        let error = (home.node)
+            .set_output_volume(&Caller::local(), &set(output, percent))
+            .unwrap_err();
+        (error.kind, error.reason.unwrap_or_default())
+    };
+    assert_eq!(
+        refused(&mut home, "browser/tab", 101),
+        (ErrorKind::Validation, "malformed".into())
+    );
+    assert_eq!(
+        refused(&mut home, "browser/attic", 20),
+        (ErrorKind::Unavailable, "no-such-output".into())
+    );
+    // No station plays on the kitchen's output, whose volume no ceiling bounds.
+    assert_eq!(
+        refused(&mut home, "kitchen/tab", 20),
+        (ErrorKind::Validation, "no-station".into())
+    );
+}
+
+/// A client runs a scene on a station as a key of the station would: for its active profile, a step that would be
+/// refused refusing the whole scene, and a scene that no key runs refused before any step. Each refusal says why.
+#[test]
+fn a_client_runs_a_scene_as_a_key_of_the_station_would() {
+    let document = format!(
+        "{HOUSEHOLD}scenes:
+  radio: {{ steps: [ {{ do: volume.set, with: {{ percent: 20 }} }}, {{ do: play, with: {{ item: {{ source: \
+         catalogue, path: trojka }} }} }} ] }}
+  gone: {{ steps: [ {{ do: play, with: {{ item: {{ source: catalogue, path: deleted }} }} }} ] }}
+  calm: {{ steps: [ {{ do: mode.start, with: {{ mode: calm }} }} ] }}
+modes:
+  calm: {{ name: Calm }}
+"
+    );
+    let mut home = household(&document);
+    home.node.pump();
+    let run = |scene: &str| RunScene {
+        station: key("demo"),
+        scene: key(scene),
+    };
+    assert_eq!(home.node.run_scene(&Caller::local(), &run("radio")), Ok(()));
+    assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Starting));
+
+    let refused = |home: &mut Household, run: RunScene| {
+        let error = home.node.run_scene(&Caller::local(), &run).unwrap_err();
+        (error.kind, error.reason.unwrap_or_default(), error.message)
+    };
+    let (kind, reason, message) = refused(&mut home, run("gone"));
+    assert_eq!(
+        (kind, reason.as_str()),
+        (ErrorKind::NotPlayable, "step-refused")
+    );
+    assert_eq!(
+        message,
+        "the scene 'gone' was refused at its step 1, and none of its steps ran: an item was not played: \
+         unknown-item"
+    );
+    assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Starting));
+    let (kind, reason, message) = refused(&mut home, run("calm"));
+    assert_eq!(
+        (kind, reason.as_str()),
+        (ErrorKind::Validation, "not-for-a-key")
+    );
+    assert!(
+        message.contains("step 1 starts or stops a mode"),
+        "{message}"
+    );
+    let (_, reason, _) = refused(&mut home, run("nothing"));
+    assert_eq!(reason, "no-such-scene");
+    let elsewhere = RunScene {
+        station: key("attic"),
+        ..run("radio")
+    };
+    let (_, reason, _) = refused(&mut home, elsewhere);
+    assert_eq!(reason, "no-such-station");
 }
 
 #[test]

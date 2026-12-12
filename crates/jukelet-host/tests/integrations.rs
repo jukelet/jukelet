@@ -18,13 +18,20 @@ fn key(text: &str) -> ConfigKey {
     text.parse().unwrap()
 }
 
-/// The household of the other tests, with a private profile.
+/// The household of the other tests, with a private profile, a mode, and a volume on the output.
 fn document() -> String {
-    HOUSEHOLD.replacen(
-        "  family: { name: Rodzina, home: stories }\n",
-        "  family: { name: Rodzina, home: stories }\n  secret: { name: Secret, home: stories, visibility: private }\n",
-        1,
-    )
+    let household = HOUSEHOLD
+        .replacen(
+            "  family: { name: Rodzina, home: stories }\n",
+            "  family: { name: Rodzina, home: stories }\n  secret: { name: Secret, home: stories, visibility: private }\n",
+            1,
+        )
+        .replacen(
+            "  browser: { plugin: simulated-output }\n",
+            "  browser: { plugin: simulated-output, settings: { volume: true } }\n",
+            1,
+        );
+    format!("{household}modes:\n  calm: {{ name: Calm }}\n")
 }
 
 /// A household whose station is in the private profile, whose session plays Fireman Sam on the output.
@@ -190,8 +197,9 @@ fn press(home: &mut Household, key: u32) -> Result<Value, Error> {
 
 /// An integration is handed `private` in place of a private profile, its session's item, title and owner, and the
 /// screen of its station's surface, from the event that says that the profile became active to the one that says
-/// that its session ended, which comes after the station returned; how the session plays it is handed. Every kind of
-/// event the stream has is among them.
+/// that its session ended, which comes after the station returned; how the session plays it is handed, and so are the
+/// output's volume, heard in the room, and the station's mode, which is the station's. Every kind of event the stream
+/// has is among them.
 #[test]
 fn an_integration_is_shown_that_someone_listens_and_not_who() {
     let mut home = household(&bridged());
@@ -260,6 +268,30 @@ fn an_integration_is_shown_that_someone_listens_and_not_who() {
         })
     );
     private.extend(playing);
+
+    // The volume and the mode, as they are.
+    let volume = jukelet_api::playback::SetVolume {
+        output: key("browser/tab"),
+        percent: 20,
+    };
+    home.node
+        .set_output_volume(&Caller::local(), &volume)
+        .unwrap();
+    let calm = jukelet_api::station::StartMode {
+        station: key("demo"),
+        mode: key("calm"),
+        until: None,
+        lasting: None,
+    };
+    home.node.start_mode(&Caller::local(), &calm).unwrap();
+    home.tick();
+    let changed = handed(&home);
+    let playing = last(&changed, "playback-changed").expect("the volume is handed");
+    assert_eq!(playing["playing"]["volume"], 20, "{changed:?}");
+    assert_eq!(playing["playing"]["now"]["owner"], "private");
+    let mode = last(&changed, "mode-changed").expect("the mode is handed");
+    assert_eq!(mode["modes"]["active"]["key"], "calm");
+    private.extend(changed);
 
     // The station returns to its default by itself; the session plays on, and is still not shown.
     home.node.advance(Duration::from_secs(31 * 60));
@@ -360,7 +392,12 @@ fn an_integration_made_in_private_starts_from_private() {
     first_kinds.sort();
     assert_eq!(
         first_kinds,
-        ["playback-changed", "profile-changed", "surface-changed"]
+        [
+            "mode-changed",
+            "playback-changed",
+            "profile-changed",
+            "surface-changed"
+        ]
     );
     for event in &first {
         assert_eq!(names_the_private_session(event, &item), None, "{event}");
@@ -443,8 +480,11 @@ fn a_private_session_is_not_shown_after_the_configuration_lost_its_profile() {
     };
     handed(&home);
 
-    let without =
-        format!("{HOUSEHOLD}integrations:\n  bridge: {{ plugin: simulated-integration }}\n");
+    let without = bridged().replacen(
+        "  secret: { name: Secret, home: stories, visibility: private }\n",
+        "",
+        1,
+    );
     let config = jukelet_host::config::parse(&without, "home.yaml").unwrap();
     home.node.apply(&config, &home.plugins).unwrap();
     home.node.pump();

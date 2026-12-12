@@ -207,6 +207,9 @@ fn topic(event: &Event) -> Topic {
         Event::ProfileChanged { profiles } => Topic::Station {
             station: profiles.station.clone(),
         },
+        Event::ModeChanged { modes } => Topic::Mode {
+            station: modes.station.clone(),
+        },
     }
 }
 
@@ -526,6 +529,8 @@ impl Node {
                     .chain(profiles.selectable.iter().map(|profile| &profile.key));
                 Some(!keys.any(|key| self.may_be_private(key)))
             }
+            // A mode is the station's, whichever profile listens there, and names no profile.
+            Event::ModeChanged { .. } => Some(true),
         }
     }
 
@@ -550,10 +555,16 @@ impl Node {
                 },
             },
             Event::PlaybackChanged { playing } => {
-                let Playing { output, now } = playing;
+                // The volume is heard in the room, whoever listens, and is shown as it is.
+                let Playing {
+                    output,
+                    volume,
+                    now,
+                } = playing;
                 Event::PlaybackChanged {
                     playing: Playing {
                         output: output.clone(),
+                        volume: *volume,
                         now: now.as_ref().map(private_now),
                     },
                 }
@@ -588,6 +599,7 @@ impl Node {
                     },
                 }
             }
+            Event::ModeChanged { .. } => event.clone(),
         }
     }
 

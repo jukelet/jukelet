@@ -30,6 +30,30 @@
   },
   "components": {
     "schemas": {
+      "ActiveMode": {
+        "additionalProperties": false,
+        "description": "The mode active on a station.",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "until": {
+            "description": "When it ends by itself, in UTC as RFC 3339 writes it; none when it ends only when it is stopped.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "type": "object"
+      },
       "Error": {
         "additionalProperties": false,
         "description": "Why an operation was not carried out.",
@@ -165,6 +189,24 @@
               "profiles"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The station's modes are these now: another mode became active, the active one ended or took another end, or\nthe configuration changed which there are. A mode belongs to the station, whichever profile listens there.",
+            "properties": {
+              "event": {
+                "const": "mode-changed",
+                "type": "string"
+              },
+              "modes": {
+                "$ref": "#/components/schemas/Modes"
+              }
+            },
+            "required": [
+              "event",
+              "modes"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -298,6 +340,38 @@
         ],
         "type": "object"
       },
+      "Modes": {
+        "additionalProperties": false,
+        "description": "The modes of a station.",
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActiveMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The mode active on the station now; none when no mode is."
+          },
+          "modes": {
+            "description": "Every mode of the configuration, in the order of their keys.",
+            "items": {
+              "$ref": "#/components/schemas/Named"
+            },
+            "type": "array"
+          },
+          "station": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "station",
+          "modes"
+        ],
+        "type": "object"
+      },
       "Named": {
         "additionalProperties": false,
         "description": "A profile, by its key and its name as people read it.",
@@ -366,6 +440,16 @@
           },
           "output": {
             "type": "string"
+          },
+          "volume": {
+            "description": "The output's volume in per cent, as the output last reported it, whoever set it; none while it has reported\nnone, as before it attached.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -641,6 +725,24 @@
               },
               "topic": {
                 "const": "station",
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "station"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The mode active on a station.",
+            "properties": {
+              "station": {
+                "type": "string"
+              },
+              "topic": {
+                "const": "mode",
                 "type": "string"
               }
             },
