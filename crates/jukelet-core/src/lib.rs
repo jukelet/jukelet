@@ -73,7 +73,7 @@ use jukelet_domain::tile::{Icon, Tile};
 use jukelet_domain::tree::{Node, NodeAt};
 use light::{Light, Lights};
 use navigation::{Navigation, Pressed};
-use playback::{Following, Origin, PREVIOUS_RESTARTS, Playback, Queue, Whose};
+use playback::{Awaited, Following, Origin, PREVIOUS_RESTARTS, Playback, Queue, Whose};
 use profile::{Profile, Profiles};
 use volume::Volumes;
 
@@ -1336,14 +1336,16 @@ pub enum Effect {
     ListSeries { series: ConfigKey },
     /// List the albums of the artist of `item`, which plays on `output` for `profile` from a queue that waits for them
     /// (`core.next: artist`), and the entries of each, with the account the profile hears the item with, and answer
-    /// with [`Input::ArtistListed`]: the artist is the first of the item's ancestors that its source describes as one.
-    /// What could not be listed is said in the host's log and not answered: the item then plays alone.
-    /// `mode` is the station's mode at the press, under which the account is chosen.
+    /// with [`Input::ArtistListed`]: the artist is `of` where a press entered an artist to play, and else the first of
+    /// the item's ancestors that its source describes as one. What could not be listed is said in the host's log and
+    /// not answered: the queue then stays as it is. `mode` is the station's mode at the press, under which the account
+    /// is chosen.
     ListArtist {
         output: ConfigKey,
         profile: ConfigKey,
         mode: Option<ConfigKey>,
         item: ItemId,
+        of: Option<ItemId>,
     },
     /// Mark `item` as a favourite at the account `profile` hears it with, or take the mark away (row C2 of plan 0.4):
     /// the profile changed the favourite, and `core.favourite.to-account` says that it changes at the account too.
@@ -4122,6 +4124,7 @@ impl Core {
                     at,
                     goes_on,
                     artist: false,
+                    named: None,
                     resumes,
                 });
                 // The entry that plays or is paused now, or that the output let go of while it was paused, pressed
@@ -4311,6 +4314,9 @@ impl Core {
             .or_else(|| self.playback.left(&output, item, &active))
             .unwrap_or_else(|| self.start_of(s, &active, item, origin.as_ref(), queue.as_ref()));
         let artist = queue.as_ref().is_some_and(|queue| queue.artist);
+        let of = (queue.as_ref())
+            .and_then(|queue| queue.named)
+            .map(|named| named.artist);
         let whose = self.press_session(s, surface, active.clone());
         let mut outputs = self.play(
             s,
@@ -4333,6 +4339,7 @@ impl Core {
                 profile: active,
                 mode,
                 item,
+                of,
             }));
         }
         outputs
@@ -4763,6 +4770,7 @@ impl Core {
             at,
             goes_on: next != NONE,
             artist: next == ARTIST && inside,
+            named: None,
             resumes: false,
         })
     }
@@ -6396,10 +6404,12 @@ impl Core {
         outputs
     }
 
-    /// The tracks of the artist `artist`, entered to play with `key` on `surface` of the station `s`, were listed:
-    /// the first that the station's output plays starts, or one drawn now where `core.next` says `shuffle` for the
-    /// artist, and the others follow as `core.next` says. The artist's list of albums is not touched; where `and_list`
-    /// says so it is asked for once a track was asked to play. An artist none of whose tracks plays marks the key.
+    /// The first tracks of the artist `artist`, entered to play with `key` on `surface` of the station `s`, were
+    /// listed: the first that the station's output plays starts, or one drawn now where `core.next` says `shuffle` for
+    /// the artist, and the others follow as `core.next` says. Unless `core.next` says `none`, the tracks of the
+    /// artist's albums are asked for once it plays, and follow when they come: a press is answered by what one album
+    /// holds, not by all of them. The artist's list of albums is not touched; where `and_list` says so it is asked for
+    /// once a track was asked to play. An artist none of whose tracks plays marks the key.
     #[allow(clippy::too_many_arguments)]
     fn play_artist(
         &mut self,
@@ -6435,8 +6445,18 @@ impl Core {
         };
         let active = self.stations[s].active.clone();
         let resumes = self.resumes_from(s, &active, artist, from.as_ref());
-        let queue =
-            (self.queue_among(s, first, next, tracks)).map(|queue| Queue { resumes, ..queue });
+        let named = Awaited {
+            artist,
+            shuffled: next == SHUFFLE,
+        };
+        // `core.next: artist` on an artist is the artist itself, not that of the track's album.
+        let among = if next == ARTIST { "" } else { next };
+        let queue = (self.queue_among(s, first, among, tracks)).map(|queue| Queue {
+            resumes,
+            artist: queue.goes_on,
+            named: queue.goes_on.then_some(named),
+            ..queue
+        });
         let mut outputs = self.start(s, surface, key, first, from.clone(), queue);
         if and_list && asked_to_play(&outputs, first) {
             let at = self.stations[s].navigation.at(surface);
@@ -7855,11 +7875,23 @@ impl Core {
                 item,
                 entries,
             } => {
-                self.playback.learn(&entries);
-                let playable: Vec<ItemId> = (entries.iter())
+                // Those of an artist a press named are listed through it, so that a rule that names the artist reaches
+                // each of them, and follow in an order drawn now where the press said so.
+                let named = self.playback.awaited(&output, item);
+                match named {
+                    Some(named) => self.playback.learn_in(&entries, named.artist),
+                    None => self.playback.learn(&entries),
+                }
+                let mut playable: Vec<ItemId> = (entries.iter())
                     .filter(|entry| !entry.has_children && self.playback.playable(&output, entry))
                     .map(|entry| entry.id)
                     .collect();
+                if named.is_some_and(|named| named.shuffled) {
+                    for last in (1..playable.len()).rev() {
+                        let other = self.draw(last + 1);
+                        playable.swap(last, other);
+                    }
+                }
                 if !playable.is_empty() {
                     self.playback.follow_with(&output, item, &playable);
                 }

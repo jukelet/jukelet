@@ -139,7 +139,11 @@ fn setup(config: &Config) -> Setup {
 }
 
 fn start(config: &Config) -> Core {
-    let mut core = Core::new(setup(config));
+    attached(Core::new(setup(config)))
+}
+
+/// The core with the deck and the speaker attached.
+fn attached(mut core: Core) -> Core {
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(3, 5).unwrap(),
@@ -764,6 +768,7 @@ fn artist_plays_the_entry_pressed_and_asks_for_the_albums_of_its_artist() {
             profile: key("family"),
             mode: None,
             item: id(MANGO),
+            of: None,
         }),
         "{outputs:?}"
     );
@@ -809,6 +814,87 @@ fn item_of(external: &str, title: &str) -> Item {
         false,
         stream(external),
     )
+}
+
+/// A press on an artist entered to play is answered by the first tracks its source lists. The tracks of its albums
+/// are asked for once one plays, for the artist itself, and follow when they come, also when the queue has gone on
+/// meanwhile.
+#[test]
+fn an_artist_plays_from_its_first_tracks_and_the_others_follow_when_they_come() {
+    let config = with_keys(json!({ "behaviours": { "artist": { "core.on-enter": "play" } } }));
+    let mut setup = setup(&config);
+    setup.items[1].item_type = Some(ItemType::Artist);
+    let mut core = attached(Core::new(setup));
+    let pressed = core.step(press(1));
+    assert_eq!(
+        effects(&pressed),
+        [&Effect::ListEntries {
+            surface: DECK,
+            item: id(FOLDER)
+        }]
+    );
+    let outputs = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![item_of(ZEBRA, "Zebra"), item_of(APPLE, "apple")],
+        released: Default::default(),
+    });
+    let (play, item, _) = asked(&outputs).expect("the artist plays");
+    assert_eq!(item, id(ZEBRA));
+    assert!(
+        effects(&outputs).contains(&&Effect::ListArtist {
+            output: key("speaker"),
+            profile: key("family"),
+            mode: None,
+            item: id(ZEBRA),
+            of: Some(id(FOLDER)),
+        }),
+        "{outputs:?}"
+    );
+    report(&mut core, play, Transport::Playing);
+    // The queue goes on with what the press had before the albums are listed.
+    let (play, item, _) = asked(&ends(&mut core, play)).expect("the first tracks go on");
+    assert_eq!(item, id(APPLE));
+    report(&mut core, play, Transport::Playing);
+    core.step(Input::ArtistListed {
+        output: key("speaker"),
+        item: id(ZEBRA),
+        entries: vec![
+            item_of(ZEBRA, "Zebra"),
+            item_of(APPLE, "apple"),
+            item_of(MANGO, "Mango"),
+        ],
+    });
+    // What has played is not played again: the track that is new follows, and the queue ends with it.
+    let (play, item, _) = asked(&ends(&mut core, play)).expect("the other albums follow");
+    assert_eq!(item, id(MANGO));
+    report(&mut core, play, Transport::Playing);
+    assert_eq!(asked(&ends(&mut core, play)), None);
+}
+
+/// An artist whose `core.next` says `none` plays one track, and nothing more is asked of its source.
+#[test]
+fn an_artist_that_goes_on_with_nothing_asks_for_no_albums() {
+    let config = with_keys(json!({
+        "behaviours": { "artist": { "core.on-enter": "play", "core.next": "none" } }
+    }));
+    let mut setup = setup(&config);
+    setup.items[1].item_type = Some(ItemType::Artist);
+    let mut core = attached(Core::new(setup));
+    core.step(press(1));
+    let outputs = core.step(Input::EntriesListed {
+        surface: DECK,
+        item: id(FOLDER),
+        entries: vec![item_of(ZEBRA, "Zebra"), item_of(APPLE, "apple")],
+        released: Default::default(),
+    });
+    let (play, _, _) = asked(&outputs).expect("the artist plays");
+    assert!(
+        !(effects(&outputs).iter()).any(|effect| matches!(effect, Effect::ListArtist { .. })),
+        "{outputs:?}"
+    );
+    report(&mut core, play, Transport::Playing);
+    assert_eq!(asked(&ends(&mut core, play)), None);
 }
 
 #[test]
