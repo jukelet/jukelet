@@ -51,8 +51,9 @@ pub struct Named {
 /// `station.switch-profile`: make a profile the active one of a station (F-PRF-2). Every surface of the station goes to
 /// the first page of that profile's home screen. Switching to the profile that is active already changes nothing and
 /// succeeds. A profile that cannot be chosen on the station is refused with `not-selectable`. A private profile, which
-/// no station offers, is made active only by a caller permitted to activate it (F-PRF-3); for any other it is refused
-/// with the kind `permission` and the reason `not-permitted`.
+/// no station offers, is made active only by a caller permitted to activate it (F-PRF-3). A caller that may view its
+/// history but not activate it is refused with the kind `permission` and the reason `not-permitted`; to any other
+/// caller it is a key that is no profile, refused with `not-selectable` in the same words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SwitchProfile {

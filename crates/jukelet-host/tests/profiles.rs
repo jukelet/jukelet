@@ -4,7 +4,7 @@
 mod common;
 
 use common::*;
-use jukelet_api::error::ErrorKind;
+use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::station::{Named, Profile, Profiles, SwitchProfile};
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Press, Screen};
@@ -199,7 +199,8 @@ fn a_profile_that_cannot_be_chosen_and_a_station_that_is_not_there_are_refused()
 }
 
 /// A private profile, which the station does not offer, is made active only by a caller permitted to activate it
-/// (F-PRF-3): a member its own, and whoever uses the API on this machine any.
+/// (F-PRF-3): a member its own, and whoever uses the API on this machine any. A caller that may not see it is answered
+/// as for a key that is no profile (threat model 4.8).
 #[test]
 fn only_a_caller_permitted_to_activate_a_private_profile_makes_it_active() {
     let private = document().replacen(
@@ -219,17 +220,35 @@ fn only_a_caller_permitted_to_activate_a_private_profile_makes_it_active() {
         .unwrap()
     };
 
+    let refused = |home: &mut Household, caller: &Caller, profile: &str| {
+        let error = (home.node.switch_profile(caller, &switch(profile))).unwrap_err();
+        let message = error.message.replace(&format!("'{profile}'"), "'…'");
+        (error.kind, error.reason, message)
+    };
     for caller in [member(&[]), member(&["leo"])] {
-        let error = home
-            .node
-            .switch_profile(&caller, &switch("dad"))
-            .unwrap_err();
+        let hidden = refused(&mut home, &caller, "dad");
+        assert_eq!(hidden, refused(&mut home, &caller, "no-such-one"));
         assert_eq!(
-            (error.kind, error.reason.as_deref()),
-            (ErrorKind::Permission, Some("not-permitted"))
+            (hidden.0, hidden.1.as_deref()),
+            (ErrorKind::Validation, Some("not-selectable"))
         );
         assert_eq!(shown_screen(&home), key("stories"));
     }
+    // A member that may view its history knows of it, and is told why.
+    let viewer = Caller::user(
+        "someone",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        BTreeSet::from([key("dad")]),
+    )
+    .unwrap();
+    let (kind, reason, _) = refused(&mut home, &viewer, "dad");
+    assert_eq!(
+        (kind, reason.as_deref()),
+        (ErrorKind::Permission, Some("not-permitted"))
+    );
+    assert_eq!(shown_screen(&home), key("stories"));
 
     home.node
         .switch_profile(&member(&["dad"]), &switch("dad"))
@@ -251,6 +270,89 @@ fn only_a_caller_permitted_to_activate_a_private_profile_makes_it_active() {
         .switch_profile(&Caller::local(), &switch("dad"))
         .unwrap();
     assert_eq!(shown_screen(&home), key("mia"));
+}
+
+/// No call tells a caller that a key is a private profile it may not see (threat model 4.8): each answers it exactly as
+/// a key that is no profile, while the profile's owner gets past it.
+#[test]
+fn no_call_tells_a_caller_that_a_key_is_a_private_profile_it_may_not_see() {
+    let private = document().replacen(
+        "  leo: { name: Leo, home: stories }\n",
+        "  leo: { name: Leo, home: stories }\n  dad: { name: Dad, home: mia, visibility: private }\n",
+        1,
+    );
+    let mut home = household(&private);
+    let member = |own: &[&str]| {
+        let own = own.iter().map(|profile| key(profile)).collect();
+        Caller::user("someone", Role::Member, None, own, BTreeSet::new()).unwrap()
+    };
+    let item = "itm_01hq3v8k2m9x7c4t6b5n0d1f2g";
+    let answers = |home: &mut Household, caller: &Caller, profile: &str| {
+        fn input<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
+            serde_json::from_value(value).unwrap()
+        }
+        let node = &mut home.node;
+        let said = |answer: Result<(), Error>| match answer {
+            Ok(()) => None,
+            Err(error) => Some((
+                error.kind,
+                error.reason.unwrap_or_default(),
+                error.message.replace(&format!("'{profile}'"), "'…'"),
+            )),
+        };
+        let with = |more: serde_json::Value| {
+            let mut value = serde_json::json!({ "profile": profile });
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            value
+        };
+        let finished = serde_json::json!({ "item": item });
+        let series = serde_json::json!({ "series": "sam" });
+        [
+            said(node.finish_progress(caller, &input(with(finished)))),
+            said(node.step_back_series(caller, &input(with(series.clone())))),
+            said(node.restart_series(caller, &input(with(series)))),
+            said(node.reset_counter(
+                caller,
+                &input(with(serde_json::json!({ "counter": "plays" }))),
+            )),
+            said(
+                node.explain(
+                    caller,
+                    &input(with(serde_json::json!({ "behaviour": "core.next" }))),
+                )
+                .map(drop),
+            ),
+            said(
+                node.favourites(caller, &input(with(serde_json::json!({}))))
+                    .map(drop),
+            ),
+            said(node.set_favourite(
+                caller,
+                &input(with(serde_json::json!({ "item": item, "favourite": true }))),
+            )),
+            said(
+                node.explain_rules(caller, &input(with(serde_json::json!({}))))
+                    .map(drop),
+            ),
+            said(node.switch_profile(caller, &switch(profile))),
+        ]
+    };
+
+    for caller in [member(&[]), member(&["leo"])] {
+        let hidden = answers(&mut home, &caller, "dad");
+        assert_eq!(hidden, answers(&mut home, &caller, "no-such-one"));
+        assert!(hidden.iter().all(Option::is_some), "{hidden:#?}");
+    }
+    // Its owner knows of it: the behaviour explained for it, and the station switched to it.
+    let owned = answers(&mut home, &member(&["dad"]), "dad");
+    assert_eq!(
+        (owned[4].as_ref(), owned[8].as_ref()),
+        (None, None),
+        "{owned:#?}"
+    );
 }
 
 #[test]
