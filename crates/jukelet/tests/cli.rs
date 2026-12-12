@@ -1127,6 +1127,40 @@ fn history_lists_and_exports_a_profiles_plays_page_by_page() {
         "jukelet: the node refused history.list: the household has no profile 'dad'\n"
     );
 
+    // Plays without a date that the period left out are said: after the plays by `list`, and beside the file by
+    // `export`, which writes the plays alone.
+    let undated = answering(&[(
+        "/api/v1/queries/history.list?profile=mia&from=2026-12-01",
+        "200 OK",
+        r#"{"state":"recorded","plays":[],"undated":2}"#,
+    )]);
+    let asked = [
+        "--profile",
+        "mia",
+        "--from",
+        "2026-12-01",
+        "--node",
+        &undated,
+    ];
+    let (code, out, problems) = jukelet(here, &[&["history", "list"][..], &asked].concat());
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        out,
+        "The history of mia has no plays.\n2 plays from before the node read the clock have no date and are left out \
+         of the period; without --from and --to they are listed.\n"
+    );
+    let csv = [&["history", "export", "--format", "csv"][..], &asked].concat();
+    let (code, out, said) = jukelet(here, &csv);
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(
+        out,
+        "position,session,started,confidence,date,item,title,output,station,origin,rule,ended,heard-ms,finished\r\n"
+    );
+    assert!(
+        said.contains("2 plays from before the node read the clock"),
+        "{said}"
+    );
+
     let empty = answering(&[(
         "/api/v1/queries/history.list?profile=dad",
         "200 OK",

@@ -9,8 +9,8 @@
 //! and walks through the registration of a household's Spotify app. `jukelet pack check` reads a content pack in a
 //! folder and says whether it may be imported (F-COL-2).
 //! `jukelet audit log` prints who changed what on the node (ADR 0023). `jukelet history list` prints what a profile
-//! listened to, and `jukelet history export` writes it as CSV or JSON (F-STAT-5). `jukelet mcp` serves the node's API to an AI
-//! assistant on the same machine over the Model Context Protocol (F-MCP-6).
+//! listened to, and `jukelet history export` writes it as CSV or JSON (F-STAT-5). `jukelet mcp` serves the node's API
+//! to an AI assistant on the same machine over the Model Context Protocol (F-MCP-6).
 
 mod accounts;
 mod audit;
