@@ -3509,7 +3509,7 @@ fn output_accounts(
         for (source, account) in &instance.accounts {
             let at = format!("outputs.{output}.accounts.{source}");
             let Some(written) = document.sources.get(source) else {
-                problem(at, format!("there is no source '{source}'"));
+                problem(at, no_source(source));
                 continue;
             };
             let known: Vec<Slug> = written.accounts.keys().cloned().collect();
@@ -3545,6 +3545,18 @@ fn listed_slugs(names: &[Slug]) -> String {
         [only] => (*only).into(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
+}
+
+/// What is said where a document names `name` as a source and has no source of that key. A pack says it in words of
+/// its own, so this is the one place it is worded.
+pub(crate) fn no_source(name: impl fmt::Display) -> String {
+    format!("there is no source '{name}'")
+}
+
+/// What is said where a document names `name` as a source or a tree and has neither of that key, as
+/// [`no_source`] is.
+pub(crate) fn no_source_or_tree(name: impl fmt::Display) -> String {
+    format!("there is no source or tree '{name}'")
 }
 
 /// Something wrong with a document.
@@ -3687,10 +3699,7 @@ pub fn validate_with(
                     let source = document.sources.get(&reference.source);
                     if source.is_none() {
                         let name = &reference.source;
-                        problem(
-                            format!("{at}.item.source"),
-                            format!("there is no source '{name}'"),
-                        );
+                        problem(format!("{at}.item.source"), no_source(name));
                     }
                     let external = match (&reference.path, &reference.uri) {
                         (Some(external), None) | (None, Some(external)) => Some(external),
@@ -5772,10 +5781,7 @@ fn node_reference(
             }
             (Some(_), _) => Some(node),
             (None, _) => {
-                problem(
-                    at.into(),
-                    format!("there is no source or tree '{}'", node.source),
-                );
+                problem(at.into(), no_source_or_tree(&node.source));
                 None
             }
         },
@@ -6030,10 +6036,7 @@ fn at_source(
     let source = document.sources.get(&reference.source);
     if source.is_none() {
         let name = &reference.source;
-        problem(
-            format!("{at}.source"),
-            format!("there is no source '{name}'"),
-        );
+        problem(format!("{at}.source"), no_source(name));
     }
     let external = match (&reference.path, &reference.uri) {
         (Some(external), None) | (None, Some(external)) => Some(external),
@@ -6168,10 +6171,9 @@ fn tree_node(
             Ok(node) if node.node.is_some() && document.sources.contains_key(&node.source) => {
                 from.push(node);
             }
-            Ok(node) if node.node.is_some() => wrong(
-                format!("{at}.from.{index}"),
-                format!("there is no source '{}'", node.source),
-            ),
+            Ok(node) if node.node.is_some() => {
+                wrong(format!("{at}.from.{index}"), no_source(&node.source));
+            }
             Ok(_) => wrong(
                 format!("{at}.from.{index}"),
                 format!("'{written}' names no node: `<source>/<node key>`"),
