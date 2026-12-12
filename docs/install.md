@@ -243,6 +243,10 @@ password:
 sudo -u jukelet jukeletd user password <name> --state /var/lib/jukelet
 ```
 
+A new password signs the user out of its browsers, but leaves the tokens its programs call with. A user who changes a
+password because someone else may know it looks at its tokens too, with `token.list` of the
+[application API](reference/api.md#tokens), and revokes those it did not make.
+
 An AI assistant on the machine, or on a computer with the tunnel open, can use the node too:
 [An AI assistant](run/assistant.md) says how.
 

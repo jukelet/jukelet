@@ -87,6 +87,16 @@ secret, which begins with `jukelet-` and is shown this once; the node keeps only
 every request as `Authorization: Bearer <secret>`, and is then its user, from any machine of the local network. A
 request with a token is no session's: it needs no cookie, no anti-forgery token and no `Origin`.
 
+The node speaks plain HTTP, so whoever can watch the local network's traffic can read a secret on its way. Give a
+program its secret in an environment variable or in a file that only the program's account may read, never as an
+argument of its command line, which every account of the machine may see. A program on the node's own machine that
+sends a token is that token's user and no more: it gets less than a call from the machine without one, at `localhost`,
+which may still do everything.
+
+Wrong secrets are counted by the address they come from, as failed sign-ins are. A machine whose program keeps sending a
+revoked or expired token is made to wait (`429`) for a while, with every token it sends, valid ones too, until that
+program stops; every program on the node's own machine sends from one address.
+
 Each scope gives, as far as the user may:
 
 - `read`: views the history and statistics of profiles.
