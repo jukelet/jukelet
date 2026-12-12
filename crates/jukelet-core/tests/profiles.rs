@@ -817,3 +817,24 @@ fn a_period_that_is_not_one_is_refused() {
         );
     }
 }
+
+/// The first date a period of retention keeps, on a day the household calls today: a period of days has that many
+/// dates, today among them; one of years begins on the same date that many years before, the 1st of March for the 29th
+/// of February.
+#[test]
+fn a_period_of_retention_keeps_from_its_first_date_to_today() {
+    use jukelet_core::time::Date;
+    let date = |text: &str| text.parse::<Date>().unwrap();
+    let today = date("2026-12-12");
+    assert_eq!(Period::Days(1).first_kept(today), today);
+    assert_eq!(Period::Days(90).first_kept(today), date("2026-09-14"));
+    assert_eq!(Period::Years(3).first_kept(today), date("2023-12-12"));
+    assert_eq!(
+        Period::Years(1).first_kept(date("2028-02-29")),
+        date("2027-03-01")
+    );
+    assert_eq!(
+        Period::Years(100).first_kept(date("0050-06-01")),
+        Date::from_days(i32::MIN)
+    );
+}
