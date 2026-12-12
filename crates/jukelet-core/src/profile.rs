@@ -240,7 +240,7 @@ impl Profile {
     /// The household's profile as the core makes it where the household has none of its own (F-SES-9, ADR 0014): the
     /// owner of what plays when nobody names a profile for it. Its key is [`HOUSEHOLD`]. It sees no screen and has no
     /// volume ceiling, as no station offers it and no rule is written for it; it is never active on a station, so its
-    /// home is never shown.
+    /// home is never shown. It keeps no history and no statistics.
     pub fn household() -> Self {
         let key = household_key();
         Profile::new(key.clone(), "Household", key).with_screens(ProfileScreens {

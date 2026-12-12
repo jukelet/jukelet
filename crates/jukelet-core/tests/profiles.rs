@@ -508,7 +508,6 @@ fn setup_of(config: &Config) -> Setup {
         )],
         profiles: config.profiles.clone(),
         household_profile: config.household_profile.clone(),
-        history: config.history,
         screens: config.screens.clone(),
         ..Default::default()
     }
@@ -542,27 +541,24 @@ fn the_core_knows_every_profile_and_makes_the_household_s() {
     assert_eq!(core.household_profile().key, key("household"));
 }
 
-/// The household's profile that the core makes keeps what the household keeps (F-SES-9, ADR 0017), as a profile that
-/// says nothing of history does; a change of the configuration changes it.
+/// The household's profile that the core makes keeps no history and no statistics (ADR 0014), also where the household
+/// keeps them; a profile that `household.profile` names keeps what its configuration says, as any other.
 #[test]
-fn the_household_s_own_profile_keeps_what_the_household_keeps() {
-    let made = Core::new(setup_of(&validated(household(json!({})))))
-        .household_profile()
-        .clone();
-    assert_eq!((made.history, made.statistics), (false, false));
+fn the_household_s_own_profile_keeps_no_history() {
     for statistics in [false, true] {
-        let config = validated(household(
-            json!({ "history": true, "statistics": statistics }),
-        ));
-        let made = Core::new(setup_of(&config)).household_profile().clone();
-        assert_eq!((made.history, made.statistics), (true, statistics));
+        let keeping = json!({ "history": true, "statistics": statistics });
+        let made = Core::new(setup_of(&validated(household(keeping.clone()))))
+            .household_profile()
+            .clone();
+        assert_eq!(made.key, key("household"));
+        assert_eq!((made.history, made.statistics), (false, false));
 
-        let mut core = Core::new(setup_of(&validated(household(json!({})))));
-        core.step(Input::SetupChanged {
-            setup: Box::new(setup_of(&config)),
-        });
-        let made = core.household_profile();
-        assert_eq!((made.history, made.statistics), (true, statistics));
+        let mut named = keeping;
+        named["profile"] = json!("guest");
+        let core = Core::new(setup_of(&validated(household(named))));
+        let guest = core.household_profile();
+        assert_eq!(guest.key, key("guest"));
+        assert_eq!((guest.history, guest.statistics), (true, statistics));
     }
 }
 
