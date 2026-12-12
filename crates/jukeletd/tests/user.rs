@@ -57,6 +57,13 @@ fn a_lost_password_is_replaced_in_the_state_folder() {
         .unwrap();
     // As a running node holds its state database open, and reads what the command wrote there.
     let held = SqliteStore::open(state.join("state.db")).unwrap();
+    // Ada and Bob are signed in, each on a browser the node remembers.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let ada = node.open_session("ada", now, None, false).unwrap();
+    let bob = node.open_session("bob", now, None, false).unwrap();
 
     let set = password("ada", &state, "a new made-up one\n");
     assert!(set.status.success(), "{set:?}");
@@ -64,6 +71,11 @@ fn a_lost_password_is_replaced_in_the_state_folder() {
     assert!(said.contains("'ada' has a new password"), "{said}");
     assert!(node.check("ada", "a new made-up one").unwrap().is_some());
     assert_eq!(node.check("ada", "made-up password"), Ok(None));
+    // Ada's sessions ended, and her browser is no longer one she signed in on; Bob's are as they were.
+    assert_eq!(node.session(&ada.token, now).unwrap(), None);
+    assert_eq!(node.device_of(&ada.device, "ada", now).unwrap(), None);
+    assert!(node.session(&bob.token, now).unwrap().is_some());
+    assert!(node.device_of(&bob.device, "bob", now).unwrap().is_some());
     // Spaces are part of a password; only the end of the line is not.
     let set = password("bob", &state, " spaced out \r\n");
     assert!(set.status.success(), "{set:?}");
