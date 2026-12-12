@@ -30,8 +30,12 @@
 //! had panicked in a call of the node.
 //!
 //! This holds only where a panic unwinds. A build with `panic = "abort"` ends the program at a plugin's panic, as
-//! WebAssembly in a browser (`wasm32-unknown-unknown`) does, whose Rust aborts on every panic. A plugin call that
-//! hangs is not contained here: it holds the node's thread until it returns.
+//! WebAssembly in a browser (`wasm32-unknown-unknown`) does, whose Rust aborts on every panic.
+//!
+//! An instance that a program makes on a thread of its own ([`Apart`](super::Apart)) fails the same way when a call
+//! does not answer within its deadline, and so does one whose making or whose call panics on that thread: the fuse
+//! says why, and the node takes it as it takes a panic here. An instance that the program makes in place, on the node's
+//! thread, holds the node until a call that hangs returns.
 
 use super::{Node, Plugins, SourceInstance, new_output, new_surface};
 use crate::caller::Caller;
@@ -61,7 +65,7 @@ use std::time::Duration;
 /// What a call of an instance that failed is answered, now and later, without the plugin.
 pub(super) const FAILED: &str = "the plugin failed and is asked nothing until it is made anew";
 
-fn failed() -> PluginError {
+pub(super) fn failed() -> PluginError {
     PluginError::Other(FAILED.into())
 }
 
@@ -76,6 +80,8 @@ pub(super) fn repeats_a_failure(line: &str) -> bool {
 const MAKING: &str = "making";
 /// The call of a failure of an instance that the program could not make anew, for a reason it gave.
 const REMAKING: &str = "remaking";
+/// The call of a failure of an instance that could not be given a thread of its own.
+const THREAD: &str = "thread";
 
 /// How many characters of what happened to an instance `node.overview` says at most; the log says all of it.
 const SHOWN_AT_MOST: usize = 500;
@@ -101,23 +107,90 @@ const DROP: &str = "drop";
 /// What the program keeps of sign-ins, for the watchdog.
 const SIGN_INS: &str = "what the program keeps of sign-ins";
 
-/// Why an instance failed: the call it panicked in, by its name in the contract or as the program names its own, and
-/// what the panic said.
+/// Why an instance failed: the call it failed in, by its name in the contract or as the program names its own, and
+/// how.
 pub(super) struct Failure {
     call: &'static str,
-    said: String,
+    how: How,
+}
+
+/// How an instance failed.
+enum How {
+    /// What a panic said, or the reason the program gave why it could not make the instance anew.
+    Said(String),
+    /// It did not answer within this deadline, on a thread of its own.
+    Unanswered(Duration),
+    /// Its thread ended without an answer.
+    Lost,
 }
 
 impl Failure {
-    /// What happened to the instance, for the log: where it panicked and what the panic said, or why the program
-    /// could not make it anew.
+    /// A panic in `call`, which said `said`.
+    pub(super) fn panicked(call: &'static str, said: String) -> Self {
+        let how = How::Said(said);
+        Self { call, how }
+    }
+
+    /// A panic while the instance was made.
+    pub(super) fn panicked_while_made(said: String) -> Self {
+        Self::panicked(MAKING, said)
+    }
+
+    /// No answer of `call` within `deadline`.
+    pub(super) fn unanswered(call: &'static str, deadline: Duration) -> Self {
+        let how = How::Unanswered(deadline);
+        Self { call, how }
+    }
+
+    /// No instance made within `deadline`.
+    pub(super) fn unanswered_while_made(deadline: Duration) -> Self {
+        Self::unanswered(MAKING, deadline)
+    }
+
+    /// The thread of the instance ended without answering `call`.
+    pub(super) fn lost(call: &'static str) -> Self {
+        let how = How::Lost;
+        Self { call, how }
+    }
+
+    /// The thread of the instance ended without saying whether it made the instance.
+    pub(super) fn lost_while_made() -> Self {
+        Self::lost(MAKING)
+    }
+
+    /// No thread for the instance, for the reason the system gave.
+    pub(super) fn without_thread(reason: String) -> Self {
+        Self::panicked(THREAD, reason)
+    }
+
+    /// What happened to the instance, for the log: where it panicked and what the panic said, where it did not answer
+    /// in time, or why the program could not make it anew.
     pub(super) fn happened(&self) -> String {
-        let said = &self.said;
-        match self.call {
-            MAKING => format!("panicked while it was made: {said}"),
-            REMAKING => format!("could not be made anew: {said}"),
-            call => format!("panicked in {call}: {said}"),
+        match (self.call, &self.how) {
+            (MAKING, How::Said(said)) => format!("panicked while it was made: {said}"),
+            (REMAKING, How::Said(said)) => format!("could not be made anew: {said}"),
+            (THREAD, How::Said(said)) => {
+                format!("could not be given a thread of its own: {said}")
+            }
+            (call, How::Said(said)) => format!("panicked in {call}: {said}"),
+            (MAKING, How::Unanswered(deadline)) => {
+                format!("was not made within {}", within(*deadline))
+            }
+            (call, How::Unanswered(deadline)) => {
+                format!("did not answer within {} in {call}", within(*deadline))
+            }
+            (MAKING, How::Lost) => "lost its thread while it was made".to_owned(),
+            (call, How::Lost) => format!("lost its thread in {call}"),
         }
+    }
+
+    /// The failure with what it said passed through `scrub`, as what a plugin said may hold a secret.
+    pub(super) fn scrubbed(self, scrub: impl FnOnce(String) -> String) -> Self {
+        let how = match self.how {
+            How::Said(said) => How::Said(scrub(said)),
+            how => how,
+        };
+        Self { how, ..self }
     }
 
     /// What the log says of `what`, an instance that the configuration let go and that failed before, or in a call
@@ -128,10 +201,29 @@ impl Failure {
 }
 
 /// Whether an instance failed, which the node and the program that made it share: a panic in a call of either blows
-/// it, and the instance is asked nothing more by either. It also names the instance, for the watchdog that names a
-/// call that holds the node ([`crate::watch`]).
+/// it, and the instance is asked nothing more by either; so does a call that is not answered in time, of an instance
+/// on a thread of its own ([`Apart`](super::Apart)). It also names the instance, for the watchdog that names a call
+/// that holds the node ([`crate::watch`]).
 #[derive(Clone, Default)]
-pub struct Fuse(Rc<RefCell<Blown>>, Rc<RefCell<Arc<str>>>);
+pub struct Fuse(Rc<Fused>);
+
+#[derive(Default)]
+struct Fused {
+    blown: RefCell<Blown>,
+    /// The instance, as the log names it.
+    what: RefCell<Arc<str>>,
+    /// What became of an instance on a thread of its own as it was let go, when that went wrong, until the node takes
+    /// it.
+    dropped: RefCell<Option<Dropped>>,
+}
+
+/// How letting go of an instance on a thread of its own went wrong.
+enum Dropped {
+    /// It panicked as it was dropped there, and said this.
+    Panicked(String),
+    /// Its thread did not drop it within this deadline.
+    Unanswered(Duration),
+}
 
 #[derive(Default)]
 enum Blown {
@@ -162,27 +254,54 @@ impl Fuse {
         }
     }
 
+    /// Names the instance as the log names it.
+    pub(super) fn name(&self, what: Arc<str>) {
+        *self.0.what.borrow_mut() = what;
+    }
+
     /// The instance, as the log names it.
-    fn what(&self) -> Arc<str> {
-        self.1.borrow().clone()
+    pub(super) fn what(&self) -> Arc<str> {
+        self.0.what.borrow().clone()
     }
 
     /// Whether the instance failed: it is asked nothing until the node makes it anew, with a new fuse.
     pub fn blown(&self) -> bool {
-        matches!(*self.0.borrow(), Blown::Yes(_))
+        matches!(*self.0.blown.borrow(), Blown::Yes(_))
     }
 
     fn blow(&self, call: &'static str, payload: &(dyn Any + Send)) {
-        let said = said(payload);
-        *self.0.borrow_mut() = Blown::Yes(Some(Failure { call, said }));
+        self.fail(Failure::panicked(call, said(payload)));
+    }
+
+    /// Blows the fuse for `failure`, unless it is blown already: the first failure is the one said.
+    pub(super) fn fail(&self, failure: Failure) {
+        let mut blown = self.0.blown.borrow_mut();
+        if matches!(*blown, Blown::No) {
+            *blown = Blown::Yes(Some(failure));
+        }
     }
 
     /// Why the instance failed, once, so that the node says it once.
-    fn take(&self) -> Option<Failure> {
-        match &mut *self.0.borrow_mut() {
+    pub(super) fn take(&self) -> Option<Failure> {
+        match &mut *self.0.blown.borrow_mut() {
             Blown::Yes(failure) => failure.take(),
             Blown::No => None,
         }
+    }
+
+    /// Notes that the instance panicked on its thread as it was let go, and what it said.
+    pub(super) fn dropped_panicked(&self, said: String) {
+        *self.0.dropped.borrow_mut() = Some(Dropped::Panicked(said));
+    }
+
+    /// Notes that the instance's thread did not let it go within `deadline`.
+    pub(super) fn dropped_unanswered(&self, deadline: Duration) {
+        *self.0.dropped.borrow_mut() = Some(Dropped::Unanswered(deadline));
+    }
+
+    /// What went wrong as the instance was let go on its thread, once.
+    fn take_dropped(&self) -> Option<Dropped> {
+        self.0.dropped.borrow_mut().take()
     }
 }
 
@@ -216,25 +335,34 @@ impl<P: ?Sized> Contained<P> {
     }
 
     /// Drops the instance now, so that what it holds, as a device that only one instance can open, is let go; a
-    /// panic in its drop is let go as well, as nothing of the node depends on it.
+    /// panic in its drop is let go as well, as nothing of the node depends on it, and so is a thread of its own that
+    /// does not drop it in time.
     fn let_go(&mut self) {
         let Some(plugin) = self.plugin.take() else {
             return;
         };
         watch::during(&self.fuse.what(), DROP, || quietly(move || drop(plugin)));
+        self.fuse.take_dropped();
     }
 
-    /// Drops the instance as the configuration lets it go, and says what a panic in its drop said, if it panicked,
-    /// for the log: the instance is gone either way, but one that panics there may panic elsewhere too.
+    /// Drops the instance as the configuration lets it go, and says what went wrong, if something did, for the log
+    /// after the instance's name: a panic in its drop and what it said, or a thread of its own that did not drop it in
+    /// time. The instance is gone either way, but one that panics there may panic elsewhere too.
     pub(super) fn release(&mut self) -> Option<String> {
         let plugin = self.plugin.take()?;
         let dropping = || catch_unwind(AssertUnwindSafe(move || drop(plugin)));
         match watch::during(&self.fuse.what(), DROP, dropping) {
-            Ok(()) => None,
+            Ok(()) => match self.fuse.take_dropped()? {
+                Dropped::Panicked(said) => Some(panicked_as_let_go(&said)),
+                Dropped::Unanswered(deadline) => Some(format!(
+                    "did not let go within {} as the configuration let it go, and is left to end by itself",
+                    within(deadline)
+                )),
+            },
             Err(payload) => {
                 let said = said(&*payload);
                 quietly(move || drop(payload));
-                Some(said)
+                Some(panicked_as_let_go(&said))
             }
         }
     }
@@ -252,6 +380,11 @@ impl<P: ?Sized> Contained<P> {
         match watch::during(&what, call, || {
             catch_unwind(AssertUnwindSafe(|| make(plugin)))
         }) {
+            // An instance on a thread of its own that panicked there or did not answer in time blew the fuse.
+            Ok(_) if self.fuse.blown() => {
+                self.let_go();
+                None
+            }
             Ok(answer) => Some(answer),
             Err(payload) => {
                 self.fuse.blow(call, &*payload);
@@ -291,14 +424,14 @@ pub(super) fn made<P: ?Sized>(
     make: impl FnOnce(&Fuse) -> Result<Box<P>, String>,
 ) -> Result<Contained<P>, String> {
     let what: Arc<str> = what.into();
-    *fuse.1.borrow_mut() = what.clone();
+    fuse.name(what.clone());
     let making = || catch_unwind(AssertUnwindSafe(|| make(&fuse)));
     match watch::during(&what, "making", making) {
         Ok(made) => made.map(|plugin| Contained::new(plugin, fuse)),
         Err(payload) => {
             let said = said(&*payload);
             quietly(move || drop(payload));
-            *fuse.0.borrow_mut() = Blown::Yes(Some(Failure { call: MAKING, said }));
+            fuse.fail(Failure::panicked_while_made(said));
             Ok(Contained { plugin: None, fuse })
         }
     }
@@ -335,14 +468,14 @@ fn guarded<T>(call: &'static str, run: impl FnOnce() -> Result<T, String>) -> Re
 
 /// Runs `run` and lets a panic in it go. What the panic carries is forgotten rather than dropped, as dropping it could
 /// panic again.
-fn quietly(run: impl FnOnce()) {
+pub(super) fn quietly(run: impl FnOnce()) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(run)) {
         std::mem::forget(payload);
     }
 }
 
 /// What a panic said: its message, which `panic!` gives as text; a panic that carries something else said nothing.
-fn said(payload: &(dyn Any + Send)) -> String {
+pub(super) fn said(payload: &(dyn Any + Send)) -> String {
     match (
         payload.downcast_ref::<&str>(),
         payload.downcast_ref::<String>(),
@@ -700,6 +833,19 @@ fn what_follows(next: Option<Duration>) -> String {
     }
 }
 
+/// What the log says of a panic as the configuration let an instance go, after its name.
+fn panicked_as_let_go(said: &str) -> String {
+    format!("panicked as the configuration let it go: {said}")
+}
+
+/// A deadline in words: in milliseconds below a second, as a test's, and to the second above.
+fn within(deadline: Duration) -> String {
+    match deadline < Duration::from_secs(1) {
+        true => format!("{} ms", deadline.as_millis()),
+        false => span(deadline),
+    }
+}
+
 /// A wait in words, to the second.
 fn span(wait: Duration) -> String {
     let seconds = wait.as_secs();
@@ -730,9 +876,8 @@ impl Node {
         // with it, unanswered, and the instance made anew is handed the state the node last reported, as a new one is.
         // What it said may hold a secret it was handed in its settings, which is said neither in the log nor in
         // `node.overview`.
-        for (key, Failure { call, said }) in integrations {
-            let said = self.without_secrets(&key, said);
-            let failure = Failure { call, said };
+        for (key, failure) in integrations {
+            let failure = failure.scrubbed(|said| self.without_secrets(&key, said));
             let next = self.note_failure(Named::Integration(key.clone()), &failure);
             let plugin = &self.integrations[&key].instance.plugin;
             self.log.push(format!(
@@ -949,8 +1094,8 @@ impl Node {
         let instance = before.instance.clone();
         let what = format!("source '{key}' (plugin '{}')", instance.plugin);
         let requests = crate::http::Requests::default();
-        match made(Fuse::default(), what.clone(), |_| {
-            plugins.source_of(&key, &instance, &requests)
+        match made(Fuse::default(), what.clone(), |fuse| {
+            plugins.fused_source(&key, &instance, &requests, fuse)
         }) {
             Ok(plugin) => {
                 let failed = plugin.failed();
@@ -1055,10 +1200,8 @@ impl Node {
         if let Some(failure) = plugin.take_failure() {
             self.log.push(failure.let_go(what));
         }
-        if let Some(said) = plugin.release() {
-            (self.log).push(format!(
-                "{what} panicked as the configuration let it go: {said}"
-            ));
+        if let Some(happened) = plugin.release() {
+            self.log.push(format!("{what} {happened}"));
         }
     }
 
@@ -1239,7 +1382,7 @@ impl Node {
     fn not_made_anew(&mut self, named: Named, what: &str, reason: String) {
         let failure = Failure {
             call: REMAKING,
-            said: reason,
+            how: How::Said(reason),
         };
         let next = self.note_failure(named.clone(), &failure);
         let mut line = format!("{what} {}. {}", failure.happened(), what_follows(next));
@@ -1293,6 +1436,7 @@ impl Node {
 mod tests {
     use super::*;
     use crate::watch::Watch;
+    use jukelet_plugin_simulators::{Fault, Faults, Faulty};
 
     struct Panicking;
 
@@ -1343,6 +1487,14 @@ mod tests {
         }
     }
 
+    /// What the panic said that failed the instance.
+    fn said_in(failure: &Failure) -> &str {
+        match &failure.how {
+            How::Said(said) => said,
+            How::Unanswered(_) | How::Lost => "",
+        }
+    }
+
     fn contained(surface: impl Surface + 'static) -> Contained<dyn Surface> {
         Contained::new(Box::new(surface), Fuse::default())
     }
@@ -1354,10 +1506,7 @@ mod tests {
         assert_eq!(surface.clear("deck".into()), Err(failed()));
         assert!(surface.failed());
         let failure = surface.take_failure().expect("the failure is kept");
-        assert_eq!(
-            (failure.call, failure.said.as_str()),
-            ("surface.clear", "dark")
-        );
+        assert_eq!((failure.call, said_in(&failure)), ("surface.clear", "dark"));
         assert!(surface.take_failure().is_none(), "it is taken once");
         // Not asked: it would answer `Ok` if it were.
         assert_eq!(surface.set_brightness("deck".into(), 50), Err(failed()));
@@ -1369,14 +1518,14 @@ mod tests {
         let mut formatted = contained(Panicking);
         assert_eq!(formatted.devices(), Err(failed()));
         let failure = formatted.take_failure().expect("the failure is kept");
-        assert_eq!(failure.said, "no devices for you");
+        assert_eq!(said_in(&failure), "no devices for you");
         let mut other = contained(Panicking);
         assert_eq!(
             other.set_key_image("deck".into(), 0, 0, image()),
             Err(failed())
         );
         let failure = other.take_failure().expect("the failure is kept");
-        assert_eq!(failure.said, "it said nothing in words");
+        assert_eq!(said_in(&failure), "it said nothing in words");
     }
 
     #[test]
@@ -1434,10 +1583,7 @@ mod tests {
         assert_eq!(surface.clear("deck".into()), Err(failed()));
         assert!(*dropped.borrow(), "the node lets it go");
         let failure = surface.take_failure().expect("the failure is kept");
-        assert_eq!(
-            (failure.call, failure.said.as_str()),
-            ("poll", "unreadable")
-        );
+        assert_eq!((failure.call, said_in(&failure)), ("poll", "unreadable"));
         assert!(surface.take_failure().is_none(), "it is taken once");
     }
 
@@ -1473,12 +1619,83 @@ mod tests {
     #[test]
     fn a_panic_as_an_instance_is_let_go_is_said() {
         let mut fragile = contained(Fragile);
-        assert_eq!(fragile.release().as_deref(), Some("broken while dropped"));
+        assert_eq!(
+            fragile.release().as_deref(),
+            Some("panicked as the configuration let it go: broken while dropped")
+        );
         assert_eq!(fragile.release(), None, "it is let go once");
         let dropped = Rc::new(RefCell::new(false));
         let mut watched = contained(Watched(dropped.clone()));
         assert_eq!(watched.release(), None);
         assert!(*dropped.borrow());
+    }
+
+    /// The deadline of the tests of instances on threads of their own.
+    const QUICK: Duration = Duration::from_millis(200);
+
+    /// A surface on a thread of its own behind the boundary, whose calls and drop fail as `faults` are armed.
+    fn apart(faults: &Faults) -> Contained<dyn Surface> {
+        let fuse = Fuse::default();
+        fuse.name("surface 'deck'".into());
+        let faults = faults.clone();
+        let make = move || {
+            let watched = Watched(Rc::default());
+            Ok(
+                Box::new(Faulty::new(Box::new(watched) as Box<dyn Surface>, faults))
+                    as Box<dyn Surface>,
+            )
+        };
+        let apart = super::super::Apart::make_within(&fuse, QUICK, make).expect("it is made");
+        Contained::new(Box::new(apart), fuse)
+    }
+
+    /// An instance on a thread of its own that does not answer a call in time fails as one that panicked: the call is
+    /// answered that it failed, the node takes the failure once and asks it nothing more.
+    #[test]
+    fn a_call_not_answered_in_time_fails_the_instance_as_a_panic_does() {
+        let faults = Faults::new();
+        let mut surface = apart(&faults);
+        faults.arm("surface.clear", Fault::Stall(QUICK * 2));
+        assert_eq!(surface.clear("deck".into()), Err(failed()));
+        assert!(surface.failed());
+        let failure = surface.take_failure().expect("the failure is kept");
+        assert_eq!(
+            failure.happened(),
+            "did not answer within 200 ms in surface.clear"
+        );
+        assert!(surface.take_failure().is_none(), "it is taken once");
+        assert_eq!(surface.set_brightness("deck".into(), 50), Err(failed()));
+        assert_eq!(faults.calls(), ["surface.clear"]);
+    }
+
+    /// What goes wrong as the configuration lets go of an instance on a thread of its own is said, as a panic in the
+    /// drop of one on the node's thread is.
+    #[test]
+    fn a_failure_as_an_instance_on_its_thread_is_let_go_is_said() {
+        let faults = Faults::new();
+        let mut panicking = apart(&faults);
+        faults.arm("drop", Fault::Panic);
+        assert_eq!(
+            panicking.release().as_deref(),
+            Some("panicked as the configuration let it go: made to panic in drop")
+        );
+        let faults = Faults::new();
+        let mut slow = apart(&faults);
+        faults.arm("drop", Fault::Stall(QUICK * 3));
+        let began = std::time::Instant::now();
+        assert_eq!(
+            slow.release().as_deref(),
+            Some(
+                "did not let go within 200 ms as the configuration let it go, and is left to end by itself"
+            )
+        );
+        assert!(
+            began.elapsed() < QUICK * 3,
+            "its thread is not waited for longer"
+        );
+        let faults = Faults::new();
+        assert_eq!(apart(&faults).release(), None);
+        assert!(faults.dropped());
     }
 
     #[test]
@@ -1521,7 +1738,7 @@ mod tests {
                     let seen = Rc::new(RefCell::new(Vec::new()));
                     let named = |what: &str| {
                         let fuse = Fuse::default();
-                        *fuse.1.borrow_mut() = what.into();
+                        fuse.name(what.into());
                         fuse
                     };
                     let noting = || Box::new(Noting(watch.clone(), seen.clone()));
