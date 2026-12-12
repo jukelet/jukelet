@@ -50,6 +50,7 @@ enum SourceFault {
     FindsBeyondItsKinds,
     RenamesWhatItFinds,
     MarksTheUnknown,
+    NamesNoRedirect,
 }
 
 /// An item inside something besides what it is inside, which the source does not have.
@@ -77,7 +78,9 @@ fn broken_source(fault: SourceFault) -> BrokenSource {
         Node::folder("album", "Album", tracks).with_picture(cover),
     ]);
     let inner = match fault {
-        SourceFault::RenamesForAnAccount | SourceFault::ListsForAnyAccount => {
+        SourceFault::RenamesForAnAccount
+        | SourceFault::ListsForAnyAccount
+        | SourceFault::NamesNoRedirect => {
             inner.with_accounts(jukelet_plugin_simulators::Accounts::signed_in(&[
                 "family", "kids",
             ]))
@@ -274,6 +277,13 @@ impl Source for BrokenSource {
         }
     }
 
+    fn redirect_address(&mut self) -> Result<Option<String>, Error> {
+        match self.fault {
+            SourceFault::NamesNoRedirect => Ok(None),
+            _ => self.inner.redirect_address(),
+        }
+    }
+
     fn begin_auth(
         &mut self,
         account: String,
@@ -351,6 +361,14 @@ fn a_source_that_signs_in_with_nothing() {
         &mut broken_source(SourceFault::SignsInWithNothing),
         "nothing",
     );
+}
+
+#[test]
+#[should_panic(
+    expected = "a source that begins sign-ins names the absolute address its service sends"
+)]
+fn a_source_that_names_no_address_to_come_back_to() {
+    source::check(&mut broken_source(SourceFault::NamesNoRedirect), "nothing");
 }
 
 #[test]

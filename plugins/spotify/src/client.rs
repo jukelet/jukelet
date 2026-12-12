@@ -723,6 +723,11 @@ impl Client {
     }
 
     /// The count of the app's requests, which every client of the app shares.
+    /// The household's app at the service that the client signs in with.
+    pub fn app(&self) -> &App {
+        &self.app
+    }
+
     pub fn limits(&self) -> &Limits {
         &self.limits
     }

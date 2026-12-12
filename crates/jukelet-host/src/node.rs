@@ -648,6 +648,11 @@ impl Source for Watched {
         answer
     }
 
+    /// Answered from what the plugin knows, as its accounts are.
+    fn redirect_address(&mut self) -> Result<Option<String>, PluginError> {
+        self.inner.redirect_address()
+    }
+
     /// A sign-in says nothing of whether the source's calls are answered.
     fn begin_auth(
         &mut self,

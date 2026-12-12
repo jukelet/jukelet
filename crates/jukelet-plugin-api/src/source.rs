@@ -150,6 +150,14 @@ pub trait Source {
     fn accounts(&mut self) -> Result<Vec<AccountState>, Error> {
         Ok(Vec::new())
     }
+    /// The address the source's service sends a browser back to once a person agreed to a sign-in (contract 0.18),
+    /// as the household registers it with its app at the service (OAuth's redirect URI), so that the household is
+    /// shown the address to register and, where it is not the project's relay page, is asked for the address the
+    /// browser ended at. Answered from what the plugin knows, without asking its service; none for a source without
+    /// sign-ins, as this answers.
+    fn redirect_address(&mut self) -> Result<Option<String>, Error> {
+        Ok(None)
+    }
     /// Begins a sign-in of the account (contract 0.10), in place of one begun before for it: what is brought back
     /// for the earlier one signs nobody in from now on, even if the source was asking its service about it. A
     /// source without sign-ins answers `not-supported`, as this does; an account the source does not have is
