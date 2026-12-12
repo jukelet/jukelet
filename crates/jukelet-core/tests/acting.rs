@@ -10,8 +10,8 @@ use jukelet_core::history::{self, Entry, What};
 use jukelet_core::storage::Write;
 use jukelet_core::time::Reading;
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, Refusal, SessionInfo, SessionOrigin, Setup,
-    StationSetup, SurfaceId, Transport, User,
+    Core, Effect, Event, Input, Output, PinOutcome, PlayId, Refusal, SessionInfo, SessionOrigin,
+    Setup, StationSetup, SurfaceId, Transport, User,
 };
 use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::{Item, ItemType};
@@ -131,6 +131,7 @@ fn start(config: &Config) -> Core {
         finished_rule: config.finished_rule,
         gestures: config.gestures,
         rules: config.rules.clone(),
+        scenes: config.scenes.clone(),
         ..Default::default()
     });
     core.step(Input::OutputAttached {
@@ -438,6 +439,169 @@ fn a_rule_of_the_clock_plays_for_the_household_s_profile_unless_it_says_active()
             "{with}"
         );
     }
+}
+
+/// A rule set off by what plays (`playback`) that names no profile plays for the station's active profile where a
+/// person's press started what plays: directly, once the node has described the item the press waited for, or through
+/// a rule the press set off; and for the household's profile where nobody's press did: a rule at a time of day, a user
+/// of the remote, a scene the API runs (ADR 0043).
+#[test]
+fn a_rule_set_off_by_what_plays_plays_for_the_active_profile_where_a_press_started_it() {
+    let config = |more: Json| {
+        let mut rules = json!({ "after-song": {
+            "scope": "household",
+            "when": { "playback": "started", "items": [SONG] },
+            "then": [ { "do": "play", "with": { "item": STORY } } ]
+        } });
+        if let (Json::Object(rules), Json::Object(more)) = (&mut rules, more) {
+            rules.extend(more);
+        }
+        let mut document = document(rules);
+        document["scenes"] =
+            json!({ "song": { "steps": [ { "do": "play", "with": { "item": SONG } } ] } });
+        validated(document)
+    };
+    let at_one = json!({ "at-one": {
+        "scope": "household",
+        "when": { "time": "12:01" },
+        "then": [ { "do": "play", "with": { "item": SONG } } ]
+    } });
+    let up = json!({ "song": on_up(json!("household"), SONG, json!({})) });
+    type Plays = fn(&mut Core) -> Vec<Output>;
+    let routes: [(&str, Json, Plays, &str); 6] = [
+        ("a key", json!({}), |core| press(core, SONG_KEY), "mia"),
+        (
+            "a key whose item the node describes first",
+            json!({}),
+            |core| {
+                core.step(Input::ItemsDescribed {
+                    items: Vec::new(),
+                    gone: vec![id(SONG)],
+                });
+                let pressed = press(core, SONG_KEY);
+                assert_eq!(played(&pressed), None, "{pressed:?}");
+                core.step(Input::ItemsDescribed {
+                    items: vec![item(SONG, "Song")],
+                    gone: Vec::new(),
+                });
+                core.step(Input::ItemDescribed {
+                    surface: DECK,
+                    item: id(SONG),
+                    refused: None,
+                })
+            },
+            "mia",
+        ),
+        (
+            "a rule a press set off",
+            up,
+            |core| press(core, UP_KEY),
+            "mia",
+        ),
+        (
+            "a rule at a time of day",
+            at_one,
+            |core| clock(core, NOON + MINUTE + 30_000),
+            "household",
+        ),
+        (
+            "a user of the remote",
+            json!({}),
+            |core| remote(core, Some("mia"), SONG),
+            "household",
+        ),
+        (
+            "a scene the API runs",
+            json!({}),
+            |core| {
+                core.step(Input::RunScene {
+                    station: key("hall"),
+                    scene: key("song"),
+                    user: None,
+                })
+            },
+            "household",
+        ),
+    ];
+    for (route, more, plays, owner) in routes {
+        let mut core = start(&config(more));
+        let asked = plays(&mut core);
+        let song = played(&asked).unwrap_or_else(|| panic!("{route}: the song plays: {asked:?}"));
+        let reported = transport(&mut core, song, Transport::Playing);
+        let story = (played(&reported))
+            .unwrap_or_else(|| panic!("{route}: the rule plays the story: {reported:?}"));
+        transport(&mut core, story, Transport::Playing);
+        assert_eq!(
+            whose(&core),
+            Some((
+                key(owner),
+                SessionOrigin::Rule {
+                    rule: key("after-song")
+                }
+            )),
+            "{route}"
+        );
+    }
+}
+
+/// A switch of profile that a person makes at the station, also one that waits for the PIN entered there to be checked,
+/// sets off rules that play for the profile switched to; one made through the API sets them off for the household's
+/// profile (ADR 0043).
+#[test]
+fn a_rule_set_off_by_a_switch_with_a_pin_plays_for_the_profile_switched_to() {
+    const PAD: SurfaceId = SurfaceId(2);
+    let mut document = document(json!({ "dad-song": {
+        "scope": "household",
+        "when": { "profile": "switched", "to": "dad" },
+        "then": [ { "do": "play", "with": { "item": SONG } } ]
+    } }));
+    document["profiles"]["dad"]["switch"] = json!({ "pin": "required" });
+    document["screens"]["home"]["placements"]["to-dad"] =
+        json!({ "order": 6, "action": "profile.switch", "with": { "profile": "dad" } });
+    let config = validated(document);
+    let song_for = |core: &mut Core, asked: Vec<Output>| {
+        heard(core, asked);
+        whose(core).map(|(owner, _)| owner)
+    };
+
+    let mut core = start(&config);
+    // A pad of sixteen keys shows the digits: "back", what is entered, then 1 to 9 and 0.
+    core.step(Input::SurfaceAttached {
+        surface: PAD,
+        grid: Grid::new(4, 4).unwrap(),
+        name: "pad".into(),
+        station: key("hall"),
+    });
+    core.step(Input::KeyPressed {
+        surface: PAD,
+        key: 5,
+    });
+    let mut asked = Vec::new();
+    for digit in [2, 4, 6, 8] {
+        asked = core.step(Input::KeyPressed {
+            surface: PAD,
+            key: digit + 1,
+        });
+    }
+    let check = (asked.iter())
+        .find_map(|output| match output {
+            Output::Effect(Effect::CheckPin { check, .. }) => Some(*check),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the PIN is checked: {asked:?}"));
+    let switched = core.step(Input::PinChecked {
+        profile: key("dad"),
+        outcome: PinOutcome::Right,
+        check,
+    });
+    assert_eq!(song_for(&mut core, switched), Some(key("dad")));
+
+    let mut core = start(&config);
+    let switched = core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    assert_eq!(song_for(&mut core, switched), Some(key("household")));
 }
 
 /// What a rule plays is checked against the rules of the profile active on the station, not of the profile it plays

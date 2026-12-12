@@ -134,6 +134,7 @@ fn setup(config: &Config) -> Setup {
         behaviours: config.behaviours.clone(),
         household_slots: config.household_slots.clone(),
         finished_rule: config.finished_rule,
+        rules: config.rules.clone(),
         ..Default::default()
     }
 }
@@ -285,6 +286,37 @@ fn the_next_entry_plays_when_one_comes_to_its_end_and_the_list_ends_with_its_las
     assert_eq!((item, start), (id(MANGO), 0));
     report(&mut core, play, Transport::Playing);
     assert_eq!(asked(&ends(&mut core, play)), None);
+}
+
+/// What a press started carries its mark (ADR 0043): the first entry of a folder that plays once its source has listed
+/// it, and what the queue plays after that by itself. A rule of the household that what plays sets off, and that names
+/// no profile, so plays for the station's active profile.
+#[test]
+fn a_rule_set_off_by_what_a_press_s_queue_plays_plays_for_the_active_profile() {
+    for entry in [ZEBRA, APPLE] {
+        let config = config(json!({
+            "behaviours": { "folder": { "core.on-enter": "play" } },
+            "rules": { "after": {
+                "scope": "household",
+                "when": { "playback": "started", "items": [entry] },
+                "then": [ { "do": "play", "with": { "item": TRACK } } ]
+            } }
+        }));
+        let mut core = start(&config);
+        let (play, item, _) = asked(&enter_folder(&mut core)).expect("the first entry plays");
+        assert_eq!(item, id(ZEBRA));
+        let mut reported = report(&mut core, play, Transport::Playing);
+        if entry == APPLE {
+            let (next, item, _) = asked(&ends(&mut core, play)).expect("the queue goes on");
+            assert_eq!(item, id(APPLE));
+            reported = report(&mut core, next, Transport::Playing);
+        }
+        let (track, item, _) = asked(&reported).expect("the rule plays the track");
+        assert_eq!(item, id(TRACK));
+        report(&mut core, track, Transport::Playing);
+        let session = core.session(&key("speaker")).expect("the track plays");
+        assert_eq!(session.owner, key("family"), "after {entry}");
+    }
 }
 
 /// The entries a step adds to the history of the family.

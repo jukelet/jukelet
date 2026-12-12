@@ -3709,6 +3709,23 @@ impl Core {
         self.keys.values().any(Keys::waits)
     }
 
+    /// Runs `f` as what a person's press does where `pressed` says it is one, and as it is otherwise (ADR 0043). What
+    /// `f` plays, stops or switches then carries the mark of the press, also in the steps in which the output reports
+    /// it: the rules that it sets off, and the chain they begin, play for the station's active profile where they name
+    /// none. What a press waits for, as the entries of a container it entered, carries it when it comes, and so does
+    /// what a queue plays next by itself after an item that carried it.
+    fn marked_as_pressed<T>(&mut self, pressed: bool, f: impl FnOnce(&mut Self) -> T) -> T {
+        if !pressed {
+            return f(self);
+        }
+        let (chain, cause) = (self.chain, self.playback.cause);
+        self.chain.pressed = true;
+        self.playback.cause.pressed = true;
+        let done = f(self);
+        (self.chain, self.playback.cause) = (chain, cause);
+        done
+    }
+
     /// What a press on a key of an awake surface of the station `s` leads to. Every such press takes away the mark of
     /// a start that timed out on the station's output, and leaves a container that a press on the surface entered
     /// before unopened.
@@ -3746,20 +3763,21 @@ impl Core {
             volume: self.volumes.heading(&output),
             started: None,
         });
-        // A press is a person's at the station: the rules it sets off, by the press or by a switch of profile it
-        // makes, and the chain they begin play for the station's active profile where they name none (ADR 0043).
-        let chain = self.chain;
-        self.chain.pressed = true;
-        let outputs = self.pressed(s, surface, key, pressed);
-        if let Some((Some(screen), Some(placement), _)) = placed {
-            let pressed = Occurrence::Pressed {
-                s,
-                screen,
-                placement,
-            };
-            self.occurred.push((pressed, self.chain));
-        }
-        self.chain = chain;
+        // A press is a person's at the station: what it plays or stops carries its mark, and the rules it sets off, by
+        // the press, by a switch of profile it makes or by what it plays or stops, and the chain they begin, play for
+        // the station's active profile where they name none (ADR 0043).
+        let outputs = self.marked_as_pressed(true, |core| {
+            let outputs = core.pressed(s, surface, key, pressed);
+            if let Some((Some(screen), Some(placement), _)) = placed {
+                let pressed = Occurrence::Pressed {
+                    s,
+                    screen,
+                    placement,
+                };
+                core.occurred.push((pressed, core.chain));
+            }
+            outputs
+        });
         if let Some(before) = before {
             // A container entered to play its entries starts one once its source lists them (D74): the state before
             // the press waits with the press, and is kept if an entry starts then. A list of steps that entered one is
@@ -6316,7 +6334,9 @@ impl Core {
                 if counted {
                     self.keep_lockout(s);
                 }
-                let mut outputs = self.switch_profile(s, profile, Switch::Asked);
+                // The switch is the presses' that entered the PIN, as the rules it sets off are.
+                let mut outputs = self
+                    .marked_as_pressed(true, |core| core.switch_profile(s, profile, Switch::Asked));
                 // A profile that can no longer be chosen leaves its digits too.
                 outputs.extend(self.stations[s].navigation.close(&id));
                 return outputs;
@@ -6574,7 +6594,10 @@ impl Core {
             before,
             ..
         } = entering;
-        let outputs = self.entries_in(s, surface, key, container, from, then, and_list, entries);
+        // What the entries play is the press's, which waited for them.
+        let outputs = self.marked_as_pressed(true, |core| {
+            core.entries_in(s, surface, key, container, from, then, and_list, entries)
+        });
         if let Some(before) = before {
             self.keep_before(s, before, &outputs, false);
         }
@@ -6928,7 +6951,10 @@ impl Core {
             item,
             origin: describing.origin,
         };
-        self.pressed(s, surface, describing.key, pressed)
+        // What it plays is the press's, which waited for the item.
+        self.marked_as_pressed(true, |core| {
+            core.pressed(s, surface, describing.key, pressed)
+        })
     }
 
     /// The entry of a queue that `following` stands at, or the first after it that the output plays, in the direction
@@ -6999,8 +7025,9 @@ impl Core {
             true => self.progresses.start(owner, item),
             false => 0,
         };
-        let played = match station {
-            Some(s) => self.play(
+        // It carries on the mark of a press that the item before it carried (ADR 0043).
+        let played = self.marked_as_pressed(following.pressed, |core| match station {
+            Some(s) => core.play(
                 s,
                 following.surface,
                 item,
@@ -7012,11 +7039,11 @@ impl Core {
             ),
             None => {
                 let refused =
-                    self.not_now(&following.output, following.surface, item, &following.whose);
+                    core.not_now(&following.output, following.surface, item, &following.whose);
                 // On an output that no station plays on any more, the sign-in and an account that streams elsewhere
                 // are all there is to ask.
                 refused.unwrap_or_else(|| {
-                    (self.playback).play(
+                    (core.playback).play(
                         &following.output,
                         following.surface,
                         item,
@@ -7027,7 +7054,7 @@ impl Core {
                     )
                 })
             }
-        };
+        });
         if (played.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))) {
             self.playback.started_by_itself(&following.output);
         }
@@ -7109,8 +7136,11 @@ impl Core {
                 self.playback.follow_again(awaited.following);
                 Vec::new()
             }
+            // What it plays is the press's on next or previous, which waited for the entry.
             GoingOn::Skip { surface, key, by } => match self.station_of(surface) {
-                Some(s) => self.skip_to(s, surface, key, by, awaited.following),
+                Some(s) => self.marked_as_pressed(true, |core| {
+                    core.skip_to(s, surface, key, by, awaited.following)
+                }),
                 // The surface is gone, and with it the press: the answer is not kept for a later queue, which asks
                 // again.
                 None => {
@@ -9125,8 +9155,8 @@ impl Core {
         };
         let actions = rule.actions.clone();
         // What the rule plays belongs to the profile it is written for; else to the station's active profile where a
-        // press on a key of a station set the chain off, as a person did; and else to the household's (F-SES-9,
-        // ADR 0043).
+        // person's press on a key of a station set the chain off, by the press, a switch of profile it made or what it
+        // played or stopped; and else to the household's (F-SES-9, ADR 0043).
         let owner = match &rule.scope {
             rules::Scope::Profile(profile) => rules::PlayFor::Profile(profile.clone()),
             _ if self.chain.pressed => rules::PlayFor::Active,
