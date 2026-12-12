@@ -8,17 +8,16 @@ use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Config, SourceInstance};
 use jukelet_host::identity::SignIns;
-use jukelet_host::node::{Configuration, Fuse, LARGEST_KEY, Node, Plugins, Settings};
+use jukelet_host::node::{Apart, Configuration, Fuse, Hand, LARGEST_KEY, Node, Plugins, Settings};
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_api::HostApi;
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::integration::Integration;
 use jukelet_plugin_api::output::{
-    AcceptedForms, AnnounceStrategies, Clip, Device as OutputDevice, Output, Overlay, PlayRequest,
+    AcceptedForms, AnnounceStrategies, Device as OutputDevice, Output,
 };
 use jukelet_plugin_api::source::Source;
-use jukelet_plugin_api::surface::{Device as SurfaceDevice, Image, KeyGrid, Surface};
-use jukelet_plugin_api::types::Error;
+use jukelet_plugin_api::surface::{Device as SurfaceDevice, KeyGrid, Surface};
 use jukelet_plugin_local_files::LocalFiles;
 use jukelet_plugin_local_output::{LocalOutput, START_VOLUME};
 use jukelet_plugin_mqtt::{Mqtt, Said};
@@ -40,7 +39,7 @@ use std::cell::RefCell;
 #[cfg(feature = "spotify")]
 use std::collections::HashMap;
 use std::path::Path;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 #[cfg(feature = "spotify")]
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -49,20 +48,22 @@ use std::time::{Duration, Instant};
 /// `spotify-connect`, `virtual-surface`, `streamdeck` and `simulated-integration`. `spotify` and `spotify-connect` are
 /// linked only with the feature `spotify`, on by default (D168): a build without it refuses them by name.
 ///
-/// The node owns the instances. This list only knows them, so that an instance which a changed configuration
-/// drops is gone, and its device with it. It calls those it polls through their fuses, as the node calls them, so
-/// that a panic in a poll is contained as one in the node's calls is (F-PLG-4): the node drops the instance.
+/// Each instance is made on a thread of its own and called there with a deadline ([`Apart`], ADR 0042). The node owns
+/// the instances. This list only knows them, so that an instance which a changed configuration drops is gone, and its
+/// device with it. It polls those it polls through the hand it keeps on them, on their threads, as the node calls
+/// them, so that a poll that panics or does not answer in time is contained as one of the node's calls is (F-PLG-4):
+/// the node drops the instance.
 #[derive(Default)]
 pub struct Linked {
     /// The simulated outputs that exist, so that the program can let their time pass, each with the clock of its
     /// position if its settings ask for one.
     simulated: RefCell<Vec<Simulated>>,
     /// The Stream Deck plugins that exist, so that the program can have their keys read.
-    decks: RefCell<Vec<Polled<StreamDeck<System>>>>,
+    decks: RefCell<Vec<Hand<StreamDeck<System>>>>,
     /// The Sonos plugins that exist, so that what their speakers did reaches the node.
-    speakers: RefCell<Vec<Polled<Sonos>>>,
+    speakers: RefCell<Vec<Hand<Sonos>>>,
     /// The node's own audio outputs, so that what they played reaches the node.
-    sound: RefCell<Vec<Polled<LocalOutput>>>,
+    sound: RefCell<Vec<Hand<LocalOutput>>>,
     /// Where the sign-ins of the accounts of sources are kept; in the program's memory unless it was given a state
     /// folder ([`Linked::keeping`]).
     sign_ins: SignIns,
@@ -101,8 +102,7 @@ const NO_SPOTIFY: &str =
 #[cfg(feature = "spotify")]
 /// A Spotify Connect output with the key of the source whose accounts it plays with.
 struct ConnectOf {
-    connect: Weak<RefCell<Connect>>,
-    fuse: Fuse,
+    connect: Hand<Connect>,
     source: String,
     /// What the log last said of why the output has no accounts, so that it says it once until that changes.
     said: Option<String>,
@@ -113,14 +113,9 @@ struct ConnectOf {
 type AccountsOf = (Vec<String>, Option<String>);
 
 /// What a Spotify Connect output is handed: the accounts of its source with their clients, and the default
-/// account; with the output's fuse.
+/// account.
 #[cfg(feature = "spotify")]
-type Handout = (
-    Rc<RefCell<Connect>>,
-    Fuse,
-    Vec<(String, Client)>,
-    Option<String>,
-);
+type Handout = (Hand<Connect>, Vec<(String, Client)>, Option<String>);
 
 /// What the program keeps of sign-ins, for the node's notices and for removing one that nothing uses (D181).
 pub struct SignInsKept(pub Rc<Linked>);
@@ -211,19 +206,27 @@ fn seconds_now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// A simulated output that the program knows, with the clock of its position if it has one, and its fuse.
-type Simulated = (Weak<RefCell<SimulatedOutput>>, Option<Clock>, Fuse);
+/// A simulated output that the program knows, with the clock of its position if it has one.
+type Simulated = (Hand<SimulatedOutput>, Option<Clock>);
 
-/// An instance that the program polls, with the fuse the node made it with.
-type Polled<T> = (Weak<RefCell<T>>, Fuse);
+/// What makes an instance on its thread: made on the node's thread of what the configuration says, so that a mistake
+/// in it is answered there, and run on the instance's thread ([`Apart::make`]).
+type Maker<P> = Box<dyn FnOnce() -> Result<Box<P>, String> + Send>;
 
-/// The instances of a list that still exist, each with its fuse; those that are gone leave the list.
-fn alive<T>(list: &RefCell<Vec<Polled<T>>>) -> Vec<(Rc<RefCell<T>>, Fuse)> {
+/// The instances of a list that the node still has; those it let go leave the list.
+fn alive<T: ?Sized>(list: &RefCell<Vec<Hand<T>>>) -> Vec<Hand<T>> {
     let mut list = list.borrow_mut();
-    list.retain(|(known, _)| known.strong_count() > 0);
-    (list.iter())
-        .filter_map(|(known, fuse)| Some((known.upgrade()?, fuse.clone())))
-        .collect()
+    list.retain(Hand::is_held);
+    list.clone()
+}
+
+/// Polls each instance of a list that the node still has, on its thread, and says what it logged.
+fn poll_each<T: ?Sized>(list: &RefCell<Vec<Hand<T>>>, poll: fn(&mut T) -> Vec<String>) {
+    for hand in alive(list) {
+        for line in hand.call("poll", poll).into_iter().flatten() {
+            crate::say(&line);
+        }
+    }
 }
 
 impl Linked {
@@ -286,7 +289,7 @@ impl Linked {
         key: &ConfigKey,
         instance: &SourceInstance,
         requests: &jukelet_host::http::Requests,
-    ) -> Result<Box<dyn Source>, String> {
+    ) -> Result<Maker<dyn Source>, String> {
         let settings = &instance.settings;
         if let Some(unknown) = (settings.keys())
             .find(|name| !["client-id", "redirect", "audiobooks"].contains(&name.as_str()))
@@ -379,8 +382,11 @@ impl Linked {
         // The random bytes of a sign-in's proof key and state are the system's.
         let random: jukelet_plugin_spotify::accounts::Random =
             Arc::new(|bytes: &mut [u8]| jukelet_host::identity::random(bytes));
-        let source = Accounts::new(accounts, default.as_str(), random)?.with_audiobooks(audiobooks);
-        Ok(Box::new(source))
+        let default = default.to_string();
+        Ok(Box::new(move || {
+            let source = Accounts::new(accounts, &default, random)?.with_audiobooks(audiobooks);
+            Ok(Box::new(source) as Box<dyn Source>)
+        }))
     }
 
     /// Lets go of the Spotify accounts of sources that this configuration does not have, or has with another
@@ -410,16 +416,16 @@ impl Linked {
     /// node. A source made again keeps the clients of the accounts that stay, so an output is handed them anew
     /// only when an account came, went or signed in.
     fn tend_connects(&self) {
-        for (connect, fuse, accounts, default) in self.handouts() {
-            fuse.call("poll", || {
-                let mut connect = connect.borrow_mut();
+        for (connect, accounts, default) in self.handouts() {
+            let said = connect.call("poll", move |connect| {
                 connect.accounts(accounts);
                 connect.default_account(default);
                 connect.poll();
-                for line in connect.take_log() {
-                    crate::say(&line);
-                }
+                connect.take_log()
             });
+            for line in said.into_iter().flatten() {
+                crate::say(&line);
+            }
         }
     }
 
@@ -429,19 +435,15 @@ impl Linked {
     /// program has made it: the configuration's check does not make plugins, and the log says it.
     fn handouts(&self) -> Vec<Handout> {
         let mut connects = self.connects.borrow_mut();
-        connects.retain(|of| of.connect.strong_count() > 0);
+        connects.retain(|of| of.connect.is_held());
         let mut served: Vec<String> = Vec::new();
         let mut handouts = Vec::new();
         for ConnectOf {
             connect,
-            fuse,
             source,
             said,
         } in connects.iter_mut()
         {
-            let Some(connect) = connect.upgrade() else {
-                continue;
-            };
             let mut accounts = self.accounts_of(source);
             let why = match (served.contains(source), accounts.is_empty()) {
                 (true, _) => Some(format!(
@@ -464,7 +466,7 @@ impl Linked {
             served.push(source.clone());
             let default = (self.spotify_order.borrow().get(source.as_str()))
                 .and_then(|(_, default)| default.clone());
-            handouts.push((connect, fuse.clone(), accounts, default));
+            handouts.push((connect.clone(), accounts, default));
         }
         handouts
     }
@@ -488,8 +490,8 @@ impl Linked {
     /// handed over, a configuration that changed on disk is applied, and what the node and then the plugins logged is
     /// printed, with what the node has to say on the console.
     ///
-    /// The plugins go with it: a changed configuration may need new instances of them, and they are created
-    /// on the node's thread, where this runs.
+    /// The plugins go with it: a changed configuration may need new instances of them. The node, which this runs
+    /// on, asks for them, and each is made on a thread of its own ([`Apart::make`]).
     ///
     /// `noted` is what the node said last of its packs ([`jukelet_host::config::Running::notes`]), when it started
     /// and after each change, of the files or through the API ([`Changes::noted`]): a change says only the lines
@@ -507,49 +509,36 @@ impl Linked {
                 crate::print_console(console);
             }
             let mut simulated = self.simulated.borrow_mut();
-            simulated.retain(|(output, _, _)| output.strong_count() > 0);
-            for (output, clock, fuse) in simulated.iter_mut() {
-                let Some(output) = output.upgrade() else {
-                    continue;
-                };
-                fuse.call("tick", || {
-                    let mut output = output.borrow_mut();
+            simulated.retain(|(output, _)| output.is_held());
+            for (output, clock) in simulated.iter_mut() {
+                // The clock goes to the output's thread and back.
+                let mut moved = clock.take();
+                let ticked = output.call("tick", move |output| {
                     output.tick();
-                    if let Some(clock) = clock {
-                        clock.tick(&mut output, Instant::now());
+                    if let Some(clock) = &mut moved {
+                        clock.tick(output, Instant::now());
                     }
+                    moved
                 });
+                if let Some(ticked) = ticked {
+                    *clock = ticked;
+                }
             }
             drop(simulated);
-            for (deck, fuse) in alive(&self.decks) {
-                fuse.call("poll", || {
-                    let mut deck = deck.borrow_mut();
-                    deck.poll();
-                    for line in deck.take_log() {
-                        crate::say(&line);
-                    }
-                });
-            }
-            for (speakers, fuse) in alive(&self.speakers) {
-                fuse.call("poll", || {
-                    let mut speakers = speakers.borrow_mut();
-                    speakers.poll();
-                    for line in speakers.take_log() {
-                        crate::say(&line);
-                    }
-                });
-            }
+            poll_each(&self.decks, |deck| {
+                deck.poll();
+                deck.take_log()
+            });
+            poll_each(&self.speakers, |speakers| {
+                speakers.poll();
+                speakers.take_log()
+            });
             #[cfg(feature = "spotify")]
             self.tend_connects();
-            for (sound, fuse) in alive(&self.sound) {
-                fuse.call("poll", || {
-                    let mut sound = sound.borrow_mut();
-                    sound.poll();
-                    for line in sound.take_log() {
-                        crate::say(&line);
-                    }
-                });
-            }
+            poll_each(&self.sound, |sound| {
+                sound.poll();
+                sound.take_log()
+            });
             while let Some(outcome) = watcher.as_ref().and_then(|watcher| watcher.next()) {
                 for line in changed(node, &self, outcome, &mut noted.borrow_mut()) {
                     crate::say(&line);
@@ -666,7 +655,7 @@ impl Linked {
         plugin: &Slug,
         settings: &Settings,
         requests: &jukelet_host::http::Requests,
-    ) -> Result<Box<dyn Source>, String> {
+    ) -> Result<Maker<dyn Source>, String> {
         match plugin.as_str() {
             #[cfg(feature = "spotify")]
             "spotify" => Err("the source 'spotify' is made with its accounts".into()),
@@ -696,10 +685,10 @@ impl Linked {
                 let counted = requests.clone();
                 let fetch: jukelet_plugin_radio::Fetch =
                     std::sync::Arc::new(move |url: &str| counted.fetch(url));
-                Ok(Box::new(Radio::new(
-                    stations,
-                    directory.map(|base| (base, fetch)),
-                )))
+                Ok(Box::new(move || {
+                    let directory = directory.map(|base| (base, fetch));
+                    Ok(Box::new(Radio::new(stations, directory)) as Box<dyn Source>)
+                }))
             }
             "podcasts" => {
                 let feeds = podcast_feeds(settings)?;
@@ -716,13 +705,20 @@ impl Linked {
                 let counted = requests.clone();
                 let fetch: jukelet_plugin_podcasts::Fetch =
                     std::sync::Arc::new(move |url: &str| counted.fetch_feed(url));
-                Ok(Box::new(Podcasts::new(feeds, fetch, every)))
+                Ok(Box::new(move || {
+                    Ok(Box::new(Podcasts::new(feeds, fetch, every)) as Box<dyn Source>)
+                }))
             }
             "local-files" => {
                 let roots = settings.get("roots").and_then(|roots| roots.as_array());
                 match roots.map(Vec::as_slice) {
                     Some([root]) => match root.as_str() {
-                        Some(root) => Ok(Box::new(LocalFiles::new(root))),
+                        Some(root) => {
+                            let root = root.to_owned();
+                            Ok(Box::new(move || {
+                                Ok(Box::new(LocalFiles::new(&root)) as Box<dyn Source>)
+                            }))
+                        }
                         None => Err("'roots' holds folders, as text".into()),
                     },
                     Some(_) => Err("'roots' holds exactly one folder for now".into()),
@@ -736,25 +732,50 @@ impl Linked {
     }
 }
 
-impl Plugins for Linked {
-    /// The source of an instance: `spotify`, which has the accounts of its instance and keeps their sign-ins
-    /// under its key ([`Linked::spotify`]), or one of the sources that are made of their settings alone.
-    fn source_of(
+impl Linked {
+    /// What makes the source of an instance: `spotify`, which has the accounts of its instance and keeps their
+    /// sign-ins under its key ([`Linked::spotify`]), or one of the sources that are made of their settings alone.
+    fn source_maker(
         &self,
         #[cfg_attr(not(feature = "spotify"), expect(unused_variables))] key: &ConfigKey,
         instance: &SourceInstance,
         requests: &jukelet_host::http::Requests,
-    ) -> Result<Box<dyn Source>, String> {
+    ) -> Result<Maker<dyn Source>, String> {
         match instance.plugin.as_str() {
             #[cfg(feature = "spotify")]
             "spotify" => self.spotify(key, instance, requests),
             _ => self.counted_source(&instance.plugin, &instance.settings, requests),
         }
     }
+}
 
-    /// A source made without its key in the configuration: its requests are counted where nothing reads them.
+impl Plugins for Linked {
+    /// The source of an instance ([`Linked::source_maker`]), made in place.
+    fn source_of(
+        &self,
+        key: &ConfigKey,
+        instance: &SourceInstance,
+        requests: &jukelet_host::http::Requests,
+    ) -> Result<Box<dyn Source>, String> {
+        (self.source_maker(key, instance, requests)?)()
+    }
+
+    /// The source of an instance, on a thread of its own.
+    fn fused_source(
+        &self,
+        key: &ConfigKey,
+        instance: &SourceInstance,
+        requests: &jukelet_host::http::Requests,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Source>, String> {
+        let make = self.source_maker(key, instance, requests)?;
+        Ok(Box::new(Apart::make(fuse, make)?))
+    }
+
+    /// A source made without its key in the configuration, in place: its requests are counted where nothing reads
+    /// them.
     fn source(&self, plugin: &Slug, settings: &Settings) -> Result<Box<dyn Source>, String> {
-        self.counted_source(plugin, settings, &jukelet_host::http::Requests::default())
+        (self.counted_source(plugin, settings, &jukelet_host::http::Requests::default())?)()
     }
 
     /// `simulated-output`: one device, `browser`, that takes any HTTP stream in an encoding that current browsers
@@ -778,8 +799,8 @@ impl Plugins for Linked {
         self.fused_output(plugin, settings, host, &Fuse::default())
     }
 
-    /// The program polls the outputs `local-output`, `sonos`, `spotify-connect` and `simulated-output` through
-    /// `fuse`.
+    /// Each on a thread of its own. The program polls the outputs `local-output`, `sonos`, `spotify-connect` and
+    /// `simulated-output` there.
     fn fused_output(
         &self,
         plugin: &Slug,
@@ -796,36 +817,42 @@ impl Plugins for Linked {
                         .ok_or("'volume' is a whole number of per cent, from 0 to 100")?
                         as u8,
                 };
-                let sound = Rc::new(RefCell::new(LocalOutput::new(volume, host)));
-                (self.sound.borrow_mut()).push((Rc::downgrade(&sound), fuse.clone()));
-                Ok(Box::new(Sound(sound)))
+                let sound =
+                    Apart::make(fuse, move || Ok(Box::new(LocalOutput::new(volume, host))))?;
+                self.sound.borrow_mut().push(sound.hand());
+                Ok(Box::new(sound))
             }
             "sonos" => {
                 let SonosSettings { hosts, spotify } = sonos_settings(settings)?;
-                let mut speakers = Sonos::new(hosts, host);
-                if !spotify {
-                    speakers = speakers.without_spotify();
-                }
-                speakers.log_in_detail(crate::log::detailed());
-                let speakers = Rc::new(RefCell::new(speakers));
-                (self.speakers.borrow_mut()).push((Rc::downgrade(&speakers), fuse.clone()));
-                Ok(Box::new(Speakers(speakers)))
+                let detailed = crate::log::detailed();
+                let speakers = Apart::make(fuse, move || {
+                    let mut speakers = Sonos::new(hosts, host);
+                    if !spotify {
+                        speakers = speakers.without_spotify();
+                    }
+                    speakers.log_in_detail(detailed);
+                    Ok(Box::new(speakers))
+                })?;
+                self.speakers.borrow_mut().push(speakers.hand());
+                Ok(Box::new(speakers))
             }
             #[cfg(not(feature = "spotify"))]
             "spotify-connect" => Err(NO_SPOTIFY.into()),
             #[cfg(feature = "spotify")]
             "spotify-connect" => {
                 let source = connect_settings(settings)?;
-                let mut connect = Connect::new(host);
-                connect.log_in_detail(crate::log::detailed());
-                let connect = Rc::new(RefCell::new(connect));
+                let detailed = crate::log::detailed();
+                let connect = Apart::make(fuse, move || {
+                    let mut connect = Connect::new(host);
+                    connect.log_in_detail(detailed);
+                    Ok(Box::new(connect))
+                })?;
                 (self.connects.borrow_mut()).push(ConnectOf {
-                    connect: Rc::downgrade(&connect),
-                    fuse: fuse.clone(),
+                    connect: connect.hand(),
                     source,
                     said: None,
                 });
-                Ok(Box::new(Connects(connect)))
+                Ok(Box::new(connect))
             }
             "simulated-output" => {
                 let words = |list: &[&str]| list.iter().map(|word| String::from(*word)).collect();
@@ -859,9 +886,11 @@ impl Plugins for Linked {
                         }
                     }
                 };
-                let output = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
-                (self.simulated.borrow_mut()).push((Rc::downgrade(&output), clock, fuse.clone()));
-                Ok(Box::new(Shared(output)))
+                let output = Apart::make(fuse, move || {
+                    Ok(Box::new(SimulatedOutput::new(vec![device], host)))
+                })?;
+                (self.simulated.borrow_mut()).push((output.hand(), clock));
+                Ok(Box::new(output))
             }
             _ => Err("this program has no such output plugin".into()),
         }
@@ -879,7 +908,7 @@ impl Plugins for Linked {
         self.fused_surface(plugin, settings, host, &Fuse::default())
     }
 
-    /// The program polls the surface `streamdeck` through `fuse`.
+    /// Each on a thread of its own. The program polls the surface `streamdeck` there.
     fn fused_surface(
         &self,
         plugin: &Slug,
@@ -921,7 +950,10 @@ impl Plugins for Linked {
                     name: "Virtual deck".into(),
                     keys,
                 };
-                Ok(Box::new(VirtualSurface::new(vec![device], host)))
+                let surface = Apart::make(fuse, move || {
+                    Ok(Box::new(VirtualSurface::new(vec![device], host)))
+                })?;
+                Ok(Box::new(surface))
             }
             // One instance has every deck of the machine. A second would open the same devices again, and
             // where the system allows that, every key would be pressed twice.
@@ -935,13 +967,16 @@ impl Plugins for Linked {
                         "'streamdeck' has no settings; found '{unknown}'. Brightness is the station's"
                     ));
                 }
-                let mut plugin = StreamDeck::new(System::new()?, host);
-                for line in plugin.take_log() {
-                    crate::say(&line);
-                }
-                let plugin = Rc::new(RefCell::new(plugin));
-                (self.decks.borrow_mut()).push((Rc::downgrade(&plugin), fuse.clone()));
-                Ok(Box::new(Decks(plugin)))
+                // The decks are opened on the instance's thread, where they are used.
+                let decks = Apart::make(fuse, move || {
+                    let mut plugin = StreamDeck::new(System::new()?, host);
+                    for line in plugin.take_log() {
+                        crate::say(&line);
+                    }
+                    Ok(Box::new(plugin))
+                })?;
+                self.decks.borrow_mut().push(decks.hand());
+                Ok(Box::new(decks))
             }
             _ => Err("this program has no such surface plugin".into()),
         }
@@ -955,214 +990,42 @@ impl Plugins for Linked {
         settings: &Settings,
         host: Box<dyn HostApi>,
     ) -> Result<Box<dyn Integration>, String> {
+        self.fused_integration(plugin, settings, host, &Fuse::default())
+    }
+
+    /// Each on a thread of its own.
+    fn fused_integration(
+        &self,
+        plugin: &Slug,
+        settings: &Settings,
+        host: Box<dyn HostApi>,
+        fuse: &Fuse,
+    ) -> Result<Box<dyn Integration>, String> {
         match plugin.as_str() {
             "simulated-integration" => match settings.keys().next() {
                 Some(unknown) => Err(format!(
                     "'simulated-integration' has no settings; found '{unknown}'"
                 )),
-                None => Ok(Box::new(SimulatedIntegration::new(host))),
+                None => {
+                    let made =
+                        Apart::make(fuse, move || Ok(Box::new(SimulatedIntegration::new(host))))?;
+                    Ok(Box::new(made))
+                }
             },
             // The client connects on a thread of its own, so a broker that cannot be reached keeps no one waiting:
             // the plugin publishes once it is connected, and the log says what became of the connection. It asks
             // the node nothing, so it is not handed the host.
             "mqtt" => {
                 let settings = jukelet_plugin_mqtt::Settings::read(settings)?;
-                let client = jukelet_plugin_mqtt::Client::start(&settings)?;
-                let said = Said::new(client, settings.broker.to_string(), crate::say);
-                Ok(Box::new(Mqtt::new(said, settings.base.clone())))
+                let made = Apart::make(fuse, move || {
+                    let client = jukelet_plugin_mqtt::Client::start(&settings)?;
+                    let said = Said::new(client, settings.broker.to_string(), crate::say);
+                    Ok(Box::new(Mqtt::new(said, settings.base.clone())))
+                })?;
+                Ok(Box::new(made))
             }
             _ => Err("this program has no such integration plugin".into()),
         }
-    }
-}
-
-/// A simulated output that the node uses and the program keeps a hand on.
-struct Shared(Rc<RefCell<SimulatedOutput>>);
-
-impl Output for Shared {
-    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
-        self.0.borrow_mut().devices()
-    }
-
-    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
-        self.0.borrow_mut().play(device, request)
-    }
-
-    fn stop(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().stop(device)
-    }
-
-    fn pause(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().pause(device)
-    }
-
-    fn resume(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().resume(device)
-    }
-
-    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
-        self.0.borrow_mut().announce(device, clip, strategy)
-    }
-
-    fn volume(&mut self, device: String) -> Result<u8, Error> {
-        self.0.borrow_mut().volume(device)
-    }
-
-    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
-        self.0.borrow_mut().set_volume(device, percent)
-    }
-
-    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
-        self.0.borrow_mut().join(device, coordinator)
-    }
-
-    fn leave(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().leave(device)
-    }
-}
-
-/// The Sonos speakers, which the node plays on and the program polls.
-struct Speakers(Rc<RefCell<Sonos>>);
-
-impl Output for Speakers {
-    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
-        self.0.borrow_mut().devices()
-    }
-
-    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
-        self.0.borrow_mut().play(device, request)
-    }
-
-    fn stop(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().stop(device)
-    }
-
-    fn pause(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().pause(device)
-    }
-
-    fn resume(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().resume(device)
-    }
-
-    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
-        self.0.borrow_mut().announce(device, clip, strategy)
-    }
-
-    fn volume(&mut self, device: String) -> Result<u8, Error> {
-        self.0.borrow_mut().volume(device)
-    }
-
-    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
-        self.0.borrow_mut().set_volume(device, percent)
-    }
-
-    fn join(&mut self, device: String, coordinator: String) -> Result<(), Error> {
-        self.0.borrow_mut().join(device, coordinator)
-    }
-
-    fn leave(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().leave(device)
-    }
-}
-
-/// The Spotify Connect devices of a source's accounts, which the node plays on and the program polls.
-#[cfg(feature = "spotify")]
-struct Connects(Rc<RefCell<Connect>>);
-
-#[cfg(feature = "spotify")]
-impl Output for Connects {
-    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
-        self.0.borrow_mut().devices()
-    }
-
-    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
-        self.0.borrow_mut().play(device, request)
-    }
-
-    fn stop(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().stop(device)
-    }
-
-    fn pause(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().pause(device)
-    }
-
-    fn resume(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().resume(device)
-    }
-
-    fn volume(&mut self, device: String) -> Result<u8, Error> {
-        self.0.borrow_mut().volume(device)
-    }
-
-    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
-        self.0.borrow_mut().set_volume(device, percent)
-    }
-}
-
-/// The node's own audio output, which the node plays on and the program polls.
-struct Sound(Rc<RefCell<LocalOutput>>);
-
-impl Output for Sound {
-    fn devices(&mut self) -> Result<Vec<OutputDevice>, Error> {
-        self.0.borrow_mut().devices()
-    }
-
-    fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
-        self.0.borrow_mut().play(device, request)
-    }
-
-    fn stop(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().stop(device)
-    }
-
-    fn pause(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().pause(device)
-    }
-
-    fn resume(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().resume(device)
-    }
-
-    fn announce(&mut self, device: String, clip: Clip, strategy: Overlay) -> Result<(), Error> {
-        self.0.borrow_mut().announce(device, clip, strategy)
-    }
-
-    fn volume(&mut self, device: String) -> Result<u8, Error> {
-        self.0.borrow_mut().volume(device)
-    }
-
-    fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
-        self.0.borrow_mut().set_volume(device, percent)
-    }
-}
-
-/// The Stream Decks, which the node draws on and the program has read.
-struct Decks(Rc<RefCell<StreamDeck<System>>>);
-
-impl Surface for Decks {
-    fn devices(&mut self) -> Result<Vec<SurfaceDevice>, Error> {
-        self.0.borrow_mut().devices()
-    }
-
-    fn set_key_image(
-        &mut self,
-        device: String,
-        row: u8,
-        column: u8,
-        image: Image,
-    ) -> Result<(), Error> {
-        self.0
-            .borrow_mut()
-            .set_key_image(device, row, column, image)
-    }
-
-    fn clear(&mut self, device: String) -> Result<(), Error> {
-        self.0.borrow_mut().clear(device)
-    }
-    fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
-        self.0.borrow_mut().set_brightness(device, percent)
     }
 }
 
@@ -1353,6 +1216,7 @@ impl Clock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jukelet_plugin_api::output::PlayRequest;
     use jukelet_plugin_api::types::{Encoding, LocalFile, PlayableForm};
     use jukelet_sdk::{Recorder, Reported};
 
@@ -1406,9 +1270,9 @@ screens:
   start: { name: Start, placements: {} }
 "#;
 
-    /// What the program does with an instance at each step goes through the fuse the node made it with (F-PLG-4): a
-    /// panic there fails the instance in the node, which lets it go, and the program calls it no more. Its step makes
-    /// the instance anew once the node's wait is over.
+    /// What the program does with an instance at each step goes through the hand it keeps on it, under the fuse the
+    /// node made it with (F-PLG-4): a panic there fails the instance in the node, which lets it go, and the program
+    /// calls it no more. Its step makes the instance anew once the node's wait is over.
     #[test]
     fn a_panic_in_a_step_of_the_program_fails_the_instance_in_the_node() {
         let config = jukelet_host::config::parse(TICKED, "home.yaml").expect("a valid document");
@@ -1419,12 +1283,12 @@ screens:
         let caller = jukelet_host::caller::Caller::local();
         let outputs = node.overview(&caller).unwrap().outputs;
         assert_eq!(outputs.len(), 1);
-        let fuse = (plugins.simulated.borrow().first())
-            .map(|(_, _, fuse)| fuse.clone())
+        let output = (plugins.simulated.borrow().first())
+            .map(|(output, _)| output.clone())
             .expect("the program ticks the output");
         // As the output's tick would, were it to panic.
         assert_eq!(
-            fuse.call("tick", || panic!("made to panic in tick")),
+            output.call("tick", |_| panic!("made to panic in tick")),
             None::<()>
         );
         node.pump();
@@ -1912,7 +1776,7 @@ screens:
             )
             .expect("the output is made");
         let handed: Vec<(Vec<String>, Option<String>)> = (plugins.handouts().into_iter())
-            .map(|(_, _, accounts, default)| {
+            .map(|(_, accounts, default)| {
                 let keys = accounts.into_iter().map(|(key, _)| key).collect();
                 (keys, default)
             })
@@ -1945,7 +1809,7 @@ screens:
             )
             .expect("the output is made");
         let defaults: Vec<Option<String>> = (plugins.handouts().into_iter())
-            .map(|(_, _, _, default)| default)
+            .map(|(_, _, default)| default)
             .collect();
         assert_eq!(defaults, [Some("kids".to_owned())]);
         drop(output);
