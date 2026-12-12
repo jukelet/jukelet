@@ -1,111 +1,66 @@
 <script lang="ts">
-  // The page of milestone M0: the node's control surface, to press, and what it plays, to hear.
+  // The page of the node: whom the node takes the browser for decides what it shows. A node without users is set up
+  // first; on the local network a person signs in; a signed-in person, or a browser of the node's own machine where
+  // nobody needs to sign in, sees the jukebox.
   import { onMount } from "svelte";
   import * as api from "./lib/api";
-  import type { Playing, Shown } from "./lib/api";
-  import Overrides from "./lib/Overrides.svelte";
-  import Player from "./lib/Player.svelte";
-  import { follow, type Status } from "./lib/stream";
-  import Surface from "./lib/Surface.svelte";
+  import type { Session } from "./lib/api";
+  import Home from "./lib/Home.svelte";
+  import Setup from "./lib/Setup.svelte";
+  import SignIn from "./lib/SignIn.svelte";
 
-  let surface: string | undefined = $state();
-  let output: string | undefined = $state();
-  let shown: Shown | undefined = $state();
-  let playing: Playing | undefined = $state();
-  let status: Status = $state("connecting");
+  let session: Session | undefined = $state();
   let problem: string | undefined = $state();
-  // Counts what the surface was sent, which is also when a changed configuration shows.
-  let redrawn = $state(0);
-  // Whether the node keeps changes of its configuration; one that does not has no overrides to show.
-  let keeps = $state(false);
 
   const say = (error: unknown): void => {
     problem = error instanceof Error ? error.message : String(error);
   };
 
   onMount(() => {
-    let close: (() => void) | undefined;
-    let left = false;
-    api.overview().then((node) => {
-      if (left) {
-        return;
-      }
-      // The first station that has a surface: the page shows that surface and follows the output its presses play
-      // on. A node of before the stations were described names its one station's output.
-      const station = (node["station-details"] ?? []).find((details) => details.surfaces.length > 0);
-      surface = station ? station.surfaces[0] : node.surfaces[0];
-      output = station ? station.output : node["default-output"];
-      keeps = node["keeps-changes"] ?? false;
-      if (!surface) {
-        problem = "This node has no control surface to show.";
-      }
-      const topics: api.Topic[] = [{ topic: "playback", output }];
-      if (surface) {
-        topics.push({ topic: "surface", surface });
-      }
-      close = follow(topics, {
-        onEvent(event) {
-          if (event.event === "surface-changed" && event.surface === surface) {
-            shown = event.screen;
-            redrawn += 1;
-          } else if (event.event === "playback-changed" && event.playing.output === output) {
-            playing = event.playing;
-          }
-        },
-        onStatus: (next) => (status = next),
-      });
+    // A session that ended, as when its user was taken away or the password changed, brings the sign-in back.
+    api.onSignedOut(() => {
+      session = { caller: "nobody", "setup-needed": session?.["setup-needed"] ?? false };
+    });
+    api.sessionStatus().then((found) => {
+      session = found;
     }, say);
-    return () => {
-      left = true;
-      close?.();
-    };
+    return () => api.onSignedOut(undefined);
   });
 
-  function press(key: number, gesture: api.Gesture): void {
+  function signedIn(next: Session): void {
     problem = undefined;
-    if (surface) {
-      api.press(surface, key, gesture).catch(say);
-    }
+    session = next;
   }
 
-  function ended(): void {
-    if (output) {
-      api.stop(output).catch(say);
-    }
+  function signOut(): void {
+    problem = undefined;
+    api.signOut().then(signedIn, say);
   }
-
-  const states = { starting: "Starting", playing: "Playing", paused: "Paused" } as const;
 </script>
 
 <main>
-  <h1>Jukelet</h1>
-
-  {#if shown}
-    <Surface {shown} onpress={press} />
-  {/if}
-
-  <section class="state" aria-live="polite">
-    {#if playing?.now}
-      <p><span class="what">{states[playing.now.state]}</span> {playing.now.title}</p>
-    {:else}
-      <p class="muted">Nothing is playing. Press a tile.</p>
+  <header>
+    <h1>Jukelet</h1>
+    {#if session?.caller === "user"}
+      <p class="who">
+        <span>Signed in as {session.user}</span>
+        <button type="button" onclick={signOut}>Sign out</button>
+      </p>
     {/if}
-    <Player now={playing?.now ?? null} onended={ended} />
-  </section>
+  </header>
 
-  {#if keeps}
-    <Overrides version={redrawn} />
-  {/if}
-
-  <p class="muted small" role="status">
+  {#if session === undefined}
+    <p class="muted small" role="status">{problem ?? "Connecting to the node…"}</p>
+  {:else if session.caller === "nobody" && session["setup-needed"]}
+    <Setup onsetup={signedIn} />
+  {:else if session.caller === "nobody"}
+    <SignIn onsignedin={signedIn} />
+  {:else}
     {#if problem}
-      {problem}
-    {:else if status === "open"}
-      Connected to the node at {window.location.host}.
-    {:else}
-      Connecting to the node…
+      <p class="muted small" role="alert">{problem}</p>
     {/if}
-  </p>
+    <Home />
+  {/if}
 </main>
 
 <style>
@@ -115,27 +70,26 @@
     padding: 1.5rem 1.25rem;
   }
 
-  h1 {
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
     margin: 0 0 1rem;
+  }
+
+  h1 {
+    margin: 0;
     font-size: 1.5rem;
   }
 
-  .state {
+  .who {
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
+    align-items: baseline;
     gap: 0.75rem;
-    min-height: 3rem;
-    margin-top: 1rem;
-    padding: 0.25rem 1rem;
-    background: var(--surface);
-    border-radius: 0.6rem;
-  }
-
-  .what {
-    color: var(--accent);
-    font-weight: 600;
+    margin: 0;
+    color: var(--muted);
   }
 
   .muted {

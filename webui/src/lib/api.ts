@@ -20,6 +20,8 @@ export type Message = Schemas["Message"];
 export type Topic = Schemas["Topic"];
 export type Override = Schemas["Override"];
 export type Edit = Schemas["Edit"];
+export type Session = Schemas["Session"];
+export type User = Schemas["User"];
 
 /** An error the node answered with: its kind decides what to do, the message is for a person. */
 export class ApiError extends Error {
@@ -35,6 +37,23 @@ export class ApiError extends Error {
 
 const BASE = "/api/v1";
 
+// The session this page signed in with lives in a cookie that its scripts cannot read; what they keep is the session's
+// anti-forgery token, which every command of the session sends, and whom to tell when the node no longer knows the
+// session.
+let antiForgery: string | undefined;
+let signedOut: (() => void) | undefined;
+
+/** Has `listener` told when the node answers that the page is not signed in, as when its session ended. */
+export function onSignedOut(listener: (() => void) | undefined): void {
+  signedOut = listener;
+}
+
+/** Keeps what the page needs of a session the node answered with. */
+function remember(session: Session): Session {
+  antiForgery = session["anti-forgery"] ?? undefined;
+  return session;
+}
+
 async function answer<T>(response: Response): Promise<T> {
   const body: unknown = await response.json().catch(() => undefined);
   if (response.ok) {
@@ -42,6 +61,10 @@ async function answer<T>(response: Response): Promise<T> {
   }
   const error = body as
     { kind?: string; message?: string; reason?: string } | undefined;
+  if (response.status === 401 && error?.reason === "not-signed-in") {
+    antiForgery = undefined;
+    signedOut?.();
+  }
   throw new ApiError(
     error?.kind ?? "unavailable",
     error?.message ?? `the node answered ${response.status}`,
@@ -59,13 +82,39 @@ function query<T>(
   );
 }
 
-function command(name: string, body: unknown): Promise<void> {
+function command<T = void>(name: string, body: unknown): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (antiForgery) {
+    headers["jukelet-anti-forgery"] = antiForgery;
+  }
   return fetch(`${BASE}/commands/${name}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify(body),
-  }).then((response) => answer<void>(response));
+  }).then((response) => answer<T>(response));
 }
+
+/** Whom the node takes this page for, and whether it waits for its first administrator. */
+export const sessionStatus = (): Promise<Session> =>
+  query<Session>("session.status").then(remember);
+/** Signs a user in; the node sets the session's cookie. */
+export const signIn = (name: string, password: string): Promise<Session> =>
+  command<Session>("session.sign-in", { name, password }).then(remember);
+/** Ends the page's session. */
+export const signOut = (): Promise<Session> =>
+  command<Session>("session.sign-out", {}).then(remember);
+/** Has the node show its setup code on its devices. */
+export const showSetupCode = (): Promise<void> =>
+  command("setup.show-code", {});
+/** Makes the node's first user, an administrator, who is signed in with it; answers the session. */
+export const finishSetup = (
+  code: string,
+  name: string,
+  password: string,
+): Promise<Session> =>
+  command<User>("setup.finish", { code, name, password }).then(() =>
+    sessionStatus(),
+  );
 
 export const overview = (): Promise<Described> => query("node.overview");
 export const screen = (surface: string): Promise<Shown> =>
