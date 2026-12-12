@@ -49,6 +49,24 @@ plays as JSON.
 - The shell makes the file, and whoever the umask lets read it can: usually everyone with an account on the machine.
   `umask 077` before the command keeps it to you.
 
+## Totals
+
+Every minute, and as it stops, the node adds what was played to each profile's totals: for each day, how many plays
+started and how long they were heard, in all and for each item, artist and series. A play counts to the day it started
+on, also when it ends after midnight. One with no end recorded counts no time, and one from before the node knew the
+time counts to no day. A day names at most 100 items, 100 artists and 100 series; what comes after them that day counts
+as *other*. Nothing shows the totals yet.
+
+The node goes on from where its totals stopped, after a power cut too, so a play is never counted twice. Where it
+cannot read a profile's totals, it says so in its log and adds nothing more to them. Then, with the node stopped,
+
+```sh
+sudo -u jukelet jukeletd history rebuild --state /var/lib/jukelet
+```
+
+makes every profile's totals again from its history: those of the days from the first one the history holds. The totals
+of earlier days, whose plays are no longer kept, stay as they were. The command is refused while the node runs.
+
 ## How long it is kept
 
 The node keeps the plays of the last 90 days of the household, today among them, unless the household says otherwise:
