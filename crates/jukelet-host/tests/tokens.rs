@@ -391,6 +391,74 @@ rules:
     assert_eq!(active(&node), "mia");
 }
 
+/// Rules set off by what a token's press causes, not by the press itself, act for the household, as its standing rules
+/// do whoever pressed: a token's press is held only to the rules the press sets off, so an item it plays that a rule
+/// answers by starting a mode starts the mode.
+#[test]
+fn a_rule_set_off_by_what_a_token_s_press_causes_acts_for_the_household() {
+    use jukelet_api::station::Mode;
+    use jukelet_api::surface::{Gesture, Press};
+    let document = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+profiles:
+  mia: { name: Mia, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      lullaby: { order: 10, item: { source: catalogue, path: sam/1 }, label: Lullaby }
+modes:
+  evening:
+    name: Evening
+rules:
+  evening-with-the-lullaby:
+    scope: household
+    when: { playback: started, items: [ { source: catalogue, path: sam/1 } ] }
+    then: [{ do: mode.start, with: { mode: evening } }]
+"#;
+    let mut home = household(document);
+    let token = with_token(
+        Role::Member,
+        None,
+        &[],
+        &["mia"],
+        &[Scope::Read, Scope::Control],
+        Some(&["mia"]),
+    )
+    .unwrap();
+    let press = Press {
+        surface: "deck".parse().unwrap(),
+        key: 0,
+        gesture: Gesture::Press,
+    };
+    assert_eq!(home.node.press(&token, &press), Ok(()));
+    // The output takes the request, then reports that it plays: the rule answers that.
+    home.tick();
+    home.tick();
+    let station = Mode {
+        station: "demo".parse().unwrap(),
+    };
+    let mode = home
+        .node
+        .station_mode(&Caller::local(), &station)
+        .unwrap()
+        .active;
+    assert_eq!(
+        mode.map(|mode| mode.key.to_string()).as_deref(),
+        Some("evening")
+    );
+}
+
 /// A token runs a scene of the household as its press would run it on a key of the station: for the station's active
 /// profile only where it may act as it, and to no profile it may not act as, no mode and no request that a person put
 /// on no key, as one that a rule sends at night. Nothing of a refused scene runs. A person runs each.
