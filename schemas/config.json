@@ -127,7 +127,7 @@
         "behaviours": {
           "additionalProperties": true,
           "default": {},
-          "description": "Behaviour values for the collection wherever it is placed, for everyone and by profile, as an item's are\n(ADR 0010, rungs 8 and 9): `core.on-enter`, `core.sort`, `core.next`.",
+          "description": "Behaviour values for the collection wherever it is placed, for everyone and by profile, as an item's are:\n`core.on-enter`, `core.sort`, `core.next`.",
           "type": "object"
         },
         "name": {
@@ -720,7 +720,7 @@
               "type": "null"
             }
           ],
-          "description": "The template of every screen that does not choose its own. Profiles, which come between the household and\nthe screen (ADR 0011), choose one with ADR 0013."
+          "description": "The layout template of every screen that does not choose its own, while the active profile chooses none\n(F-SCR-3)."
         },
         "oops-within": {
           "description": "How long after a press \"oops\" undoes it, from 30 s to 30 min, as `5m` or `90s`; 5 min without it.",
@@ -759,7 +759,7 @@
           ]
         },
         "timezone": {
-          "description": "The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and\ntimes of day are those of this zone (ADR 0018); without it, the zone of the system the node runs on. The core\nhas no time zone database: the host checks the name and gives the core the zone's offset with each reading\nof its clock.",
+          "description": "The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and\ntimes of day are those of this zone; without it, the zone of the system the node runs on.",
           "type": [
             "string",
             "null"
@@ -781,7 +781,7 @@
     },
     "IconDocument": {
       "additionalProperties": false,
-      "description": "A placement's icon as written: an emoji, a picture file, or a picture file with an emoji that stands in for it\nwhile the picture cannot be had (F-TILE-1). Both are fields of one map, so that a higher layer turns an emoji\ninto a picture with one value, and dropping that value brings the emoji back (ADR 0005).",
+      "description": "A placement's icon as written: an emoji, a picture file, or a picture file with an emoji that stands in for it\nwhile the picture cannot be had (F-TILE-1). Both are fields of one map, so that a higher layer turns an emoji\ninto a picture with one value, and dropping that value brings the emoji back.",
       "properties": {
         "emoji": {
           "type": [
@@ -1098,7 +1098,7 @@
         "behaviours": {
           "additionalProperties": true,
           "default": {},
-          "description": "Behaviour values on this placement, for everyone and by profile (ADR 0010, rungs 8 and 9).",
+          "description": "Behaviour values on this placement, for everyone and by profile. They come before the item's own for the same\naudience, a screen's, a profile's and the household's; an active mode's come before them.",
           "type": "object"
         },
         "collection": {
@@ -1257,7 +1257,7 @@
         "behaviours": {
           "additionalProperties": true,
           "default": {},
-          "description": "Behaviour values for this profile, and by item type for it (ADR 0010, rungs 4 and 5).",
+          "description": "Behaviour values for this profile, and by item type for it. They come before the household's; values set on a\nscreen, an item or a placement, or by an active mode, come before them.",
           "type": "object"
         },
         "exploration": {
@@ -1309,7 +1309,7 @@
               "type": "null"
             }
           ],
-          "description": "The profile's layout template, which the screens without one of their own and the screens the node makes have\nwhile the profile is active: between the household's and a screen's own (F-SCR-3, ADR 0011). `false` is none,\nalso not the household's."
+          "description": "The profile's layout template, which the screens without one of their own and the screens the node makes have\nwhile the profile is active: between the household's and a screen's own (F-SCR-3). `false` is none,\nalso not the household's."
         },
         "name": {
           "type": "string"
@@ -1641,7 +1641,7 @@
     },
     "RuleDocument": {
       "additionalProperties": false,
-      "description": "A rule as written (ADR 0009): whom it binds, when it holds, what it sets, and the counter it keeps, or with a\ntrigger what it does when the trigger fires.",
+      "description": "A rule as written: whom it binds, when it holds, what it sets, and the counter it keeps, or with a trigger what it\ndoes when the trigger fires.",
       "properties": {
         "catch-up": {
           "description": "For a trigger of the time of day: how late it still fires after a jump of the clock to a trusted time, as\n`30m`; not at all without it.",
@@ -1921,7 +1921,7 @@
         "behaviours": {
           "additionalProperties": true,
           "default": {},
-          "description": "Behaviour values on this screen, for everyone and by profile (ADR 0010, rungs 6 and 7).",
+          "description": "Behaviour values on this screen, for everyone and by profile. They come before the household's and a\nprofile's; values set on an item or a placement, or by an active mode, come before them.",
           "type": "object"
         },
         "layout": {
@@ -2690,7 +2690,7 @@
       "description": "A value of a request as written: text, or `{ secret: <name> }`."
     },
     "Visibility": {
-      "description": "Whether a profile is offered on stations, as written (F-PRF-3, ADR 0013).",
+      "description": "Whether a profile is offered on stations, as written (F-PRF-3).",
       "oneOf": [
         {
           "const": "public",
@@ -2807,12 +2807,12 @@
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A configuration document, as written: the version of the schema it is written in, and sections, most of them maps\nfrom the keys of entities to the entities.",
+  "description": "A configuration document of a Jukelet node: the merge of the household's layers, as the node reads it. A file of one layer that overrides part of an entity, or removes one with `$remove`, need not follow it.\n\nThe node checks more than this schema says: ranges, durations and times of day written as text, references between entities (a screen, a profile or a source named elsewhere), a rule made from a template against the template, and that what must say exactly one of several fields, such as a trigger, a condition or a restriction, says one. A whole number written with a fraction, as `50.0`, is refused too. The settings of plugins and the values of behaviours are free-form here: the plugins and the behaviours say what they take.",
   "properties": {
     "behaviours": {
       "additionalProperties": true,
       "default": {},
-      "description": "Behaviour values for the whole household, and by item type (ADR 0010, rungs 2 and 3).",
+      "description": "Behaviour values for the whole household, and by item type (F-BEH-1). Values set for a profile, on a screen,\nan item or a placement, or by an active mode come before them.",
       "type": "object"
     },
     "collections": {
@@ -2849,7 +2849,7 @@
     "items": {
       "additionalProperties": false,
       "default": {},
-      "description": "Behaviour values for single items, wherever they appear (ADR 0010, rungs 8 and 9).",
+      "description": "Behaviour values for single items, wherever they appear, for everyone and by profile. A placement's values for\nthe same audience, and an active mode's, come before them.",
       "patternProperties": {
         "^itm_[0-7][0-9a-hjkmnp-tv-z]{25}$": {
           "additionalProperties": true,
@@ -2899,7 +2899,7 @@
     },
     "rules": {
       "additionalProperties": false,
-      "description": "The household's rules (ADR 0009): standing restrictions, counters and rules with a trigger. A rule may be made\nfrom a template of `rule-templates`, with `template` and `with`.",
+      "description": "The household's rules: standing restrictions, counters and rules with a trigger. A rule may be made from a\ntemplate of `rule-templates`, with `template` and `with`.",
       "patternProperties": {
         "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
           "$ref": "#/$defs/WrittenRule"
@@ -2935,7 +2935,7 @@
     },
     "series": {
       "additionalProperties": false,
-      "description": "Series made from a source's structure (ADR 0012, F-PRG-2, F-PRG-8).",
+      "description": "Series made from a source's structure (F-PRG-2, F-PRG-8).",
       "patternProperties": {
         "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
           "$ref": "#/$defs/SeriesDocument"
@@ -2974,7 +2974,7 @@
     },
     "templates": {
       "additionalProperties": false,
-      "description": "Layout templates, whose slots screens inherit (ADR 0011).",
+      "description": "Layout templates, whose slots screens inherit.",
       "patternProperties": {
         "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
           "$ref": "#/$defs/TemplateDocument"

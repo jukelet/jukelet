@@ -121,10 +121,11 @@ fn an_object_with_fields_allows_no_others() {
     );
 }
 
-/// The descriptions are written for people who write configuration: they may name a requirement, but no decision of
-/// a plan and no plan, which are the project's working papers.
+/// The descriptions are written for people who write configuration: they may name a requirement, but nothing of how
+/// the program came to be (a decision, a plan or a row of one, a milestone, a review, an ADR), which such a person
+/// has no use for.
 #[test]
-fn no_description_names_a_decision_or_a_plan() {
+fn no_description_tells_how_the_program_came_to_be() {
     fn descriptions<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
         match value {
             Value::Object(map) => {
@@ -143,27 +144,50 @@ fn no_description_names_a_decision_or_a_plan() {
     let mut found = Vec::new();
     descriptions(&schema, &mut found);
     assert!(found.len() > 100, "the types have their descriptions");
-    let wrong: Vec<&str> = (found.into_iter())
-        .filter(|text| names_a_decision(text) || names_a_plan(text))
+    let wrong: Vec<(&str, &str)> = (found.into_iter())
+        .filter_map(|text| Some((how_it_came_to_be(text)?, text)))
         .collect();
     assert!(
         wrong.is_empty(),
-        "descriptions that name a decision or a plan: {wrong:#?}"
+        "descriptions that name how the program came to be: {wrong:#?}"
     );
 }
 
-/// Whether a text has a word that is `D` and digits, as `D157`.
-fn names_a_decision(text: &str) -> bool {
-    words(text).any(|word| {
-        word.strip_prefix('D').is_some_and(|digits| {
-            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
-        })
-    })
+/// What a text names of how the program came to be, if anything: a decision (`D` and digits), a plan, a row of one
+/// (`row` and a letter with digits), a milestone, a review (`review of`) or an ADR (`ADR` and digits).
+fn how_it_came_to_be(text: &str) -> Option<&'static str> {
+    let words: Vec<&str> = words(text).collect();
+    for (index, word) in words.iter().enumerate() {
+        let next = words.get(index + 1).copied().unwrap_or_default();
+        if word.strip_prefix('D').is_some_and(digits) {
+            return Some("a decision");
+        }
+        match word.to_ascii_lowercase().as_str() {
+            "plan" | "plans" => return Some("a plan"),
+            "row" | "rows" if names_a_row(next) => return Some("a row of a plan"),
+            "milestone" | "milestones" => return Some("a milestone"),
+            "review" if next.eq_ignore_ascii_case("of") => return Some("a review"),
+            "adr" if digits(next) => return Some("an ADR"),
+            _ => {}
+        }
+    }
+    None
 }
 
-/// Whether a text has the word `plan` or `plans`, in any case, also as in `plan-0.4.md`.
-fn names_a_plan(text: &str) -> bool {
-    words(text).any(|word| matches!(word.to_ascii_lowercase().as_str(), "plan" | "plans"))
+/// Whether a word is one or more digits.
+fn digits(word: &str) -> bool {
+    !word.is_empty() && word.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Whether a word names a row of a plan: a capital letter, digits, and maybe a small letter, as `B3` or `E1a`.
+fn names_a_row(word: &str) -> bool {
+    let mut characters = word.chars();
+    let letter = characters
+        .next()
+        .is_some_and(|first| first.is_ascii_uppercase());
+    let rest = characters.as_str();
+    let number = rest.trim_end_matches(|last: char| last.is_ascii_lowercase());
+    letter && digits(number) && rest.len() - number.len() <= 1
 }
 
 /// The words of a text: what lies between characters that are neither letters nor digits.
@@ -173,12 +197,27 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 #[test]
-fn the_check_of_descriptions_finds_decisions_and_plans() {
-    assert!(names_a_decision("A mode as written (D157): its name"));
-    assert!(names_a_decision("D59"));
-    assert!(!names_a_decision("a 3D picture, a DJ, D-1 and DB2"));
-    assert!(names_a_plan("row C2 of plan 0.4"));
-    assert!(names_a_plan("as plan-0.4.md says"));
-    assert!(names_a_plan("Plans"));
-    assert!(!names_a_plan("an explanation of the planet"));
+fn the_check_of_descriptions_finds_how_the_program_came_to_be() {
+    let found = |text| how_it_came_to_be(text);
+    assert_eq!(
+        found("A mode as written (D999): its name"),
+        Some("a decision")
+    );
+    assert_eq!(found("D9"), Some("a decision"));
+    assert_eq!(found("as plan-9.9.md says"), Some("a plan"));
+    assert_eq!(found("Plans"), Some("a plan"));
+    assert_eq!(found("built in row Q7"), Some("a row of a plan"));
+    assert_eq!(found("rows Q7a to Q9"), Some("a row of a plan"));
+    assert_eq!(found("since milestone 9.9"), Some("a milestone"));
+    assert_eq!(found("found by the review of Q7"), Some("a review"));
+    assert_eq!(found("as ADR 9999 says"), Some("an ADR"));
+    assert_eq!(found("adr 1"), Some("an ADR"));
+    for fine in [
+        "a 3D picture, a DJ, D-1 and DB2",
+        "an explanation of the planet",
+        "the first row, the row of keys at the top, row 1 and row -1",
+        "a review mode, the ADR of a device, F-CFG-2",
+    ] {
+        assert_eq!(found(fine), None, "{fine}");
+    }
 }
