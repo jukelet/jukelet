@@ -5,7 +5,7 @@
 mod common;
 
 use common::*;
-use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, SignOut};
+use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, SignInState, SignOut};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_host::caller::{Caller, Role};
 use jukelet_host::config::parse;
@@ -355,6 +355,45 @@ fn the_overview_names_where_a_sources_service_sends_a_sign_in_back() {
             "streaming".to_owned(),
             Some("https://sign-in.example/back".to_owned())
         )]
+    );
+}
+
+fn finish(account: &str, answer: &str) -> FinishSignIn {
+    FinishSignIn {
+        source: "streaming".parse().unwrap(),
+        account: account.into(),
+        answer: answer.into(),
+    }
+}
+
+#[test]
+fn a_sign_in_whose_source_asks_its_service_waits_as_long_again_at_most() {
+    let (mut node, plugins) = node();
+    let local = Caller::local();
+    let begun = node
+        .begin_sign_in_from(&local, &begin("kids", Some(PAGE)), Some(PAGE))
+        .unwrap();
+    let answer = code(&state_of(&begun.open), &Accounts::code("kids"));
+    plugins.accounts.answer_after(u32::MAX);
+    assert_eq!(
+        node.complete_sign_in(&local, &answer).unwrap().state,
+        SignInState::Pending
+    );
+    // Past its ten minutes, it waits on while the source asks its service.
+    node.advance(Duration::from_secs(19 * 60));
+    assert_eq!(
+        node.complete_sign_in(&local, &answer).unwrap().state,
+        SignInState::Pending
+    );
+    // Twenty minutes after it was begun, it is over.
+    node.advance(Duration::from_secs(60));
+    assert_eq!(
+        reason(node.complete_sign_in(&local, &answer)),
+        (ErrorKind::Conflict, "not-begun".into())
+    );
+    assert_eq!(
+        reason(node.finish_sign_in(&local, &finish("kids", &Accounts::answer(&begun.open)))),
+        (ErrorKind::Conflict, "not-begun".into())
     );
 }
 
