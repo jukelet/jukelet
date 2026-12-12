@@ -124,7 +124,7 @@ fn read(node: &mut Node, query: &List) -> Listened {
         .expect("whoever uses this machine views every profile")
 }
 
-/// The sessions of the plays an answer gives, as numbers, with the time heard of each that has an end.
+/// The titles of the plays an answer gives, with the time heard of each that has an end.
 fn plays(listened: &Listened) -> Vec<(String, Option<u64>)> {
     (listened.plays.iter())
         .map(|play| {
@@ -447,6 +447,25 @@ fn only_a_caller_who_may_view_the_profile_reads_its_history() {
     let refused = node
         .history_list(&guest, &list("mia"))
         .expect_err("a guest views none");
+    assert_eq!(refused.reason.as_deref(), Some("no-such-profile"));
+}
+
+/// The household's profile, which owns what plays when nobody names a profile and which the configuration does not
+/// name, has a history as any profile has: whoever uses this machine reads it, and a member who is not permitted it is
+/// answered as for a profile the household does not have.
+#[test]
+fn the_households_profile_has_a_history_too() {
+    let mut node = node_with(
+        "household",
+        "household",
+        &[started(1, "tab", Some("2026-12-03")), ended(1, 1_000)],
+    );
+    let listened = read(&mut node, &list("household"));
+    assert_eq!(listened.state, Recording::Recorded);
+    assert_eq!(plays(&listened), [("Song 1".into(), Some(1_000))]);
+    let permitted = BTreeSet::from(["mia".parse().unwrap()]);
+    let member = Caller::user("mum", Role::Member, None, BTreeSet::new(), permitted).unwrap();
+    let refused = (node.history_list(&member, &list("household"))).expect_err("not hers");
     assert_eq!(refused.reason.as_deref(), Some("no-such-profile"));
 }
 
