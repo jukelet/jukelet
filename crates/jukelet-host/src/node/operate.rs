@@ -203,6 +203,9 @@ impl Node {
                 self.begin_sign_in(caller, &read(input)?).map(json)
             }
             (Kind::Command, SignOut::NAME) => self.sign_out(caller, &read(input)?).map(json),
+            (Kind::Command, history::Delete::NAME) => {
+                self.history_delete(caller, &read(input)?).map(json)
+            }
             (Kind::Command, FinishSignIn::NAME) => {
                 self.finish_sign_in(caller, &read(input)?).map(json)
             }

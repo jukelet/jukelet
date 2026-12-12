@@ -982,7 +982,7 @@ pub struct Node {
     /// The entries of history that `history.list` found it cannot read and the log has said, by profile and position,
     /// so that each is said once however often it is read.
     unreadable_history: BTreeSet<(ConfigKey, u64)>,
-    /// What keeping history only as long as the household says has under way.
+    /// What keeping history only as long as the household says, and purging what was deleted, has under way.
     keeping: crate::history::trim::Keeping,
     /// The recordings that cannot be played, by language and text, with why, as last said in the log.
     unplayable: BTreeMap<(Language, String), String>,
@@ -1558,6 +1558,8 @@ impl Node {
         // A history recorded before profiles were named is named before the core reads the names.
         node.name_histories();
         node.restore(jukelet_core::RESTORED);
+        // What a deletion owes is purged before anything plays.
+        node.purge_at_start();
         // And the waits services asked for, before any source is asked.
         node.restore_waits();
         // The items whose sources could not reach them are offline from the first image on (found by the review of A2).
@@ -3309,6 +3311,7 @@ impl Node {
                             usize::from(row) * usize::from(keys.columns) + usize::from(column);
                         // The time that went by before the key moved counts before it, not towards its gesture.
                         self.pass_unspent();
+                        self.key_moved();
                         if self.detailed {
                             let moved = if down { "down" } else { "up" };
                             let line = format!("{} went {moved}", self.key_logged(id, key));
@@ -6055,6 +6058,29 @@ impl Node {
     pub(crate) fn audit(&mut self, caller: &Caller, what: Audited) -> Option<u64> {
         let (at, confidence) = self.stamp();
         self.audit_stamped(caller, what, at, confidence, true)
+    }
+
+    /// An entry of the audit trail of what `caller` did, as [`Node::audit`] writes it, for a batch that keeps it with
+    /// the change it records, so that a change the trail does not take is not made; and the time it is stamped with,
+    /// to keep the trail with once the batch is kept.
+    pub(crate) fn audit_entry(
+        &self,
+        caller: &Caller,
+        what: Audited,
+    ) -> (jukelet_core::storage::Write, u64) {
+        let (at, confidence) = self.stamp();
+        let journaled = audit::Journaled {
+            at,
+            confidence,
+            who: audit::who(caller),
+            what,
+        };
+        let entry = serde_json::to_vec(&journaled).expect("an entry is written as JSON");
+        let write = jukelet_core::storage::Write::Append {
+            journal: audit::JOURNAL.into(),
+            entry,
+        };
+        (write, at)
     }
 
     /// [`Node::audit`], saying a failure in the log and to the core only when `say`: for an entry tried again at each

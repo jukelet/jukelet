@@ -12,15 +12,20 @@
 //! `test` of `ci.yml` runs it so on Linux, and shows how LazyFS is built and mounted.
 //!
 //! The kills fall at random moments, from a seed that the test prints and that `JUKELET_POWER_CUT_SEED` sets again.
+//!
+//! A second test cuts the power between a deletion of history and the purge it owes (NF-PRIV-1): the deletion must be
+//! kept, the next start must purge, and the deleted plays must then be in no file of the state folder. The two tests
+//! take turns, as they share the folder on LazyFS.
 #![cfg(unix)]
 
 use jukelet_core::progress::{COLLECTION, Progress, WRITE_EVERY};
-use jukelet_core::storage::Store;
-use jukelet_host::storage::SqliteStore;
+use jukelet_core::storage::{Store, Write as Written};
+use jukelet_host::storage::{self, SqliteStore};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 /// How many times faster than real time the simulated output plays: 30 s of position, one interval of writing, go by
@@ -73,6 +78,9 @@ screens:
     placements:
       story: { order: 10, item: { source: files, path: story.mp3 } }
 "#;
+
+/// Held by each test while it runs, so that the tests take turns with the state folder.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 /// The running program; it is killed when the test ends, also when the test fails.
 struct Running(Child);
@@ -224,6 +232,9 @@ impl Moments {
 
 #[test]
 fn progress_survives_a_kill_at_any_moment_less_at_most_one_interval() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("power-cut");
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join("media")).unwrap();
@@ -325,4 +336,151 @@ fn progress_survives_a_kill_at_any_moment_less_at_most_one_interval() {
         kept = now;
     }
     assert!(wrote && kept > 0, "the runs wrote progress at all");
+}
+
+/// Sends the command `name` with `body` through the API, and returns the answer's body; the answer must be a success.
+fn command(address: &str, name: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(address).expect("the node accepts connections");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let request = format!(
+        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 2"), "{answer}");
+    answer
+        .split("\r\n\r\n")
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The files in `folder` that hold `marker`.
+fn holding(folder: &Path, marker: &[u8]) -> Vec<PathBuf> {
+    (std::fs::read_dir(folder).into_iter().flatten().flatten())
+        .map(|file| file.path())
+        .filter(|path| path.is_file())
+        .filter(|path| {
+            let bytes = std::fs::read(path).unwrap_or_default();
+            bytes.windows(marker.len()).any(|window| window == marker)
+        })
+        .collect()
+}
+
+/// Polls `done` for up to `seconds`.
+fn within(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
+    let until = Instant::now() + Duration::from_secs(seconds);
+    while Instant::now() < until {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    done()
+}
+
+/// A history deleted, and the power cut before the half minute of quiet after which the node purges: the deletion is
+/// kept with the purge it owes, the next start purges before the node takes presses, and the node replaces the
+/// snapshots taken before, so that the deleted plays are in no file of the state folder.
+#[test]
+fn a_deletion_cut_off_before_its_purge_is_purged_at_the_next_start() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("power-cut-deletion");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("media")).unwrap();
+    std::fs::write(folder.join("media/story.mp3"), b"not really sound").unwrap();
+    let media = folder.join("media").display().to_string();
+    let file = folder.join("home.yaml");
+    let configuration = CONFIGURATION
+        .replace("schema: 1\n", "schema: 1\nhousehold: { history: true }\n")
+        .replace("{media}", &media.replace('\\', "\\\\").replace('"', "\\\""))
+        .replace("{speed}", &SPEED.to_string());
+    std::fs::write(&file, configuration).unwrap();
+    let disk = Disk::from_environment(&folder);
+    let state = disk.state.clone();
+    std::fs::create_dir_all(&state).unwrap();
+    let marker = b"A story only the family knew";
+    {
+        let mut store =
+            SqliteStore::open(state.join("state.db")).expect("the state database opens");
+        let plays = (1..=200u64).flat_map(|number| {
+            let session = format!("ses_{number:0>26}");
+            let started = serde_json::json!({
+                "version": 1, "session": session, "at": 1_796_299_200_000_u64 + number * 1_000,
+                "confidence": "trusted", "entry": "started", "item": "itm_00000000000000000000000002",
+                "title": format!("{} {number}", String::from_utf8_lossy(marker)), "owner": "everyone",
+                "output": "browser", "station": "study", "origin": "device",
+            });
+            let ended = serde_json::json!({
+                "version": 1, "session": session, "at": 1_796_299_200_000_u64 + number * 1_000 + 500,
+                "confidence": "trusted", "entry": "ended", "heard-ms": 500, "finished": true,
+            });
+            [started, ended].map(|entry| Written::Append {
+                journal: "history/everyone".into(),
+                entry: serde_json::to_vec(&entry).unwrap(),
+            })
+        });
+        store.apply(plays.collect()).expect("the history is kept");
+    }
+
+    let (mut program, address) = start(&file, &state);
+    // The snapshot the node takes when there is none holds the history.
+    assert!(
+        within(20, || !holding(&state.join("backups"), marker).is_empty()),
+        "a snapshot is taken"
+    );
+    let deleted = command(&address, "history.delete", r#"{"profile":"everyone"}"#);
+    assert_eq!(deleted, r#"{"entries":400}"#);
+    program.0.kill().expect("the program is killed");
+    program.0.wait().unwrap();
+    disk.cut();
+    {
+        let store = SqliteStore::open(state.join("state.db")).expect("the state database opens");
+        assert_eq!(
+            store.last("history/everyone").unwrap(),
+            400,
+            "the positions stay taken"
+        );
+        assert!(store.read("history/everyone", 0, 10).unwrap().is_empty());
+        assert!(
+            store.get("purge-owed", "history").unwrap().is_some(),
+            "the purge is owed"
+        );
+        assert!(
+            !store
+                .scan(storage::SNAPSHOTS_OWED, "", 10)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    let (mut program, _) = start(&file, &state);
+    let replaced = within(30, || {
+        let store = SqliteStore::open(state.join("state.db")).expect("the state database opens");
+        store
+            .scan(storage::SNAPSHOTS_OWED, "", 10)
+            .unwrap()
+            .is_empty()
+    });
+    assert!(replaced, "the snapshots taken before are replaced");
+    program.0.kill().expect("the program is killed");
+    program.0.wait().unwrap();
+    let store = SqliteStore::open(state.join("state.db")).expect("the state database opens");
+    assert!(
+        store.get("purge-owed", "history").unwrap().is_none(),
+        "the start purged"
+    );
+    drop(store);
+    assert_eq!(holding(&state, marker), Vec::<PathBuf>::new());
+    assert_eq!(
+        holding(&state.join("backups"), marker),
+        Vec::<PathBuf>::new()
+    );
 }

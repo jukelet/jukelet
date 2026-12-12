@@ -70,13 +70,13 @@ impl Period {
     }
 
     /// Whether the period is of every date.
-    fn every(&self) -> bool {
+    pub(crate) fn every(&self) -> bool {
         self.from.is_none() && self.to.is_none()
     }
 
     /// Whether a play that started on `date` is in the period: any play for a period of every date; otherwise one
     /// whose date is in it, and never one without a date it can read.
-    fn holds(&self, date: Option<&Date>) -> bool {
+    pub(crate) fn holds(&self, date: Option<&Date>) -> bool {
         if self.every() {
             return true;
         }

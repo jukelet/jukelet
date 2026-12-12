@@ -13,7 +13,9 @@ use super::contain::NOT_SHOWN;
 use crate::audit;
 use crate::caller::{Caller, ProfileScope};
 use crate::config::schema;
+use crate::history::SNAPSHOTS_OWED;
 use crate::history::read::{self as history_read, NotAPeriod, Period};
+use crate::history::trim::{self as history_trim, PURGE_KEY, PURGE_OWED};
 use jukelet_api::account::{
     BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
     SignInState, SignOut,
@@ -23,7 +25,9 @@ use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
-use jukelet_api::history::{List as HistoryList, Listened, Recording};
+use jukelet_api::history::{
+    Delete as HistoryDelete, Deleted, List as HistoryList, Listened, Recording,
+};
 use jukelet_api::node::{
     AccountDetails, Cell, ClearStateReplaced, Compatible, Described, NotPlayableBecause,
     OutputAccepts, Plays, SnapshotFailed, SourceDetails, SourceOffers, SourceRequests,
@@ -945,23 +949,7 @@ impl Node {
                 message: format!("the household has no profile '{profile}'"),
                 reason: Some("no-such-profile".into()),
             })?;
-        let period = Period::of(query.from.as_deref(), query.to.as_deref()).map_err(|not| {
-            let (message, reason) = match not {
-                NotAPeriod::NotADate(name, written) => (
-                    format!("'{name}' is a date as in 2026-12-03, not '{written}'"),
-                    "not-a-date",
-                ),
-                NotAPeriod::Reversed { from, to } => (
-                    format!("the period from {from} to {to} ends before it begins"),
-                    "not-a-period",
-                ),
-            };
-            Error {
-                kind: ErrorKind::Validation,
-                message,
-                reason: Some(reason.into()),
-            }
-        })?;
+        let period = period_of(query.from.as_deref(), query.to.as_deref())?;
         let read = history_read::plays(&*self.store, profile, period, query.after, utc).map_err(
             |error| Error {
                 kind: ErrorKind::Unavailable,
@@ -985,6 +973,107 @@ impl Node {
             plays: read.plays,
             more_after: read.more_after,
             undated: (read.undated > 0).then_some(read.undated),
+        })
+    }
+
+    /// `history.delete`: deletes a part of a profile's history, of a period or whole (F-STAT-5, NF-PRIV-1), in one batch
+    /// with what the deletion owes: the first part's entry in the audit trail, so that a deletion the trail does not
+    /// take is not made, a purge, and the replacement of the automatic snapshots taken before. The core is told, so
+    /// that a play of the profile that plays now is recorded no further. A profile the caller may not view is refused
+    /// as one the household does not have, as `history.list` refuses it; a caller narrowed as for a token is refused,
+    /// as a deletion cannot be undone.
+    pub fn history_delete(
+        &mut self,
+        caller: &Caller,
+        delete: &HistoryDelete,
+    ) -> Result<Deleted, Error> {
+        crate::permissions::check::<HistoryDelete>(caller, None)?;
+        let profile = &delete.profile;
+        let unavailable = |error: jukelet_core::storage::StoreError| Error {
+            kind: ErrorKind::Unavailable,
+            message: format!("the history of '{profile}' was not deleted: {error}"),
+            reason: None,
+        };
+        // A profile the configuration no longer has keeps its history until it runs out, and it may be deleted: a
+        // journal that ever had entries says that it was recorded, also one recorded before profiles were named.
+        let known = self.core.profile(profile).is_some()
+            || (self.store.last(&jukelet_core::history::journal(profile))).map_err(unavailable)?
+                > 0;
+        if !known || !caller.grants().see_profiles.allows(profile) {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("the household has no profile '{profile}'"),
+                reason: Some("no-such-profile".into()),
+            });
+        }
+        if !caller.confirms() {
+            return Err(Error {
+                kind: ErrorKind::Permission,
+                message: "a deletion of history cannot be undone, and a person confirms it on the node's machine"
+                    .into(),
+                reason: Some("confirmation-needed".into()),
+            });
+        }
+        let period = period_of(delete.from.as_deref(), delete.to.as_deref())?;
+        let part = history_trim::delete(&*self.store, profile, period, delete.after)
+            .map_err(unavailable)?;
+        let mut batch = Vec::new();
+        let mut audited = None;
+        if delete.after.is_none() {
+            let what = Audited::HistoryDeleted {
+                profile: profile.clone(),
+                from: delete.from.clone(),
+                to: delete.to.clone(),
+            };
+            let (entry, at) = self.audit_entry(caller, what);
+            batch.push(entry);
+            audited = Some(at);
+        }
+        batch.extend(part.writes);
+        if part.entries > 0 {
+            // Under a key of its own, so that a replacement already under way takes no record of a later part away.
+            let (id, reserved) = self.core.record_id(jukelet_domain::id::RecordKind::Event);
+            batch.extend(reserved);
+            batch.push(jukelet_core::storage::Write::Put {
+                collection: PURGE_OWED.into(),
+                key: PURGE_KEY.into(),
+                value: Vec::new(),
+            });
+            batch.push(jukelet_core::storage::Write::Put {
+                collection: SNAPSHOTS_OWED.into(),
+                key: id.to_string(),
+                value: Vec::new(),
+            });
+        }
+        match self.store.apply(batch.clone()) {
+            Ok(positions) => {
+                // The trail's entry is the batch's one append.
+                if let (Some(at), Some(&position)) = (audited, positions.first()) {
+                    self.trim(audit::JOURNAL, position, at);
+                }
+            }
+            Err(error) => {
+                self.log
+                    .push(format!("a deletion of history was not made: {error}"));
+                self.step(Input::StoreFailed {
+                    reason: error.to_string(),
+                    writes: batch,
+                });
+                return Err(unavailable(error));
+            }
+        }
+        self.step(Input::HistoryErased {
+            profile: profile.clone(),
+            from: period.from,
+            to: period.to,
+            gone: part.gone,
+        });
+        if part.entries > 0 {
+            self.owe_purge();
+        }
+        Ok(Deleted {
+            entries: part.entries,
+            more_after: part.more_after,
         })
     }
 
@@ -2511,4 +2600,25 @@ fn no_series(series: &ConfigKey) -> Error {
         message: format!("there is no series '{series}'"),
         reason: Some("no-such-series".into()),
     }
+}
+
+/// The period of two household dates as a query of history writes them, or why they are none.
+fn period_of(from: Option<&str>, to: Option<&str>) -> Result<Period, Error> {
+    Period::of(from, to).map_err(|not| {
+        let (message, reason) = match not {
+            NotAPeriod::NotADate(name, written) => (
+                format!("'{name}' is a date as in 2026-12-03, not '{written}'"),
+                "not-a-date",
+            ),
+            NotAPeriod::Reversed { from, to } => (
+                format!("the period from {from} to {to} ends before it begins"),
+                "not-a-period",
+            ),
+        };
+        Error {
+            kind: ErrorKind::Validation,
+            message,
+            reason: Some(reason.into()),
+        }
+    })
 }

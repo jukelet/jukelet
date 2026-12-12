@@ -72,6 +72,7 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
 | `config_overrides` | Its answer holds values of the configuration as they are written, which can hold an address with a password. |
 | `counters_reset` | Resetting a count lifts a limit, which waits for a confirmation outside the conversation. |
+| `history_delete` | A deletion of history cannot be undone, and a person confirms it on the node's machine. |
 | `node_clear-state-replaced` | It deletes a file of the node's state, for whoever looks after the node to do from the WebUI. |
 | `plugin_restart` | Whoever looks after the node brings a plugin that failed back from the WebUI; no key on the device does it. |
 | `progress_finish` | A profile's progress is edited by a person; no key on the device does it. |

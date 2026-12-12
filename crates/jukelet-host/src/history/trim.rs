@@ -1,5 +1,5 @@
-//! Keeping each profile's history only as long as the household says (ADR 0017, F-STAT-5), through the storage port,
-//! so that every host keeps it alike.
+//! Keeping each profile's history only as long as the household says, and deleting it when a person asks (ADR 0017,
+//! F-STAT-5, NF-PRIV-1), through the storage port, so that every host keeps it alike.
 //!
 //! A journal of history grows at its end, and its starts come in the order they were heard, with dates that need not
 //! grow with them: a clock corrected backwards, or plays from before the node read a clock, which have none. Trimming
@@ -7,15 +7,21 @@
 //! time's confidence, with the plays without a date just before it. An end after it whose start went stays until a
 //! later trim, and a reader passes it over.
 //!
-//! Trimming runs on the node's thread, where a press waits for it, so each step reads and erases a bounded part of a
-//! journal, and the trim goes on at the next step.
+//! Both run on the node's thread, where a press waits for them, so each reads and erases a bounded part of a journal
+//! at a time: trimming goes on at the next step, a deletion at the next call.
 
-use super::read::ENTRIES_AT_ONCE;
+use super::read::{ENDS_AHEAD, ENTRIES_AT_ONCE, Period};
 use jukelet_core::history::{self as recorded, Entry, What};
 use jukelet_core::storage::{Store, StoreError, Write};
 use jukelet_core::time::Date;
-use jukelet_domain::id::ConfigKey;
+use jukelet_domain::id::{ConfigKey, RecordId};
+use std::collections::BTreeSet;
 use std::time::Duration;
+
+/// The collection that says a purge is owed: a record [`PURGE_KEY`] while one is. The batch of each deletion a person
+/// asked for writes it, and a purge that is done takes it away (ADR 0040).
+pub(crate) const PURGE_OWED: &str = "purge-owed";
+pub(crate) const PURGE_KEY: &str = "history";
 
 /// How many records of [`recorded::PROFILES`] are read at once.
 const PROFILES_AT_ONCE: usize = 500;
@@ -23,7 +29,20 @@ const PROFILES_AT_ONCE: usize = 500;
 /// How often, in the time the node runs, a trim begins after the one at the start.
 pub(crate) const TRIM_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// What the node keeps of trimming history between its steps.
+/// How long no key moved and nothing sounded before the node purges: a purge holds the node's thread for a time that
+/// grows with the database, so it waits for the node to be idle.
+pub(crate) const QUIET_BEFORE_PURGE: Duration = Duration::from_secs(30);
+
+/// How long after a purge that was held, or failed, the node tries again: not at once, as a held purge may have
+/// written the whole database again.
+pub(crate) const PURGE_AGAIN: Duration = Duration::from_secs(60 * 60);
+
+/// The largest database the node purges while it runs, in bytes: a larger one is purged at the next start, before the
+/// node takes presses, as a purge takes about the database's size in memory and a time that grows with it. A first
+/// figure, until it is measured on a Raspberry Pi.
+pub(crate) const PURGE_WHILE_RUNNING: u64 = 256 * 1024 * 1024;
+
+/// What the node keeps of trimming and purging history between its steps.
 #[derive(Debug, Default)]
 pub(crate) struct Keeping {
     /// The time the node had run when the last trim began; none before the first.
@@ -33,6 +52,22 @@ pub(crate) struct Keeping {
     pub(crate) trimming: Option<(Date, Vec<ConfigKey>)>,
     /// What the trim under way erased so far, in entries.
     pub(crate) trimmed: u64,
+    /// The purge owed, if one is.
+    pub(crate) owed: Option<Owed>,
+    /// The time the node had run when a key last moved.
+    pub(crate) key_moved_at: Duration,
+}
+
+/// A purge that the node owes.
+#[derive(Debug, Default)]
+pub(crate) struct Owed {
+    /// The time the node must have run before it tries.
+    pub(crate) not_before: Duration,
+    /// What the log was told once: that a purge was held, that one failed, and that the database is too large for a
+    /// purge while the node runs.
+    pub(crate) held_said: bool,
+    pub(crate) failed_said: bool,
+    pub(crate) large_said: bool,
 }
 
 /// The profiles whose histories the store holds, as the recorder named them; a record whose key names no profile is
@@ -167,5 +202,141 @@ fn gone(profile: &ConfigKey, configured: bool) -> Trimmed {
         entries: 0,
         done: true,
         gone: !configured,
+    }
+}
+
+/// One part of a deletion of a profile's history.
+#[derive(Debug, Default)]
+pub(crate) struct Deletion {
+    /// The erasures, and the record naming the profile taken away where the whole history is gone.
+    pub(crate) writes: Vec<Write>,
+    /// How many entries the erasures take away.
+    pub(crate) entries: u64,
+    /// The position to go on after, when the history may hold more of what is deleted.
+    pub(crate) more_after: Option<u64>,
+    /// Whether the history is gone whole, with the record naming the profile.
+    pub(crate) gone: bool,
+}
+
+/// One part of the deletion of `profile`'s history: of the plays that started in `period`, starts and ends, or of
+/// all of it for a period of every date, after the position `after` an earlier part gave. A part reads at most
+/// [`ENTRIES_AT_ONCE`] entries, and for a period at most [`ENDS_AHEAD`] more for the ends of the plays it deletes. A
+/// play whose end comes later keeps it, which a reader passes over. A play without a date is in no period: only the
+/// deletion of every date takes it.
+pub(crate) fn delete(
+    store: &dyn Store,
+    profile: &ConfigKey,
+    period: Period,
+    after: Option<u64>,
+) -> Result<Deletion, StoreError> {
+    let journal = recorded::journal(profile);
+    if period.every() {
+        // What came before an earlier part is gone already: the history is read from its beginning.
+        let entries = store.read(&journal, 0, ENTRIES_AT_ONCE as usize)?;
+        let entries_read = entries.len() as u64;
+        let whole = entries_read < ENTRIES_AT_ONCE;
+        let before = match whole {
+            true => store.last(&journal)? + 1,
+            false => entries.last().map_or(0, |last| last.position + 1),
+        };
+        let mut writes = vec![Write::Erase {
+            journal,
+            from: 0,
+            before,
+        }];
+        if whole {
+            writes.push(Write::Delete {
+                collection: recorded::PROFILES.into(),
+                key: profile.to_string(),
+            });
+        }
+        return Ok(Deletion {
+            writes,
+            entries: entries_read,
+            more_after: (!whole).then(|| before - 1),
+            gone: whole,
+        });
+    }
+    let from = after.map_or(0, |after| after + 1);
+    let entries = store.read(&journal, from, ENTRIES_AT_ONCE as usize)?;
+    let mut erased = BTreeSet::new();
+    let mut open: BTreeSet<RecordId> = BTreeSet::new();
+    for entry in &entries {
+        let Ok(read) = serde_json::from_slice::<Entry>(&entry.entry) else {
+            continue;
+        };
+        match read.what {
+            What::Started { date, .. } => {
+                let date = date.and_then(|date| date.parse::<Date>().ok());
+                if period.holds(date.as_ref()) {
+                    erased.insert(entry.position);
+                    open.insert(read.session);
+                }
+            }
+            What::Ended { .. } => {
+                if open.remove(&read.session) {
+                    erased.insert(entry.position);
+                }
+            }
+        }
+    }
+    let more_after = match entries.len() as u64 == ENTRIES_AT_ONCE {
+        true => entries.last().map(|last| last.position),
+        false => None,
+    };
+    // The ends of the plays deleted that come after what was read.
+    if let Some(last) = more_after {
+        let ahead = store.read(&journal, last + 1, ENDS_AHEAD as usize)?;
+        for entry in ahead {
+            if open.is_empty() {
+                break;
+            }
+            if let Ok(Entry {
+                session,
+                what: What::Ended { .. },
+                ..
+            }) = serde_json::from_slice::<Entry>(&entry.entry)
+                && open.remove(&session)
+            {
+                erased.insert(entry.position);
+            }
+        }
+    }
+    Ok(Deletion {
+        entries: erased.len() as u64,
+        writes: ranges(&erased)
+            .into_iter()
+            .map(|(from, before)| Write::Erase {
+                journal: journal.clone(),
+                from,
+                before,
+            })
+            .collect(),
+        more_after,
+        gone: false,
+    })
+}
+
+/// The positions as ranges of positions that follow each other, each from its first to the one after its last.
+fn ranges(positions: &BTreeSet<u64>) -> Vec<(u64, u64)> {
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    for &position in positions {
+        match ranges.last_mut() {
+            Some((_, before)) if *before == position => *before = position + 1,
+            _ => ranges.push((position, position + 1)),
+        }
+    }
+    ranges
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_that_follow_each_other_are_one_range() {
+        let positions = BTreeSet::from([3, 4, 5, 9, 11, 12]);
+        assert_eq!(ranges(&positions), [(3, 6), (9, 10), (11, 13)]);
+        assert!(ranges(&BTreeSet::new()).is_empty());
     }
 }

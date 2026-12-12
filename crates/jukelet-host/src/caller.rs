@@ -212,6 +212,8 @@ pub struct Caller {
     anonymous: bool,
     /// The session the user asks in, by the hash the node keeps it under, if it asks in one.
     session: Option<String>,
+    /// Whether the grants were narrowed, as for a token's scopes.
+    narrowed: bool,
 }
 
 impl Caller {
@@ -227,6 +229,7 @@ impl Caller {
             grants: Grants::of(Role::Administrator, &Access::none(), &Access::Every),
             anonymous: false,
             session: None,
+            narrowed: false,
         }
     }
 
@@ -240,6 +243,7 @@ impl Caller {
             grants: Grants::none(),
             anonymous: true,
             session: None,
+            narrowed: false,
         }
     }
 
@@ -259,6 +263,7 @@ impl Caller {
             },
             anonymous: false,
             session: None,
+            narrowed: false,
         }
     }
 
@@ -288,6 +293,7 @@ impl Caller {
             grants,
             anonymous: false,
             session: None,
+            narrowed: false,
         })
     }
 
@@ -304,6 +310,7 @@ impl Caller {
     #[must_use]
     pub fn within(mut self, limit: &Grants) -> Self {
         self.grants = self.grants.and(limit);
+        self.narrowed = true;
         if (self.acting_profile.as_ref()).is_some_and(|profile| !self.grants.may_act_as(profile)) {
             self.acting_profile = None;
         }
@@ -338,6 +345,14 @@ impl Caller {
     /// What the caller may do.
     pub fn grants(&self) -> &Grants {
         &self.grants
+    }
+
+    /// Whether the caller's call of an operation that cannot be undone, as deleting a history, stands as confirmed by
+    /// a person: one who uses this machine or a signed-in user, whose program asks before it calls. An integration is
+    /// not, nor a caller narrowed as for a token ([`Caller::within`]), as a program may hold the token without a
+    /// person.
+    pub fn confirms(&self) -> bool {
+        !self.narrowed && self.integration.is_none()
     }
 }
 

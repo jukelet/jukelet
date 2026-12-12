@@ -49,12 +49,14 @@ past the copies before, and the moment it was taken in UTC, such as `state-00004
 number is the newest, also when the system's clock was wrong. A file there with a number of more than twelve digits was
 not numbered by a node: the node leaves it as it is and never starts from it. The node keeps the newest seven, readable
 by the node's account only. The copies are on the same disk as the state, so they do not replace the copies above, but
-`jukeletd restore --from` puts one back as it puts back a backup.
+`jukeletd restore --from` puts one back as it puts back a backup. When a [history](history.md) is deleted, the node
+replaces its copies within seconds with one taken after the deletion, so that none of its own copies keeps what was
+deleted. It does not replace the damaged files below.
 
 A copy needs as much space free on the disk as the parts of `state.db` that hold something, and 5 % of that and 10 MB
 more for the node's own writes; with less, the node takes none and tries again later. A copy that the node could not
-take is in its log and in `jukeletd query node.overview` under `snapshots-failed`, with why and since when, until a copy
-is taken.
+take is in its log and in `jukeletd query node.overview` under `snapshots-failed`, as `daily` or `after-deletion`, with
+why and since when, until a copy of that kind is taken.
 
 When the node starts and finds `state.db` damaged, it keeps the damaged file in the state folder as
 `state-damaged-<number>-<moment>.db`, with its log as `state-damaged-<number>-<moment>.db-wal` when it had one; when a
@@ -97,7 +99,8 @@ It differs from a backup:
 - As a backup, it is the state as it was when it began, readable by its owner only, and it never replaces a file. It
   holds what the household did: keep it as you keep the backups.
 
-A copy keeps what is deleted from the state after it was made.
+While an export or a backup is being taken, the node cannot wipe from the disk what was deleted from the state. And
+a copy keeps what is deleted after it was made: when a history is deleted, delete the older exports and backups too.
 
 ## Putting a copy back
 

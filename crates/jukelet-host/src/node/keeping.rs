@@ -1,16 +1,27 @@
-//! Keeping history only as long as the household says (ADR 0017, F-STAT-5).
+//! Keeping history only as long as the household says, and purging what a person deleted of it (ADR 0017, ADR 0040,
+//! F-STAT-5, NF-PRIV-1).
 //!
 //! At the start the node names, among the profiles with a history, each of the household's whose journal holds
-//! entries that the store does not name yet, as one recorded before profiles were named. Once it knows the household
-//! date, and every [`TRIM_EVERY`] it runs after that,
+//! entries that the store does not name yet, as one recorded before profiles were named; then, while a purge is owed,
+//! it purges before it takes presses. Once it knows the household date, and every [`TRIM_EVERY`] it runs after that,
 //! it trims each named history to what `household.retention.detail` keeps, in bounded steps, one at each tick. A
 //! history of a profile the configuration no longer has is trimmed too, and its name goes once it is empty.
+//!
+//! A deletion that a person asked for owes a purge. The node purges on its own connection, which holds its thread for
+//! a time that grows with the database, so it waits until nothing sounds and no key moved for [`QUIET_BEFORE_PURGE`];
+//! a database larger than [`PURGE_WHILE_RUNNING`] waits for the next start. A purge that another program held, as a
+//! backup being taken, or that failed is tried again after [`PURGE_AGAIN`], and the log says each once. Retention
+//! does not purge, since a purge writes the whole database again.
 
 use super::Node;
-use crate::history::trim::{self, TRIM_EVERY};
+use crate::history::trim::{
+    self, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED, PURGE_WHILE_RUNNING, QUIET_BEFORE_PURGE,
+    TRIM_EVERY,
+};
 use jukelet_core::Input;
+use jukelet_core::SessionState;
 use jukelet_core::history as recorded;
-use jukelet_core::storage::Write;
+use jukelet_core::storage::{Purge, Write};
 use jukelet_domain::id::ConfigKey;
 use std::collections::BTreeSet;
 
@@ -54,9 +65,39 @@ impl Node {
         }
     }
 
-    /// What keeping history does at a tick: a step of the trim under way or due.
+    /// Purges at the start, before the node takes presses, while a purge is owed.
+    pub(super) fn purge_at_start(&mut self) {
+        match self.store.get(PURGE_OWED, PURGE_KEY) {
+            Ok(Some(_)) => {
+                self.keeping.owed = Some(Owed::default());
+                self.purge_now();
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.log.push(format!(
+                    "whether a purge of deleted history is owed cannot be read: {error}; the node purges once it is \
+                     idle"
+                ));
+                self.keeping.owed = Some(Owed::default());
+            }
+        }
+    }
+
+    /// What keeping history does at a tick: a step of the trim under way or due, and the purge owed once the node is
+    /// idle.
     pub(super) fn keep_history(&mut self) {
         self.trim_history();
+        self.purge_when_idle();
+    }
+
+    /// A key moved now: the node is not idle.
+    pub(super) fn key_moved(&mut self) {
+        self.keeping.key_moved_at = self.running;
+    }
+
+    /// A deletion a person asked for was kept: a purge is owed, which the node makes once it is idle.
+    pub(super) fn owe_purge(&mut self) {
+        self.keeping.owed.get_or_insert_with(Owed::default);
     }
 
     /// One step of trimming: the trim begins at the first tick at which the node knows the household date, and again
@@ -126,5 +167,85 @@ impl Node {
                 ));
             }
         }
+    }
+
+    /// Purges when a purge is owed and due, and the node is idle: nothing sounds and no key moved for
+    /// [`QUIET_BEFORE_PURGE`], and the database is no larger than [`PURGE_WHILE_RUNNING`].
+    fn purge_when_idle(&mut self) {
+        let Some(owed) = &self.keeping.owed else {
+            return;
+        };
+        let quiet = self.running.saturating_sub(self.keeping.key_moved_at) >= QUIET_BEFORE_PURGE;
+        if self.running < owed.not_before || !quiet || self.sounds() {
+            return;
+        }
+        match self.store.size() {
+            Ok(Some(size)) if size > PURGE_WHILE_RUNNING => {
+                if let Some(owed) = &mut self.keeping.owed
+                    && !owed.large_said
+                {
+                    owed.large_said = true;
+                    self.log.push(format!(
+                        "the state database is {} MiB, too large to purge while the node runs: what was deleted of \
+                         the history is purged at the next start",
+                        size / (1024 * 1024)
+                    ));
+                }
+                return;
+            }
+            // A store that cannot say its size, as one in memory, has no file to write again.
+            Ok(_) | Err(_) => {}
+        }
+        self.purge_now();
+    }
+
+    /// Purges the store, and takes the record of the purge owed away once it is done; one that is held or fails is
+    /// tried again after [`PURGE_AGAIN`].
+    fn purge_now(&mut self) {
+        let purged = self.store.purge().and_then(|purged| match purged {
+            Purge::Done => (self.store)
+                .apply(vec![Write::Delete {
+                    collection: PURGE_OWED.into(),
+                    key: PURGE_KEY.into(),
+                }])
+                .map(|_| Purge::Done),
+            Purge::Held => Ok(Purge::Held),
+        });
+        let again = self.running + PURGE_AGAIN;
+        let Some(owed) = &mut self.keeping.owed else {
+            return;
+        };
+        let said = match purged {
+            Ok(Purge::Done) => {
+                self.keeping.owed = None;
+                Some("what was deleted of the history is purged from the state database".to_owned())
+            }
+            Ok(Purge::Held) => {
+                owed.not_before = again;
+                (!std::mem::replace(&mut owed.held_said, true)).then(|| {
+                    "the purge of deleted history was held by another program reading the state database, as a \
+                     backup being taken; the node tries again in an hour"
+                        .to_owned()
+                })
+            }
+            Err(error) => {
+                owed.not_before = again;
+                (!std::mem::replace(&mut owed.failed_said, true)).then(|| {
+                    format!(
+                        "the purge of deleted history failed: {error}; the node tries again in an hour"
+                    )
+                })
+            }
+        };
+        if let Some(said) = said {
+            self.log.push(said);
+        }
+    }
+
+    /// Whether an output plays something of Jukelet's now, or is about to: a session that is not paused.
+    fn sounds(&self) -> bool {
+        (self.playing.keys()).any(|output| {
+            (self.core.session(output)).is_some_and(|session| session.state != SessionState::Paused)
+        })
     }
 }
