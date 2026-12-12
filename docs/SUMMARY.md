@@ -16,6 +16,7 @@
 
 - [Getting started]()
 - [Everyday use](use/everyday.md)
+- [When something needs attention](use/needs-attention.md)
 - [The panel]()
 - [When something does not work]()
 
