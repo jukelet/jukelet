@@ -413,27 +413,69 @@ pub fn check(path: &Path) -> Result<(), StoreError> {
 /// What is wrong with the state database at `path`, as SQLite's quick check finds it, or nothing when it finds the
 /// database whole; a file that is not a database at all is damaged too. It reads every page once, so it takes time in
 /// proportion to the database's size. A database that cannot be looked at for another reason, as a file this program
-/// may not read, is an error and not damage: nothing need be wrong with it. The file is opened only to be read.
+/// may not read or a page that the storage medium fails to give, is an error and not damage: nothing need be wrong with
+/// what it holds. The file is opened only to be read.
 pub fn damage(path: &Path) -> Result<Option<String>, StoreError> {
     let connection = read_only(path)?;
-    // The first problem the check finds, or "ok".
-    let checked = connection.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0));
-    match checked {
-        Ok(checked) if checked == "ok" => Ok(None),
-        // SQLite writes some problems over two lines; a log takes one.
-        Ok(problem) => Ok(Some(
-            problem.lines().map(str::trim).collect::<Vec<_>>().join(" "),
-        )),
+    // Up to a hundred problems, so that a page the medium fails to give is seen beside damage found before it.
+    let mut lines = Vec::new();
+    let read = (|| -> rusqlite::Result<()> {
+        let mut statement = connection.prepare("PRAGMA quick_check(100)")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            lines.extend(row?.lines().map(|line| line.trim().to_owned()));
+        }
+        Ok(())
+    })();
+    match read {
+        Ok(()) => {}
+        // SQLite stops the check where it finds a file that is not a database, or a page it cannot make sense of; what
+        // it found before stays first.
         Err(error)
             if matches!(
                 error.sqlite_error_code(),
                 Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase)
             ) =>
         {
-            Ok(Some(error.to_string()))
+            lines.push(error.to_string());
         }
-        Err(error) => Err(failed(error)),
+        Err(error) => return Err(failed(error)),
     }
+    judged(&lines).map_err(StoreError::Failed)
+}
+
+/// What the lines of SQLite's quick check say: nothing when it found the database whole, the first problem it found,
+/// with how many more, when it found damage, and an error when one of the lines says that a page could not be read.
+///
+/// SQLite's check says that a page could not be read in three lines of its own (`checkTreePage`, `checkList` and
+/// `checkPtrmap` in its `btree.c`): "unable to get the page. error code=N", "failed to get page N" and "Failed to read
+/// ptrmap key=N". Each comes of a failure to get the page from the file, which for the first is damage only when its
+/// code N is SQLite's code of damage (`SQLITE_CORRUPT`, in the lowest byte of an extended code). The other two give no
+/// code; they are taken as failures to read, which leave the database as it is, rather than as damage, for which a
+/// node would replace it. Every other line names damage, as a page or a record that is not as SQLite wrote it.
+fn judged(lines: &[String]) -> Result<Option<String>, String> {
+    let problems: Vec<&str> = (lines.iter().map(String::as_str))
+        .filter(|line| !line.is_empty() && *line != "ok" && !line.starts_with("*** in database "))
+        .collect();
+    if let Some(unread) = problems.iter().find(|line| not_read(line)) {
+        return Err(format!(
+            "SQLite's check could not read a page of the database from its storage: {unread}"
+        ));
+    }
+    Ok(match problems.as_slice() {
+        [] => None,
+        [one] => Some((*one).to_owned()),
+        [first, more @ ..] => Some(format!("{first} (and {} more)", more.len())),
+    })
+}
+
+/// Whether the line `line` of SQLite's check says that a page could not be read, as [`judged`] says.
+fn not_read(line: &str) -> bool {
+    if let Some((_, code)) = line.split_once("unable to get the page. error code=") {
+        let corrupt = rusqlite::ffi::SQLITE_CORRUPT;
+        return !matches!(code.trim().parse::<i32>(), Ok(code) if code & 0xff == corrupt);
+    }
+    line.contains("failed to get page ") || line.contains("Failed to read ptrmap key=")
 }
 
 /// The version of the schema of the state database at `path`, which is there; 0 for a database without tables. The
@@ -611,4 +653,58 @@ fn read_only(path: &Path) -> Result<Connection, StoreError> {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(text: &[&str]) -> Vec<String> {
+        text.iter().map(|line| (*line).to_owned()).collect()
+    }
+
+    /// Lines as SQLite's check writes them, made up for each kind: damage, and a page the storage medium did not give.
+    #[test]
+    fn a_page_that_could_not_be_read_is_told_from_damage() {
+        assert_eq!(judged(&lines(&["ok"])), Ok(None));
+        let header = "*** in database main ***";
+        for damage in [
+            "Tree 2 page 21: btreeInitPage() returns error code 11",
+            "Tree 3 page 7 cell 0: 2nd reference to page 9",
+            "Tree 3 page 7: unable to get the page. error code=11",
+            // SQLITE_CORRUPT_PAGE, an extended code of damage.
+            "Tree 3 page 7: unable to get the page. error code=779",
+            "Page 12: never used",
+            "NULL value in records.key",
+        ] {
+            assert_eq!(
+                judged(&lines(&[header, damage])),
+                Ok(Some(damage.to_owned())),
+                "{damage}"
+            );
+        }
+        assert_eq!(
+            judged(&lines(&[
+                header,
+                "Page 12: never used",
+                "Page 13: never used"
+            ])),
+            Ok(Some("Page 12: never used (and 1 more)".into()))
+        );
+        for unread in [
+            // SQLITE_IOERR_READ and SQLITE_IOERR.
+            "Tree 3 page 7: unable to get the page. error code=266",
+            "Tree 3 page 7: unable to get the page. error code=10",
+            "Tree 3 page 7: unable to get the page. error code=",
+            "Tree 3 page 7: failed to get page 9",
+            "Failed to read ptrmap key=9",
+        ] {
+            // Also after damage found before it.
+            let checked = judged(&lines(&[header, "Page 12: never used", unread]));
+            assert!(
+                checked.as_ref().is_err_and(|error| error.contains(unread)),
+                "{unread}: {checked:?}"
+            );
+        }
+    }
 }
