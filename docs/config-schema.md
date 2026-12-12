@@ -1604,7 +1604,8 @@ screens:
   - A tree has at least one root. Its key is not a source's: a placement names either by its key. A pack's tree has its
     pack's namespace in its key (`classic-tales/tales`), and a placement explores it, or a node of it, as
     `classic-tales/tales` and `classic-tales/tales/grimm`: where the first word names neither a source nor a tree, the
-    first two are the tree's key (row B2 of `plan-0.6.md`, D362).
+    first two are the tree's key (row B2 of `plan-0.6.md`, D362). A pack whose namespace is also the key of a source or
+    a tree of the household's is left out, as both would be named alike (D365).
   - A node has a `key`, unique in its tree (lower-case letters, digits and hyphens), a `name`, and at least one of:
     - `children`: its child nodes, in their order;
     - `items`: items, written as a placement's `item` is;
@@ -2604,7 +2605,13 @@ not read: a pack is a folder, put into the folder of packs by hand.
   hole without a default names the timer in a template's rule, the household names it in the rule it makes.
 - A pack's rule listens to no webhook (`when: { webhook }`): a webhook is named by the household and called with a
   token the node keeps in its identity data, so a pack has none of its own. Where a hole names it in a template's rule,
-  the household names it in the rule it makes.
+  the household names it in the rule it makes, and the hole's parameter has no default.
+- A pack names no counter: a counter is kept by the household's rules, and the rules of a mode keep none. A rule of a
+  pack's mode reads none, and a pack's template names the counter its rule keeps, and one it reads, by a hole: `$rule`,
+  the name of the household's rule made from it, or a parameter without a default (D365).
+- A rule of a pack's mode made from a template of the pack is checked as it is made, with the values the pack gives it:
+  a value is refused for the field it fills, as one written there is, whatever the kind of its parameter, so a value of
+  the kind `profile` that fills `when: { webhook }` is refused (D365).
 - The pictures and recordings that a pack's documents name are not looked for in its folder.
 
 The layer `packs`:
@@ -2614,17 +2621,25 @@ The layer `packs`:
   folder in it whose name does not start with a dot is a pack, read as `jukelet pack check` reads one, and is named
   after the `id` of its manifest; a folder with another name is refused (D360). A name with a dot is passed over, so
   that an import can write a pack beside the folder and put it in place in one step, and keep the version before.
-- A pack that `jukelet pack check` would refuse, or whose folder is misnamed, refuses the configuration, with the file
-  and the line in the pack, as a broken document of the household's does; a node runs on as it was (D361). The layer is
-  what the household imported, and leaving out a pack quietly would take its screens from under the household's
-  references to them.
+- A node leaves out a pack that fails its checks, whole, and runs the rest of the configuration: one that `jukelet pack
+  check` would refuse, one whose folder is misnamed or cannot be read, one with a document that is not valid YAML, and
+  one whose namespace is also the key of a source or a tree of the household's (D365). Whatever else is in the folder
+  of packs, a file or a link, is left out too. The node says in its log, when it starts and whenever the files change,
+  what it left out and why, with the file and the line in the pack (D361). `jukelet config check` reports the same as
+  problems, and exits with 1: "a node would leave out the pack 'broken' and run the rest".
+- A household's document that names what a pack left out defines, as `home: broken/stories`, is a problem as one that
+  names what is not there is, and says which pack is left out; it refuses the configuration, so a node does not start
+  with it, or runs on as it was when the files change. Leaving out the household's profile, placement or rule instead
+  would change what the household wrote in ways the program does not choose for it.
 - The layer puts every key the pack defines in its namespace, `stories` as `classic-tales/stories`, and every value
   that names one of them: a placement's `screen`, `series`, `series-entries`, `collection` and `explore`, a screen's
-  layout `template`, a mode's `screens` and the keys of its rules, a rule's `template`, the values it gives the
-  template's parameters of the kind `key` and their defaults, the `scene`, `mode`, `rule` and `timer` of an action, a
-  condition's `mode`, a `when: { press }` and a `when: { timer }`, and the series of an `unlock` and the nodes of an
-  `explore: deny`. A hole
-  (`$name`) is left as it is. The household refers to a pack's entities in the namespace: `home: classic-tales/stories`.
+  layout `template`, a mode's `screens` and the keys of its rules, a rule's `template`, the `scene`, `mode`, `rule` and
+  `timer` of an action, a condition's `mode`, a `when: { press }` and a `when: { timer }`, and the series of an `unlock`
+  and the nodes of an `explore: deny`. A rule of a mode made from a template of the pack is put in the namespace as it
+  is made, so a value the pack gives the template takes the namespace for the field it fills. In a template, a hole
+  (`$name`) is left as it is, as the household's rule made from it gives it; a parameter's default takes the namespace
+  where its hole fills a field that names a key, as it is the pack's (D365). The household refers to a pack's entities
+  in the namespace: `home: classic-tales/stories`.
 - The household's files and the managed layer are above the packs and override what a pack says, value by value, as
   they override the defaults: `screens: { classic-tales/stories: { name: Bajki } }` renames the pack's screen.
 - `jukelet config show --origins` names a pack's file and line for what it says, found as the pack writes it, without
