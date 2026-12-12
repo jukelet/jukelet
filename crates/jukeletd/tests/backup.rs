@@ -988,11 +988,22 @@ fn a_restore_does_not_make_again_a_deletion_the_copy_holds() {
 #[test]
 fn a_newer_copy_put_back_after_an_older_one_keeps_the_plays_after_a_deletion() {
     let made = deletions();
-    let newer = after_and_two_plays(&folder("deletions-newer-copy"));
+    let copies = folder("deletions-newer-copy");
+    let newer = after_and_two_plays(&copies);
     let state = state_of("deletions-older-then-newer", &newer);
     let database = state.join("state.db");
+    // The older copy's trail has more entries than it had when the deletions were made, so that the restore puts their
+    // entries at other positions than those they have in the newer copy.
+    let older = copies.join("older.db");
+    std::fs::copy(&made.before, &older).unwrap();
+    let mut store = SqliteStore::open(&older).unwrap();
+    for _ in 0..3 {
+        jukelet_host::audit::write_local(&mut store, jukelet_api::audit::Audited::SetupCodeMade)
+            .unwrap();
+    }
+    drop(store);
 
-    let told = restored(&state, &made.before);
+    let told = restored(&state, &older);
     assert!(
         told.contains(
             "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries."
@@ -1000,6 +1011,26 @@ fn a_newer_copy_put_back_after_an_older_one_keeps_the_plays_after_a_deletion() {
         "{told}"
     );
     assert!(played(&database, "sam").is_empty());
+    let positions = |database: &Path| -> Vec<u64> {
+        let store = SqliteStore::open(database).unwrap();
+        (store.read("audit", 0, 1_000).unwrap())
+            .into_iter()
+            .filter(|entry| {
+                let entry: serde_json::Value = serde_json::from_slice(&entry.entry).unwrap();
+                entry["what"]["kind"] == "history-deleted"
+            })
+            .map(|entry| entry.position)
+            .collect()
+    };
+    assert_eq!(deletions_audited(&database), deletions_audited(&newer));
+    assert!(
+        positions(&database)
+            .iter()
+            .all(|position| !positions(&newer).contains(position)),
+        "{:?} {:?}",
+        positions(&database),
+        positions(&newer)
+    );
 
     let told = restored(&state, &newer);
     assert!(
