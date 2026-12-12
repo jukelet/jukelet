@@ -61,10 +61,12 @@ use serde::{Deserialize, Deserializer};
 /// The schema version this program reads.
 pub const SCHEMA: u32 = 1;
 
-/// A configuration document, as written.
+/// A configuration document, as written: the version of the schema it is written in, and sections, most of them maps
+/// from the keys of entities to the entities.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Document {
+    /// The version of the schema the document is written in.
     pub schema: u32,
     #[serde(default)]
     pub sources: BTreeMap<ConfigKey, SourceInstance>,
@@ -76,7 +78,8 @@ pub struct Document {
     pub profiles: BTreeMap<ConfigKey, ProfileDocument>,
     #[serde(default)]
     pub screens: BTreeMap<ConfigKey, ScreenDocument>,
-    /// What holds for the whole household; so far only its layout template.
+    /// What holds for the whole household: its layout template, time zone, language, voice and profile, when an item
+    /// counts as finished, the times of gestures and of "oops", and whether and how long history is kept.
     #[serde(default)]
     pub household: Option<HouseholdDocument>,
     /// Layout templates, whose slots screens inherit (ADR 0011).
@@ -94,31 +97,34 @@ pub struct Document {
     /// Lists of items the household makes, static or by a rule (F-COL-1).
     #[serde(default)]
     pub collections: BTreeMap<ConfigKey, CollectionDocument>,
-    /// The household's rules (ADR 0009): standing restrictions, counters and rules with a trigger. A rule made from a
-    /// template is here as [`templates::expand`] made it.
+    /// The household's rules (ADR 0009): standing restrictions, counters and rules with a trigger. A rule may be made
+    /// from a template of `rule-templates`, with `template` and `with`.
+    // The model reads a rule made from a template as `templates::expand` made it.
     #[serde(default)]
     pub rules: BTreeMap<ConfigKey, RuleDocument>,
-    /// Rule templates (D37, D131), which [`templates::expand`] reads and checks before the model reads the rules.
+    /// Rule templates: rules with holes, each with its `parameters` and its `rule`, which a rule of `rules` names with
+    /// `template` and fills with `with`.
+    // `templates::expand` reads and checks them before the model reads the rules.
     #[serde(default)]
     pub rule_templates: BTreeMap<String, serde_json::Value>,
-    /// Trees the household arranges itself, which placements explore (F-EXP-3, D115).
+    /// Trees the household arranges itself, which placements explore (F-EXP-3).
     #[serde(default)]
     pub trees: BTreeMap<ConfigKey, TreeDocument>,
     /// The HTTP requests that rules send (F-ACT-4).
     #[serde(default)]
     pub http_requests: BTreeMap<ConfigKey, RequestDocument>,
-    /// Named lists of steps that a press and a rule run (F-ACT-5, D126 to D128).
+    /// Named lists of steps that a press and a rule run (F-ACT-5).
     #[serde(default)]
     pub scenes: BTreeMap<ConfigKey, SceneDocument>,
-    /// The voices the node speaks in (F-ACT-11, D109).
+    /// The voices the node speaks in, and recordings said in place of a text (F-ACT-11).
     #[serde(default)]
     pub speech: Option<SpeechDocument>,
-    /// Modes (F-PRF-13, D157): overlays that rules and the API start on a station.
+    /// Modes (F-PRF-13): overlays that rules and the API start on a station.
     #[serde(default)]
     pub modes: BTreeMap<ConfigKey, ModeDocument>,
 }
 
-/// A mode as written (D157): its name, the screens a station shows while it is active there, the first of them its
+/// A mode as written: its name, the screens a station shows while it is active there, the first of them its
 /// home, its behaviour values, written as the household's are, and its own rules, which bind only where it is active.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -129,7 +135,8 @@ pub struct ModeDocument {
     pub screens: Vec<ConfigKey>,
     #[serde(default)]
     pub behaviours: BehavioursDocument,
-    /// A mode's rule made from a template is here as [`templates::expand`] made it.
+    /// The mode's own rules, written as the household's are, which bind only where the mode is active.
+    // A mode's rule made from a template is here as `templates::expand` made it.
     #[serde(default)]
     pub rules: BTreeMap<ConfigKey, RuleDocument>,
 }
@@ -141,7 +148,8 @@ pub struct SceneDocument {
     pub steps: Vec<SceneStepDocument>,
 }
 
-/// A step of a scene as written: an action of a rule, or `scene.run` (D126).
+/// A step of a scene as written: an action that a rule does, as `{ do: volume.set, with: { percent: 20 } }`, or
+/// `scene.run` with the scene it runs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SceneStepDocument {
@@ -149,7 +157,7 @@ pub struct SceneStepDocument {
     pub action: String,
     #[serde(default)]
     pub with: Option<RuleWithDocument>,
-    /// Read only to be refused: a step does not wait for what fails later (ADR 0035).
+    // Read only to be refused with the reason: a step does not wait for what fails later (ADR 0035).
     #[serde(default)]
     pub on_error: Option<serde_json::Value>,
 }
@@ -162,7 +170,7 @@ pub struct TreeDocument {
 }
 
 /// A node of a tree as written: a key unique in its tree, a name, and at least one of its child nodes, the items it
-/// lists and the nodes of sources' trees whose entries it lists with them (D116), in `order`.
+/// lists and the nodes of sources' trees whose entries it lists with them, in `order`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct TreeNodeDocument {
@@ -190,9 +198,9 @@ impl TreeDocument {
     }
 }
 
-/// A rule as written (ADR 0009): whom it binds, when it holds, what it sets, and the counter it keeps (row B3), or with
-/// a trigger what it does when the trigger fires (row B2, D100 to D103). A rule written with `template` is made into
-/// one of these before it is read (D131, [`templates`]).
+/// A rule as written (ADR 0009): whom it binds, when it holds, what it sets, and the counter it keeps, or with a
+/// trigger what it does when the trigger fires.
+// A rule written with `template` is made into one of these before it is read (`templates`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RuleDocument {
@@ -201,28 +209,28 @@ pub struct RuleDocument {
     /// The condition; without it, the rule holds always.
     #[serde(default, rename = "if")]
     pub condition: Option<ConditionDocument>,
-    /// What sets the rule's actions off (D100); without it, the rule sets restrictions.
+    /// What sets the rule's actions off; without it, the rule sets restrictions.
     #[serde(default)]
     pub when: Option<TriggerDocument>,
     /// What the rule sets while it holds, or with a trigger what it does when the trigger fires: at least one effect.
     pub then: Vec<EffectDocument>,
-    /// The counter the rule keeps (F-RULE-1, D106).
+    /// The counter the rule keeps (F-RULE-1).
     #[serde(default)]
     pub counter: Option<CounterDocument>,
-    /// How long an item must be heard before it counts, as `180s` (D107); without it, as soon as it is heard.
+    /// How long an item must be heard before it counts, as `180s`; without it, as soon as it is heard.
     #[serde(default)]
     pub grace: Option<String>,
-    /// For a trigger of the time of day: `fire` to fire while the time is uncertain, `skip` not to, the default (D103).
+    /// For a trigger of the time of day: `fire` to fire while the time is uncertain, `skip` not to, the default.
     #[serde(default)]
     pub when_uncertain: Option<String>,
     /// For a trigger of the time of day: how late it still fires after a jump of the clock to a trusted time, as
-    /// `30m`; not at all without it (D103).
+    /// `30m`; not at all without it.
     #[serde(default)]
     pub catch_up: Option<String>,
 }
 
 /// A rule's trigger as written: exactly one of `time`, `inactivity`, `playback`, `press`, `profile`, `timer` and
-/// `webhook`, with the fields that go with it (D100, D45).
+/// `webhook`, with the fields that go with it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct TriggerDocument {
@@ -238,7 +246,8 @@ pub struct TriggerDocument {
     /// `started`, `ended` or `stopped`.
     #[serde(default)]
     pub playback: Option<String>,
-    /// With `playback`: the items it fires for, as `play: deny` selects them (D95); every item without them.
+    /// With `playback`: the items it fires for, with every entry listed through them, as `play: deny` selects them;
+    /// every item without them.
     #[serde(default)]
     pub items: Option<Vec<ItemReference>>,
     /// With `playback`: the item types it fires for.
@@ -268,7 +277,7 @@ pub struct CounterDocument {
     pub name: String,
     /// `day`, the household date.
     pub window: String,
-    /// Whether it counts the minutes its items are heard rather than the items (D132).
+    /// Whether it counts the minutes its items are heard rather than the items.
     #[serde(default)]
     pub counts_time: Option<bool>,
     /// Without it, every item.
@@ -276,7 +285,8 @@ pub struct CounterDocument {
     pub counts: Option<CountsDocument>,
 }
 
-/// What a counter counts: the item filter of D95, and whether items that start by themselves count.
+/// What a counter counts: the items, with every entry listed through them, and the item types, as `play: deny`
+/// selects them, and whether items that start by themselves count.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct CountsDocument {
@@ -328,13 +338,14 @@ pub struct ConditionDocument {
     /// A counter's name: the profile that acts has played at least `at-least` items of it today.
     #[serde(default)]
     pub counter: Option<String>,
-    /// Read wide, so that any whole number out of range is refused with the range.
+    /// With `counter`: how many items.
+    // Read wide, so that any whole number out of range is refused with the range.
     #[serde(default)]
     pub at_least: Option<i64>,
-    /// For a counter of time: the profile that acts has heard at least this many minutes of it today (D132).
+    /// For a counter of time: the profile that acts has heard at least this many minutes of it today.
     #[serde(default)]
     pub at_least_minutes: Option<i64>,
-    /// The mode is active on the station of the command (D157).
+    /// The mode is active on the station of the command.
     #[serde(default)]
     pub mode: Option<ConfigKey>,
 }
@@ -349,15 +360,15 @@ pub struct EffectDocument {
     /// Without it, a lock for `play: deny` and "max" for `volume.max`.
     #[serde(default)]
     pub feedback: Option<FeedbackDocument>,
-    /// The action, as `volume.set` (D101).
+    /// The action, as `volume.set`.
     #[serde(default, rename = "do")]
     pub action: Option<String>,
     #[serde(default)]
     pub with: Option<RuleWithDocument>,
 }
 
-/// What a rule's action is done with, as written. Numbers are read wide, so that one out of range is refused with
-/// the range.
+/// What a rule's action is done with, as written.
+// Numbers are read wide, so that one out of range is refused with the range.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RuleWithDocument {
@@ -385,13 +396,13 @@ pub struct RuleWithDocument {
     /// The scene `scene.run` runs.
     #[serde(default)]
     pub scene: Option<ConfigKey>,
-    /// Over how long `playback.stop` fades out what plays, as `30s` (D133).
+    /// Over how long `playback.stop` fades out what plays, as `30s`.
     #[serde(default)]
     pub fade: Option<String>,
-    /// From when `playback.stop` with `after` counts: `start`, the default, or `last-press` (D134).
+    /// From when `playback.stop` with `after` counts: `start`, the default, or `last-press`.
     #[serde(default)]
     pub from: Option<String>,
-    /// The mode `mode.start` starts, or the only one `mode.stop` stops (D158).
+    /// The mode `mode.start` starts, or the only one `mode.stop` stops.
     #[serde(default)]
     pub mode: Option<ConfigKey>,
     /// The household's time of day, as `HH:MM`, at which a mode that `mode.start` starts ends by itself.
@@ -402,8 +413,8 @@ pub struct RuleWithDocument {
     pub lasting: Option<String>,
 }
 
-/// A restriction as written: one key, `play`, `volume.max`, `explore` or `unlock`; for `play` the items it selects
-/// (D95), for `explore` the nodes (D123), and for `unlock` the keys of series (D155).
+/// A restriction as written: one key, `play`, `volume.max`, `explore` or `unlock`; for `play` the items and types it
+/// selects, for `explore` the nodes, and for `unlock` the keys of series.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RestrictDocument {
@@ -418,10 +429,11 @@ pub struct RestrictDocument {
     /// The nodes `explore` lets be explored, with everything inside them.
     #[serde(default)]
     pub except: Option<Vec<String>>,
-    /// The series whose entries after the first one the profile has not finished are not played (D155).
+    /// The series whose entries after the first one the profile has not finished are not played.
     #[serde(default)]
     pub unlock: Option<Vec<ConfigKey>>,
-    /// The ceiling in per cent. Read wide, so that any whole number out of range is refused with the range.
+    /// The ceiling in per cent.
+    // Read wide, so that any whole number out of range is refused with the range.
     #[serde(default, rename = "volume.max")]
     pub volume_max: Option<i64>,
     /// The items `play` selects, with every entry the node lists through them.
@@ -431,10 +443,10 @@ pub struct RestrictDocument {
     #[serde(default)]
     pub types: Option<Vec<String>>,
     /// With `play: deny`: how long what plays when the restriction starts to hold goes on, as `5m`, before it fades out
-    /// and stops (D132); it is not stopped without it.
+    /// and stops; it is not stopped without it.
     #[serde(default)]
     pub overrun: Option<String>,
-    /// With `overrun`: over how long it fades out, as `30s` (D133).
+    /// With `overrun`: over how long it fades out, as `30s`.
     #[serde(default)]
     pub fade: Option<String>,
 }
@@ -446,13 +458,13 @@ pub enum PlayDocument {
     Deny,
 }
 
-/// What a restriction shows and says when it bites (F-RULE-5, D97; `say` since row D4 of 0.3).
+/// What a restriction shows and says when it bites (F-RULE-5).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FeedbackDocument {
     /// `limit`, `lock` or `max`.
     pub badge: String,
-    /// What is said, by language tag: the household's own words (D110).
+    /// What is said, by language tag: the household's own words.
     #[serde(default)]
     pub say: Option<BTreeMap<String, String>>,
 }
@@ -498,7 +510,7 @@ pub struct SeriesDocument {
     pub corrections: Vec<CorrectionDocument>,
 }
 
-/// The container a series is made from, at its source, and how its entries are ordered (D61).
+/// The container a series is made from, at its source, and how its entries are ordered.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RecipeDocument {
@@ -568,10 +580,10 @@ pub struct HouseholdDocument {
     /// When an item counts as finished (F-PRG-4): exactly one of `listened-share` and `remaining`.
     #[serde(default)]
     pub finished_rule: Option<FinishedRuleDocument>,
-    /// The times of a long and a double press (F-ACT-7, D59).
+    /// The times of a long and a double press (F-ACT-7).
     #[serde(default)]
     pub gestures: Option<GestureTimesDocument>,
-    /// How long after a press "oops" undoes it, as `5m` or `90s` (D71).
+    /// How long after a press "oops" undoes it, from 30 s to 30 min, as `5m` or `90s`; 5 min without it.
     #[serde(default)]
     pub oops_within: Option<String>,
     /// The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and
@@ -580,15 +592,16 @@ pub struct HouseholdDocument {
     /// of its clock.
     #[serde(default)]
     pub timezone: Option<String>,
-    /// The household's language, as a language tag (`pl`, `en-GB`): the language of a profile that names none (D119).
+    /// The household's language, as a language tag (`pl`, `en-GB`): the language of a profile that names none.
     #[serde(default)]
     pub language: Option<String>,
     /// The household's voice, by its key in `speech.voices`: the voice of a profile that names none.
     #[serde(default)]
     pub voice: Option<ConfigKey>,
     /// The household's profile, by its key in `profiles`: the owner of what plays when nobody names a profile for it
-    /// (F-SES-9). Without it the profile keyed `household` is the household's, and without that the node makes one
-    /// ([`Profile::household`]).
+    /// (F-SES-9). Without it the profile keyed `household` is the household's, and without that the node makes one,
+    /// keyed `household`, which sees no screen and is offered on no station.
+    // The profile the node makes is `Profile::household`.
     #[serde(default)]
     pub profile: Option<ConfigKey>,
     /// Whether the node keeps history at all (F-STAT-1, NF-PRIV-1): off without it. Profiles keep theirs once it is on,
@@ -699,7 +712,7 @@ pub struct StepDocument {
 }
 
 /// The arguments of a gesture's action or step, as written: those of a placement's own action, and those of the
-/// actions a rule does too (D126).
+/// actions a rule does too.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct GestureWithDocument {
@@ -725,16 +738,16 @@ pub struct GestureWithDocument {
     pub fade: Option<String>,
     #[serde(default)]
     pub from: Option<String>,
-    /// The limit's rule `say.left` counts down (D111).
+    /// The rule of a limit whose count `say.left` says.
     #[serde(default)]
     pub rule: Option<ConfigKey>,
-    /// The household's words of `say.left`, by language tag, a form for each plural category (D111).
+    /// The household's words of `say.left`, by language tag, a form for each plural category.
     #[serde(default)]
     pub say: Option<BTreeMap<String, FormsDocument>>,
 }
 
 /// The household's words for a number, as written: a form for each plural category of the language, with `{left}` for
-/// the number (D111).
+/// the number.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FormsDocument {
@@ -824,7 +837,9 @@ pub struct TemplateDocument {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SlotDocument {
-    /// Where the slot is, as [`Anchor`] reads it: `top-left`, `row 1, last`, `row -1, column -3`.
+    /// Where the slot is: a corner, as `top-left`, or a row and a column, as `row 1, last` or `row -1, column -3`,
+    /// counted from 1, negative from the end.
+    // As `Anchor` reads it.
     pub anchor: String,
     #[serde(default)]
     pub action: Option<SlotActionDocument>,
@@ -847,8 +862,8 @@ pub struct SlotDocument {
 }
 
 /// The arguments of an action, as written: `{ by: 5 }` for `volume.step`, `{ replay: after-stop }` for
-/// `playback.play-pause`. Read wide, so that any whole number out of range is refused with the range rather than with
-/// the width of a type.
+/// `playback.play-pause`.
+// Read wide, so that any whole number out of range is refused with the range rather than with the width of a type.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct WithDocument {
@@ -1085,8 +1100,7 @@ fn profile_switch(
     }
 }
 
-/// A widget, as written (F-ACT-6): a tile that shows something that changes by itself. The other widgets of
-/// F-ACT-6 come with their features and are refused until then.
+/// A widget, as written (F-ACT-6): a tile that shows something that changes by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum WidgetDocument {
     /// What the station's output plays of Jukelet's.
@@ -1106,8 +1120,7 @@ impl WidgetDocument {
     }
 }
 
-/// What a slot does, as written. Navigation is read so far; the other actions of the schema come with their
-/// features and are refused until then.
+/// What a slot of a layout template does, as written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum SlotActionDocument {
     #[serde(rename = "nav.back")]
@@ -1180,7 +1193,7 @@ impl<'de> Deserialize<'de> for TemplateChoice {
 }
 
 /// An instance of a source plugin: its plugin and settings, and how many requests exploration may make of it a second
-/// (A-6, D118).
+/// (A-6).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SourceInstance {
@@ -1193,8 +1206,7 @@ pub struct SourceInstance {
     #[serde(default = "requests_per_second")]
     pub requests_per_second: NonZeroU16,
     /// The accounts the household has at the source's service, by their keys (F-SRC-10); none for a source that asks
-    /// for no sign-in. Which of them a listener hears the source with is the behaviour `core.account.<source>`
-    /// ([`crate::behaviour::ACCOUNT`]).
+    /// for no sign-in. Which of them a listener hears the source with is the behaviour `core.account.<source>`.
     #[serde(default)]
     pub accounts: BTreeMap<Slug, AccountDocument>,
     /// The account of those whom no value of that behaviour names one for. A source with several accounts names it;
@@ -1202,12 +1214,12 @@ pub struct SourceInstance {
     #[serde(default)]
     pub default_account: Option<Slug>,
     /// What the household allows the source to change at its service besides reading from it; nothing unless
-    /// written (row C2 of plan 0.4). The node never asks a source for a change it is not allowed.
+    /// written. The node never asks a source for a change it is not allowed.
     #[serde(default)]
     pub permissions: BTreeSet<SourcePermission>,
 }
 
-/// A change at its service that the household allows a source (row C2 of plan 0.4).
+/// A change at its service that the household allows a source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum SourcePermission {
@@ -1237,7 +1249,7 @@ pub struct AccountDocument {
     pub label: Option<String>,
 }
 
-/// The requests a second of a source whose configuration does not say (D118).
+/// The requests a second of a source whose configuration does not say.
 pub const REQUESTS_PER_SECOND: NonZeroU16 = NonZeroU16::new(10).unwrap();
 
 fn requests_per_second() -> NonZeroU16 {
@@ -1275,7 +1287,7 @@ pub struct PluginInstance {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct StationDocument {
     /// The control surfaces of the station: an instance of a surface plugin each, with every device it reports.
-    /// Choosing among a plugin's devices (`match` in the schema draft) is not supported yet.
+    // Choosing among a plugin's devices (`match` in the schema draft) is not supported yet.
     #[serde(default)]
     pub surfaces: Vec<PluginInstance>,
     /// `<output instance>/<device>`.
@@ -1310,16 +1322,18 @@ pub struct StationDocument {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct PinLockoutDocument {
-    /// Wrong PINs in a row, from 1 to 20. Read wide, so that any whole number out of range is refused with the range.
+    /// Wrong PINs in a row, from 1 to 20.
+    // Read wide, so that any whole number out of range is refused with the range.
     pub failures: i64,
     /// How long: a whole number and `s`, `m` or `h`, as in `5m`.
     #[serde(rename = "for")]
     pub lasting: String,
 }
 
-/// A shift as it is written: `right` and `down` in pixels, negative for left and up, each 0 without it, so that a
-/// layer above may override either alone. Read as wide numbers, so that any whole number out of range is refused
-/// with the range rather than with the width of a type.
+/// A shift as it is written: `right` and `down` in device pixels, from -8 to 8, negative for left and up, each 0
+/// without it, so that a layer above may override either alone.
+// Read as wide numbers, so that any whole number out of range is refused with the range rather than with the width of
+// a type.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ShiftDocument {
@@ -1347,7 +1361,7 @@ pub struct ProfileDocument {
     pub icon: Option<IconDocument>,
     /// The screen the profile starts on.
     pub home: ConfigKey,
-    /// The profile's language, as a language tag (`pl`); without it, the household's (D119).
+    /// The profile's language, as a language tag (`pl`); without it, the household's.
     #[serde(default)]
     pub language: Option<String>,
     /// The profile's voice, by its key in `speech.voices`; without it, the household's.
@@ -1384,7 +1398,8 @@ pub struct ProfileDocument {
     /// also not the household's.
     #[serde(default)]
     pub layout_template: Option<TemplateChoice>,
-    /// What the profile may do in exploration (F-EXP-6). Of the schema draft's keys only `pin-items` is read.
+    /// What the profile may do in exploration (F-EXP-6).
+    // Of the schema draft's keys only `pin-items` is read.
     #[serde(default)]
     pub exploration: Option<ExplorationDocument>,
     /// Whether the node keeps the profile's history (F-STAT-6), where the household keeps history: on without it.
@@ -1401,7 +1416,7 @@ pub struct ProfileDocument {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ExplorationDocument {
     /// Whether the profile may pin what it finds to a screen of the library: a long press on an item's tile in
-    /// exploration then opens the item's menu (F-EXP-6, D170). Without it, it may not.
+    /// exploration then opens the item's menu (F-EXP-6). Without it, it may not.
     #[serde(default)]
     pub pin_items: Option<bool>,
 }
@@ -1414,8 +1429,7 @@ pub enum AttachedScreenDocument {
 }
 
 impl<'de> Deserialize<'de> for AttachedScreenDocument {
-    /// A key, or a map read as [`OverriddenScreenDocument`], so that a misspelt field of the map is said by its name
-    /// (found by the review of A4).
+    /// A key, or a map read as [`OverriddenScreenDocument`], so that a misspelt field of the map is said by its name.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct Attached;
 
@@ -1470,7 +1484,7 @@ pub enum Visibility {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SwitchDocument {
     /// `required`: a device asks for the profile's PIN, which is not configuration but set with `jukeletd pin` and
-    /// kept as a hash in the node's state folder (D26). A private profile takes none, as no device switches to it.
+    /// kept as a hash in the node's state folder. A private profile takes none, as no device switches to it.
     #[serde(default)]
     pub pin: Option<PinDocument>,
 }
@@ -1489,7 +1503,7 @@ pub struct ReturnDocument {
     /// How long nobody touches a surface of the station: a whole number and `s`, `m` or `h`, as in `30m` or `4h`.
     pub after_inactivity: String,
     /// Whether the time does not count while the profile's own session on the station's output starts or plays
-    /// (F-PRF-12; milestone 0.2, row D1). Without it, it counts.
+    /// (F-PRF-12). Without it, it counts.
     #[serde(default)]
     pub stay_while_own_session_plays: bool,
 }
@@ -1523,12 +1537,12 @@ pub struct LayoutDocument {
     pub mode: LayoutMode,
     /// The variants of a fixed layout, by the grid each is for, written as its columns and rows (`8x4`). A
     /// variant gives placements, by their keys, a key of the first page as `[row, column]`, both counted from 1
-    /// from the top left. An automatic layout's variants are checked and not used.
+    /// from the top left. The variants of an automatic layout are checked and not used, so that a layer above can
+    /// turn a fixed layout to automatic with `mode` alone, and dropping that value turns it back.
     #[serde(default)]
     pub variants: Option<BTreeMap<String, BTreeMap<Slug, [u8; 2]>>>,
     /// Where a tile that is placed on the screen by the program goes, as one pinned from exploration (F-SCR-4):
-    /// `end`, after the screen's last placement, which is also what holds without it. The other rules of the schema
-    /// draft are not built.
+    /// `end`, after the screen's last placement, which is also what holds without it.
     #[serde(default)]
     pub new_placement: Option<NewPlacement>,
 }
@@ -1578,17 +1592,17 @@ pub struct PlacementDocument {
     /// The key of the screen a press opens.
     #[serde(default)]
     pub screen: Option<ConfigKey>,
-    /// The key of the series whose next entry a press plays ("continue series", row D4).
+    /// The key of the series whose next entry a press plays ("continue series").
     #[serde(default)]
     pub series: Option<ConfigKey>,
-    /// The key of a series whose entries a press shows on a screen of their own (D156).
+    /// The key of a series whose entries a press shows on a screen of their own.
     #[serde(default)]
     pub series_entries: Option<ConfigKey>,
     /// The key of a collection, which the placement shows as an item (F-COL-1).
     #[serde(default)]
     pub collection: Option<ConfigKey>,
-    /// A node of a source's tree, `<source>/<node key>`, or the top of the tree, `<source>`, whose screen a press opens
-    /// (D49).
+    /// A node of a source's tree, `<source>/<node key>`, or the top of the tree, `<source>`, whose screen a press
+    /// opens.
     #[serde(default)]
     pub explore: Option<String>,
     #[serde(default)]
@@ -1610,8 +1624,7 @@ pub struct PlacementDocument {
     pub gestures: Option<GesturesDocument>,
 }
 
-/// A bare action of a placement, as written. Only navigation is read so far; the other actions of the schema
-/// come with their features and are refused until then.
+/// The action of a placement or of a step, as written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum ActionDocument {
     #[serde(rename = "nav.back")]
@@ -1635,13 +1648,13 @@ pub enum ActionDocument {
     /// Makes the profile of its `with` the station's active one (F-PRF-2).
     #[serde(rename = "profile.switch")]
     ProfileSwitch,
-    /// Opens the screen of the station's selectable profiles (row A3).
+    /// Opens the screen of the station's selectable profiles.
     #[serde(rename = "profile.switcher")]
     ProfileSwitcher,
-    /// Marks what the station's output plays as a favourite of the active profile, or takes the mark away (D66).
+    /// Marks what the station's output plays as a favourite of the active profile, or takes the mark away (F-ACT-14).
     #[serde(rename = "favourite.toggle")]
     FavouriteToggle,
-    /// Undoes what the last press that started something on the station changed (F-ACT-3, D73).
+    /// Undoes what the last press that started something on the station changed (F-ACT-3).
     #[serde(rename = "playback.oops")]
     Oops,
     /// Says what the station's output plays (F-ACT-8).
@@ -1656,10 +1669,11 @@ pub enum ActionDocument {
     /// Says who is listening: the station's active profile (F-ACT-10).
     #[serde(rename = "say.profile")]
     SayProfile,
-    /// Says how many are left of a limit's count today, in the household's words (F-ACT-10, D111).
+    /// Says how many are left of a limit's count today, in the household's words (F-ACT-10).
     #[serde(rename = "say.left")]
     SayLeft,
-    /// The actions that a rule does too (D126), read as a rule's are.
+    /// Stops what the station's output plays, as a rule's `playback.stop` does.
+    // This and the actions after it are those a rule does too, and are read as a rule's are.
     #[serde(rename = "playback.stop")]
     Stop,
     #[serde(rename = "play")]
@@ -1675,7 +1689,7 @@ pub enum ActionDocument {
 }
 
 impl ActionDocument {
-    /// The name of an action that a rule does too, as written (D126); none for the others.
+    /// The name of an action that a rule does too, as written; none for the others.
     fn of_rules(self) -> Option<&'static str> {
         match self {
             ActionDocument::Stop => Some("playback.stop"),
