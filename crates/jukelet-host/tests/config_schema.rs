@@ -208,6 +208,24 @@ fn what_the_node_runs_the_schema_allows() {
                 "radio": { "order": 20, "item": ItemId::derive(&"radio".parse().unwrap(), "trojka") },
             } } },
         }),
+        // A template's `parameters:` and a rule's `with:` with nothing under them, which are none: a template without
+        // parameters, and one whose parameters all have defaults.
+        json!({
+            "rule-templates": {
+                "bedtime": {
+                    "parameters": null,
+                    "rule": { "if": { "time-between": ["20:00", "07:00"] }, "then": [{ "restrict": { "play": "deny" } }] },
+                },
+                "evening": {
+                    "parameters": { "from": { "type": "time", "default": "19:00" } },
+                    "rule": { "if": { "time-between": ["$from", "07:00"] }, "then": [{ "restrict": { "play": "deny" } }] },
+                },
+            },
+            "rules": {
+                "bedtime": { "scope": "household", "template": "bedtime", "with": null },
+                "evening": { "scope": { "station": "demo" }, "template": "evening", "with": null },
+            },
+        }),
     ];
     for case in cases {
         let document = household(case.clone());
@@ -255,6 +273,16 @@ fn what_the_node_refuses_for_its_shape_the_schema_refuses() {
         } } }),
         // Another version of the schema.
         json!({ "schema": 2 }),
+        // A scope that is a word other than `household`, names nothing, names two, or names null.
+        json!({ "rules": { "quiet": quiet_rule(json!("everyone")) } }),
+        json!({ "rules": { "quiet": quiet_rule(json!({})) } }),
+        json!({ "rules": { "quiet": quiet_rule(json!({ "profile": "mia", "station": "demo" })) } }),
+        json!({ "rules": { "quiet": quiet_rule(json!({ "profile": null })) } }),
+        // A parameter of a template that is optional or not with nothing under it, a default that is null, or a
+        // bound that is null.
+        json!({ "rule-templates": { "quiet": quiet_template(json!({ "type": "time", "optional": null })) } }),
+        json!({ "rule-templates": { "quiet": quiet_template(json!({ "type": "time", "default": null })) } }),
+        json!({ "rule-templates": { "quiet": quiet_template(json!({ "type": "number", "min": null })) } }),
     ];
     for case in cases {
         let document = household(case.clone());
@@ -264,6 +292,23 @@ fn what_the_node_refuses_for_its_shape_the_schema_refuses() {
             "the schema refuses {case}"
         );
     }
+}
+
+/// A rule of quiet hours with a scope.
+fn quiet_rule(scope: Value) -> Value {
+    json!({
+        "scope": scope,
+        "if": { "time-between": ["20:00", "07:00"] },
+        "then": [{ "restrict": { "play": "deny" } }],
+    })
+}
+
+/// A template of quiet hours whose parameter `from` is as written.
+fn quiet_template(from: Value) -> Value {
+    json!({
+        "parameters": { "from": from },
+        "rule": { "if": { "time-between": ["$from", "07:00"] }, "then": [{ "restrict": { "play": "deny" } }] },
+    })
 }
 
 /// The patterns of the identifiers in the schema take exactly the texts the node reads as identifiers.

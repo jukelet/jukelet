@@ -335,6 +335,7 @@ pub struct CountsDocument {
 #[serde(untagged)]
 pub enum ScopeDocument {
     /// `household`.
+    #[cfg_attr(feature = "schema", schemars(extend("const" = "household")))]
     Word(String),
     Named(NamedScopeDocument),
 }
@@ -342,14 +343,22 @@ pub enum ScopeDocument {
 /// A scope that names a profile, a station or an output: exactly one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(extend("minProperties" = 1, "maxProperties" = 1))
+)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct NamedScopeDocument {
+    // Written without null in the schema, as the node takes null as no member, which leaves none.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "ConfigKey"))]
     pub profile: Option<ConfigKey>,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "ConfigKey"))]
     pub station: Option<ConfigKey>,
     /// `<output instance>/<device>`, as a station names its output.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub output: Option<String>,
 }
 
