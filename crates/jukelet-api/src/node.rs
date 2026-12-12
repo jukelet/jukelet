@@ -102,7 +102,7 @@ pub struct SnapshotFailed {
 pub enum SnapshotKind {
     /// The one the node takes once a day when its state changed, and at once after it replaced a damaged database.
     Daily,
-    /// The one that replaces every snapshot taken before a deletion of history, so that none keeps what was deleted.
+    /// The one that replaces every snapshot taken before it, when a record of the node's state owes one.
     AfterDeletion,
 }
 

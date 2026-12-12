@@ -3784,7 +3784,7 @@
           },
           {
             "const": "after-deletion",
-            "description": "The one that replaces every snapshot taken before a deletion of history, so that none keeps what was deleted.",
+            "description": "The one that replaces every snapshot taken before it, when a record of the node's state owes one.",
             "type": "string"
           }
         ]
