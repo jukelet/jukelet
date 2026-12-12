@@ -44,6 +44,10 @@
 //! driver, which is all of [`Node::apply`]. Reading and validating the documents is not in it. Warm is a label
 //! the node has drawn before, cold one it has not.
 //!
+//! The surface and the output live on threads of their own, as the program makes them (ADR 0042): every call the node
+//! makes of them goes to their thread and back, and the key event leaves the surface on the surface's thread. The
+//! source is called in place, on the node's thread, as its tree is held back through a handle of that thread.
+//!
 //! The run fails if the 95th percentile of a metric exceeds its budget for the Full variant. The budgets are
 //! for a Raspberry Pi 4, and this runs wherever it is started, so on a build machine the check only catches a
 //! regression of one or two orders of magnitude; the table is the result worth reading.
@@ -54,7 +58,7 @@
 
 use jukelet_domain::id::Slug;
 use jukelet_host::config::parse;
-use jukelet_host::node::{Node, Plugins, Settings};
+use jukelet_host::node::{Apart, Fuse, Hand, Node, Plugins, Settings};
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{AcceptedForms, Device as Speaker, Output, PlayRequest};
 use jukelet_plugin_api::source::Source;
@@ -63,11 +67,11 @@ use jukelet_plugin_api::types::{Error, HttpStream, PlayableForm};
 use jukelet_plugin_simulators::{
     Node as Entry, SimulatedOutput, SimulatedSource, Throttle, VirtualSurface,
 };
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Budgets of the Full variant, 95th percentile.
@@ -85,24 +89,38 @@ const _: () = assert!((TICKS as u128) * 100 < jukelet_core::STARTING_TIMEOUT.as_
 /// The key grids of the devices in the budgets: rows, columns, pixels of a key.
 const GRIDS: [(u8, u8, u16); 3] = [(2, 3, 72), (3, 5, 72), (4, 8, 96)];
 
-/// When the things the benchmark waits for happened.
+/// When the things the benchmark waits for happened, noted on the threads of the surface and the output.
 #[derive(Default)]
 struct Clock {
     /// The key whose image is the feedback: row and column.
-    watched: Cell<(u8, u8)>,
-    feedback: Cell<Option<Instant>>,
-    accepted: Cell<Option<Instant>>,
+    watched: Noted<(u8, u8)>,
+    feedback: Noted<Option<Instant>>,
+    accepted: Noted<Option<Instant>>,
+}
+
+/// A value that one thread notes and another reads.
+#[derive(Default)]
+struct Noted<T>(Mutex<T>);
+
+impl<T: Copy> Noted<T> {
+    fn get(&self) -> T {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = value;
+    }
 }
 
 /// A virtual surface that notes when the watched key was handed an image.
 struct TimedSurface {
-    inner: Rc<RefCell<VirtualSurface>>,
-    clock: Rc<Clock>,
+    inner: VirtualSurface,
+    clock: Arc<Clock>,
 }
 
 impl Surface for TimedSurface {
     fn devices(&mut self) -> Result<Vec<Deck>, Error> {
-        self.inner.borrow_mut().devices()
+        self.inner.devices()
     }
 
     fn set_key_image(
@@ -112,10 +130,7 @@ impl Surface for TimedSurface {
         column: u8,
         image: Image,
     ) -> Result<(), Error> {
-        let result = self
-            .inner
-            .borrow_mut()
-            .set_key_image(device, row, column, image);
+        let result = self.inner.set_key_image(device, row, column, image);
         if (row, column) == self.clock.watched.get() && self.clock.feedback.get().is_none() {
             self.clock.feedback.set(Some(Instant::now()));
         }
@@ -123,47 +138,47 @@ impl Surface for TimedSurface {
     }
 
     fn clear(&mut self, device: String) -> Result<(), Error> {
-        self.inner.borrow_mut().clear(device)
+        self.inner.clear(device)
     }
     fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
-        self.inner.borrow_mut().set_brightness(device, percent)
+        self.inner.set_brightness(device, percent)
     }
 }
 
 /// A simulated output that notes when it was handed a play request.
 struct TimedOutput {
-    inner: Rc<RefCell<SimulatedOutput>>,
-    clock: Rc<Clock>,
+    inner: SimulatedOutput,
+    clock: Arc<Clock>,
 }
 
 impl Output for TimedOutput {
     fn devices(&mut self) -> Result<Vec<Speaker>, Error> {
-        self.inner.borrow_mut().devices()
+        self.inner.devices()
     }
 
     fn play(&mut self, device: String, request: PlayRequest) -> Result<(), Error> {
         self.clock.accepted.set(Some(Instant::now()));
-        self.inner.borrow_mut().play(device, request)
+        self.inner.play(device, request)
     }
 
     fn stop(&mut self, device: String) -> Result<(), Error> {
-        self.inner.borrow_mut().stop(device)
+        self.inner.stop(device)
     }
 
     fn pause(&mut self, device: String) -> Result<(), Error> {
-        self.inner.borrow_mut().pause(device)
+        self.inner.pause(device)
     }
 
     fn resume(&mut self, device: String) -> Result<(), Error> {
-        self.inner.borrow_mut().resume(device)
+        self.inner.resume(device)
     }
 
     fn volume(&mut self, device: String) -> Result<u8, Error> {
-        self.inner.borrow_mut().volume(device)
+        self.inner.volume(device)
     }
 
     fn set_volume(&mut self, device: String, percent: u8) -> Result<(), Error> {
-        self.inner.borrow_mut().set_volume(device, percent)
+        self.inner.set_volume(device, percent)
     }
 }
 
@@ -171,9 +186,9 @@ impl Output for TimedOutput {
 struct Bench {
     keys: usize,
     grid: (u8, u8, u16),
-    clock: Rc<Clock>,
-    surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
-    output: RefCell<Option<Rc<RefCell<SimulatedOutput>>>>,
+    clock: Arc<Clock>,
+    surface: RefCell<Option<Hand<TimedSurface>>>,
+    output: RefCell<Option<Hand<TimedOutput>>>,
     /// Holds the source's tree back, so that a list is awaited.
     throttle: Throttle,
 }
@@ -216,7 +231,26 @@ impl Plugins for Bench {
         &self,
         _: &Slug,
         _: &Settings,
+        _: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Output>, String> {
+        unreachable!("the node makes an output with `fused_output`")
+    }
+
+    fn surface(
+        &self,
+        _: &Slug,
+        _: &Settings,
+        _: Box<dyn HostEvents>,
+    ) -> Result<Box<dyn Surface>, String> {
+        unreachable!("the node makes a surface with `fused_surface`")
+    }
+
+    fn fused_output(
+        &self,
+        _: &Slug,
+        _: &Settings,
         host: Box<dyn HostEvents>,
+        fuse: &Fuse,
     ) -> Result<Box<dyn Output>, String> {
         let accepts = AcceptedForms {
             http_schemes: vec!["http".into()],
@@ -231,19 +265,21 @@ impl Plugins for Bench {
             grouping: false,
             coordinator: None,
         };
-        let inner = Rc::new(RefCell::new(SimulatedOutput::new(vec![device], host)));
-        *self.output.borrow_mut() = Some(inner.clone());
-        Ok(Box::new(TimedOutput {
-            inner,
-            clock: self.clock.clone(),
-        }))
+        let clock = self.clock.clone();
+        let output = Apart::make(fuse, move || {
+            let inner = SimulatedOutput::new(vec![device], host);
+            Ok(Box::new(TimedOutput { inner, clock }))
+        })?;
+        *self.output.borrow_mut() = Some(output.hand());
+        Ok(Box::new(output))
     }
 
-    fn surface(
+    fn fused_surface(
         &self,
         _: &Slug,
         _: &Settings,
         host: Box<dyn HostEvents>,
+        fuse: &Fuse,
     ) -> Result<Box<dyn Surface>, String> {
         let (rows, columns, size) = self.grid;
         let keys = KeyGrid {
@@ -257,12 +293,13 @@ impl Plugins for Bench {
             name: "Deck".into(),
             keys,
         };
-        let inner = Rc::new(RefCell::new(VirtualSurface::new(vec![device], host)));
-        *self.surface.borrow_mut() = Some(inner.clone());
-        Ok(Box::new(TimedSurface {
-            inner,
-            clock: self.clock.clone(),
-        }))
+        let clock = self.clock.clone();
+        let surface = Apart::make(fuse, move || {
+            let inner = VirtualSurface::new(vec![device], host);
+            Ok(Box::new(TimedSurface { inner, clock }))
+        })?;
+        *self.surface.borrow_mut() = Some(surface.hand());
+        Ok(Box::new(surface))
     }
 }
 
@@ -410,9 +447,9 @@ struct Running {
     node: Node,
     plugins: Bench,
     keys: usize,
-    clock: Rc<Clock>,
-    surface: Rc<RefCell<VirtualSurface>>,
-    output: Rc<RefCell<SimulatedOutput>>,
+    clock: Arc<Clock>,
+    surface: Hand<TimedSurface>,
+    output: Hand<TimedOutput>,
 }
 
 fn start(grid: (u8, u8, u16)) -> Running {
@@ -430,7 +467,7 @@ fn start_in(grid: (u8, u8, u16), document: &str, folder: Option<&Path>) -> Runni
     let plugins = Bench {
         keys,
         grid,
-        clock: Rc::default(),
+        clock: Arc::default(),
         surface: RefCell::default(),
         output: RefCell::default(),
         throttle: Throttle::default(),
@@ -466,16 +503,31 @@ fn start_in(grid: (u8, u8, u16), document: &str, folder: Option<&Path>) -> Runni
 }
 
 impl Running {
+    /// Presses a key on the surface's thread and returns when the key event left the surface.
+    fn press_key(&self, row: u8, column: u8) -> Instant {
+        let pressed = self.surface.call("press", move |surface| {
+            let pressed = Instant::now();
+            surface.inner.press("deck", row, column).map(|()| pressed)
+        });
+        pressed
+            .expect("the surface answers")
+            .expect("the key exists")
+    }
+
+    /// How many images the surface was handed so far.
+    fn received(&self) -> usize {
+        (self
+            .surface
+            .call("received", |surface| surface.inner.received("deck")))
+        .expect("the surface answers")
+    }
+
     /// Presses a key and returns how long the feedback and the play request took.
     fn press(&mut self, row: u8, column: u8) -> (Duration, Duration) {
         self.clock.watched.set((row, column));
         self.clock.feedback.set(None);
         self.clock.accepted.set(None);
-        let pressed = Instant::now();
-        self.surface
-            .borrow_mut()
-            .press("deck", row, column)
-            .expect("the key exists");
+        let pressed = self.press_key(row, column);
         self.node.pump();
         let feedback = self
             .clock
@@ -493,14 +545,10 @@ impl Running {
     /// Presses a key that leads to another screen and returns how long it took until the last key, which is
     /// handed its image after all the others, was handed the image of the new screen.
     fn navigate(&mut self, row: u8, column: u8) -> Duration {
-        let last = self.surface.borrow().received("deck");
+        let last = self.received();
         self.clock.watched.set((row, column));
         self.clock.feedback.set(None);
-        let pressed = Instant::now();
-        self.surface
-            .borrow_mut()
-            .press("deck", row, column)
-            .expect("the key exists");
+        let pressed = self.press_key(row, column);
         self.node.pump();
         let shown = self
             .clock
@@ -508,7 +556,7 @@ impl Running {
             .get()
             .expect("the last key was handed an image");
         assert_eq!(
-            self.surface.borrow().received("deck") - last,
+            self.received() - last,
             self.keys,
             "the whole new screen was handed to the surface"
         );
@@ -523,13 +571,13 @@ impl Running {
             "the benchmark's household",
         )
         .expect("the household is valid");
-        let sent = self.surface.borrow().received("deck");
+        let sent = self.received();
         let handed = Instant::now();
         let applied = self.node.apply(&config, &self.plugins);
         let took = handed.elapsed();
         assert_eq!(applied, Ok(true), "the change is applied");
         assert!(
-            self.surface.borrow().received("deck") > sent,
+            self.received() > sent,
             "the screen was handed to the surface"
         );
         took
@@ -539,11 +587,7 @@ impl Running {
     fn press_watching(&mut self, row: u8, column: u8, watch: (u8, u8)) -> Duration {
         self.clock.watched.set(watch);
         self.clock.feedback.set(None);
-        let pressed = Instant::now();
-        self.surface
-            .borrow_mut()
-            .press("deck", row, column)
-            .expect("the key exists");
+        let pressed = self.press_key(row, column);
         self.node.pump();
         let shown = self
             .clock
@@ -563,7 +607,8 @@ impl Running {
 
     /// Lets the simulated output start what it was asked for; not part of what is measured.
     fn settle(&mut self) {
-        while self.output.borrow_mut().tick() {
+        while (self.output.call("tick", |output| output.inner.tick())).expect("the output answers")
+        {
             self.node.pump();
         }
         self.node.pump();
@@ -639,17 +684,17 @@ fn main() -> ExitCode {
             .map(|_| {
                 let mut running = start_with(grid, &exploring(keys));
                 running.plugins.throttle.wait_to_explore(1);
-                let handed = running.surface.borrow().received("deck");
+                let handed = running.received();
                 let took = running.press_watching(last.0, last.1, last);
                 assert_eq!(
-                    running.surface.borrow().received("deck") - handed,
+                    running.received() - handed,
                     1,
                     "only the pressed key's busy image is handed while the list is awaited"
                 );
                 running.plugins.throttle.wait_to_explore(0);
-                let handed = running.surface.borrow().received("deck");
+                let handed = running.received();
                 let mut ticks = 0;
-                while running.surface.borrow().received("deck") - handed < keys {
+                while running.received() - handed < keys {
                     assert!(ticks < 200, "the node's screen comes when the tree answers");
                     running.tick();
                     ticks += 1;
@@ -715,10 +760,10 @@ fn main() -> ExitCode {
             .collect::<Vec<_>>();
         widgets.push((grid, feedback));
         running.press_watching(0, 0, widget);
-        let sent = running.surface.borrow().received("deck");
+        let sent = running.received();
         let tick = (0..TICKS).map(|_| running.tick()).collect::<Vec<_>>();
         assert_eq!(
-            running.surface.borrow().received("deck"),
+            running.received(),
             sent,
             "a tick in which nothing changes sends nothing"
         );
