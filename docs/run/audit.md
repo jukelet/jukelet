@@ -62,10 +62,11 @@ folder keeps it only while it runs.
 ## When it cannot be written
 
 If the trail cannot be written, as when the state folder's disk is full, the log says why, once. A change of the
-configuration, of the users or of their tokens is then not made, a notice is not removed, a part that stopped working
-is not tried again, and `jukeletd user password` changes nothing. A sign-in or a sign-out has already happened at its
+configuration, of the users or of their tokens is then not made, a notice is not removed, a part that stopped working is
+not tried again, and `jukeletd user password` changes nothing. A sign-in or a sign-out has already happened at its
 service by then: it stays, and the answer says that the trail lacks it. The commands a token calls are counted
-meanwhile, and written once the trail takes them again.
+meanwhile, and written once the trail takes them again. The counts are kept in memory until they are written: a crash or
+a power cut loses those not written yet, up to an hour of them, and more while the trail cannot be written.
 
 A node without users makes no setup code then, and a code entered wrong five times is void with no new one in its
 place. To set the node up, free space on the disk, or let the user the node runs as write to its state folder. The
