@@ -114,9 +114,11 @@ where a rule that a press on the key sets off would make one active or play for 
 where such a rule would start or stop a mode (`confirmation-needed`). A token's `scene.run` is held as its press is,
 before any step runs: refused while a profile it may not act as is active on the station, and where a step would make
 such a profile active (`token-cannot-act`) or send one of the household's HTTP requests that no key sends, as one a rule
-sends at night (`confirmation-needed`). Rules set off by what a press or a scene causes, as an item that starts to play,
-a profile that becomes active or a timer that runs out, are not held to the token: they are the household's rules, and
-act as they do whoever pressed.
+sends at night (`confirmation-needed`). A token's scene is checked by its own steps, and its press by what it does and
+by the rules that the press itself sets off. Rules set off by what a press or a scene causes, as an item that starts to
+play, a profile that becomes active or a timer that one of its steps starts and that runs out, are not held to the
+token: they are the household's rules, and act as they do whoever pressed or ran the scene. So a token runs a scene that
+only starts a timer, and the rule that the timer sets off may send a request that no key sends or start a mode.
 
 A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
