@@ -3,7 +3,7 @@
 
 use crate::rules::Confidence;
 use crate::user::Role;
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -29,6 +29,7 @@ pub struct Log {
 impl Operation for Log {
     const NAME: &'static str = "audit.log";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::Administer;
     type Output = Trail;
 }
 

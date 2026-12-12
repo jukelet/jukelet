@@ -1,6 +1,6 @@
 //! Stations: a place in the home with its surfaces, its output and the profile that listens there (ADR 0013).
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -19,6 +19,7 @@ pub struct Profile {
 impl Operation for Profile {
     const NAME: &'static str = "station.profile";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     type Output = Profiles;
 }
 
@@ -64,6 +65,7 @@ pub struct SwitchProfile {
 impl Operation for SwitchProfile {
     const NAME: &'static str = "station.switch-profile";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
     type Output = ();
 }
 
@@ -79,6 +81,7 @@ pub struct Mode {
 impl Operation for Mode {
     const NAME: &'static str = "station.mode";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     type Output = Modes;
 }
 
@@ -129,6 +132,7 @@ pub struct StartMode {
 impl Operation for StartMode {
     const NAME: &'static str = "station.start-mode";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::OverrideRestrictions;
     type Output = ();
 }
 
@@ -145,6 +149,7 @@ pub struct StopMode {
 impl Operation for StopMode {
     const NAME: &'static str = "station.stop-mode";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::OverrideRestrictions;
     type Output = ();
 }
 
@@ -165,6 +170,7 @@ pub struct Blocked {
 impl Operation for Blocked {
     const NAME: &'static str = "station.blocked";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewEveryProfile;
     type Output = Interactions;
 }
 

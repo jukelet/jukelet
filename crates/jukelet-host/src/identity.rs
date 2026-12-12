@@ -5,9 +5,9 @@
 //! `jukeletd secret`, the tokens of incoming webhooks, made with `jukeletd hook`, and what a source keeps of the
 //! sign-in of an account at its service (F-CFG-10, D87 of `plan-0.4.md`), written by the node when someone signs in
 //! and when the service renews what it gave ([`SignIns`]), and the users of the node with their roles and the hashes
-//! of their passwords ([`crate::users`]).
+//! of their passwords and the sessions they signed in to ([`crate::users`]).
 
-use crate::users::{self, Record};
+use crate::users::{self, Record, SessionRecord};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -40,6 +40,9 @@ struct Document {
     /// Each user, by its name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     users: BTreeMap<String, Record>,
+    /// Each session a user signed in to, by the hash of its token.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    sessions: BTreeMap<String, SessionRecord>,
 }
 
 /// The identity data of a node, as its file has them.
@@ -51,6 +54,7 @@ pub struct Identity {
     hooks: BTreeMap<String, String>,
     sign_ins: BTreeMap<String, String>,
     users: BTreeMap<String, Record>,
+    sessions: BTreeMap<String, SessionRecord>,
 }
 
 /// How many random bytes a webhook's token has: 256 bits, written as 64 hexadecimal digits.
@@ -70,7 +74,7 @@ impl Identity {
                 path.display()
             )
         };
-        let (pins, secrets, hooks, sign_ins, users) = match std::fs::read(&path) {
+        let (pins, secrets, hooks, sign_ins, users, sessions) = match std::fs::read(&path) {
             Ok(bytes) => {
                 let document: Document =
                     serde_json::from_slice(&bytes).map_err(|error| cannot(error.to_string()))?;
@@ -123,12 +127,22 @@ impl Identity {
                         )));
                     }
                 }
+                // A session is kept by the hash of its token, which no one finds a token for; one of a name that is
+                // no user's any more is no one's, and the next change of the users takes it away.
+                for (hash, session) in &document.sessions {
+                    if !valid_token(hash) || users::valid_name(&session.user).is_err() {
+                        return Err(cannot(
+                            "a session is not one this program kept: the hash of a token and a user's name".into(),
+                        ));
+                    }
+                }
                 (
                     document.pins,
                     document.secrets,
                     document.hooks,
                     document.sign_ins,
                     document.users,
+                    document.sessions,
                 )
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
@@ -141,21 +155,25 @@ impl Identity {
             hooks,
             sign_ins,
             users,
+            sessions,
         })
     }
 
-    /// The users, by their names.
-    pub(crate) fn users(&self) -> &BTreeMap<String, Record> {
-        &self.users
+    /// The users, by their names, and their sessions, by the hashes of their tokens.
+    pub(crate) fn users(&self) -> (&BTreeMap<String, Record>, &BTreeMap<String, SessionRecord>) {
+        (&self.users, &self.sessions)
     }
 
-    /// Changes the users as [`change_if`](Self::change_if) changes the identity data: `change` says, beside its answer,
-    /// whether it changed anything, and the file is written only if it did.
+    /// Changes the users and their sessions as [`change_if`](Self::change_if) changes the identity data: `change` says,
+    /// beside its answer, whether it changed anything, and the file is written only if it did.
     pub(crate) fn change_users<T>(
         &mut self,
-        change: impl FnOnce(&mut BTreeMap<String, Record>) -> (T, bool),
+        change: impl FnOnce(
+            &mut BTreeMap<String, Record>,
+            &mut BTreeMap<String, SessionRecord>,
+        ) -> (T, bool),
     ) -> Result<T, String> {
-        self.change_if(|now| change(&mut now.users))
+        self.change_if(|now| change(&mut now.users, &mut now.sessions))
     }
 
     /// What is kept of the sign-in of the account of a source, if anything.
@@ -374,6 +392,7 @@ impl Identity {
             hooks: self.hooks.clone(),
             sign_ins: self.sign_ins.clone(),
             users: self.users.clone(),
+            sessions: self.sessions.clone(),
         };
         let text = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
         if let Some(folder) = self.path.parent() {

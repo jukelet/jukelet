@@ -9,6 +9,13 @@
 //! A password is kept as an Argon2id hash in the PHC string format, made as a PIN's hash is, and checked by the same
 //! verifier, which compares in constant time. It is never kept as it was given, and nothing this module returns or
 //! prints has it or its hash: [`User`] has neither, and the record that has the hash leaves it out when printed.
+//!
+//! A user who signs in gets a session (ADR 0023): a token of [`TOKEN_BYTES`] random bytes, which the browser keeps as
+//! a cookie and the node keeps as its SHA-256 hash only, so that the identity data do not give a session away. A
+//! session ends when the user signs out, [`SESSION_DAYS`] days after it was last used, and when the user is taken
+//! away, gets another role or a new password; a user who changes its own password keeps the session it changed it
+//! in. When a session was last used is written at most once a day, so that a session in use does not write the file
+//! at each request.
 
 pub use crate::caller::Role;
 use crate::caller::{Caller, NotPermittedToAct};
@@ -16,6 +23,7 @@ use crate::identity::Identity;
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use jukelet_domain::id::ConfigKey;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -29,6 +37,30 @@ pub const PASSWORD_LEAST: usize = 8;
 
 /// The most characters a password has: enough for a passphrase, and a bound on what is hashed.
 pub const PASSWORD_MOST: usize = 128;
+
+/// How many random bytes the token of a session has: 256 bits, written as 64 hexadecimal digits.
+pub const TOKEN_BYTES: usize = 32;
+
+/// How many days after it was last used a session ends.
+pub const SESSION_DAYS: u64 = 30;
+
+/// How many sessions a user has at most: signing in once more ends the one used longest ago.
+pub const SESSIONS_PER_USER: usize = 16;
+
+const DAY_SECONDS: u64 = 24 * 60 * 60;
+
+/// A session as the identity data keep it, by the hash of its token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SessionRecord {
+    /// The name of the user who signed in.
+    pub(crate) user: String,
+    /// When the session was last used, in seconds since 1970, to the day.
+    used: u64,
+}
+
+/// The users and their sessions, as one place keeps them.
+type Sessions = BTreeMap<String, SessionRecord>;
 
 /// A user as the identity data keep it, by its name.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,7 +280,59 @@ pub struct Users(Kept);
 #[derive(Debug, Clone)]
 enum Kept {
     File(PathBuf),
-    Memory(Arc<Mutex<BTreeMap<String, Record>>>),
+    Memory(Arc<Mutex<(BTreeMap<String, Record>, Sessions)>>),
+}
+
+/// A session the node found for a token: the user it is of, the hash it is kept under, and whether its time was
+/// renewed now, so that the cookie is sent again with the time renewed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Session {
+    pub user: User,
+    pub hash: String,
+    pub renewed: bool,
+}
+
+/// The hash a session is kept under: SHA-256 of its token, in hexadecimal digits.
+pub fn session_hash(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes()))
+}
+
+/// The anti-forgery token of the session of `token`: every command of the session sends it in a header. It is made of
+/// the token, so the node keeps nothing more, and a page reads it only from the node, which a page of another site
+/// cannot do; it says nothing of the token, which no script reads.
+pub fn anti_forgery(token: &str) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"jukelet anti-forgery\0");
+    digest.update(token.as_bytes());
+    hex(&digest.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Whether `token` has the form of a session's token, which is all a cookie that is not one is checked against.
+fn token_form(token: &str) -> bool {
+    token.len() == 2 * TOKEN_BYTES
+        && (token.bytes()).all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Takes away the sessions that ended: those of a name that is no user's, and those not used for [`SESSION_DAYS`]
+/// days. A clock that went back ends none. Returns whether it took any away.
+fn prune(users: &BTreeMap<String, Record>, sessions: &mut Sessions, now: u64) -> bool {
+    let before = sessions.len();
+    sessions.retain(|_, session| {
+        users.contains_key(&session.user)
+            && now.saturating_sub(session.used) < SESSION_DAYS * DAY_SECONDS
+    });
+    sessions.len() != before
+}
+
+/// Ends every session of the user `name` but the one kept under `keep`. Returns whether it ended any.
+fn end_sessions_of(sessions: &mut Sessions, name: &str, keep: Option<&str>) -> bool {
+    let before = sessions.len();
+    sessions.retain(|hash, session| session.user != name || keep == Some(hash.as_str()));
+    sessions.len() != before
 }
 
 impl Default for Users {
@@ -275,12 +359,24 @@ impl Users {
 
     /// Reads the users as they are now.
     fn read<T>(&self, read: impl FnOnce(&BTreeMap<String, Record>) -> T) -> Result<T, Refused> {
+        self.read_sessions(|users, _| read(users))
+    }
+
+    /// Reads the users and their sessions as they are now.
+    fn read_sessions<T>(
+        &self,
+        read: impl FnOnce(&BTreeMap<String, Record>, &Sessions) -> T,
+    ) -> Result<T, Refused> {
         match &self.0 {
             Kept::File(folder) => {
                 let identity = Identity::open(folder).map_err(Refused::NotKept)?;
-                Ok(read(identity.users()))
+                let (users, sessions) = identity.users();
+                Ok(read(users, sessions))
             }
-            Kept::Memory(kept) => Ok(read(&kept.lock().unwrap_or_else(PoisonError::into_inner))),
+            Kept::Memory(kept) => {
+                let kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                Ok(read(&kept.0, &kept.1))
+            }
         }
     }
 
@@ -291,27 +387,49 @@ impl Users {
         trace: Trace<'_>,
         change: impl FnOnce(&mut BTreeMap<String, Record>) -> Result<(T, bool), Refused>,
     ) -> Result<T, Refused> {
+        self.change_sessions(trace, |users, _| change(users))
+    }
+
+    /// Changes the users and their sessions as they are now, as [`change`](Self::change) changes the users. A change of
+    /// sessions alone is traced by nothing ([`untraced`]).
+    fn change_sessions<T>(
+        &self,
+        trace: Trace<'_>,
+        change: impl FnOnce(&mut BTreeMap<String, Record>, &mut Sessions) -> Result<(T, bool), Refused>,
+    ) -> Result<T, Refused> {
         match &self.0 {
             Kept::File(folder) => {
                 let mut identity = Identity::open(folder).map_err(Refused::NotKept)?;
-                // The users changed here are written only when the change is traced; refused, they are dropped.
-                let changed = identity.change_users(|users| match change(users) {
-                    Ok((out, true)) => match trace() {
-                        Ok(()) => (Ok(out), true),
+                // What is refused leaves the file as it was, also when the closure changed it before refusing; the
+                // users changed here are written only when the change is traced.
+                let changed = identity.change_users(|users, sessions| {
+                    let mut users_now = users.clone();
+                    let mut sessions_now = sessions.clone();
+                    match change(&mut users_now, &mut sessions_now) {
+                        Ok((out, true)) => match trace() {
+                            Ok(()) => {
+                                *users = users_now;
+                                *sessions = sessions_now;
+                                (Ok(out), true)
+                            }
+                            Err(refused) => (Err(refused), false),
+                        },
+                        Ok((out, false)) => (Ok(out), false),
                         Err(refused) => (Err(refused), false),
-                    },
-                    Ok((out, false)) => (Ok(out), false),
-                    Err(refused) => (Err(refused), false),
+                    }
                 });
                 changed.map_err(Refused::NotKept)?
             }
             Kept::Memory(kept) => {
-                let mut users = kept.lock().unwrap_or_else(PoisonError::into_inner);
-                let mut changed = users.clone();
-                let (out, kept) = change(&mut changed)?;
-                if kept {
+                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                let (users, sessions) = &mut *kept;
+                let mut users_now = users.clone();
+                let mut sessions_now = sessions.clone();
+                let (out, changed) = change(&mut users_now, &mut sessions_now)?;
+                if changed {
                     trace()?;
-                    *users = changed;
+                    *users = users_now;
+                    *sessions = sessions_now;
                 }
                 Ok(out)
             }
@@ -410,24 +528,26 @@ impl Users {
         Ok(user)
     }
 
-    /// Takes a user away. The last administrator is not taken away.
+    /// Takes a user away, and ends its sessions. The last administrator is not taken away.
     pub fn remove(&self, name: &str) -> Result<(), Refused> {
         self.remove_traced(name, &mut untraced)
     }
 
     /// [`remove`](Self::remove), traced.
     pub(crate) fn remove_traced(&self, name: &str, trace: Trace<'_>) -> Result<(), Refused> {
-        self.change(trace, |users| {
+        self.change_sessions(trace, |users, sessions| {
             let record = users.get(name).ok_or(Refused::NoSuchUser)?;
             if record.role == Role::Administrator && administrators(users) == 1 {
                 return Err(Refused::LastAdministrator);
             }
             users.remove(name);
+            end_sessions_of(sessions, name, None);
             Ok(((), true))
         })
     }
 
-    /// Gives a user another role. The last administrator keeps its role. The role a user has already changes nothing.
+    /// Gives a user another role, and ends its sessions, so that it signs in again as what it is now. The last
+    /// administrator keeps its role. The role a user has already changes nothing.
     pub fn set_role(&self, name: &str, role: Role) -> Result<(), Refused> {
         self.set_role_traced(name, role, &mut untraced)
     }
@@ -439,7 +559,7 @@ impl Users {
         role: Role,
         trace: Trace<'_>,
     ) -> Result<(), Refused> {
-        self.change(trace, |users| {
+        self.change_sessions(trace, |users, sessions| {
             let administrators = administrators(users);
             let record = users.get_mut(name).ok_or(Refused::NoSuchUser)?;
             if record.role == role {
@@ -449,13 +569,20 @@ impl Users {
                 return Err(Refused::LastAdministrator);
             }
             record.role = role;
+            end_sessions_of(sessions, name, None);
             Ok(((), true))
         })
     }
 
-    /// Gives a user a new password, in place of the one it had.
-    pub fn set_password(&self, name: &str, password: &str) -> Result<(), Refused> {
-        self.set_password_traced(name, password, &mut untraced)
+    /// Gives a user a new password, in place of the one it had, and ends the user's sessions but the one kept under the
+    /// hash `keep`: the session a user changes its own password in.
+    pub fn set_password(
+        &self,
+        name: &str,
+        password: &str,
+        keep: Option<&str>,
+    ) -> Result<(), Refused> {
+        self.set_password_traced(name, password, keep, &mut untraced)
     }
 
     /// [`set_password`](Self::set_password), traced: by the node, and by a program beside it, as `jukeletd user
@@ -464,6 +591,7 @@ impl Users {
         &self,
         name: &str,
         password: &str,
+        keep: Option<&str>,
         trace: Trace<'_>,
     ) -> Result<(), Refused> {
         valid_password(password).map_err(Refused::Password)?;
@@ -472,10 +600,100 @@ impl Users {
             return Err(Refused::NoSuchUser);
         }
         let hash = hash(password)?;
-        self.change(trace, |users| {
+        self.change_sessions(trace, |users, sessions| {
             let record = users.get_mut(name).ok_or(Refused::NoSuchUser)?;
             record.password = hash;
+            end_sessions_of(sessions, name, keep);
             Ok(((), true))
+        })
+    }
+
+    /// Opens a session for the user `name`, who signed in at `now` (seconds since 1970), and returns its token, which
+    /// only the one who signed in gets. Sessions that ended are taken away meanwhile, and the user's oldest when it has
+    /// [`SESSIONS_PER_USER`] already.
+    pub fn open_session(&self, name: &str, now: u64) -> Result<String, Refused> {
+        let mut bytes = [0; TOKEN_BYTES];
+        crate::identity::random(&mut bytes).map_err(Refused::NotKept)?;
+        let token = hex(&bytes);
+        let hash = session_hash(&token);
+        self.change_sessions(&mut untraced, |users, sessions| {
+            if !users.contains_key(name) {
+                return Err(Refused::NoSuchUser);
+            }
+            prune(users, sessions, now);
+            let mut own: Vec<(u64, String)> = (sessions.iter())
+                .filter(|(_, session)| session.user == name)
+                .map(|(hash, session)| (session.used, hash.clone()))
+                .collect();
+            own.sort();
+            for (_, oldest) in own
+                .iter()
+                .take((own.len() + 1).saturating_sub(SESSIONS_PER_USER))
+            {
+                sessions.remove(oldest);
+            }
+            sessions.insert(
+                hash,
+                SessionRecord {
+                    user: name.to_owned(),
+                    used: now,
+                },
+            );
+            Ok(((), true))
+        })?;
+        Ok(token)
+    }
+
+    /// The session of `token` at `now`, if it has not ended, with its user as the user is now. When it was last used
+    /// a day ago or more, its time is renewed and written.
+    pub fn session(&self, token: &str, now: u64) -> Result<Option<Session>, Refused> {
+        if !token_form(token) {
+            return Ok(None);
+        }
+        let hash = session_hash(token);
+        let alive = |users: &BTreeMap<String, Record>, sessions: &Sessions| {
+            let session = sessions.get(&hash)?;
+            let record = users.get(&session.user)?;
+            (now.saturating_sub(session.used) < SESSION_DAYS * DAY_SECONDS)
+                .then(|| (record.user(&session.user), session.used))
+        };
+        let Some((user, used)) = self.read_sessions(alive)? else {
+            return Ok(None);
+        };
+        if now.saturating_sub(used) < DAY_SECONDS {
+            return Ok(Some(Session {
+                user,
+                hash,
+                renewed: false,
+            }));
+        }
+        // Renewed as the file has it when held, as another program may have ended the session meanwhile.
+        let renewed = self.change_sessions(&mut untraced, |users, sessions| {
+            let Some(found) = alive(users, sessions) else {
+                return Ok((None, false));
+            };
+            if let Some(session) = sessions.get_mut(&hash) {
+                session.used = now;
+            }
+            prune(users, sessions, now);
+            Ok((Some(found.0), true))
+        })?;
+        Ok(renewed.map(|user| Session {
+            user,
+            hash,
+            renewed: true,
+        }))
+    }
+
+    /// Ends the session of `token`. Returns whether there was one.
+    pub fn end_session(&self, token: &str) -> Result<bool, Refused> {
+        if !token_form(token) {
+            return Ok(false);
+        }
+        let hash = session_hash(token);
+        self.change_sessions(&mut untraced, |_, sessions| {
+            let ended = sessions.remove(&hash).is_some();
+            Ok((ended, ended))
         })
     }
 
@@ -553,11 +771,11 @@ mod tests {
         );
         assert_eq!(copy.check("ada", "made-up passworD"), Ok(None));
         assert_eq!(copy.check("bob", "made-up password"), Ok(None));
-        copy.set_password("bob", "a new made-up one").unwrap();
+        copy.set_password("bob", "a new made-up one", None).unwrap();
         assert!(users.check("bob", "a new made-up one").unwrap().is_some());
         assert_eq!(users.check("bob", "another made-up one"), Ok(None));
         assert_eq!(
-            users.set_password("carol", "made-up password"),
+            users.set_password("carol", "made-up password", None),
             Err(Refused::NoSuchUser)
         );
 
@@ -666,7 +884,7 @@ mod tests {
         assert!(!folder.exists(), "nothing refused makes the identity data");
         users.create_first("ada", "made-up password").unwrap();
         assert!(matches!(
-            users.set_password("ada", "short"),
+            users.set_password("ada", "short", None),
             Err(Refused::Password(_))
         ));
         assert!(users.check("ada", "made-up password").unwrap().is_some());
@@ -780,7 +998,7 @@ mod tests {
         });
         for round in 0..6 {
             other
-                .set_password("ada", &format!("made-up password {round}"))
+                .set_password("ada", &format!("made-up password {round}"), None)
                 .unwrap();
         }
         making.join().unwrap();
@@ -822,11 +1040,121 @@ mod tests {
             Err(Refused::Exists)
         );
         assert_eq!(
-            users.set_password("bob", "made-up password"),
+            users.set_password("bob", "made-up password", None),
             Err(Refused::NoSuchUser)
         );
         assert_eq!(HASHED.with(std::cell::Cell::get), before);
-        users.set_password("ada", "a new made-up one").unwrap();
+        users
+            .set_password("ada", "a new made-up one", None)
+            .unwrap();
         assert_eq!(HASHED.with(std::cell::Cell::get), before + 1);
+    }
+
+    /// What a place for users does with sessions, whichever it is.
+    fn keeps_sessions(users: &Users) {
+        const DAY: u64 = 24 * 60 * 60;
+        let now = 1_800_000_000;
+        users.create_first("ada", "made-up password").unwrap();
+        users
+            .create("bob", Role::Member, "made-up password")
+            .unwrap();
+        assert_eq!(users.open_session("eve", now), Err(Refused::NoSuchUser));
+
+        let token = users.open_session("ada", now).unwrap();
+        assert!(token_form(&token), "{token}");
+        let found = users.session(&token, now + 60).unwrap().unwrap();
+        assert_eq!(
+            (found.user.name.as_str(), found.hash.as_str(), found.renewed),
+            ("ada", session_hash(&token).as_str(), false)
+        );
+        // What is not a token, or no session's, is none.
+        assert_eq!(users.session("not a token", now), Ok(None));
+        assert_eq!(users.session(&"0".repeat(64), now), Ok(None));
+        // Used a day later, its time is renewed, and it lasts 30 days from then.
+        assert!(users.session(&token, now + DAY).unwrap().unwrap().renewed);
+        assert_eq!(
+            users.session(&token, now + DAY + SESSION_DAYS * DAY),
+            Ok(None)
+        );
+        let fresh = users.open_session("ada", now).unwrap();
+        assert!(
+            users
+                .session(&fresh, now + SESSION_DAYS * DAY - 1)
+                .unwrap()
+                .is_some()
+        );
+        // A clock that went back ends nothing.
+        let token = users.open_session("ada", now).unwrap();
+        assert!(users.session(&token, now - DAY).unwrap().is_some());
+
+        // Signing out ends a session, once.
+        assert_eq!(users.end_session(&token), Ok(true));
+        assert_eq!(users.end_session(&token), Ok(false));
+        assert_eq!(users.session(&token, now), Ok(None));
+
+        // A new password ends the user's sessions but the one it was changed in; another role, and taking the user
+        // away, end them all.
+        let kept = users.open_session("bob", now).unwrap();
+        let other = users.open_session("bob", now).unwrap();
+        let ada = users.open_session("ada", now).unwrap();
+        users
+            .set_password("bob", "a new made-up one", Some(&session_hash(&kept)))
+            .unwrap();
+        assert!(users.session(&kept, now).unwrap().is_some());
+        assert_eq!(users.session(&other, now), Ok(None));
+        assert!(
+            users.session(&ada, now).unwrap().is_some(),
+            "another user's stays"
+        );
+        users.set_role("bob", Role::Member).unwrap();
+        assert!(
+            users.session(&kept, now).unwrap().is_some(),
+            "the same role is no change"
+        );
+        users.set_role("bob", Role::Guest).unwrap();
+        assert_eq!(users.session(&kept, now), Ok(None));
+        let again = users.open_session("bob", now).unwrap();
+        assert_eq!(
+            users.session(&again, now).unwrap().unwrap().user.role,
+            Role::Guest
+        );
+        users.remove("bob").unwrap();
+        assert_eq!(users.session(&again, now), Ok(None));
+
+        // A user has at most so many sessions: one more ends the one used longest ago.
+        users
+            .create("cat", Role::Guest, "made-up password")
+            .unwrap();
+        let tokens: Vec<String> = (0..SESSIONS_PER_USER as u64)
+            .map(|second| users.open_session("cat", now + second).unwrap())
+            .collect();
+        let newest = users.open_session("cat", now + 100).unwrap();
+        assert_eq!(users.session(&tokens[0], now + 100), Ok(None));
+        assert!(users.session(&tokens[1], now + 100).unwrap().is_some());
+        assert!(users.session(&newest, now + 100).unwrap().is_some());
+    }
+
+    #[test]
+    fn sessions_are_kept_in_memory_and_in_the_identity_data_alike() {
+        keeps_sessions(&Users::in_memory());
+        let folder = folder("sessions");
+        keeps_sessions(&Users::in_folder(&folder));
+        // The identity data keep a session by the hash of its token only.
+        let users = Users::in_folder(&folder);
+        let token = users.open_session("ada", 1_800_000_000).unwrap();
+        let text = std::fs::read_to_string(folder.join(IDENTITY)).unwrap();
+        assert!(!text.contains(&token), "{text}");
+        assert!(text.contains(&session_hash(&token)), "{text}");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_anti_forgery_token_is_made_of_the_session_s_and_tells_nothing_of_it() {
+        let token = "a".repeat(64);
+        let made = anti_forgery(&token);
+        assert_eq!(made.len(), 64);
+        assert_ne!(made, session_hash(&token));
+        assert_ne!(made, anti_forgery(&"b".repeat(64)));
+        assert_eq!(made, anti_forgery(&token));
     }
 }

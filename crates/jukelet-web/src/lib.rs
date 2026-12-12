@@ -354,14 +354,7 @@ fn answer<T: Serialize>(result: Result<T, Error>) -> String {
             body: serde_json::to_value(value).expect("an answer is plain data"),
         },
         Err(error) => Answer {
-            status: match error.kind {
-                ErrorKind::Validation => 400,
-                ErrorKind::Permission | ErrorKind::Restriction => 403,
-                ErrorKind::NotPlayable => 422,
-                ErrorKind::Conflict => 409,
-                ErrorKind::ConfirmationPending => 202,
-                ErrorKind::Unavailable => 503,
-            },
+            status: error.kind.status(),
             body: serde_json::to_value(error).expect("an error is plain data"),
         },
     };

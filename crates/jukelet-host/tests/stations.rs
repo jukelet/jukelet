@@ -64,7 +64,7 @@ fn each_station_plays_on_its_own_output_for_its_own_profile() {
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
     let decks = plugins.surfaces.borrow().clone();
     assert_eq!(decks.len(), 2, "a deck for each station");
-    let overview = node.overview(&Caller::local());
+    let overview = node.overview(&Caller::local()).unwrap();
     assert_eq!(overview.stations, [key("kitchen"), key("living-room")]);
     // Each station with its output and its deck. Both decks report the name `deck`, which the API lists once and
     // resolves to the kitchen's: the living room gives no name of its deck until surfaces have names of their own.
@@ -212,7 +212,7 @@ fn a_station_that_comes_leaves_the_others_their_surfaces() {
     let decks = plugins.surfaces.borrow().clone();
     assert_eq!(decks.len(), 3, "one new deck, for the attic");
     // The attic's deck is named `deck` too, which the API resolves to the kitchen's: the attic gives no name of it.
-    let details = node.overview(&Caller::local()).station_details;
+    let details = node.overview(&Caller::local()).unwrap().station_details;
     let attic = details
         .iter()
         .find(|details| details.station == key("attic"));
@@ -280,7 +280,7 @@ fn decks_named_alike_are_said_and_decks_named_apart_are_each_reached() {
     let plugins = Simulators::default();
     let mut node = Node::start(&parse(&apart, "home.yaml").unwrap(), &plugins, None).unwrap();
     assert_eq!(clash(&node.take_log()), 0);
-    let overview = node.overview(&Caller::local());
+    let overview = node.overview(&Caller::local()).unwrap();
     assert_eq!(overview.surfaces, [key("deck"), key("kitchen-deck")]);
     let names: Vec<(ConfigKey, Vec<ConfigKey>)> = (overview.station_details.into_iter())
         .map(|details| (details.station, details.surfaces))

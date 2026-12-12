@@ -1,0 +1,127 @@
+# Application API
+
+The node's WebUI, the `jukelet` command and other programs speak to the node through its API: commands at
+`POST /api/v1/commands/<name>`, queries at `GET /api/v1/queries/<name>`, and a stream of changes at
+`/api/v1/stream`. The published documents describe every operation: `schemas/openapi.json` (OpenAPI 3.1) and
+`schemas/asyncapi.json` (AsyncAPI 3.0), in the repository.
+
+## Who may call
+
+```mermaid
+flowchart LR
+    request[A request] --> network{From the local network,<br/>under a local name?}
+    network -- no --> refused[403]
+    network -- yes --> session{A session's cookie?}
+    session -- yes --> user[The signed-in user, by its role]
+    session -- no --> machine{From the node's own machine?}
+    machine -- yes --> local[Everything]
+    machine -- no --> nobody[Signing in, and the setup<br/>while the node has no user]
+```
+
+- **A signed-in user** may do what its role grants (administrator, member or guest), as the table below says.
+- **A program on the node's own machine** that does not sign in may do everything: whoever has the machine has its
+  configuration and its identity data too. `jukeletd demo --require-sign-in` has it sign in all the same.
+- **Anyone else** may only sign in and ask whom the node takes it for; while the node has no user, it may set it up
+  with the setup code too. Everything else is refused with 401.
+
+The API answers only senders of the local network (loopback, link-local, or a network of one of the machine's
+interfaces), only under the machine's address or a local name (one without a dot, or ending in `.local`, `.lan`,
+`.home`, `.home.arpa`, `.internal`, `.localhost`) at the node's port, and never a request that a proxy passed on.
+
+## Signing in
+
+`session.sign-in` takes a name and a password and sets the cookie `jukelet-session`: `HttpOnly`, `SameSite=Strict`,
+`Path=/`, and `Secure` over HTTPS. A session lasts 30 days after it was last used. It ends when it signs out
+(`session.sign-out`), when its user is taken away, or when its user's role or password changes; a user who changes
+its own password stays signed in where it changed it. `session.status` says whom the node takes the caller for.
+
+Every command of a session sends the session's anti-forgery token, which `session.sign-in` and `session.status`
+answer, in the header `jukelet-anti-forgery`, and the node's own origin in `Origin`. A WebSocket of a session is
+opened from the node's own origin. Queries need the cookie only.
+
+Failed sign-ins are counted for the name and for the sender: after five, each next try waits a second, then twice as
+long after each further failure, up to 15 minutes. One try of a name or a sender is checked at a time; another waits a
+second. A try that must wait is answered 429 with the seconds in `Retry-After`. `setup.finish` is counted for its
+sender the same way.
+
+## Refusals
+
+| Status | Reason | Why |
+|---|---|---|
+| 401 | `not-signed-in` | The operation needs a signed-in caller. |
+| 401 | `sign-in-failed` | The name or the password is wrong; the answer does not say which. |
+| 403 | `not-local` | The sender is not on the local network. |
+| 403 | `forwarded` | A proxy passed the request on. |
+| 403 | `foreign-origin` | The `Host` is not the node's, or `Origin` is another site. |
+| 403 | `anti-forgery` | A command or a stream of a session without the token or the node's origin. |
+| 403 | `…-needed` | The caller's role does not grant what the operation needs, as `administration-needed`. |
+| 403 | `profile-not-permitted` | The caller may not act as the profile it names. |
+| 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
+
+## Permissions
+
+What each permission takes, by role.
+
+| Permission | Administrator | Member | Guest |
+|---|---|---|---|
+| anyone, setup, signed-in | yes | yes | yes |
+| control-playback, control-profile | yes | yes | no |
+| edit-screens, edit-rules, override-restrictions | yes | yes | no |
+| view-profile | yes | the profiles it is permitted | no |
+| view-every-profile | yes | no | no |
+| edit-configuration | yes | by section: screens, rules, and the profiles that are no one's private ones | no |
+| edit-any | yes | yes | no |
+| administer | yes | no | no |
+| administer-or-self | yes | itself | itself |
+
+`edit-configuration` is checked for each edit by the section it changes: screens, templates, series, collections,
+trees, items, behaviours and cards need edit-screens; rules, rule templates, modes and scenes need edit-rules;
+profiles need the permission to manage them; everything else needs administer.
+
+| Operation | Permission |
+|---|---|
+| `account.notices` | administer |
+| `account.sign-in.begin` | administer |
+| `account.sign-in.finish` | administer |
+| `account.sign-out` | administer |
+| `audit.log` | administer |
+| `behaviour.explain` | signed-in |
+| `config.change` | edit-configuration |
+| `config.overrides` | edit-any |
+| `config.schema` | signed-in |
+| `counters.reset` | edit-rules |
+| `favourite.set` | control-profile |
+| `history.list` | view-profile |
+| `node.compatibility` | signed-in |
+| `node.overview` | signed-in |
+| `playback.now-playing` | signed-in |
+| `playback.stop` | control-playback |
+| `profile.favourites` | view-profile |
+| `progress.finish` | edit-rules |
+| `rules.explain` | view-profile |
+| `rules.log` | view-every-profile |
+| `screen.users` | signed-in |
+| `series.entries` | view-profile |
+| `series.refresh` | edit-screens |
+| `series.restart` | edit-rules |
+| `series.step-back` | edit-rules |
+| `session.sign-in` | anyone |
+| `session.sign-out` | anyone |
+| `session.status` | anyone |
+| `setup.finish` | setup |
+| `setup.show-code` | setup |
+| `setup.status` | setup |
+| `source.search` | signed-in |
+| `station.blocked` | view-every-profile |
+| `station.mode` | signed-in |
+| `station.profile` | signed-in |
+| `station.start-mode` | override-restrictions |
+| `station.stop-mode` | override-restrictions |
+| `station.switch-profile` | control-playback |
+| `surface.press` | control-playback |
+| `surface.screen` | signed-in |
+| `user.create` | administer |
+| `user.list` | administer |
+| `user.remove` | administer |
+| `user.set-password` | administer-or-self |
+| `user.set-role` | administer |

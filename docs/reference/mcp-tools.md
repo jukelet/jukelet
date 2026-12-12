@@ -76,6 +76,9 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `series_refresh` | No key on the device does it; a series is listed again every hour. |
 | `series_restart` | Starting a series again cannot be undone, and no key on the device does it. |
 | `series_step-back` | A profile's progress is edited by a person; no key on the device does it. |
+| `session_sign-in` | A person signs in to the node in its WebUI; an assistant on the node's machine needs no session. |
+| `session_sign-out` | A person signs out of the node in its WebUI; an assistant on the node's machine has no session. |
+| `session_status` | It says whom the node takes a browser for, which only the WebUI needs. |
 | `setup_finish` | It makes the node's first administrator, which waits for a confirmation outside the conversation. |
 | `setup_show-code` | A person sets the node up, at the device, with the code it shows. |
 | `setup_status` | A person sets the node up, at the device, with the code it shows. |

@@ -1,0 +1,952 @@
+//! Who may reach the API, and as whom it asks (ADR 0023, NF-SEC-2, NF-SEC-3, NF-SEC-6, NF-SEC-8).
+//!
+//! Every request passes [`guard`] before anything else reads it. The guard refuses what does not come from this
+//! machine or its local network, what a proxy passed on, and what a page of another site makes a browser send; then it
+//! finds the caller: a signed-in user by the cookie of its session, a program of this machine that did not sign in, or
+//! nobody. What the caller may do is decided by the operation (`crate::permissions`).
+//!
+//! Failed sign-ins and failed entries of the setup code are counted in memory, by the name and by the sender
+//! ([`Throttle`]): after a few, more tries are refused for a time that grows with each failure, without the node or
+//! the server waiting for anything.
+
+use super::{Api, Ask};
+use crate::caller::Caller;
+use crate::users::{Session, Users};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::header::{COOKIE, HOST, ORIGIN, SET_COOKIE, UPGRADE};
+use axum::http::{HeaderMap, HeaderValue, Method};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::session::{ANTI_FORGERY, COOKIE as SESSION_COOKIE};
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+/// How a program of this machine that did not sign in is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Local {
+    /// As [`Caller::local`], which may do everything: who has the machine has the configuration and the identity data.
+    #[default]
+    Trusted,
+    /// As nobody, as a sender of the local network is: it signs in as everyone does. For a test of the sign-in in a
+    /// browser on this machine.
+    SignsIn,
+}
+
+/// What the server knows of who may reach it and whom it serves.
+pub(super) struct Access {
+    /// Where the users and their sessions are kept: those of the node.
+    pub(super) users: Users,
+    /// The port the API listens on, which a request's `Host` must name.
+    pub(super) port: u16,
+    pub(super) local: Local,
+    pub(super) network: Network,
+    pub(super) throttle: Mutex<Throttle>,
+    /// When each refusal was last said in the log, by its reason and its sender, so that one sender trying again and
+    /// again fills no log.
+    refusals: Mutex<HashMap<(&'static str, IpAddr), Instant>>,
+}
+
+impl Access {
+    pub(super) fn new(users: Users, port: u16, local: Local, network: Network) -> Self {
+        Self {
+            users,
+            port,
+            local,
+            network,
+            throttle: Mutex::new(Throttle::default()),
+            refusals: Mutex::new(HashMap::new()),
+        }
+    }
+}
+
+/// What the guard found out about a request, for the operations that sign in and out.
+#[derive(Debug, Clone)]
+pub(super) struct Asked {
+    /// The sender's address.
+    pub(super) from: IpAddr,
+    /// The token of the session the request carries, if it is one that has not ended.
+    pub(super) token: Option<String>,
+    /// The user of that session.
+    pub(super) user: Option<crate::users::User>,
+    /// Whether the page that asks was loaded over HTTPS, so that a cookie is set for HTTPS only.
+    pub(super) secure: bool,
+}
+
+/// How long a refusal of one sender is not said again in the log.
+const SAID_AGAIN_AFTER: Duration = Duration::from_secs(60);
+
+/// How many refusals are remembered for [`SAID_AGAIN_AFTER`]; when there are more, they are forgotten.
+const REFUSALS_KEPT: usize = 1024;
+
+/// Lets through what may reach the API and says who asks; refuses everything else, and says so in the log (NF-SEC-8):
+///
+/// - **From far away.** The sender must be this machine, an address of a link (link-local), or on a network one of
+///   this machine's interfaces is on. A router that forwards a port and rewrites the sender's address, or a proxy on
+///   this machine, makes a far sender look local (threat model 4.10).
+/// - **Passed on by a proxy** (ADR 0023): a request with a forwarding header (`Forwarded`, `X-Forwarded-For` and the
+///   like) is refused, as no proxy can be configured. A proxy that sends none of these cannot be told from its machine.
+/// - **Made by a page of another site** (NF-SEC-3). A page of another site can make a browser call this server in two
+///   ways. It can address the node directly; the browser then names that site in `Origin`. Or it can make its own name
+///   resolve to the node (DNS rebinding); the browser then names the site in `Host`. So `Host` must be a name or an
+///   address of the local network with the port the server listens on, and `Origin`, where a browser sends one, must
+///   be `Host` itself. A command of a session must come with `Origin` and with the session's anti-forgery token, which
+///   only a page of the node can read; a cookie that is `SameSite=Strict` is not sent by a page of another site either.
+///
+/// The caller is the user of the session the request's cookie names, if it has not ended; else a program of this
+/// machine, [`Caller::local`], for a sender on this machine; else nobody, [`Caller::anonymous`].
+pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Next) -> Response {
+    let access = &api.access;
+    let from = (request.extensions().get::<ConnectInfo<SocketAddr>>())
+        .map(|ConnectInfo(from)| from.ip().to_canonical());
+    let Some(from) = from else {
+        return refuse(
+            &api,
+            None,
+            "not-local",
+            "the API answers no sender it does not know",
+        );
+    };
+    let headers = request.headers();
+    if forwarded(headers) {
+        return refuse(
+            &api,
+            Some(from),
+            "forwarded",
+            "the API answers no request that a proxy passed on",
+        );
+    }
+    if !access.network.reaches(from) {
+        return refuse(
+            &api,
+            Some(from),
+            "not-local",
+            "the API answers this machine and its local network only",
+        );
+    }
+    let host = (headers.get(HOST)).and_then(|host| host.to_str().ok());
+    let Some(host) =
+        host.filter(|host| host_allowed(host, access.port, |ip| access.network.own(ip)))
+    else {
+        return refuse(
+            &api,
+            Some(from),
+            "foreign-origin",
+            "the API answers requests to a name or an address of the local network, at its own port",
+        );
+    };
+    let origin = (headers.get(ORIGIN)).and_then(|origin| origin.to_str().ok());
+    let secure = match origin {
+        None => false,
+        Some(origin) => match same_origin(origin, host) {
+            Some(secure) => secure,
+            None => {
+                return refuse(
+                    &api,
+                    Some(from),
+                    "foreign-origin",
+                    "the API answers no page of another site",
+                );
+            }
+        },
+    };
+
+    // Pages and their files are anyone's; the API and media need a caller, found from the session.
+    let path = request.uri().path();
+    let needs_caller = path.starts_with("/api/") || path.starts_with("/media/");
+    let cookie = cookie(request.headers());
+    let session = match (&cookie, needs_caller) {
+        (Some(token), true) => match session(access, token).await {
+            Ok(session) => session,
+            Err(error) => return super::respond(&error),
+        },
+        _ => None,
+    };
+    let caller = match &session {
+        Some(session) => match session.user.caller() {
+            Ok(caller) => caller.in_session(session.hash.clone()),
+            Err(not) => {
+                return super::failure(
+                    ErrorKind::Permission,
+                    "acting-profile-not-permitted",
+                    &not.to_string(),
+                );
+            }
+        },
+        None if from.is_loopback() && access.local == Local::Trusted => Caller::local(),
+        None => Caller::anonymous(),
+    };
+    if let (Some(token), Some(_)) = (&cookie, &session) {
+        let upgrade = request.headers().contains_key(UPGRADE);
+        // What a session sends of its own accord: a command with the token only its page reads, and the stream from
+        // its page. Both name the page in `Origin`, which a browser always sends with them.
+        let forged = match (request.method() == Method::POST, upgrade) {
+            (true, _) => {
+                let sent =
+                    (request.headers().get(ANTI_FORGERY)).and_then(|sent| sent.to_str().ok());
+                origin.is_none()
+                    || !sent.is_some_and(|sent| {
+                        crate::identity::same(
+                            sent.as_bytes(),
+                            crate::users::anti_forgery(token).as_bytes(),
+                        )
+                    })
+            }
+            (false, true) => origin.is_none(),
+            (false, false) => false,
+        };
+        if forged {
+            return refuse(
+                &api,
+                Some(from),
+                "anti-forgery",
+                "a command of a session comes from the node's page, with the session's anti-forgery token",
+            );
+        }
+    }
+    let renewed = session.as_ref().is_some_and(|session| session.renewed);
+    let stale = cookie.is_some() && needs_caller && session.is_none();
+    request.extensions_mut().insert(caller);
+    request.extensions_mut().insert(Asked {
+        from,
+        token: session.as_ref().and(cookie.clone()),
+        user: session.map(|session| session.user),
+        secure,
+    });
+    let mut response = next.run(request).await;
+    // A session used a day after it was last is kept for its whole time again, in the browser as in the node; a
+    // cookie of a session that ended is taken away. An answer that sets the cookie itself, as a sign-in, is left as
+    // it is.
+    if !response.headers().contains_key(SET_COOKIE) {
+        let set = match (renewed, stale, &cookie) {
+            (true, _, Some(token)) => Some(session_cookie(token, secure)),
+            (_, true, _) => Some(no_session_cookie(secure)),
+            _ => None,
+        };
+        if let Some(value) = set.and_then(|set| HeaderValue::from_str(&set).ok()) {
+            response.headers_mut().insert(SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+/// The session of `token`, as the users have it now, read off the server's thread as it reads a file.
+async fn session(access: &Access, token: &str) -> Result<Option<Session>, Error> {
+    let users = access.users.clone();
+    let token = token.to_owned();
+    let found = tokio::task::spawn_blocking(move || users.session(&token, now())).await;
+    match found {
+        Ok(Ok(session)) => Ok(session),
+        Ok(Err(refused)) => Err(Error {
+            kind: ErrorKind::Unavailable,
+            message: format!("the sessions cannot be read: {refused}"),
+            reason: Some("users-not-kept".into()),
+        }),
+        Err(_) => Err(Error {
+            kind: ErrorKind::Unavailable,
+            message: "the sessions could not be read".into(),
+            reason: Some("users-not-kept".into()),
+        }),
+    }
+}
+
+/// The time now, in seconds since 1970, as sessions are kept.
+pub(super) fn now() -> u64 {
+    (SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)).map_or(0, |since| since.as_secs())
+}
+
+/// Refuses a request, and says so in the log, once a minute for each sender and reason.
+fn refuse(api: &Api, from: Option<IpAddr>, reason: &'static str, message: &str) -> Response {
+    let sender = from.unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let say = {
+        let mut said = (api.access.refusals.lock()).unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        let again = (said.get(&(reason, sender)))
+            .is_none_or(|last| now.duration_since(*last) >= SAID_AGAIN_AFTER);
+        if again {
+            if said.len() >= REFUSALS_KEPT {
+                said.clear();
+            }
+            said.insert((reason, sender), now);
+        }
+        again
+    };
+    if say {
+        let who = from.map_or("a sender it does not know".to_owned(), |from| {
+            from.to_string()
+        });
+        let _ = api.node.send(Ask::Note(format!(
+            "the API refused a request from {who} ({reason}): {message}"
+        )));
+    }
+    super::failure(ErrorKind::Permission, reason, message)
+}
+
+/// Whether a request carries a header that a proxy adds to say whom it passes a request on for.
+pub(super) fn forwarded(headers: &HeaderMap) -> bool {
+    headers.keys().any(|name| {
+        let name = name.as_str();
+        name.starts_with("x-forwarded")
+            || [
+                "forwarded",
+                "forwarded-for",
+                "via",
+                "x-real-ip",
+                "x-client-ip",
+                "client-ip",
+                "true-client-ip",
+                "x-cluster-client-ip",
+                "cf-connecting-ip",
+                "fastly-client-ip",
+                "x-original-forwarded-for",
+            ]
+            .contains(&name)
+    })
+}
+
+/// Whether `host`, the `Host` of a request, names this server on the local network: with the port it listens on,
+/// which only port 80 may leave out, and with a name or an address that is local by its form, so that a page of another
+/// site that makes its own name resolve to the node is refused (DNS rebinding):
+///
+/// - an IP address of this machine (`own`), of loopback, of a link, or of a private range (IPv4 RFC 1918, IPv6
+///   unique local);
+/// - a name that public DNS does not give out: one label, as `jukelet`, or one ending in `.local`, `.lan`, `.home`,
+///   `.home.arpa`, `.internal` or `.localhost`; `localhost` too.
+pub(super) fn host_allowed(host: &str, port: u16, own: impl Fn(IpAddr) -> bool) -> bool {
+    let (name, given) = match host.strip_prefix('[') {
+        Some(rest) => match rest.split_once(']') {
+            Some((address, "")) => (address, None),
+            Some((address, rest)) => match rest.strip_prefix(':') {
+                Some(port) => (address, Some(port)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match host.rsplit_once(':') {
+            Some((name, port)) => (name, Some(port)),
+            None => (host, None),
+        },
+    };
+    let port_matches = match given {
+        Some(given) => {
+            given.parse::<u16>().is_ok_and(|given| given == port) && !given.starts_with('0')
+        }
+        None => port == 80,
+    };
+    if !port_matches {
+        return false;
+    }
+    if host.starts_with('[') {
+        return name
+            .parse::<Ipv6Addr>()
+            .is_ok_and(|address| local_address(IpAddr::V6(address), &own));
+    }
+    if let Ok(address) = name.parse::<Ipv4Addr>() {
+        return local_address(IpAddr::V4(address), &own);
+    }
+    let name = name.to_ascii_lowercase();
+    let labels_valid = name.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && (label.bytes()).all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    });
+    // A name of digits and dots alone would be an address written in another way.
+    let not_a_number = !(name.bytes()).all(|byte| byte.is_ascii_digit() || byte == b'.');
+    let local_name = !name.contains('.')
+        || [
+            ".local",
+            ".lan",
+            ".home",
+            ".home.arpa",
+            ".internal",
+            ".localhost",
+        ]
+        .iter()
+        .any(|suffix| name.ends_with(suffix));
+    labels_valid && not_a_number && local_name && name.len() <= 253
+}
+
+/// Whether an address in `Host` is local by its form or one of this machine's.
+fn local_address(address: IpAddr, own: &impl Fn(IpAddr) -> bool) -> bool {
+    let local = match address {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private() || v4.is_link_local(),
+        IpAddr::V6(v6) => {
+            let first = v6.segments()[0];
+            v6.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80
+        }
+    };
+    local || own(address)
+}
+
+/// Whether `origin` is the page of the server at `host`: `http://` or `https://` and `host` itself. Says whether the
+/// page was loaded over HTTPS; nothing if it is another site's.
+pub(super) fn same_origin(origin: &str, host: &str) -> Option<bool> {
+    let (secure, rest) = match (
+        origin.strip_prefix("http://"),
+        origin.strip_prefix("https://"),
+    ) {
+        (Some(rest), _) => (false, rest),
+        (_, Some(rest)) => (true, rest),
+        _ => return None,
+    };
+    rest.eq_ignore_ascii_case(host).then_some(secure)
+}
+
+/// The token of the session cookie a request carries, if it carries one.
+pub(super) fn cookie(headers: &HeaderMap) -> Option<String> {
+    (headers.get_all(COOKIE).iter())
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find(|(name, _)| *name == SESSION_COOKIE)
+        .map(|(_, token)| token.trim().to_owned())
+}
+
+/// The cookie that keeps a session in the browser: HTTP-only, so that no script reads it, `SameSite=Strict`, so that
+/// no page of another site makes the browser send it, for the whole node, for as long as the session lasts unused,
+/// and for HTTPS only when the page was loaded over HTTPS.
+pub(super) fn session_cookie(token: &str, secure: bool) -> String {
+    let lasts = crate::users::SESSION_DAYS * 24 * 60 * 60;
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={lasts}{secure}")
+}
+
+/// The cookie that takes a session's cookie away from the browser.
+pub(super) fn no_session_cookie(secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0{secure}")
+}
+
+/// The networks of this machine's interfaces, which a sender must be on: read from the system and kept for a while,
+/// as an interface may come and go while the node runs; or given, for a test.
+pub(super) enum Network {
+    System(Mutex<Interfaces>),
+    #[cfg_attr(not(test), allow(dead_code))]
+    Fixed(Vec<Subnet>),
+}
+
+/// The networks of the interfaces as last read, and when.
+pub(super) struct Interfaces {
+    subnets: Vec<Subnet>,
+    read: Option<Instant>,
+}
+
+/// An address of an interface and the length of its network's prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Subnet {
+    pub(super) address: IpAddr,
+    pub(super) prefix: u8,
+}
+
+/// How long the interfaces read are used before they are read again.
+const INTERFACES_KEPT: Duration = Duration::from_secs(10);
+
+/// How soon after a read a sender on no network read makes the interfaces be read again: one that is new may have come.
+const INTERFACES_AGAIN: Duration = Duration::from_secs(1);
+
+impl Network {
+    /// This machine's interfaces, read from the system.
+    pub(super) fn system() -> Self {
+        Self::System(Mutex::new(Interfaces {
+            subnets: Vec::new(),
+            read: None,
+        }))
+    }
+
+    /// The networks of the interfaces now; `missing` says that the last read did not have what was looked for.
+    fn subnets(&self, missing: impl Fn(&[Subnet]) -> bool) -> Vec<Subnet> {
+        match self {
+            Self::Fixed(subnets) => subnets.clone(),
+            Self::System(interfaces) => {
+                let mut interfaces = interfaces.lock().unwrap_or_else(PoisonError::into_inner);
+                let now = Instant::now();
+                let stale = interfaces.read.is_none_or(|read| {
+                    let since = now.duration_since(read);
+                    since >= INTERFACES_KEPT
+                        || (since >= INTERFACES_AGAIN && missing(&interfaces.subnets))
+                });
+                if stale {
+                    interfaces.subnets = read_subnets();
+                    interfaces.read = Some(now);
+                }
+                interfaces.subnets.clone()
+            }
+        }
+    }
+
+    /// Whether a sender at `from` may reach the API: this machine, a link, or a network of an interface.
+    pub(super) fn reaches(&self, from: IpAddr) -> bool {
+        let from = from.to_canonical();
+        if from.is_loopback() || link_local(from) {
+            return true;
+        }
+        let on = |subnets: &[Subnet]| subnets.iter().any(|subnet| subnet.contains(from));
+        on(&self.subnets(|subnets| !on(subnets)))
+    }
+
+    /// Whether `address` is one of this machine's.
+    fn own(&self, address: IpAddr) -> bool {
+        let is = |subnets: &[Subnet]| subnets.iter().any(|subnet| subnet.address == address);
+        is(&self.subnets(|subnets| !is(subnets)))
+    }
+}
+
+impl Subnet {
+    fn contains(self, address: IpAddr) -> bool {
+        match (self.address, address) {
+            (IpAddr::V4(network), IpAddr::V4(address)) => {
+                let mask = u32::MAX
+                    .checked_shl(32 - u32::from(self.prefix.min(32)))
+                    .unwrap_or(0);
+                u32::from(network) & mask == u32::from(address) & mask
+            }
+            (IpAddr::V6(network), IpAddr::V6(address)) => {
+                let mask = u128::MAX
+                    .checked_shl(128 - u32::from(self.prefix.min(128)))
+                    .unwrap_or(0);
+                u128::from(network) & mask == u128::from(address) & mask
+            }
+            _ => false,
+        }
+    }
+}
+
+fn link_local(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(v4) => v4.is_link_local(),
+        IpAddr::V6(v6) => v6.segments()[0] & 0xffc0 == 0xfe80,
+    }
+}
+
+/// The address and the network of every interface of this machine that has an address.
+#[cfg(unix)]
+fn read_subnets() -> Vec<Subnet> {
+    let Ok(interfaces) = nix::ifaddrs::getifaddrs() else {
+        return Vec::new();
+    };
+    let prefix = |mask: u128| u8::try_from(mask.leading_ones()).unwrap_or(0);
+    (interfaces.into_iter())
+        .filter_map(|interface| {
+            let address = interface.address?;
+            let netmask = interface.netmask?;
+            if let (Some(address), Some(netmask)) =
+                (address.as_sockaddr_in(), netmask.as_sockaddr_in())
+            {
+                return Some(Subnet {
+                    address: IpAddr::V4(address.ip()),
+                    prefix: prefix(u128::from(u32::from(netmask.ip())) << 96),
+                });
+            }
+            let (address, netmask) = (address.as_sockaddr_in6()?, netmask.as_sockaddr_in6()?);
+            Some(Subnet {
+                address: IpAddr::V6(address.ip()),
+                prefix: prefix(u128::from(netmask.ip())),
+            })
+        })
+        .collect()
+}
+
+/// Where the interfaces cannot be listed, the private ranges stand for the local network: IPv4 RFC 1918 and IPv6
+/// unique local addresses.
+#[cfg(not(unix))]
+fn read_subnets() -> Vec<Subnet> {
+    let v4 = |a, b, prefix| Subnet {
+        address: IpAddr::V4(Ipv4Addr::new(a, b, 0, 0)),
+        prefix,
+    };
+    vec![
+        v4(10, 0, 8),
+        v4(172, 16, 12),
+        v4(192, 168, 16),
+        Subnet {
+            address: IpAddr::V6(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0)),
+            prefix: 7,
+        },
+    ]
+}
+
+/// Failed tries of a sign-in and of the setup code, counted by the name and by the sender, in memory.
+///
+/// The first [`FREE`] failures of a name or a sender cost nothing; after them, each failure makes the next try wait,
+/// one second after the first and twice as long after each further one, up to [`LONGEST`]. A try made while it must
+/// wait is refused and not counted, so that waiting is all it takes. A name or a sender is checked one try at a time, so
+/// that tries made at once wait as tries made one after another would. A name or a sender is forgotten
+/// [`FORGOTTEN`] after its last failure, and a name when it signs in. Senders of IPv6 are counted by their network (the
+/// first 64 bits), as a machine has many addresses there.
+#[derive(Debug, Default)]
+pub(super) struct Throttle {
+    failures: HashMap<Tried, Failures>,
+    /// The names and senders of the tries being checked.
+    checking: HashSet<Tried>,
+}
+
+/// What failed tries are counted by.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(super) enum Tried {
+    Name(String),
+    Sender(IpAddr),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Failures {
+    count: u32,
+    last: Instant,
+}
+
+/// How many failures cost nothing.
+pub(super) const FREE: u32 = 5;
+
+/// The longest a try waits.
+pub(super) const LONGEST: Duration = Duration::from_secs(15 * 60);
+
+/// How long a try waits while another for its name or its sender is being checked.
+pub(super) const CHECKED_AT_ONCE: Duration = Duration::from_secs(1);
+
+/// How long after its last failure a name or a sender is forgotten.
+pub(super) const FORGOTTEN: Duration = Duration::from_secs(60 * 60);
+
+/// How many names and senders are counted at most: when there are more, those that failed longest ago are forgotten.
+const COUNTED: usize = 4096;
+
+impl Tried {
+    /// A sender, by its address, or by its network for IPv6.
+    pub(super) fn sender(from: IpAddr) -> Self {
+        Self::Sender(match from.to_canonical() {
+            IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
+            v4 => v4,
+        })
+    }
+}
+
+impl Throttle {
+    /// How long a try for all of `tried` must still wait at `now`; nothing if it may go on.
+    pub(super) fn wait(&mut self, tried: &[Tried], now: Instant) -> Option<Duration> {
+        self.forget(now);
+        (tried.iter())
+            .filter_map(|tried| self.failures.get(tried))
+            .filter_map(|failures| {
+                let wait = wait_after(failures.count);
+                (failures.last + wait)
+                    .checked_duration_since(now)
+                    .filter(|left| !left.is_zero())
+            })
+            .max()
+    }
+
+    /// Counts a failed try for each of `tried` at `now`.
+    pub(super) fn failed(&mut self, tried: &[Tried], now: Instant) {
+        self.forget(now);
+        for tried in tried {
+            if !self.failures.contains_key(tried) && self.failures.len() >= COUNTED {
+                let oldest = (self.failures.iter())
+                    .min_by_key(|(_, failures)| failures.last)
+                    .map(|(tried, _)| tried.clone());
+                if let Some(oldest) = oldest {
+                    self.failures.remove(&oldest);
+                }
+            }
+            let failures = self.failures.entry(tried.clone()).or_insert(Failures {
+                count: 0,
+                last: now,
+            });
+            failures.count = failures.count.saturating_add(1);
+            failures.last = now;
+        }
+    }
+
+    /// Forgets the failures of `tried`, as when the name signed in.
+    pub(super) fn succeeded(&mut self, tried: &Tried) {
+        self.failures.remove(tried);
+    }
+
+    /// Begins to check a try for all of `tried` at `now`, unless it must wait: as long as [`wait`](Self::wait) says, or
+    /// [`CHECKED_AT_ONCE`] while another try for one of them is being checked.
+    pub(super) fn begin(&mut self, tried: &[Tried], now: Instant) -> Result<(), Duration> {
+        if tried.iter().any(|tried| self.checking.contains(tried)) {
+            return Err(CHECKED_AT_ONCE);
+        }
+        if let Some(wait) = self.wait(tried, now) {
+            return Err(wait);
+        }
+        self.checking.extend(tried.iter().cloned());
+        Ok(())
+    }
+
+    /// Ends the check of a try for `tried`, whatever it came to.
+    pub(super) fn end(&mut self, tried: &[Tried]) {
+        for tried in tried {
+            self.checking.remove(tried);
+        }
+    }
+
+    fn forget(&mut self, now: Instant) {
+        self.failures
+            .retain(|_, failures| now.duration_since(failures.last) < FORGOTTEN);
+    }
+}
+
+/// How long the next try waits after `count` failures.
+fn wait_after(count: u32) -> Duration {
+    match count.checked_sub(FREE) {
+        None | Some(0) => Duration::ZERO,
+        Some(over) => Duration::from_secs(1u64 << (over - 1).min(20)).min(LONGEST),
+    }
+}
+
+/// The answer to a try that must wait: `throttled`, with the seconds to wait in `Retry-After`.
+pub(super) fn throttled(wait: Duration) -> Response {
+    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    let error = Error {
+        kind: ErrorKind::Throttled,
+        message: format!("too many tries failed lately; try again in {seconds} s"),
+        reason: Some("too-many-attempts".into()),
+    };
+    let mut response = super::respond(&error);
+    if let Ok(value) = HeaderValue::from_str(&seconds.max(1).to_string()) {
+        response
+            .headers_mut()
+            .insert(axum::http::header::RETRY_AFTER, value);
+    }
+    response.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn none(_: IpAddr) -> bool {
+        false
+    }
+
+    #[test]
+    fn a_host_is_a_name_or_an_address_of_the_local_network_at_the_port_listened_on() {
+        for host in [
+            "127.0.0.1:7878",
+            "localhost:7878",
+            "[::1]:7878",
+            "jukelet:7878",
+            "JUKELET.local:7878",
+            "music.lan:7878",
+            "jukebox.home:7878",
+            "jukebox.home.arpa:7878",
+            "node.internal:7878",
+            "app.localhost:7878",
+            "192.168.1.20:7878",
+            "10.0.0.5:7878",
+            "169.254.3.4:7878",
+            "[fd12::5]:7878",
+            "[fe80::1]:7878",
+        ] {
+            assert!(host_allowed(host, 7878, none), "{host}");
+        }
+        for host in [
+            // Another port, or none for a server that is not on port 80.
+            "127.0.0.1:7879",
+            "localhost",
+            "jukelet:07878",
+            // A name that public DNS gives out, as a page of another site that resolves its name to the node.
+            "evil.example:7878",
+            "jukelet.local.evil.example:7878",
+            "203.0.113.9:7878",
+            "[2001:db8::5]:7878",
+            "0.0.0.0:7878",
+            // What is not a name.
+            "jukelet_box:7878",
+            "a..lan:7878",
+            ".lan:7878",
+            "[::1:7878",
+            "[::1]x7878",
+            "",
+            ":7878",
+            "3232235777:7878",
+        ] {
+            assert!(!host_allowed(host, 7878, none), "{host}");
+        }
+        // A server on port 80 is named without one.
+        assert!(host_allowed("jukelet.lan", 80, none));
+        assert!(host_allowed("jukelet.lan:80", 80, none));
+        // An address of this machine, also a public one, as IPv6 addresses of a home often are.
+        let own = |address: IpAddr| address == "2001:db8::5".parse::<IpAddr>().unwrap();
+        assert!(host_allowed("[2001:db8::5]:7878", 7878, own));
+        assert!(!host_allowed("[2001:db8::6]:7878", 7878, own));
+    }
+
+    #[test]
+    fn an_origin_is_the_page_of_the_host_itself() {
+        assert_eq!(
+            same_origin("http://jukelet.lan:7878", "jukelet.lan:7878"),
+            Some(false)
+        );
+        assert_eq!(
+            same_origin("https://jukelet.lan:7878", "jukelet.lan:7878"),
+            Some(true)
+        );
+        assert_eq!(
+            same_origin("http://Jukelet.LAN:7878", "jukelet.lan:7878"),
+            Some(false)
+        );
+        for origin in [
+            "http://jukelet.lan:7879",
+            "http://jukelet.lan",
+            "http://evil.example",
+            "null",
+            "ws://jukelet.lan:7878",
+            "http://jukelet.lan:7878/",
+        ] {
+            assert_eq!(same_origin(origin, "jukelet.lan:7878"), None, "{origin}");
+        }
+    }
+
+    #[test]
+    fn a_sender_is_this_machine_a_link_or_on_a_network_of_an_interface() {
+        let network = Network::Fixed(vec![
+            Subnet {
+                address: "192.0.2.10".parse().unwrap(),
+                prefix: 24,
+            },
+            Subnet {
+                address: "2001:db8:1:2::10".parse().unwrap(),
+                prefix: 64,
+            },
+        ]);
+        for from in [
+            "127.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "169.254.7.7",
+            "fe80::7",
+            "192.0.2.77",
+            "::ffff:192.0.2.77",
+            "2001:db8:1:2::77",
+        ] {
+            assert!(network.reaches(from.parse().unwrap()), "{from}");
+        }
+        // Another network, private ranges included: it is not one of this machine's.
+        for from in [
+            "192.0.3.1",
+            "198.51.100.7",
+            "10.0.0.1",
+            "2001:db8:1:3::77",
+            "fd00::1",
+        ] {
+            assert!(!network.reaches(from.parse().unwrap()), "{from}");
+        }
+        assert!(network.own("192.0.2.10".parse().unwrap()));
+        assert!(!network.own("192.0.2.11".parse().unwrap()));
+    }
+
+    #[test]
+    fn the_session_cookie_is_found_among_others_and_set_as_a_browser_keeps_it_safe() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_static("theme=dark; jukelet-session=abc123 ; other=1"),
+        );
+        assert_eq!(cookie(&headers).as_deref(), Some("abc123"));
+        headers.insert(COOKIE, HeaderValue::from_static("jukelet-session-old=1"));
+        assert_eq!(cookie(&headers), None);
+        assert_eq!(
+            session_cookie("abc123", false),
+            "jukelet-session=abc123; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"
+        );
+        assert!(session_cookie("abc123", true).ends_with("; Secure"));
+        assert_eq!(
+            no_session_cookie(false),
+            "jukelet-session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+        );
+    }
+
+    #[test]
+    fn every_header_a_proxy_adds_is_refused() {
+        for name in [
+            "forwarded",
+            "x-forwarded-for",
+            "x-forwarded",
+            "forwarded-for",
+            "x-forwarded-host",
+            "via",
+            "x-real-ip",
+            "fastly-client-ip",
+            "x-original-forwarded-for",
+            "cf-connecting-ip",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                axum::http::HeaderName::from_static(name),
+                HeaderValue::from_static("192.0.2.1"),
+            );
+            assert!(forwarded(&headers), "{name}");
+        }
+        assert!(!forwarded(&HeaderMap::new()));
+    }
+
+    #[test]
+    fn failed_tries_make_the_next_wait_longer_and_longer() {
+        let mut throttle = Throttle::default();
+        let start = Instant::now();
+        let ada = [
+            Tried::Name("ada".into()),
+            Tried::sender("192.0.2.4".parse().unwrap()),
+        ];
+        for _ in 0..FREE {
+            assert_eq!(throttle.wait(&ada, start), None);
+            throttle.failed(&ada, start);
+        }
+        // The first failures cost nothing; the next waits a second, then two, then four.
+        assert_eq!(throttle.wait(&ada, start), None);
+        throttle.failed(&ada, start);
+        assert_eq!(throttle.wait(&ada, start), Some(Duration::from_secs(1)));
+        let later = start + Duration::from_secs(1);
+        assert_eq!(throttle.wait(&ada, later), None);
+        throttle.failed(&ada, later);
+        assert_eq!(throttle.wait(&ada, later), Some(Duration::from_secs(2)));
+        // The same name from elsewhere waits too, and the same sender for another name.
+        let elsewhere = [
+            Tried::Name("ada".into()),
+            Tried::sender("198.51.100.9".parse().unwrap()),
+        ];
+        assert_eq!(
+            throttle.wait(&elsewhere, later),
+            Some(Duration::from_secs(2))
+        );
+        let bob = [
+            Tried::Name("bob".into()),
+            Tried::sender("192.0.2.4".parse().unwrap()),
+        ];
+        assert_eq!(throttle.wait(&bob, later), Some(Duration::from_secs(2)));
+        // Many failures wait no longer than the longest.
+        for _ in 0..40 {
+            throttle.failed(&ada, later);
+        }
+        assert_eq!(throttle.wait(&ada, later), Some(LONGEST));
+        // A name that signs in is forgotten; its sender is not.
+        throttle.succeeded(&Tried::Name("ada".into()));
+        assert_eq!(throttle.wait(&[Tried::Name("ada".into())], later), None);
+        assert_eq!(throttle.wait(&bob, later), Some(LONGEST));
+        // One try of a name or a sender is checked at a time.
+        let cat = [
+            Tried::Name("cat".into()),
+            Tried::sender("198.51.100.20".parse().unwrap()),
+        ];
+        assert_eq!(throttle.begin(&cat, later), Ok(()));
+        assert_eq!(throttle.begin(&cat[..1], later), Err(CHECKED_AT_ONCE));
+        assert_eq!(throttle.begin(&cat[1..], later), Err(CHECKED_AT_ONCE));
+        throttle.end(&cat);
+        assert_eq!(throttle.begin(&cat[1..], later), Ok(()));
+        throttle.end(&cat[1..]);
+        assert_eq!(throttle.begin(&bob, later), Err(LONGEST));
+        // An hour after the last failure, everything is forgotten.
+        assert_eq!(throttle.wait(&bob, later + FORGOTTEN), None);
+        // An IPv6 sender is counted by its network.
+        assert_eq!(
+            Tried::sender("2001:db8:1:2::1".parse().unwrap()),
+            Tried::sender("2001:db8:1:2:ffff::9".parse().unwrap())
+        );
+        assert_ne!(
+            Tried::sender("2001:db8:1:2::1".parse().unwrap()),
+            Tried::sender("2001:db8:1:3::1".parse().unwrap())
+        );
+    }
+}

@@ -10,7 +10,7 @@
 
 use super::Node;
 use crate::audit;
-use crate::caller::Caller;
+use crate::caller::{Caller, ProfileScope};
 use crate::config::schema;
 use crate::history::read::{self as history_read, NotAPeriod, Period};
 use jukelet_api::account::{
@@ -61,7 +61,8 @@ impl Node {
     /// `surface.press`: a key of a surface was pressed by a client that sees its screen, with a gesture. What it leads
     /// to shows on the surface and in [`take_changes`](Self::take_changes). A dimmed surface wakes and the key acts at
     /// once: a client says which gesture it means, so no key waits for a second press.
-    pub fn press(&mut self, _caller: &Caller, press: &Press) -> Result<(), Error> {
+    pub fn press(&mut self, caller: &Caller, press: &Press) -> Result<(), Error> {
+        crate::permissions::check::<Press>(caller, None)?;
         let (surface, keys) = self.surface(&press.surface)?;
         let count = u32::from(keys.rows) * u32::from(keys.columns);
         if press.key >= count {
@@ -90,7 +91,8 @@ impl Node {
     }
 
     /// `surface.screen`: what a surface shows now.
-    pub fn screen(&self, _caller: &Caller, query: &Screen) -> Result<Shown, Error> {
+    pub fn screen(&self, caller: &Caller, query: &Screen) -> Result<Shown, Error> {
+        crate::permissions::check::<Screen>(caller, None)?;
         let (surface, _) = self.surface(&query.surface)?;
         self.screens.get(&surface).cloned().ok_or_else(|| Error {
             kind: ErrorKind::Unavailable,
@@ -101,6 +103,7 @@ impl Node {
 
     /// `playback.now-playing`: what Jukelet plays on an output.
     pub fn now_playing(&self, caller: &Caller, query: &NowPlaying) -> Result<Playing, Error> {
+        crate::permissions::check::<NowPlaying>(caller, None)?;
         match self.playing.get(&query.output) {
             Some(now) => {
                 let mut now = now.clone();
@@ -128,7 +131,8 @@ impl Node {
     /// `playback.stop`: stop what Jukelet plays on an output. Of an item the output made audible, the output
     /// reports when it has stopped, and that report is what changes the tiles and the stream; an item that is still
     /// starting is over at once, without a mark. Stopping a silent output succeeds and changes nothing.
-    pub fn stop(&mut self, _caller: &Caller, stop: &Stop) -> Result<(), Error> {
+    pub fn stop(&mut self, caller: &Caller, stop: &Stop) -> Result<(), Error> {
+        crate::permissions::check::<Stop>(caller, None)?;
         if !self.playing.contains_key(&stop.output) {
             return Err(Error {
                 kind: ErrorKind::Unavailable,
@@ -144,7 +148,12 @@ impl Node {
     }
 
     /// `series.entries`: a series' list, and how far a profile got in each entry.
-    pub fn series_entries(&self, _caller: &Caller, query: &Entries) -> Result<Series, Error> {
+    pub fn series_entries(&self, caller: &Caller, query: &Entries) -> Result<Series, Error> {
+        crate::permissions::check::<Entries>(caller, None)?;
+        // The list of a series is what any screen shows; how far a profile got is that profile's history.
+        if let Some(profile) = &query.profile {
+            crate::permissions::may_view(caller, profile)?;
+        }
         let series = self
             .core
             .series(&query.series)
@@ -182,7 +191,8 @@ impl Node {
     }
 
     /// `progress.finish`: marks an item finished for a profile (F-PRG-5).
-    pub fn finish_progress(&mut self, _caller: &Caller, finish: &Finish) -> Result<(), Error> {
+    pub fn finish_progress(&mut self, caller: &Caller, finish: &Finish) -> Result<(), Error> {
+        crate::permissions::check::<Finish>(caller, None)?;
         self.known_profile(&finish.profile)?;
         if !self.core.knows(finish.item) && !self.core.in_series(finish.item) {
             return Err(Error {
@@ -199,8 +209,12 @@ impl Node {
         Ok(())
     }
 
-    /// `profile.favourites`: the favourites of a profile, the one it marked last first (F-ACT-14).
-    pub fn favourites(&self, _caller: &Caller, query: &Favourites) -> Result<FavouriteList, Error> {
+    /// `profile.favourites`: the favourites of a profile, the one it marked last first (F-ACT-14). They are read, as
+    /// they are marked, by a caller that may act as the profile: one that may view its history, or the owner of a
+    /// private profile, who may activate it.
+    pub fn favourites(&self, caller: &Caller, query: &Favourites) -> Result<FavouriteList, Error> {
+        crate::permissions::check::<Favourites>(caller, None)?;
+        crate::permissions::may_act_as(caller, &query.profile)?;
         self.known_profile(&query.profile)?;
         Ok(FavouriteList {
             profile: query.profile.clone(),
@@ -216,7 +230,9 @@ impl Node {
     /// `favourite.set`: marks an item as a favourite of a profile, or takes the mark away (D68). Only an item the node
     /// knows or an entry of a series is marked, as `progress.finish` takes them, so that a user can mark an episode no
     /// key shows; a mark is taken away also from one it no longer knows.
-    pub fn set_favourite(&mut self, _caller: &Caller, set: &SetFavourite) -> Result<(), Error> {
+    pub fn set_favourite(&mut self, caller: &Caller, set: &SetFavourite) -> Result<(), Error> {
+        crate::permissions::check::<SetFavourite>(caller, None)?;
+        crate::permissions::may_act_as(caller, &set.profile)?;
         self.known_profile(&set.profile)?;
         if set.favourite && !self.core.knows(set.item) && !self.core.in_series(set.item) {
             return Err(Error {
@@ -235,7 +251,8 @@ impl Node {
     }
 
     /// `series.step-back`: unfinishes the last entry of a series that a profile finished (D65).
-    pub fn step_back_series(&mut self, _caller: &Caller, step: &StepBack) -> Result<(), Error> {
+    pub fn step_back_series(&mut self, caller: &Caller, step: &StepBack) -> Result<(), Error> {
+        crate::permissions::check::<StepBack>(caller, None)?;
         self.known_series(&step.series)?;
         self.known_profile(&step.profile)?;
         self.step(Input::StepBackSeries {
@@ -247,7 +264,8 @@ impl Node {
     }
 
     /// `series.restart`: starts a series again for a profile (D65).
-    pub fn restart_series(&mut self, _caller: &Caller, restart: &Restart) -> Result<(), Error> {
+    pub fn restart_series(&mut self, caller: &Caller, restart: &Restart) -> Result<(), Error> {
+        crate::permissions::check::<Restart>(caller, None)?;
         self.known_series(&restart.series)?;
         self.known_profile(&restart.profile)?;
         self.step(Input::RestartSeries {
@@ -259,7 +277,8 @@ impl Node {
     }
 
     /// `series.refresh`: has a series listed from its source now (D63).
-    pub fn refresh_series(&mut self, _caller: &Caller, refresh: &Refresh) -> Result<(), Error> {
+    pub fn refresh_series(&mut self, caller: &Caller, refresh: &Refresh) -> Result<(), Error> {
+        crate::permissions::check::<Refresh>(caller, None)?;
         self.known_series(&refresh.series)?;
         self.step(Input::RefreshSeries {
             series: refresh.series.clone(),
@@ -290,9 +309,10 @@ impl Node {
     /// the ceiling of the volume keys and its rule, and for an item whether a rule denies it.
     pub fn explain_rules(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         query: &rules::Explain,
     ) -> Result<rules::Explained, Error> {
+        crate::permissions::check::<rules::Explain>(caller, None)?;
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
             message,
@@ -304,6 +324,8 @@ impl Node {
             .map(|active| &active.key)
             .expect("the core has an active profile for each station it runs");
         let profile = query.profile.as_ref().unwrap_or(active);
+        // The explanation holds the profile's counters, which are its statistics.
+        crate::permissions::may_view(caller, profile)?;
         if let Some(item) = query.item
             && !self.core.knows(item)
         {
@@ -361,7 +383,8 @@ impl Node {
     }
 
     /// `counters.reset`: sets a profile's count of a counter to 0 for today (D108).
-    pub fn reset_counter(&mut self, _caller: &Caller, reset: &rules::Reset) -> Result<(), Error> {
+    pub fn reset_counter(&mut self, caller: &Caller, reset: &rules::Reset) -> Result<(), Error> {
+        crate::permissions::check::<rules::Reset>(caller, None)?;
         self.known_profile(&reset.profile)?;
         let counter = (reset.counter.parse().ok())
             .filter(|counter| self.core.has_counter(counter))
@@ -382,6 +405,7 @@ impl Node {
     /// there (ADR 0010, F-BEH-1). Without a profile, the context is the active profile of the station the query names,
     /// or of the node's first station.
     pub fn explain(&self, caller: &Caller, query: &Explain) -> Result<Explained, Error> {
+        crate::permissions::check::<Explain>(caller, None)?;
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
             message,
@@ -474,6 +498,23 @@ impl Node {
     /// node runs it (see [`audit::Tracing`]): one the trail cannot record is not made, and one that is then not made
     /// after all gets a second entry that says so.
     pub fn change_configuration(&mut self, caller: &Caller, change: &Change) -> Result<(), Error> {
+        crate::permissions::check::<Change>(caller, None)?;
+        // A profile is private when it is one user's own; a member manages the others only. When the users cannot be
+        // read, every profile counts as private, so that a member is refused rather than let through.
+        let private: Option<BTreeSet<String>> = match caller.grants().manage_profiles {
+            ProfileScope::Public => (self.users.list().ok()).map(|users| {
+                (users.into_iter())
+                    .flat_map(|user| user.own_profiles)
+                    .map(|profile| profile.to_string())
+                    .collect()
+            }),
+            ProfileScope::None | ProfileScope::Every => Some(BTreeSet::new()),
+        };
+        crate::permissions::may_edit(caller, &change.edits, |profile| {
+            private
+                .as_ref()
+                .is_none_or(|private| private.contains(profile))
+        })?;
         // A change of no edits changes nothing.
         if change.edits.is_empty() {
             return self.change_managed_layer(change);
@@ -522,7 +563,8 @@ impl Node {
     }
 
     /// `config.overrides`: what the managed layer overrides in the layers below it.
-    pub fn overrides(&mut self, _caller: &Caller) -> Result<Overridden, Error> {
+    pub fn overrides(&mut self, caller: &Caller) -> Result<Overridden, Error> {
+        crate::permissions::check::<jukelet_api::config::Overrides>(caller, None)?;
         let Some(mut configuration) = self.configuration.take() else {
             return Err(no_managed_layer());
         };
@@ -536,9 +578,10 @@ impl Node {
     /// a managed layer.
     pub fn config_schema(
         &self,
-        _caller: &Caller,
+        caller: &Caller,
         query: &ConfigSchema,
     ) -> Result<serde_json::Value, Error> {
+        crate::permissions::check::<ConfigSchema>(caller, None)?;
         schema::answer(query.section.as_deref()).map_err(|refused| Error {
             kind: ErrorKind::Validation,
             message: refused.to_string(),
@@ -548,6 +591,7 @@ impl Node {
 
     /// `station.profile`: the active profile of a station, and those that can be chosen there.
     pub fn station_profile(&self, caller: &Caller, query: &Profile) -> Result<Profiles, Error> {
+        crate::permissions::check::<Profile>(caller, None)?;
         self.station(&query.station)?;
         let mut profiles = self.profiles(&query.station);
         // A private profile active on the station reads `private` for a caller that may not be told of it, as the
@@ -562,7 +606,8 @@ impl Node {
     }
 
     /// `station.mode`: the mode active on the station, and the modes it can start (D157).
-    pub fn station_mode(&self, _caller: &Caller, query: &Mode) -> Result<Modes, Error> {
+    pub fn station_mode(&self, caller: &Caller, query: &Mode) -> Result<Modes, Error> {
+        crate::permissions::check::<Mode>(caller, None)?;
         self.station(&query.station)?;
         let active = (self.core.mode(&query.station)).map(|(mode, until_ms)| ActiveMode {
             key: mode.key.clone(),
@@ -584,7 +629,8 @@ impl Node {
 
     /// `station.start-mode`: makes a mode the station's active one (D158). What it leads to shows on the surfaces and in
     /// [`take_changes`](Self::take_changes).
-    pub fn start_mode(&mut self, _caller: &Caller, start: &StartMode) -> Result<(), Error> {
+    pub fn start_mode(&mut self, caller: &Caller, start: &StartMode) -> Result<(), Error> {
+        crate::permissions::check::<StartMode>(caller, None)?;
         self.station(&start.station)?;
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
@@ -613,7 +659,8 @@ impl Node {
     }
 
     /// `station.stop-mode`: ends the station's active mode, if it has one (D158).
-    pub fn stop_mode(&mut self, _caller: &Caller, stop: &StopMode) -> Result<(), Error> {
+    pub fn stop_mode(&mut self, caller: &Caller, stop: &StopMode) -> Result<(), Error> {
+        crate::permissions::check::<StopMode>(caller, None)?;
         self.station(&stop.station)?;
         self.step(Input::StopMode {
             station: stop.station.clone(),
@@ -627,9 +674,10 @@ impl Node {
     /// or it ends. An entry the node cannot read is passed over and said in the log.
     pub fn station_blocked(
         &mut self,
-        _caller: &Caller,
+        caller: &Caller,
         query: &Blocked,
     ) -> Result<Interactions, Error> {
+        crate::permissions::check::<Blocked>(caller, None)?;
         self.station(&query.station)?;
         let mut from = query.after.map_or(1, |after| after.saturating_add(1));
         let mut blocked = Vec::new();
@@ -678,7 +726,8 @@ impl Node {
     /// entries of the station and the rule asked for; the journal is read until there are that many, it ends, or
     /// [`SCANNED_AT_ONCE`] entries were read, so that an answer takes the node's thread only so long. An entry the
     /// node cannot read is passed over and said in the log.
-    pub fn rules_log(&mut self, _caller: &Caller, query: &rules::Log) -> Result<Logged, Error> {
+    pub fn rules_log(&mut self, caller: &Caller, query: &rules::Log) -> Result<Logged, Error> {
+        crate::permissions::check::<rules::Log>(caller, None)?;
         // The station is a filter only: the log keeps the entries of a station the configuration no longer has.
         let mut from = query.after.map_or(1, |after| after.saturating_add(1));
         let mut entries: Vec<LogEntry> = Vec::new();
@@ -731,13 +780,7 @@ impl Node {
     /// Only a caller that may administer the node reads it, as the trail says who did what (ADR 0013's administrator,
     /// and with a token its administration scope). An entry the node cannot read is passed over and said in the log.
     pub fn audit_log(&mut self, caller: &Caller, query: &AuditLog) -> Result<Trail, Error> {
-        if !caller.grants().administer {
-            return Err(Error {
-                kind: ErrorKind::Permission,
-                message: "the audit trail is read only by those who may administer the node".into(),
-                reason: Some("administration-needed".into()),
-            });
-        }
+        crate::permissions::check::<AuditLog>(caller, None)?;
         let from = query.after.map_or(1, |after| after.saturating_add(1));
         let read =
             (self.store.read(audit::JOURNAL, from, AUDITED_AT_ONCE)).map_err(|error| Error {
@@ -782,6 +825,7 @@ impl Node {
         caller: &Caller,
         query: &HistoryList,
     ) -> Result<Listened, Error> {
+        crate::permissions::check::<HistoryList>(caller, None)?;
         let profile = &query.profile;
         let recorded = (self.core.profile(profile))
             .filter(|_| caller.grants().see_profiles.allows(profile))
@@ -836,7 +880,8 @@ impl Node {
 
     /// `screen.users`: the profiles that use a screen of the library: those selectable on a station of the node that
     /// have it (F-SCR-1, D31).
-    pub fn screen_users(&self, _caller: &Caller, query: &Users) -> Result<Used, Error> {
+    pub fn screen_users(&self, caller: &Caller, query: &Users) -> Result<Used, Error> {
+        crate::permissions::check::<Users>(caller, None)?;
         let screen = &query.screen;
         if !self.config.screens.contains_key(screen) {
             return Err(Error {
@@ -860,6 +905,7 @@ impl Node {
     /// the caller may activate, which no station offers (F-PRF-3). What it leads to shows on the surfaces and in
     /// [`take_changes`](Self::take_changes).
     pub fn switch_profile(&mut self, caller: &Caller, switch: &SwitchProfile) -> Result<(), Error> {
+        crate::permissions::check::<SwitchProfile>(caller, None)?;
         self.station(&switch.station)?;
         let offered = (self.core.profiles(&switch.station))
             .and_then(|profiles| profiles.get(&switch.profile))
@@ -890,7 +936,8 @@ impl Node {
     /// output plays each item the node knows of a source (ADR 0015: "the same function, run without playing"). An
     /// output's column is what it declared. A source's row is a sample: the forms of the items the node knows of it
     /// now, which are those the configuration names and those listed for a screen that is still kept.
-    pub fn compatibility(&self, _caller: &Caller) -> Compatible {
+    pub fn compatibility(&self, caller: &Caller) -> Result<Compatible, Error> {
+        crate::permissions::check::<jukelet_api::node::Compatibility>(caller, None)?;
         // An output that is not attached has declared nothing: it has neither a column nor cells.
         let outputs: Vec<ConfigKey> = (self.playing.keys())
             .filter(|output| self.core.accepts(output).is_some())
@@ -1019,18 +1066,19 @@ impl Node {
                 })
             })
             .collect();
-        Compatible {
+        Ok(Compatible {
             sources,
             outputs,
             transformers: (self.transformers.iter().copied())
                 .map(transformer)
                 .collect(),
             cells,
-        }
+        })
     }
 
     /// `node.overview`: the surfaces and outputs of the node.
-    pub fn overview(&self, caller: &Caller) -> Described {
+    pub fn overview(&self, caller: &Caller) -> Result<Described, Error> {
+        crate::permissions::check::<jukelet_api::node::Overview>(caller, None)?;
         let surfaces = self
             .surfaces
             .values()
@@ -1063,7 +1111,7 @@ impl Node {
                 }
             })
             .collect();
-        Described {
+        Ok(Described {
             surfaces,
             stations: (self.config.stations.iter())
                 .map(|station| station.key.clone())
@@ -1109,7 +1157,7 @@ impl Node {
                         .collect(),
                 })
                 .collect(),
-        }
+        })
     }
 
     /// `source.search`: what a source's catalogue has for words a person typed, for a profile as it acts on a station,
@@ -1117,6 +1165,7 @@ impl Node {
     /// its requests a second, as for a page of its tree; what it found is not kept, and is not known to the node until
     /// a surface shows it.
     pub fn search(&mut self, caller: &Caller, query: &Search) -> Result<SearchPage, Error> {
+        crate::permissions::check::<Search>(caller, None)?;
         use jukelet_plugin_api::source::Source as _;
         use jukelet_plugin_api::types::Error as PluginError;
         let invalid = |reason: &str, message: String| Error {
@@ -1377,9 +1426,10 @@ impl Node {
     /// source does.
     pub fn begin_sign_in(
         &mut self,
-        _caller: &Caller,
+        caller: &Caller,
         begin: &BeginSignIn,
     ) -> Result<SignInBegun, Error> {
+        crate::permissions::check::<BeginSignIn>(caller, None)?;
         let (source, account) = (&begin.source, &begin.account);
         let begun = (self
             .account_of(source, account)?
@@ -1407,6 +1457,7 @@ impl Node {
         caller: &Caller,
         finish: &FinishSignIn,
     ) -> Result<SignInFinished, Error> {
+        crate::permissions::check::<FinishSignIn>(caller, None)?;
         use jukelet_plugin_api::source::AuthError;
         use jukelet_plugin_api::types::Error as PluginError;
         let (source, account) = (&finish.source, &finish.account);
@@ -1488,6 +1539,7 @@ impl Node {
     /// the source could not take away what it kept, which is then the refusal; the node asks its sources at its
     /// next step either way.
     pub fn sign_out(&mut self, caller: &Caller, out: &SignOut) -> Result<(), Error> {
+        crate::permissions::check::<SignOut>(caller, None)?;
         use jukelet_plugin_api::types::Error as PluginError;
         let (source, account) = (&out.source, &out.account);
         // A sign-in of an account, or of a whole source, that the configuration no longer names: no plugin runs
@@ -1560,7 +1612,8 @@ impl Node {
 
     /// `account.notices`: the accounts that are not signed in, those whose sign-in runs out within three weeks, as
     /// far as their source knows and a synchronised clock says, and those whose sign-in the source could not keep.
-    pub fn account_notices(&self, _caller: &Caller) -> Noticed {
+    pub fn account_notices(&self, caller: &Caller) -> Result<Noticed, Error> {
+        crate::permissions::check::<jukelet_api::account::Notices>(caller, None)?;
         // A clock that is not synchronised says nothing of how long a sign-in has left.
         let now = (self.clock.as_ref())
             .map(|clock| clock.read())
@@ -1689,7 +1742,7 @@ impl Node {
                 ),
             });
         }
-        Noticed { notices }
+        Ok(Noticed { notices })
     }
 
     /// The image of a tile as a PNG file, by the hash a screen names it with. An image never changes, so a

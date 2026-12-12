@@ -1,10 +1,10 @@
 //! Who asks the node: the caller of an operation of the API, and what it may do (ADR 0013, ADR 0023, ADR 0036).
 //!
-//! Every operation of the node's API is asked by a [`Caller`]: a user with a role, or whoever uses the API on the
-//! machine the node runs on. The caller names the profile it acts as and holds the grants its role gives. An
-//! operation decides from its caller what it may do, as ADR 0023 says every command handler does; what carries a
-//! request to the node, the HTTP server, the page of the demo or a program of the machine, only says who asks, so
-//! that every way in passes the same check.
+//! Every operation of the node's API is asked by a [`Caller`]: a user with a role, whoever uses the API on the machine
+//! the node runs on, or someone who has not signed in. The caller names the profile it acts as and holds the grants
+//! its role gives. An operation decides from its caller what it may do, as ADR 0023 says every command handler does,
+//! with [`crate::permissions`]; what carries a request to the node, the HTTP server, the page of the demo or a program
+//! of the machine, only says who asks, so that every way in passes the same check.
 //!
 //! The grants are worked out from the role in one place, [`Grants::of`], which is ADR 0013's table of permissions.
 //! A caller never holds more than its role gives: a narrower one, as a token whose scopes leave something out, is
@@ -69,11 +69,26 @@ impl Access {
     }
 }
 
+/// Which profiles a caller may manage (ADR 0013): create, change and remove in the configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ProfileScope {
+    /// None.
+    None,
+    /// The public ones: every profile that is no user's own private profile.
+    Public,
+    /// Every profile, private ones too.
+    Every,
+}
+
 /// What a caller may do: the permissions of ADR 0013 that operations of the API check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grants {
     /// May play, pause, stop and change the volume from the remote.
     pub control_playback: bool,
+    /// May edit screens, series and cards: what the surfaces show and what their keys do.
+    pub edit_screens: bool,
+    /// May edit rules and limits, and correct progress and counters.
+    pub edit_rules: bool,
     /// The private profiles the caller may make the active profile of a station (F-PRF-3).
     pub activate_private: Access,
     /// May lift a standing restriction until a time it chooses: an override (F-RULE-7, C-01).
@@ -81,6 +96,8 @@ pub struct Grants {
     /// The profiles whose history and statistics the caller may view (F-STAT-4). A query of history covers these
     /// profiles and no other.
     pub see_profiles: Access,
+    /// The profiles the caller may manage.
+    pub manage_profiles: ProfileScope,
     /// May manage users, tokens, plugins, sources, secrets and updates, and read the audit trail, which says who did
     /// what on the node.
     pub administer: bool,
@@ -93,26 +110,28 @@ impl Grants {
     /// | Grant | Administrator | Member | Guest |
     /// |---|---|---|---|
     /// | control playback | yes | yes | no, as parties do not exist |
+    /// | edit screens, series and cards | yes | yes | no |
+    /// | edit rules and limits; correct progress and counters | yes | yes | no |
     /// | activate private profiles | own and permitted | own | none |
     /// | override standing restrictions | yes | yes | no |
     /// | see profiles (view history and statistics) | every | permitted | none |
+    /// | manage profiles | every | public | none |
     /// | administer (manage users, tokens, plugins, sources, secrets, updates; read the audit trail) | yes | no | no |
-    ///
-    /// The other rows of ADR 0013's table become grants when an operation checks them.
     pub fn of(role: Role, own: &Access, permitted: &Access) -> Self {
         match role {
             Role::Administrator => Self {
-                control_playback: true,
                 activate_private: own.or(permitted),
-                override_restrictions: true,
                 see_profiles: Access::Every,
-                administer: true,
+                ..Self::every()
             },
             Role::Member => Self {
                 control_playback: true,
+                edit_screens: true,
+                edit_rules: true,
                 activate_private: own.clone(),
                 override_restrictions: true,
                 see_profiles: permitted.clone(),
+                manage_profiles: ProfileScope::Public,
                 administer: false,
             },
             Role::Guest => Self::none(),
@@ -123,9 +142,12 @@ impl Grants {
     pub fn none() -> Self {
         Self {
             control_playback: false,
+            edit_screens: false,
+            edit_rules: false,
             activate_private: Access::none(),
             override_restrictions: false,
             see_profiles: Access::none(),
+            manage_profiles: ProfileScope::None,
             administer: false,
         }
     }
@@ -134,33 +156,47 @@ impl Grants {
     pub fn every() -> Self {
         Self {
             control_playback: true,
+            edit_screens: true,
+            edit_rules: true,
             activate_private: Access::Every,
             override_restrictions: true,
             see_profiles: Access::Every,
+            manage_profiles: ProfileScope::Every,
             administer: true,
         }
     }
 
     /// Whether a caller with these grants may act as a profile: one whose history it may view, or a private one it
     /// may activate. What a caller plays goes into its acting profile's history.
-    fn may_act_as(&self, profile: &ConfigKey) -> bool {
+    pub fn may_act_as(&self, profile: &ConfigKey) -> bool {
         self.see_profiles.allows(profile) || self.activate_private.allows(profile)
+    }
+
+    /// Whether these grants let a caller change some part of the configuration.
+    pub fn may_edit(&self) -> bool {
+        self.edit_screens
+            || self.edit_rules
+            || self.manage_profiles != ProfileScope::None
+            || self.administer
     }
 
     /// What these grants and `limit` both give.
     fn and(&self, limit: &Self) -> Self {
         Self {
             control_playback: self.control_playback && limit.control_playback,
+            edit_screens: self.edit_screens && limit.edit_screens,
+            edit_rules: self.edit_rules && limit.edit_rules,
             activate_private: self.activate_private.and(&limit.activate_private),
             override_restrictions: self.override_restrictions && limit.override_restrictions,
             see_profiles: self.see_profiles.and(&limit.see_profiles),
+            manage_profiles: self.manage_profiles.min(limit.manage_profiles),
             administer: self.administer && limit.administer,
         }
     }
 }
 
-/// Who asks for an operation of the API: a user, or whoever uses the API on this machine; the profile it acts as;
-/// and what it may do.
+/// Who asks for an operation of the API: a user, whoever uses the API on this machine, or someone who has not signed
+/// in; the profile it acts as; and what it may do.
 ///
 /// A caller does not answer as its role: its role decides its grants when it is made, and an operation decides from
 /// the grants. A narrower caller, as a token's, has fewer grants and the same role, so a decision taken from the role
@@ -172,19 +208,38 @@ pub struct Caller {
     integration: Option<ConfigKey>,
     acting_profile: Option<ConfigKey>,
     grants: Grants,
+    /// Whether the caller has not signed in: no user, and not this machine.
+    anonymous: bool,
+    /// The session the user asks in, by the hash the node keeps it under, if it asks in one.
+    session: Option<String>,
 }
 
 impl Caller {
-    /// Whoever uses the API on the machine the node runs on, where the API listens until users can sign in: the
-    /// administrator's role without a user, permitted every profile, so it may do everything. Who has the machine
-    /// has the configuration and the identity data too, which the API could not keep from them. It acts as no
-    /// profile of its own, so what it plays belongs to the household's profile.
+    /// Whoever uses the API on the machine the node runs on without signing in: the administrator's role without a
+    /// user, permitted every profile, so it may do everything. Who has the machine has the configuration and the
+    /// identity data too, which the API could not keep from them. It acts as no profile of its own, so what it plays
+    /// belongs to the household's profile.
     pub fn local() -> Self {
         Self {
             user: None,
             integration: None,
             acting_profile: None,
             grants: Grants::of(Role::Administrator, &Access::none(), &Access::Every),
+            anonymous: false,
+            session: None,
+        }
+    }
+
+    /// Someone who reached the API from another machine and has not signed in: no user, granted nothing, and refused
+    /// every operation but those open to anyone (ADR 0023).
+    pub fn anonymous() -> Self {
+        Self {
+            user: None,
+            integration: None,
+            acting_profile: None,
+            grants: Grants::none(),
+            anonymous: true,
+            session: None,
         }
     }
 
@@ -202,6 +257,8 @@ impl Caller {
                 control_playback: true,
                 ..Grants::none()
             },
+            anonymous: false,
+            session: None,
         }
     }
 
@@ -229,7 +286,16 @@ impl Caller {
             integration: None,
             acting_profile,
             grants,
+            anonymous: false,
+            session: None,
         })
+    }
+
+    /// The same caller, asking in the session the node keeps under the hash `session`.
+    #[must_use]
+    pub fn in_session(mut self, session: impl Into<String>) -> Self {
+        self.session = Some(session.into());
+        self
     }
 
     /// The same caller with only what both its grants and `limit` give, as for a request made with a token whose
@@ -244,7 +310,7 @@ impl Caller {
         self
     }
 
-    /// The user who asks; none for whoever uses the API on this machine.
+    /// The user who asks; none for whoever uses the API on this machine, and for someone who has not signed in.
     pub fn user_name(&self) -> Option<&str> {
         self.user.as_deref()
     }
@@ -252,6 +318,16 @@ impl Caller {
     /// The key of the integration that asks; none for a person.
     pub fn integration_key(&self) -> Option<&ConfigKey> {
         self.integration.as_ref()
+    }
+
+    /// Whether the caller has not signed in: neither a user nor this machine.
+    pub fn is_anonymous(&self) -> bool {
+        self.anonymous
+    }
+
+    /// The hash of the session the user asks in, if it asks in one.
+    pub fn session(&self) -> Option<&str> {
+        self.session.as_deref()
     }
 
     /// The profile the caller acts as, which owns what it plays; none for the household's profile.

@@ -101,7 +101,7 @@ fn the_matrix_is_made_of_what_sources_offer_and_outputs_declare() {
         codecs: Vec::new(),
     };
     assert_eq!(
-        home.node.compatibility(&Caller::local()),
+        home.node.compatibility(&Caller::local()).unwrap(),
         Compatible {
             sources: vec![offers.clone()],
             outputs: vec![tab(&[])],
@@ -124,7 +124,7 @@ fn the_matrix_is_made_of_what_sources_offer_and_outputs_declare() {
 
     let home = household(&with_the_service());
     assert_eq!(
-        home.node.compatibility(&Caller::local()),
+        home.node.compatibility(&Caller::local()).unwrap(),
         Compatible {
             sources: vec![offers],
             outputs: vec![tab(&["spotify"])],
@@ -160,7 +160,7 @@ fn the_matrix_names_transformers_and_encodings_and_what_it_cannot_say() {
     let plugins = Simulators::default();
     let node = jukelet_host::node::Node::start(&config, &plugins, Some("http://127.0.0.1:9"))
         .expect("the node starts");
-    let matrix = node.compatibility(&Caller::local());
+    let matrix = node.compatibility(&Caller::local()).unwrap();
     assert_eq!(matrix.transformers, ["file-server", "stream-proxy"]);
     assert_eq!(
         matrix.sources[1],
@@ -245,7 +245,12 @@ fn a_container_the_output_does_not_play_whole_is_entered_and_not_unavailable() {
     let mut home = start(&playing);
     assert_eq!(home.key(0, 2), drawn(None, "Kind of Blue", Live::Idle));
     let cell = |home: &Household| {
-        let cell = home.node.compatibility(&Caller::local()).cells.remove(0);
+        let cell = home
+            .node
+            .compatibility(&Caller::local())
+            .unwrap()
+            .cells
+            .remove(0);
         (
             cell.plays,
             cell.playable,
@@ -303,7 +308,7 @@ fn a_source_whose_placed_items_are_not_described_is_told_from_one_with_nothing_p
             "      away: { order: 50, item: { source: lost, path: nowhere }, label: \"Away\" }\n      gone:",
         );
     let home = household(&document);
-    let matrix = home.node.compatibility(&Caller::local());
+    let matrix = home.node.compatibility(&Caller::local()).unwrap();
     let said: Vec<_> = (matrix.sources.iter())
         .map(|source| (source.source.to_string(), source.items, source.undescribed))
         .collect();

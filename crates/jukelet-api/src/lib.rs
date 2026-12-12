@@ -8,6 +8,7 @@
 //! - A **query** reads: `GET /api/v1/queries/{name}` with the query's fields as parameters.
 //! - The **stream** at `/api/v1/stream` carries events to subscribed clients ([`stream`]).
 //! - Every operation can fail with an [`error::Error`].
+//! - Every operation says who may call it ([`Permission`]); a browser signs in with a [`session`].
 //!
 //! Field and variant names are in kebab case, as in configuration documents.
 //!
@@ -27,17 +28,20 @@ pub mod error;
 pub mod favourite;
 pub mod history;
 pub mod node;
+pub mod permission;
 pub mod playback;
 pub mod rules;
 pub mod screen;
 pub mod search;
 pub mod series;
+pub mod session;
 pub mod setup;
 pub mod station;
 pub mod stream;
 pub mod surface;
 pub mod user;
 
+pub use permission::Permission;
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -56,6 +60,9 @@ pub enum Kind {
 pub trait Operation: Serialize + DeserializeOwned + JsonSchema {
     const NAME: &'static str;
     const KIND: Kind;
+    /// Who may call the operation. The node refuses every other caller: one who has not signed in as not signed in,
+    /// any other as not permitted.
+    const PERMISSION: Permission;
     /// What a successful call returns.
     type Output: Serialize + DeserializeOwned + JsonSchema;
 }

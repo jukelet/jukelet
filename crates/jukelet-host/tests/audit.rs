@@ -572,6 +572,68 @@ fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code
     assert!(!json.contains(&code.replace('-', "")), "{json}");
 }
 
+/// A change of the users that its caller may not ask for is refused before anything is written: a member that makes,
+/// takes away or changes another user, and nobody that sets up a node that has its administrator, leave no entry.
+#[test]
+fn a_change_of_users_refused_to_its_caller_is_not_written() {
+    let mut home = household(HOUSEHOLD);
+    let node = &mut home.node;
+    let local = Caller::local();
+    node.use_users(Users::in_memory());
+    let code = setup_code(node);
+    let setup = FinishSetup {
+        code,
+        name: "ada".into(),
+        password: PASSWORDS[0].into(),
+    };
+    node.finish_setup(&local, &setup).unwrap();
+    let create = |name: &str, role| CreateUser {
+        name: name.into(),
+        role,
+        password: PASSWORDS[1].into(),
+    };
+    node.create_user(&local, &create("bob", UserRole::Member))
+        .unwrap();
+    let before = said(node);
+    // The setup code, the setup, and Bob.
+    assert_eq!(before.len(), 3, "{before:?}");
+
+    let bob = user("bob", Role::Member);
+    let refusals = [
+        node.create_user(&bob, &create("cat", UserRole::Administrator))
+            .unwrap_err(),
+        node.remove_user(&bob, &RemoveUser { name: "ada".into() })
+            .unwrap_err(),
+        node.set_user_role(
+            &bob,
+            &SetRole {
+                name: "bob".into(),
+                role: UserRole::Administrator,
+            },
+        )
+        .unwrap_err(),
+        node.set_user_password(
+            &bob,
+            &SetPassword {
+                name: "ada".into(),
+                password: PASSWORDS[2].into(),
+            },
+        )
+        .unwrap_err(),
+        node.finish_setup(&Caller::anonymous(), &setup).unwrap_err(),
+    ];
+    for refused in &refusals {
+        assert!(
+            matches!(
+                refused.kind,
+                ErrorKind::Permission | ErrorKind::Authentication
+            ),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(said(node), before);
+}
+
 /// A change of the users is written before the users are kept, and one the trail cannot record is not made: no setup,
 /// no user, no role and no password that the trail does not have.
 #[test]

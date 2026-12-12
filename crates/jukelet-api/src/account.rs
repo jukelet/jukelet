@@ -4,7 +4,7 @@
 //! It is begun for one account of one source, a person signs in at the service in a browser, and it is finished with
 //! what the browser was sent back with.
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -26,6 +26,7 @@ pub struct BeginSignIn {
 impl Operation for BeginSignIn {
     const NAME: &'static str = "account.sign-in.begin";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
     type Output = SignInBegun;
 }
 
@@ -81,6 +82,7 @@ impl core::fmt::Debug for FinishSignIn {
 impl Operation for FinishSignIn {
     const NAME: &'static str = "account.sign-in.finish";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
     type Output = SignInFinished;
 }
 
@@ -123,6 +125,7 @@ pub struct SignOut {
 impl Operation for SignOut {
     const NAME: &'static str = "account.sign-out";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
     type Output = ();
 }
 
@@ -134,6 +137,7 @@ pub struct Notices {}
 impl Operation for Notices {
     const NAME: &'static str = "account.notices";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::Administer;
     type Output = Noticed;
 }
 

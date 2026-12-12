@@ -16,31 +16,39 @@
 //! an error for the client, so a plugin that hangs does not hang the server with it. A watchdog on a thread of its
 //! own names a plugin call that holds the node ([`crate::watch`]), in the log and in that error.
 //!
-//! **Who may call.** Nobody can sign in yet (ADR 0023), so the API serves the machine it runs on and nobody else: it
-//! listens on a loopback address only, and it refuses requests from another address, requests a proxy passed on
-//! (ADR 0023) and requests that a web page of another site makes a browser send (NF-SEC-3). Every request it lets
-//! through is asked as [`Caller::local`], whoever uses this machine; the node's operations decide from the caller what
-//! it may do. Serving the API to the local network (NF-SEC-8) waits for
-//! sign-in; the one thing the server can serve there is media, as the next paragraph says.
+//! **Who may call** (ADR 0023, NF-SEC-8). The API serves this machine and its local network: it may listen on every
+//! interface, and it refuses senders that are not on a network of one of them, requests a proxy passed on and
+//! requests that a web page of another site makes a browser send (NF-SEC-3), as [`access`] says. A user signs in with
+//! a name and a password and asks with the cookie of its session ([`sessions`]); a program of this machine that does
+//! not sign in asks as [`Caller::local`], whoever uses this machine; anyone else asks as nobody, who may sign in and,
+//! while the node has no user, set up its first. The node's operations decide from the caller what it may do
+//! (`crate::permissions`); the server asks the same before it reads a request, so that what a caller may not call
+//! tells it nothing. Pages and their files are anyone's; tiles, media and the stream need a caller.
 //!
-//! **Media on the local network** (decision D1 of `plan-0.1.md`): a network speaker cannot fetch from the machine's
-//! loopback address, so the server can listen on a second address, on the local network, that serves
-//! `GET /media/{name}` and nothing else, to senders on IPv4 loopback, private and link-local addresses and IPv6
-//! unique local and link-local ones; a global IPv6 address is not taken for the local network. The names are
-//! unguessable: a hash of the file's path, or the stream's URL, with a secret the node draws when it starts, so that
-//! only a file or a stream the node handed to an output can be fetched, and only by name. A stream's name makes the
-//! node fetch from the internet, so the names are as much a secret as the files'.
+//! **Media on the local network**: a network speaker has no session, so the server can listen on a second address, on
+//! the local network, that serves `GET /media/{name}` and nothing else, to senders on IPv4 loopback, private and
+//! link-local addresses and IPv6 unique local and link-local ones; a global IPv6 address is not taken for the local
+//! network. The names are unguessable: a hash of the file's path, or the stream's URL, with a secret the node draws
+//! when it starts, so that only a file or a stream the node handed to an output can be fetched, and only by name. A
+//! stream's name makes the node fetch from the internet, so the names are as much a secret as the files'.
+
+mod access;
+mod sessions;
+
+pub use access::Local;
 
 use crate::caller::Caller;
 use crate::node::{Media, Node};
+use crate::users::Users as KeptUsers;
 use crate::watch::{self, Watch};
+use access::{Access, Asked, Network};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
 use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
-    CONTENT_TYPE, HOST, ORIGIN, RANGE,
+    CONTENT_TYPE, HOST, RANGE,
 };
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::middleware::{self, Next};
@@ -56,12 +64,13 @@ use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
+use jukelet_api::session::{SessionSignIn, SessionSignOut, SessionStatus};
 use jukelet_api::setup::{FinishSetup, SetupStatus, ShowSetupCode};
 use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
 use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
-use jukelet_api::{Operation, VERSION};
+use jukelet_api::{Kind, Operation, VERSION};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::io::SeekFrom;
@@ -110,6 +119,8 @@ enum Ask {
     Note(String),
     /// A line of the log's detailed level, which the node leaves out unless asked for it (NF-OBS-2).
     Detail(String),
+    /// Whether the node waits for its first administrator; asking makes its setup code and says it, if it has none.
+    SetupNeeded(oneshot::Sender<Result<bool, Error>>),
 }
 
 /// An operation of the API, with the place for its answer.
@@ -207,6 +218,38 @@ struct Api {
     changes: broadcast::Sender<Message>,
     /// The plugin call the node is in, to name one that holds it.
     watch: Watch,
+    access: Arc<Access>,
+}
+
+/// Where and how the server listens.
+#[derive(Debug, Clone)]
+pub struct Listen {
+    /// The address of the API: a loopback address for this machine only, or an address of the local network.
+    /// `[::]` is every interface of both families, and `0.0.0.0` every IPv4 one. Port 0 asks the system for a free
+    /// port.
+    pub address: SocketAddr,
+    /// Where the pages of the WebUI come from.
+    pub pages: Pages,
+    /// An address on the local network at which local files the node hands to outputs are served too, as
+    /// [`Server::start_with_media`] says.
+    pub media: Option<SocketAddr>,
+    /// An address on the local network at which incoming webhooks are taken, as [`Server::start_listening`] says.
+    pub hooks: Option<SocketAddr>,
+    /// How a program of this machine that does not sign in is taken.
+    pub local: Local,
+}
+
+impl Listen {
+    /// The API at `address`, without pages, media, webhooks, and with this machine trusted.
+    pub fn at(address: SocketAddr) -> Self {
+        Self {
+            address,
+            pages: Pages::None,
+            media: None,
+            hooks: None,
+            local: Local::Trusted,
+        }
+    }
 }
 
 /// A running server with its node.
@@ -221,8 +264,8 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts a node on a thread of its own and serves its API at `address`, which must be a loopback address.
-    /// Port 0 asks the system for a free port; [`address`](Self::address) says which it gave.
+    /// Starts a node on a thread of its own and serves its API at `address`, as [`Listen::address`] says. Port 0 asks
+    /// the system for a free port; [`address`](Self::address) says which it gave.
     ///
     /// `start` runs on the node's thread and returns the node with what to do on every tick. It is a function
     /// because a node and its plugins live on one thread and cannot be handed to another. It is given the
@@ -269,13 +312,29 @@ impl Server {
         hooks: Option<SocketAddr>,
         start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
     ) -> Result<Self, Vec<String>> {
-        if !address.ip().is_loopback() {
-            return Err(vec![format!(
-                "the API listens on this machine only until sign-in exists; {} is not a loopback address",
-                address.ip()
-            )]);
-        }
-        let listener = std::net::TcpListener::bind(address)
+        let listen = Listen {
+            address,
+            pages,
+            media,
+            hooks,
+            local: Local::Trusted,
+        };
+        Self::start_with(listen, start)
+    }
+
+    /// As [`start_listening`](Self::start_listening), as `listen` says.
+    pub fn start_with(
+        listen: Listen,
+        start: impl FnOnce(&str) -> Result<(Node, Tick), Vec<String>> + Send + 'static,
+    ) -> Result<Self, Vec<String>> {
+        let Listen {
+            address,
+            pages,
+            media,
+            hooks,
+            local,
+        } = listen;
+        let listener = bind(address)
             .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
             .map_err(|error| vec![format!("cannot listen on {address}: {error}")])?;
         let address = listener
@@ -320,14 +379,19 @@ impl Server {
         };
         let hooks_address = hooks.as_ref().map(|(_, named)| *named);
         let media_address = media.as_ref().map(|(_, named)| *named);
+        // Without a listener of their own, files are fetched from the API, at an address of this machine: only
+        // outputs on this machine fetch them, as only they reach that address and the API asks the others to sign in.
         let media_base = match &media {
             Some((_, named)) => format!("http://{named}/media"),
+            None if address.ip().is_unspecified() => {
+                format!("http://127.0.0.1:{}/media", address.port())
+            }
             None => format!("http://{address}/media"),
         };
 
         let (asks, inbox) = mpsc::channel::<Ask>();
         let (changes, _) = broadcast::channel::<Message>(256);
-        let (started, starting) = mpsc::channel::<Result<(), Vec<String>>>();
+        let (started, starting) = mpsc::channel::<Result<KeptUsers, Vec<String>>>();
         let outbox = changes.clone();
         let watch = Watch::default();
         let ended = Arc::new(AtomicBool::new(false));
@@ -339,13 +403,13 @@ impl Server {
             watched.watch_this_thread();
             match start(&media_base) {
                 Ok((node, tick)) => {
-                    let _ = started.send(Ok(()));
+                    let _ = started.send(Ok(node.users()));
                     run(node, tick, &inbox, &outbox);
                 }
                 Err(problems) => drop(started.send(Err(problems))),
             };
         });
-        starting
+        let users = starting
             .recv()
             .unwrap_or_else(|_| Err(vec!["the node stopped while it was starting".into()]))?;
 
@@ -354,6 +418,7 @@ impl Server {
             node: asks,
             changes,
             watch,
+            access: Arc::new(Access::new(users, address.port(), local, Network::system())),
         };
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -371,7 +436,7 @@ impl Server {
                 let hooks_api = api.clone();
                 let hooks_ended = ended.clone();
                 let api_service =
-                    router(api, address, pages).into_make_service_with_connect_info::<SocketAddr>();
+                    router(api, pages).into_make_service_with_connect_info::<SocketAddr>();
                 let api_serving =
                     axum::serve(listener, api_service).with_graceful_shutdown(until(ended.clone()));
                 // The same for the API's own `/media` and its streams to clients: a moment, then cut.
@@ -436,6 +501,21 @@ impl Server {
         self.address
     }
 
+    /// Where a program of this machine reaches the API: a loopback address for a server of every interface.
+    pub fn local_address(&self) -> SocketAddr {
+        match self.address.ip().is_unspecified() {
+            true => SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, self.address.port())),
+            false => self.address,
+        }
+    }
+
+    /// Where others of the local network reach the API, if they do: the address it listens at, or for an address of
+    /// every interface this machine's address on its local network as it is now, as for media; nothing for a loopback
+    /// address.
+    pub fn network_address(&self) -> Option<SocketAddr> {
+        (!self.address.ip().is_loopback()).then(|| named_now(self.address))
+    }
+
     /// Where outputs on the local network fetch the files the node hands them, if the server listens there too: the
     /// address it listens at, or for an address of every interface this machine's address on its local network as it
     /// is now, which the node finds again for each file it hands out; the unspecified address while there is none.
@@ -498,6 +578,7 @@ fn run(
             Ok(Ask::Webhook(token, answer)) => drop(answer.send(node.call_webhook(&token))),
             Ok(Ask::Note(line)) => node.note(line),
             Ok(Ask::Detail(line)) => node.note_detail(line),
+            Ok(Ask::SetupNeeded(answer)) => drop(answer.send(node.needs_setup())),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             // The server stopped: where every session is in its item is kept before the node ends (ADR 0012). The
             // tick runs once more, so that what the stop logged is printed as every other line of the node is.
@@ -557,8 +638,8 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::Users(query, answer) => {
             drop(answer.send(node.screen_users(caller, &query).map(json)))
         }
-        Call::Overview(answer) => drop(answer.send(Ok(json(node.overview(caller))))),
-        Call::Compatibility(answer) => drop(answer.send(Ok(json(node.compatibility(caller))))),
+        Call::Overview(answer) => drop(answer.send(node.overview(caller).map(json))),
+        Call::Compatibility(answer) => drop(answer.send(node.compatibility(caller).map(json))),
         Call::BeginSignIn(begin, answer) => {
             drop(answer.send(node.begin_sign_in(caller, &begin).map(json)))
         }
@@ -566,7 +647,7 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::FinishSignIn(finish, answer) => {
             drop(answer.send(node.finish_sign_in(caller, &finish).map(json)))
         }
-        Call::AccountNotices(answer) => drop(answer.send(Ok(json(node.account_notices(caller))))),
+        Call::AccountNotices(answer) => drop(answer.send(node.account_notices(caller).map(json))),
         Call::ConfigChange(change, answer) => {
             drop(answer.send(node.change_configuration(caller, &change)))
         }
@@ -658,19 +739,62 @@ fn json(value: impl Serialize) -> serde_json::Value {
     serde_json::to_value(value).expect("the types of the API are plain data")
 }
 
-fn router(api: Api, address: SocketAddr, pages: Pages) -> Router {
+/// Opens the listener of the API at `address`. `[::]` takes both families where the system can, and every IPv4
+/// interface where it has no IPv6.
+fn bind(address: SocketAddr) -> std::io::Result<std::net::TcpListener> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    if !(address.is_ipv6() && address.ip().is_unspecified()) {
+        return std::net::TcpListener::bind(address);
+    }
+    let both = (|| {
+        let socket = Socket::new(Domain::IPV6, Type::STREAM, Some(Protocol::TCP))?;
+        socket.set_only_v6(false)?;
+        // As the standard library does on Unix: a node started again at once takes its port again.
+        #[cfg(unix)]
+        socket.set_reuse_address(true)?;
+        socket.bind(&address.into())?;
+        socket.listen(1024)?;
+        Ok::<_, std::io::Error>(std::net::TcpListener::from(socket))
+    })();
+    both.or_else(|_| std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, address.port())))
+}
+
+fn router(api: Api, pages: Pages) -> Router {
     let base = format!("/api/v{VERSION}");
     Router::new()
         .route(&format!("{base}/commands/{{name}}"), post(command))
         .route(&format!("{base}/queries/{{name}}"), get(query))
         .route(&format!("{base}/tiles/{{hash}}"), get(tile))
         .route(&format!("{base}/stream"), get(stream))
-        .route("/media/{name}", get(media))
+        .route("/media/{name}", get(api_media))
         .fallback(move |uri: Uri, headers: HeaderMap| page(pages.clone(), uri, headers))
-        .layer(middleware::from_fn(move |request: Request, next: Next| {
-            guard(address.port(), request, next)
-        }))
+        .layer(middleware::from_fn_with_state(api.clone(), access::guard))
         .with_state(api)
+}
+
+/// The refusal of what only a caller gets, to nobody.
+fn needs_a_caller(caller: &Caller, what: &str) -> Option<Response> {
+    caller
+        .is_anonymous()
+        .then(|| respond(&crate::permissions::not_signed_in(what)))
+}
+
+/// Whether `caller` may call the operation `name` of the kind `kind`, as far as its permission says before the call is
+/// read; nothing for a name the API does not have, which is answered as it is.
+async fn permitted(api: &Api, caller: &Caller, name: &str, kind: Kind) -> Option<Response> {
+    let (_, permission) = crate::permissions::of(name).filter(|(found, _)| *found == kind)?;
+    // The setup of a node is open to anyone while it waits for its first administrator, which the node is asked; any
+    // other caller may call it whether or not it waits.
+    let setup_needed = match permission == jukelet_api::Permission::Setup && caller.is_anonymous() {
+        true => match sessions::setup_needed(api).await {
+            Ok(needed) => Some(needed),
+            Err(error) => return Some(respond(&error)),
+        },
+        false => None,
+    };
+    crate::permissions::permit(caller, name, permission, setup_needed)
+        .err()
+        .map(|error| respond(&error))
 }
 
 /// How long open downloads of media may go on when the server stops.
@@ -779,89 +903,22 @@ pub(crate) fn address_on_the_network() -> Option<std::net::IpAddr> {
     (is_local(address) && !address.is_loopback()).then_some(address)
 }
 
-/// Lets through what this machine asks, and says who asks: whoever uses this machine, [`Caller::local`]. Whether the
-/// caller may do what it asks is decided by the node's operation, not here. A request that is not this machine's is
-/// refused, as there is no caller it could be asked as:
-///
-/// - **From another machine.** The server listens on a loopback address, so a sender elsewhere cannot connect; the
-///   sender's address is checked all the same, so that the local caller never rests on the listener alone.
-/// - **Passed on by a proxy** (ADR 0023): a proxy on this machine connects from a loopback address, and the person it
-///   passes on may be anywhere. A request with a forwarding header (`Forwarded`, `X-Forwarded-For` and the like) is
-///   refused, as no proxy can be configured yet. A proxy that sends none of these cannot be told from a program of
-///   this machine (threat model 4.10).
-/// - **Made by a page of another site** (NF-SEC-3). A browser may be tricked into calling this server in two ways. A
-///   page of another site can address `localhost` directly; the browser then names that site in `Origin`. Or the
-///   site's own name can be made to resolve to this machine (DNS rebinding); the browser then names the site in
-///   `Host`. So `Host` must be this server, and `Origin`, where a browser sends one, must be this server too.
-async fn guard(port: u16, mut request: Request, next: Next) -> Response {
-    let from = (request
-        .extensions()
-        .get::<axum::extract::ConnectInfo<SocketAddr>>())
-    .map(|axum::extract::ConnectInfo(from)| from.ip());
-    if !from.is_some_and(|from| from.to_canonical().is_loopback()) {
-        return failure(
-            ErrorKind::Permission,
-            "not-local",
-            "this API answers requests from this machine only",
-        );
-    }
-    if forwarded(request.headers()) {
-        return failure(
-            ErrorKind::Permission,
-            "forwarded",
-            "this API answers no request that a proxy passed on",
-        );
-    }
-    if !from_this_machine(port, request.headers()) {
-        return failure(
-            ErrorKind::Permission,
-            "foreign-origin",
-            "this API answers requests made to and from this machine only",
-        );
-    }
-    request.extensions_mut().insert(Caller::local());
-    next.run(request).await
-}
-
-/// Whether a request carries a header that a proxy adds to say whom it passes a request on for.
-fn forwarded(headers: &HeaderMap) -> bool {
-    headers.keys().any(|name| {
-        let name = name.as_str();
-        name.starts_with("x-forwarded-")
-            || [
-                "forwarded",
-                "via",
-                "x-real-ip",
-                "x-client-ip",
-                "client-ip",
-                "true-client-ip",
-                "x-cluster-client-ip",
-                "cf-connecting-ip",
-            ]
-            .contains(&name)
-    })
-}
-
-fn from_this_machine(port: u16, headers: &HeaderMap) -> bool {
-    let local = |authority: &str| {
-        ["127.0.0.1", "localhost", "[::1]"]
-            .iter()
-            .any(|name| authority == format!("{name}:{port}"))
-    };
-    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
-    let host = header(HOST).is_some_and(local);
-    let origin =
-        header(ORIGIN).is_none_or(|origin| origin.strip_prefix("http://").is_some_and(local));
-    host && origin
-}
-
 async fn command(
     State(api): State<Api>,
     Extension(caller): Extension<Caller>,
+    Extension(asked): Extension<Asked>,
     Path(name): Path<String>,
     body: Bytes,
 ) -> Response {
+    if let Some(refused) = permitted(&api, &caller, &name, Kind::Command).await {
+        return refused;
+    }
     match name.as_str() {
+        SessionSignIn::NAME => sessions::sign_in(&api, &asked, &body).await,
+        SessionSignOut::NAME => match serde_json::from_slice::<SessionSignOut>(&body) {
+            Ok(SessionSignOut {}) => sessions::sign_out(&api, &asked).await,
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         Press::NAME => match serde_json::from_slice::<Press>(&body) {
             Ok(press) => answer(&api, caller, |reply| Call::Press(press, reply))
                 .await
@@ -983,10 +1040,7 @@ async fn command(
         },
         // What a body with a password or a code that cannot be read says is not passed on: it may hold them.
         FinishSetup::NAME => match serde_json::from_slice::<FinishSetup>(&body) {
-            Ok(finish) => {
-                let call = |reply| Call::User(UserCall::FinishSetup(finish, reply));
-                answer(&api, caller, call).await.into_response_or_error()
-            }
+            Ok(finish) => sessions::finish_setup(&api, caller, &asked, finish).await,
             Err(_) => failure(
                 ErrorKind::Validation,
                 "malformed",
@@ -1038,9 +1092,13 @@ async fn command(
 async fn query(
     State(api): State<Api>,
     Extension(caller): Extension<Caller>,
+    Extension(asked): Extension<Asked>,
     Path(name): Path<String>,
     uri: Uri,
 ) -> Response {
+    if let Some(refused) = permitted(&api, &caller, &name, Kind::Query).await {
+        return refused;
+    }
     fn read<T: DeserializeOwned>(uri: &Uri) -> Result<T, Error> {
         Query::<T>::try_from_uri(uri)
             .map(|Query(query)| query)
@@ -1051,6 +1109,12 @@ async fn query(
             })
     }
     let answer = match name.as_str() {
+        SessionStatus::NAME => {
+            return match read::<SessionStatus>(&uri) {
+                Ok(SessionStatus {}) => sessions::status(&api, &caller, &asked).await,
+                Err(error) => respond(&error),
+            };
+        }
         Screen::NAME => match read::<Screen>(&uri) {
             Ok(query) => answer(&api, caller, |reply| Call::Screen(query, reply)).await,
             Err(error) => Err(error),
@@ -1154,6 +1218,9 @@ async fn tile(
     Extension(caller): Extension<Caller>,
     Path(hash): Path<String>,
 ) -> Response {
+    if let Some(refused) = needs_a_caller(&caller, "a tile") {
+        return refused;
+    }
     match ask(&api, |reply| {
         Ask::By(caller, Box::new(Call::Tile(hash, reply)))
     })
@@ -1299,6 +1366,20 @@ fn content_security_policy(host: &str) -> String {
 /// server writes no line of it and counts no bytes. A node that did not ask leaves the lines out all the same.
 pub(crate) static DETAILED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+
+/// Serves media at the API's own address, to a caller: an output on this machine, a signed-in user's browser.
+async fn api_media(
+    state: State<Api>,
+    Extension(caller): Extension<Caller>,
+    name: Path<String>,
+    extensions: axum::http::Extensions,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(refused) = needs_a_caller(&caller, "media") {
+        return refused;
+    }
+    media(state, name, extensions, headers).await
+}
 
 /// Serves a local file that the node handed to an output, whole or the byte range asked for, so that a player
 /// can seek in it; or a stream it handed to one, through the proxy.
@@ -1582,19 +1663,38 @@ fn media_type(extension: &str) -> &'static str {
 async fn stream(
     State(api): State<Api>,
     Extension(caller): Extension<Caller>,
+    Extension(asked): Extension<Asked>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    upgrade.on_upgrade(move |socket| follow(api, caller, socket))
+    if let Some(refused) = needs_a_caller(&caller, "the stream") {
+        return refused;
+    }
+    upgrade.on_upgrade(move |socket| follow(api, caller, asked.token, socket))
 }
 
-/// One client of the stream, asking as `caller`: its subscription decides which changes it is sent.
-async fn follow(api: Api, caller: Caller, mut socket: WebSocket) {
+/// How often the stream of a session asks whether the session has ended.
+const SESSION_LOOKED_AT: Duration = Duration::from_secs(60);
+
+/// One client of the stream, asking as `caller`, in the session of `token` if it has one: its subscription decides
+/// which changes it is sent. The stream of a session is closed once the session ends.
+async fn follow(api: Api, caller: Caller, token: Option<String>, mut socket: WebSocket) {
     let mut changes = api.changes.subscribe();
     let mut topics: Vec<Topic> = Vec::new();
     // Changes up to this position are already in the snapshot the client got.
     let mut seen = 0;
+    let mut look = tokio::time::interval(SESSION_LOOKED_AT);
+    look.tick().await;
     loop {
         tokio::select! {
+            _ = look.tick(), if token.is_some() => {
+                let users = api.access.users.clone();
+                let token = token.clone().unwrap_or_default();
+                let alive = tokio::task::spawn_blocking(move || users.session(&token, access::now())).await;
+                if !matches!(alive, Ok(Ok(Some(_)))) {
+                    let _ = socket.send(Frame::Close(None)).await;
+                    return;
+                }
+            },
             frame = socket.recv() => match frame {
                 Some(Ok(Frame::Text(text))) => match serde_json::from_str::<Subscribe>(&text) {
                     Ok(subscribe) => {
@@ -1738,20 +1838,14 @@ fn failure(kind: ErrorKind, reason: &str, message: &str) -> Response {
 
 /// An error of the API as an HTTP response: the kind decides the status, the body is the error.
 fn respond(error: &Error) -> Response {
-    let status = match error.kind {
-        ErrorKind::Validation => StatusCode::BAD_REQUEST,
-        ErrorKind::Permission | ErrorKind::Restriction => StatusCode::FORBIDDEN,
-        ErrorKind::NotPlayable => StatusCode::UNPROCESSABLE_ENTITY,
-        ErrorKind::Conflict => StatusCode::CONFLICT,
-        ErrorKind::ConfirmationPending => StatusCode::ACCEPTED,
-        ErrorKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
-    };
+    let status =
+        StatusCode::from_u16(error.kind.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     (status, Json(error)).into_response()
 }
 
 #[cfg(test)]
 mod local {
-    use super::{Api, Message, is_local, media_router};
+    use super::{Message, is_local, media_router};
     use axum::extract::ConnectInfo;
     use axum::http::Request;
     use std::net::SocketAddr;
@@ -1762,12 +1856,8 @@ mod local {
     fn the_media_router_refuses_a_sender_from_far_away() {
         let (node, _) = std::sync::mpsc::channel();
         let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
-        let router = media_router(Api {
-            node,
-            changes,
-            watch: crate::watch::Watch::default(),
-        });
-        let from: SocketAddr = "8.8.8.8:4000".parse().unwrap();
+        let router = media_router(super::callers::api(node, changes, super::Local::Trusted));
+        let from: SocketAddr = "198.51.100.4:4000".parse().unwrap();
         let mut request = Request::get("/media/anything.mp3")
             .body(axum::body::Body::empty())
             .unwrap();
@@ -1801,14 +1891,45 @@ mod local {
 
 #[cfg(test)]
 mod callers {
+    use super::access::{Access, Local, Network, Subnet};
     use super::{Api, Ask, Call, Message, Pages, router};
     use crate::caller::Caller;
+    use crate::users::{Role, Users};
     use axum::body::Body;
     use axum::extract::ConnectInfo;
     use axum::http::Request;
     use std::net::SocketAddr;
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
     use tower::ServiceExt;
+
+    /// The server's state for a test: users in memory, the API at port 4000, and one network of its own,
+    /// 192.0.2.0/24, where it has the address 192.0.2.10.
+    pub(super) fn api(
+        node: mpsc::Sender<Ask>,
+        changes: tokio::sync::broadcast::Sender<Message>,
+        local: Local,
+    ) -> Api {
+        api_with(node, changes, local, Users::in_memory())
+    }
+
+    fn api_with(
+        node: mpsc::Sender<Ask>,
+        changes: tokio::sync::broadcast::Sender<Message>,
+        local: Local,
+        users: Users,
+    ) -> Api {
+        let network = Network::Fixed(vec![Subnet {
+            address: "192.0.2.10".parse().unwrap(),
+            prefix: 24,
+        }]);
+        Api {
+            node,
+            changes,
+            watch: crate::watch::Watch::default(),
+            access: Arc::new(Access::new(users, 4000, local, network)),
+        }
+    }
 
     /// Sends a request through the API's router to a node that takes what it is asked and answers nothing, and says
     /// as whom the request reached the node; none if it did not reach it.
@@ -1818,18 +1939,23 @@ mod callers {
 
     /// The status of the answer to a request sent as [`asked_as`] sends it, and as whom it reached the node.
     fn answered(request: Request<Body>) -> (u16, Option<Caller>) {
+        answered_by(Local::Trusted, Users::in_memory(), request)
+    }
+
+    fn answered_by(local: Local, users: Users, request: Request<Body>) -> (u16, Option<Caller>) {
+        let (status, caller, _) = answered_with_headers(local, users, request);
+        (status, caller)
+    }
+
+    /// As [`answered`], with the users and the answer's headers.
+    fn answered_with_headers(
+        local: Local,
+        users: Users,
+        request: Request<Body>,
+    ) -> (u16, Option<Caller>, axum::http::HeaderMap) {
         let (node, inbox) = std::sync::mpsc::channel();
         let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
-        let address: SocketAddr = "127.0.0.1:4000".parse().unwrap();
-        let router = router(
-            Api {
-                node,
-                changes,
-                watch: crate::watch::Watch::default(),
-            },
-            address,
-            Pages::None,
-        );
+        let router = router(api_with(node, changes, local, users), Pages::None);
         // Dropping what was asked drops the place for its answer, so the request fails at once.
         let taker = std::thread::spawn(move || match inbox.recv() {
             Ok(Ask::By(caller, _)) => Some(caller),
@@ -1840,7 +1966,11 @@ mod callers {
             .build()
             .unwrap();
         let response = runtime.block_on(router.oneshot(request)).unwrap();
-        (response.status().as_u16(), taker.join().unwrap())
+        (
+            response.status().as_u16(),
+            taker.join().unwrap(),
+            response.headers().clone(),
+        )
     }
 
     /// A request to the server at 127.0.0.1:4000, from a program of this machine.
@@ -1856,10 +1986,10 @@ mod callers {
         headers: &[(&str, &str)],
         body: &str,
     ) -> Request<Body> {
-        let mut request = Request::builder()
-            .method(method)
-            .uri(path)
-            .header("host", "127.0.0.1:4000");
+        let mut request = Request::builder().method(method).uri(path);
+        if !headers.iter().any(|(name, _)| *name == "host") {
+            request = request.header("host", "127.0.0.1:4000");
+        }
         for (name, value) in headers {
             request = request.header(*name, *value);
         }
@@ -1869,14 +1999,11 @@ mod callers {
         request
     }
 
+    const PRESS: &str = r#"{"surface": "deck", "key": 1}"#;
+
     #[test]
     fn commands_queries_and_tiles_from_this_machine_are_asked_as_its_local_caller() {
-        let press = request(
-            "POST",
-            "/api/v1/commands/surface.press",
-            &[],
-            r#"{"surface": "deck", "key": 1}"#,
-        );
+        let press = request("POST", "/api/v1/commands/surface.press", &[], PRESS);
         assert_eq!(asked_as(press), Some(Caller::local()));
         let screen = request(
             "GET",
@@ -1895,37 +2022,44 @@ mod callers {
             "POST",
             "/api/v1/commands/surface.press",
             &[("origin", "http://evil.example")],
-            r#"{"surface": "deck", "key": 1}"#,
+            PRESS,
         );
         assert_eq!(asked_as(foreign), None);
     }
 
     #[test]
-    fn a_request_from_another_machine_or_passed_on_by_a_proxy_reaches_the_node_as_nobody() {
+    fn a_sender_of_the_local_network_is_nobody_until_it_signs_in_and_one_from_far_away_is_refused()
+    {
         let press = |from, headers: &[(&str, &str)]| {
-            let body = r#"{"surface": "deck", "key": 1}"#;
             answered(sent_from(
                 from,
                 "POST",
                 "/api/v1/commands/surface.press",
                 headers,
-                body,
+                PRESS,
             ))
         };
-        // A sender on the local network, or anywhere else, with the headers a program of this machine sends.
-        assert_eq!(press("192.168.1.20:50000", &[]), (403, None));
-        assert_eq!(press("[fd00::20]:50000", &[]), (403, None));
-        assert_eq!(press("203.0.113.9:50000", &[]), (403, None));
+        // On the node's network, addressed by the node's address: nobody, who must sign in first (401).
+        let lan = [("host", "192.0.2.10:4000")];
+        assert_eq!(press("192.0.2.20:50000", &lan), (401, None));
+        assert_eq!(press("[::ffff:192.0.2.20]:50000", &lan), (401, None));
+        // On a link: the same.
+        assert_eq!(press("169.254.3.3:50000", &lan), (401, None));
+        // On no network of the node's, private or not: refused (403).
+        assert_eq!(press("10.9.9.9:50000", &lan), (403, None));
+        assert_eq!(press("198.51.100.9:50000", &lan), (403, None));
+        assert_eq!(press("[2001:db8::20]:50000", &lan), (403, None));
         // A loopback address of either family is this machine. This node answers nothing, hence 503.
         assert_eq!(press("[::1]:50000", &[]), (503, Some(Caller::local())));
         assert_eq!(press("127.0.0.1:50000", &[]), (503, Some(Caller::local())));
         // A proxy on this machine connects from a loopback address and says whom it passes the request on for.
         for header in [
-            ("x-forwarded-for", "192.168.1.20"),
-            ("forwarded", "for=192.168.1.20"),
+            ("x-forwarded-for", "192.0.2.20"),
+            ("forwarded", "for=192.0.2.20"),
             ("x-forwarded-host", "jukelet.example"),
-            ("x-real-ip", "192.168.1.20"),
+            ("x-real-ip", "192.0.2.20"),
             ("via", "1.1 proxy"),
+            ("fastly-client-ip", "192.0.2.20"),
         ] {
             assert_eq!(
                 press("127.0.0.1:50000", &[header]),
@@ -1937,6 +2071,139 @@ mod callers {
         let mut unknown = request("GET", "/api/v1/queries/node.overview", &[], "");
         unknown.extensions_mut().remove::<ConnectInfo<SocketAddr>>();
         assert_eq!(answered(unknown), (403, None));
+        // A program of this machine that must sign in is nobody too.
+        let local = request("POST", "/api/v1/commands/surface.press", &[], PRESS);
+        assert_eq!(
+            answered_by(Local::SignsIn, Users::in_memory(), local),
+            (401, None)
+        );
+        // Nobody may still ask who it is and sign in, and read the pages.
+        let status = sent_from(
+            "192.0.2.20:50000",
+            "GET",
+            "/api/v1/queries/session.status",
+            &lan,
+            "",
+        );
+        assert_eq!(
+            answered(status).0,
+            503,
+            "asks the node whether it waits for its setup"
+        );
+        let page = sent_from("192.0.2.20:50000", "GET", "/", &lan, "");
+        assert_eq!(answered(page).0, 200);
+        let tile = sent_from(
+            "192.0.2.20:50000",
+            "GET",
+            "/api/v1/tiles/0123abcd",
+            &lan,
+            "",
+        );
+        assert_eq!(answered(tile), (401, None));
+        let media = sent_from("192.0.2.20:50000", "GET", "/media/anything.mp3", &lan, "");
+        assert_eq!(answered(media), (401, None));
+    }
+
+    #[test]
+    fn a_signed_in_user_asks_as_itself_and_its_commands_carry_the_anti_forgery_token() {
+        let users = Users::in_memory();
+        users.create_first("ada", "made-up password").unwrap();
+        users
+            .create("bob", Role::Guest, "made-up password")
+            .unwrap();
+        let token = users.open_session("bob", super::access::now()).unwrap();
+        let hash = crate::users::session_hash(&token);
+        // Kept for the whole test, as the headers of every request name them.
+        let cookie: &'static str = Box::leak(format!("jukelet-session={token}").into_boxed_str());
+        let anti_forgery: &'static str =
+            Box::leak(crate::users::anti_forgery(&token).into_boxed_str());
+        let bob = users
+            .get("bob")
+            .unwrap()
+            .unwrap()
+            .caller()
+            .unwrap()
+            .in_session(hash);
+        let lan = |extra: &[(&'static str, &'static str)]| {
+            let mut headers = vec![("host", "jukebox.lan:4000"), ("cookie", cookie)];
+            headers.extend_from_slice(extra);
+            headers
+        };
+        let send = |method, path, headers: &[(&str, &str)], body| {
+            answered_by(
+                Local::Trusted,
+                users.clone(),
+                sent_from("192.0.2.20:50000", method, path, headers, body),
+            )
+        };
+        // A query needs the cookie only.
+        let overview = send("GET", "/api/v1/queries/node.overview", &lan(&[]), "");
+        assert_eq!(overview, (503, Some(bob.clone())));
+        // A command needs the node's page as its origin and the session's token too: a guest may not press, which
+        // the node is not asked.
+        let origin = ("origin", "http://jukebox.lan:4000");
+        let with = [origin, ("jukelet-anti-forgery", anti_forgery)];
+        assert_eq!(
+            send("POST", "/api/v1/commands/surface.press", &lan(&with), PRESS),
+            (403, None)
+        );
+        assert_eq!(
+            send(
+                "POST",
+                "/api/v1/commands/playback.stop",
+                &lan(&with),
+                r#"{"output": "tab"}"#
+            ),
+            (403, None)
+        );
+        let favourite = r#"{"profile": "family", "item": "radio:1", "favourite": true}"#;
+        let refused = [
+            lan(&[origin]),
+            lan(&[("jukelet-anti-forgery", anti_forgery)]),
+            lan(&[origin, ("jukelet-anti-forgery", "0000")]),
+        ];
+        for headers in refused {
+            assert_eq!(
+                send(
+                    "POST",
+                    "/api/v1/commands/favourite.set",
+                    &headers,
+                    favourite
+                ),
+                (403, None),
+                "{headers:?}"
+            );
+        }
+        // Signing out is a command of the session too, and ends it.
+        let (status, caller) = send(
+            "POST",
+            "/api/v1/commands/session.sign-out",
+            &lan(&with),
+            "{}",
+        );
+        assert_eq!(
+            (status, caller),
+            (503, None),
+            "asks the node whether it waits for its setup"
+        );
+        assert_eq!(users.session(&token, super::access::now()), Ok(None));
+        // A cookie of a session that ended is no one's, and is taken away.
+        let (status, caller, headers) = answered_with_headers(
+            Local::Trusted,
+            users.clone(),
+            sent_from(
+                "192.0.2.20:50000",
+                "GET",
+                "/api/v1/queries/node.overview",
+                &lan(&[]),
+                "",
+            ),
+        );
+        assert_eq!((status, caller), (401, None));
+        assert_eq!(
+            headers.get("set-cookie").unwrap(),
+            "jukelet-session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+        );
     }
 
     #[test]
@@ -1946,16 +2213,14 @@ mod callers {
         let address = listener.local_addr().unwrap();
         let (node, inbox) = std::sync::mpsc::channel();
         let (changes, _) = tokio::sync::broadcast::channel::<Message>(1);
-        let router = router(
-            Api {
-                node,
-                changes,
-                watch: crate::watch::Watch::default(),
-            },
-            address,
-            Pages::None,
-        )
-        .into_make_service_with_connect_info::<SocketAddr>();
+        let mut state = api(node, changes, Local::Trusted);
+        state.access = Arc::new(Access::new(
+            Users::in_memory(),
+            address.port(),
+            Local::Trusted,
+            Network::Fixed(Vec::new()),
+        ));
+        let router = router(state, Pages::None).into_make_service_with_connect_info::<SocketAddr>();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()

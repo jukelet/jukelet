@@ -80,13 +80,13 @@ fn while_the_internet_is_away_its_tiles_are_offline_and_refused_at_once_and_come
         }]
     );
     home.node.take_log();
-    let matrix = home.node.compatibility(&Caller::local());
+    let matrix = home.node.compatibility(&Caller::local()).unwrap();
 
     probe.set(false);
     home.node.advance(TICK);
     assert_eq!(home.key(0, 1), offline("Radio", Live::Idle));
     // What the output plays of the source is said of their declarations, with or without the internet (F-OUT-5).
-    assert_eq!(home.node.compatibility(&Caller::local()), matrix);
+    assert_eq!(home.node.compatibility(&Caller::local()).unwrap(), matrix);
     // The album is a service's, which this output does not play in any case: not offline.
     assert_eq!(home.key(0, 2), unavailable("Kind of Blue", Live::Idle));
     assert_eq!(

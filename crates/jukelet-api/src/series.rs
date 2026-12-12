@@ -1,7 +1,7 @@
 //! Series and listening progress (ADR 0012; F-PRG-2, F-PRG-5, F-PRG-7): what a series has and how far a
 //! profile got in it, and the commands with which a user corrects that progress or has a series listed again.
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -24,6 +24,7 @@ pub struct Entries {
 impl Operation for Entries {
     const NAME: &'static str = "series.entries";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
     type Output = Series;
 }
 
@@ -82,6 +83,7 @@ pub struct Finish {
 impl Operation for Finish {
     const NAME: &'static str = "progress.finish";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::EditRules;
     type Output = ();
 }
 
@@ -100,6 +102,7 @@ pub struct StepBack {
 impl Operation for StepBack {
     const NAME: &'static str = "series.step-back";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::EditRules;
     type Output = ();
 }
 
@@ -117,6 +120,7 @@ pub struct Restart {
 impl Operation for Restart {
     const NAME: &'static str = "series.restart";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::EditRules;
     type Output = ();
 }
 
@@ -132,5 +136,6 @@ pub struct Refresh {
 impl Operation for Refresh {
     const NAME: &'static str = "series.refresh";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::EditScreens;
     type Output = ();
 }

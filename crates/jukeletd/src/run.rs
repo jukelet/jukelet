@@ -14,7 +14,7 @@ use jukelet_host::server::Server;
 use jukelet_host::storage::{MemoryStore, SqliteStore, Store};
 use jukelet_host::users::Users;
 use std::io::Write;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -29,7 +29,7 @@ pub fn run(
     files: &Path,
     state: Option<&Path>,
     managed: Option<&Path>,
-    port: u16,
+    (port, loopback): (u16, bool),
     (media, hooks): (Option<SocketAddr>, Option<SocketAddr>),
     untrusted_clock: bool,
 ) -> Result<(), Vec<String>> {
@@ -50,7 +50,7 @@ pub fn run(
         files,
         state,
         managed,
-        port,
+        (port, loopback),
         (media, hooks),
         untrusted_clock,
         (replaced, state.map(|_| failed.clone())),
@@ -62,8 +62,14 @@ pub fn run(
     ending.serving();
     let media = server.media_address().map(|media| media.to_string());
     let hooks = server.hooks_address().map(|hooks| hooks.to_string());
+    let network = server
+        .network_address()
+        .map(|network| match network.ip().is_unspecified() {
+            true => format!("{EVERY_INTERFACE}{}", network.port()),
+            false => network.to_string(),
+        });
     let banner = banner(
-        &server.address().to_string(),
+        (&server.local_address().to_string(), network.as_deref()),
         files,
         managed,
         (media.as_deref(), hooks.as_deref()),
@@ -82,10 +88,10 @@ pub fn run(
 /// How a listener of every interface is named while the machine has no address on a local network to name it by.
 const EVERY_INTERFACE: &str = "0.0.0.0:";
 
-/// What the program says when it runs. It names the managed file and says when it is not there: a mistyped
-/// path must not pass for a household that changed nothing yet.
+/// What the program says when it runs: where this machine reaches it, and the local network, if it does. It names the
+/// managed file and says when it is not there: a mistyped path must not pass for a household that changed nothing yet.
 fn banner(
-    address: &str,
+    (address, network): (&str, Option<&str>),
     files: &Path,
     managed: Option<&Path>,
     (media, hooks): (Option<&str>, Option<&str>),
@@ -114,8 +120,18 @@ fn banner(
         ),
         None => format!("  It takes webhooks at http://{hooks}/hooks/<token>\n"),
     });
+    let network = match network {
+        None => "  Only this machine reaches it: it was started with --loopback\n".to_owned(),
+        Some(network) => match network.strip_prefix(EVERY_INTERFACE) {
+            Some(port) => format!(
+                "  The local network reaches it at port {port} of this machine's address there, which it has none \
+                 of yet\n"
+            ),
+            None => format!("  The local network reaches it at http://{network}\n"),
+        },
+    };
     format!(
-        "Jukelet is running at http://{address}\n\n  Its configuration is {}\n{changes}{speakers}{hooks}  Stop it with Ctrl-C.\n",
+        "Jukelet is running at http://{address}\n{network}\n  Its configuration is {}\n{changes}{speakers}{hooks}  Stop it with Ctrl-C.\n",
         files.display()
     )
 }
@@ -134,7 +150,7 @@ pub fn start(
     files: &Path,
     state: Option<&Path>,
     managed: Option<&Path>,
-    port: u16,
+    (port, loopback): (u16, bool),
     (media, hooks): (Option<SocketAddr>, Option<SocketAddr>),
     untrusted_clock: bool,
     (replaced, snapshots): (Option<StateReplaced>, Option<SnapshotsFailed>),
@@ -187,7 +203,12 @@ pub fn start(
         .map_err(|reason| vec![reason])?;
     // The sounds of what the node says, made once and kept, so that they are said again without their engine (F-ACT-11).
     let speech = state.map(|folder| folder.join(SPEECH_FOLDER));
-    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    // Every interface of both families, so that the household reaches the WebUI from its phones (NF-SEC-8); or this
+    // machine only.
+    let address = match loopback {
+        true => SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        false => SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)),
+    };
     // The sign-ins of the sources' accounts are kept with the identity data (F-CFG-10).
     let sign_ins = state.map(Path::to_owned);
     let users = state.map_or_else(Users::in_memory, Users::in_folder);
@@ -294,22 +315,52 @@ mod tests {
     #[test]
     fn the_banner_says_whether_the_managed_file_is_there() {
         let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let said = banner("127.0.0.1:7878", Path::new("home.d"), None, (None, None));
-        assert!(said.starts_with("Jukelet is running at http://127.0.0.1:7878\n"));
+        let said = banner(
+            ("127.0.0.1:7878", Some("192.0.2.10:7878")),
+            Path::new("home.d"),
+            None,
+            (None, None),
+        );
+        assert!(said.starts_with(
+            "Jukelet is running at http://127.0.0.1:7878\n  The local network reaches it at http://192.0.2.10:7878\n"
+        ));
+        let said = banner(
+            ("127.0.0.1:7878", None),
+            Path::new("home.d"),
+            None,
+            (None, None),
+        );
+        assert!(said.contains("Only this machine reaches it"), "{said}");
+        let said = banner(
+            ("127.0.0.1:7878", Some("0.0.0.0:7878")),
+            Path::new("home.d"),
+            None,
+            (None, None),
+        );
+        assert!(
+            said.contains("at port 7878 of this machine's address there, which it has none of yet"),
+            "{said}"
+        );
+        let said = banner(
+            ("127.0.0.1:7878", None),
+            Path::new("home.d"),
+            None,
+            (None, None),
+        );
         assert!(
             said.contains("Its configuration is home.d\n")
                 && said.contains("Changes cannot be made through it")
         );
 
         let said = banner(
-            "a",
+            ("a", None),
             Path::new("home.d"),
             Some(&here.join("Cargo.toml")),
             (None, None),
         );
         assert!(said.contains("Cargo.toml\n"), "{said}");
         let said = banner(
-            "a",
+            ("a", None),
             Path::new("home.d"),
             Some(&here.join("mangaed.yaml")),
             (None, None),
@@ -319,7 +370,7 @@ mod tests {
             "{said}"
         );
         let said = banner(
-            "a",
+            ("a", None),
             Path::new("home.d"),
             None,
             (Some("192.0.2.10:7879"), Some("192.0.2.10:7880")),
@@ -332,7 +383,7 @@ mod tests {
             "{said}"
         );
         let said = banner(
-            "a",
+            ("a", None),
             Path::new("home.d"),
             None,
             (Some("0.0.0.0:7879"), Some("0.0.0.0:7880")),

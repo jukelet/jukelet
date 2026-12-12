@@ -13,7 +13,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it */
+        /**
+         * `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         post: operations["account.sign-in.begin"];
         delete?: never;
         options?: never;
@@ -30,7 +33,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another */
+        /**
+         * `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         post: operations["account.sign-in.finish"];
         delete?: never;
         options?: never;
@@ -47,7 +53,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `account.sign-out`: signs an account out on the node */
+        /**
+         * `account.sign-out`: signs an account out on the node
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         post: operations["account.sign-out"];
         delete?: never;
         options?: never;
@@ -64,7 +73,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `config.change`: change the managed layer */
+        /**
+         * `config.change`: change the managed layer
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
         post: operations["config.change"];
         delete?: never;
         options?: never;
@@ -81,7 +93,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have */
+        /**
+         * `counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have
+         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.
+         */
         post: operations["counters.reset"];
         delete?: never;
         options?: never;
@@ -98,7 +113,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `favourite.set`: mark an item as a favourite of a profile, or take the mark away */
+        /**
+         * `favourite.set`: mark an item as a favourite of a profile, or take the mark away
+         * @description Who may call it: A caller that may control playback, for a profile whose history it may view or a private profile it may activate.
+         */
         post: operations["favourite.set"];
         delete?: never;
         options?: never;
@@ -115,7 +133,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `playback.stop`: stop what Jukelet plays on an output */
+        /**
+         * `playback.stop`: stop what Jukelet plays on an output
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
         post: operations["playback.stop"];
         delete?: never;
         options?: never;
@@ -132,7 +153,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `progress.finish`: mark an item finished for a profile (F-PRG-5) */
+        /**
+         * `progress.finish`: mark an item finished for a profile (F-PRG-5)
+         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.
+         */
         post: operations["progress.finish"];
         delete?: never;
         options?: never;
@@ -149,7 +173,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `series.refresh`: have a series listed from its source now */
+        /**
+         * `series.refresh`: have a series listed from its source now
+         * @description Who may call it: A caller that may edit screens, series and cards: an administrator or a member.
+         */
         post: operations["series.refresh"];
         delete?: never;
         options?: never;
@@ -166,7 +193,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `series.restart`: start a series again for a profile: every entry it began starts from its beginning, unfinished */
+        /**
+         * `series.restart`: start a series again for a profile: every entry it began starts from its beginning, unfinished
+         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.
+         */
         post: operations["series.restart"];
         delete?: never;
         options?: never;
@@ -183,8 +213,51 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start. "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it resumes first */
+        /**
+         * `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start. "Continue series" plays it next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it resumes first
+         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.
+         */
         post: operations["series.step-back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/session.sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `session.sign-in`: signs a user in with its name and its password, and sets the session's cookie
+         * @description Who may call it: Anyone, also a caller who has not signed in.
+         */
+        post: operations["session.sign-in"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/session.sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `session.sign-out`: ends the session the request carries, if it carries one, and takes its cookie away
+         * @description Who may call it: Anyone, also a caller who has not signed in.
+         */
+        post: operations["session.sign-out"];
         delete?: never;
         options?: never;
         head?: never;
@@ -200,7 +273,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `setup.finish`: makes the node's first user, an administrator, with the setup code the device shows */
+        /**
+         * `setup.finish`: makes the node's first user, an administrator, with the setup code the device shows
+         * @description Who may call it: Anyone while the node has no user yet; once it has one, a signed-in caller.
+         */
         post: operations["setup.finish"];
         delete?: never;
         options?: never;
@@ -217,7 +293,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a key of it is pressed, in place of what each shows; then each shows what it showed before */
+        /**
+         * `setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a key of it is pressed, in place of what each shows; then each shows what it showed before
+         * @description Who may call it: Anyone while the node has no user yet; once it has one, a signed-in caller.
+         */
         post: operations["setup.show-code"];
         delete?: never;
         options?: never;
@@ -234,7 +313,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does */
+        /**
+         * `station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does
+         * @description Who may call it: A caller that may override standing restrictions: an administrator or a member.
+         */
         post: operations["station.start-mode"];
         delete?: never;
         options?: never;
@@ -251,7 +333,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does */
+        /**
+         * `station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does
+         * @description Who may call it: A caller that may override standing restrictions: an administrator or a member.
+         */
         post: operations["station.stop-mode"];
         delete?: never;
         options?: never;
@@ -268,7 +353,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `station.switch-profile`: make a profile the active one of a station (F-PRF-2) */
+        /**
+         * `station.switch-profile`: make a profile the active one of a station (F-PRF-2)
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
         post: operations["station.switch-profile"];
         delete?: never;
         options?: never;
@@ -285,7 +373,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `surface.press`: a key of a surface was pressed */
+        /**
+         * `surface.press`: a key of a surface was pressed
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
         post: operations["surface.press"];
         delete?: never;
         options?: never;
@@ -302,7 +393,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `user.create`: makes a user, with no acting profile and no profiles of its own or permitted */
+        /**
+         * `user.create`: makes a user, with no acting profile and no profiles of its own or permitted
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         post: operations["user.create"];
         delete?: never;
         options?: never;
@@ -319,7 +413,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `user.remove`: takes a user away */
+        /**
+         * `user.remove`: takes a user away
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         post: operations["user.remove"];
         delete?: never;
         options?: never;
@@ -336,7 +433,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `user.set-password`: gives a user a new password in place of the one it had */
+        /**
+         * `user.set-password`: gives a user a new password in place of the one it had
+         * @description Who may call it: A caller that may administer the node, or a user for itself.
+         */
         post: operations["user.set-password"];
         delete?: never;
         options?: never;
@@ -353,7 +453,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** `user.set-role`: gives a user another role */
+        /**
+         * `user.set-role`: gives a user another role
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         post: operations["user.set-role"];
         delete?: never;
         options?: never;
@@ -368,7 +471,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `account.notices`: what the node has to say about the accounts of its sources, for a person to act on */
+        /**
+         * `account.notices`: what the node has to say about the accounts of its sources, for a person to act on
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         get: operations["account.notices"];
         put?: never;
         post?: never;
@@ -385,7 +491,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and out, and who set up the node and made, changed and took away its users */
+        /**
+         * `audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and out, and who set up the node and made, changed and took away its users
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         get: operations["audit.log"];
         put?: never;
         post?: never;
@@ -402,7 +511,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one */
+        /**
+         * `behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["behaviour.explain"];
         put?: never;
         post?: never;
@@ -419,7 +531,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `config.overrides`: what the managed layer overrides in the layers below it, value by value */
+        /**
+         * `config.overrides`: what the managed layer overrides in the layers below it, value by value
+         * @description Who may call it: A caller that may edit any part of the configuration.
+         */
         get: operations["config.overrides"];
         put?: never;
         post?: never;
@@ -436,7 +551,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults */
+        /**
+         * `config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["config.schema"];
         put?: never;
         post?: never;
@@ -453,7 +571,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `history.list`: what a profile listened to, oldest first, a play to an entry */
+        /**
+         * `history.list`: what a profile listened to, oldest first, a play to an entry
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
         get: operations["history.list"];
         put?: never;
         post?: never;
@@ -470,7 +591,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5, ADR 0015) */
+        /**
+         * `node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5, ADR 0015)
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["node.compatibility"];
         put?: never;
         post?: never;
@@ -487,7 +611,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet */
+        /**
+         * `node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["node.overview"];
         put?: never;
         post?: never;
@@ -504,7 +631,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `playback.now-playing`: what Jukelet is playing on an output */
+        /**
+         * `playback.now-playing`: what Jukelet is playing on an output
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["playback.now-playing"];
         put?: never;
         post?: never;
@@ -521,7 +651,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `profile.favourites`: the favourites of a profile, the one it marked last first */
+        /**
+         * `profile.favourites`: the favourites of a profile, the one it marked last first
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
         get: operations["profile.favourites"];
         put?: never;
         post?: never;
@@ -538,7 +671,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule */
+        /**
+         * `rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
         get: operations["rules.explain"];
         put?: never;
         post?: never;
@@ -555,7 +691,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted */
+        /**
+         * `rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted
+         * @description Who may call it: A caller that may view the history of every profile: an administrator.
+         */
         get: operations["rules.log"];
         put?: never;
         post?: never;
@@ -572,7 +711,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library */
+        /**
+         * `screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["screen.users"];
         put?: never;
         post?: never;
@@ -589,8 +731,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry */
+        /**
+         * `series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
         get: operations["series.entries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/session.status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `session.status`: who the node takes the caller for, and whether the node waits for its first administrator
+         * @description Who may call it: Anyone, also a caller who has not signed in.
+         */
+        get: operations["session.status"];
         put?: never;
         post?: never;
         delete?: never;
@@ -606,7 +771,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `setup.status`: whether the node waits for its first administrator */
+        /**
+         * `setup.status`: whether the node waits for its first administrator
+         * @description Who may call it: Anyone while the node has no user yet; once it has one, a signed-in caller.
+         */
         get: operations["setup.status"];
         put?: never;
         post?: never;
@@ -623,7 +791,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station */
+        /**
+         * `source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["source.search"];
         put?: never;
         post?: never;
@@ -640,7 +811,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence */
+        /**
+         * `station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence
+         * @description Who may call it: A caller that may view the history of every profile: an administrator.
+         */
         get: operations["station.blocked"];
         put?: never;
         post?: never;
@@ -657,7 +831,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13) */
+        /**
+         * `station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13)
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["station.mode"];
         put?: never;
         post?: never;
@@ -674,7 +851,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `station.profile`: which profile is active on a station, and which can be chosen there */
+        /**
+         * `station.profile`: which profile is active on a station, and which can be chosen there
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["station.profile"];
         put?: never;
         post?: never;
@@ -691,7 +871,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `surface.screen`: what a surface shows now */
+        /**
+         * `surface.screen`: what a surface shows now
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
         get: operations["surface.screen"];
         put?: never;
         post?: never;
@@ -708,7 +891,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** `user.list`: every user of the node, in the order of their names */
+        /**
+         * `user.list`: every user of the node, in the order of their names
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
         get: operations["user.list"];
         put?: never;
         post?: never;
@@ -727,7 +913,7 @@ export interface paths {
         };
         /**
          * The image of a tile, by the hash a screen names it with
-         * @description The hash names the pixels, so the image at an address never changes and may be kept for ever.
+         * @description Who may fetch it: a signed-in caller of any role, a guest too.
          */
         get: operations["tiles.get"];
         put?: never;
@@ -1134,7 +1320,7 @@ export interface components {
             reason?: string | null;
         };
         /** @description The kinds of error (ADR 0007). */
-        ErrorKind: "validation" | "permission" | "restriction" | "not-playable" | "conflict" | "confirmation-pending" | "unavailable";
+        ErrorKind: "validation" | "authentication" | "permission" | "restriction" | "not-playable" | "conflict" | "confirmation-pending" | "unavailable" | "throttled";
         /** @description A change, with the new state in full, so that a client needs no earlier message to show it. */
         Event: {
             /** @constant */
@@ -1995,6 +2181,34 @@ export interface components {
             seasons: string[];
             series: string;
         };
+        /** @description Who the node takes the caller of a request for. */
+        Session: {
+            /** @description The session's anti-forgery token: every command of the session sends it in the header `jukelet-anti-forgery`. */
+            "anti-forgery"?: string | null;
+            caller: components["schemas"]["SessionCaller"];
+            /** @description The signed-in user's role. */
+            role?: components["schemas"]["Role"] | null;
+            /** @description Whether the node has no user yet: `setup.finish` makes the first, an administrator. */
+            "setup-needed": boolean;
+            /** @description The signed-in user's name. */
+            user?: string | null;
+        };
+        /** @description Whom the node takes a caller for. */
+        SessionCaller: "user" | "local" | "nobody";
+        /**
+         * @description `session.sign-in`: signs a user in with its name and its password, and sets the session's cookie. Refused with
+         *     `authentication` when the name or the password is wrong (`sign-in-failed`, which does not say which), and with
+         *     `throttled` after too many failed tries for the name or from the sender (`too-many-attempts`), with the seconds
+         *     to wait in the header `Retry-After`.
+         */
+        SessionSignIn: {
+            name: string;
+            password: string;
+        };
+        /** @description `session.sign-out`: ends the session the request carries, if it carries one, and takes its cookie away. */
+        SessionSignOut: Record<string, never>;
+        /** @description `session.status`: who the node takes the caller for, and whether the node waits for its first administrator. */
+        SessionStatus: Record<string, never>;
         /**
          * @description `favourite.set`: mark an item as a favourite of a profile, or take the mark away. The item is one the node
          *     knows or an entry of a series, as for `progress.finish`; marking another is refused with `unknown-item`. Taking a mark
@@ -2340,7 +2554,25 @@ export interface operations {
                     "application/json": components["schemas"]["SignInBegun"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2373,7 +2605,25 @@ export interface operations {
                     "application/json": components["schemas"]["SignInFinished"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2406,7 +2656,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2439,7 +2707,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2472,7 +2758,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2505,7 +2809,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2538,7 +2860,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2571,7 +2911,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2604,7 +2962,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2637,7 +3013,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2670,7 +3064,120 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "session.sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionSignIn"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many tries failed lately for the name or from the sender (`throttled`, `too-many-attempts`). */
+            429: {
+                headers: {
+                    /** @description The seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "session.sign-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionSignOut"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2703,7 +3210,36 @@ export interface operations {
                     "application/json": components["schemas"]["User"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many tries failed lately for the name or from the sender (`throttled`, `too-many-attempts`). */
+            429: {
+                headers: {
+                    /** @description The seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2736,7 +3272,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2769,7 +3323,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2802,7 +3374,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2835,7 +3425,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2868,7 +3476,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2901,7 +3527,25 @@ export interface operations {
                     "application/json": components["schemas"]["User"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2934,7 +3578,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -2967,7 +3629,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3000,7 +3680,25 @@ export interface operations {
                     "application/json": null;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3029,7 +3727,25 @@ export interface operations {
                     "application/json": components["schemas"]["Noticed"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3060,7 +3776,25 @@ export interface operations {
                     "application/json": components["schemas"]["AuditTrail"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3097,7 +3831,25 @@ export interface operations {
                     "application/json": components["schemas"]["Explained"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3126,7 +3878,25 @@ export interface operations {
                     "application/json": components["schemas"]["Overridden"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3157,7 +3927,25 @@ export interface operations {
                     "application/json": unknown;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3191,7 +3979,25 @@ export interface operations {
                     "application/json": components["schemas"]["HistoryListed"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3220,7 +4026,25 @@ export interface operations {
                     "application/json": components["schemas"]["Compatible"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3249,7 +4073,25 @@ export interface operations {
                     "application/json": components["schemas"]["Described"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3280,7 +4122,25 @@ export interface operations {
                     "application/json": components["schemas"]["Playing"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3311,7 +4171,25 @@ export interface operations {
                     "application/json": components["schemas"]["FavouriteList"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3344,7 +4222,25 @@ export interface operations {
                     "application/json": components["schemas"]["RulesExplained"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3377,7 +4273,25 @@ export interface operations {
                     "application/json": components["schemas"]["Logged"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3408,7 +4322,25 @@ export interface operations {
                     "application/json": components["schemas"]["Used"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3440,7 +4372,63 @@ export interface operations {
                     "application/json": components["schemas"]["Series"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "session.status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3469,7 +4457,25 @@ export interface operations {
                     "application/json": components["schemas"]["SetupNeeded"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3506,7 +4512,25 @@ export interface operations {
                     "application/json": components["schemas"]["SearchPage"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3538,7 +4562,25 @@ export interface operations {
                     "application/json": components["schemas"]["Interactions"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3569,7 +4611,25 @@ export interface operations {
                     "application/json": components["schemas"]["Modes"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3600,7 +4660,25 @@ export interface operations {
                     "application/json": components["schemas"]["Profiles"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3631,7 +4709,25 @@ export interface operations {
                     "application/json": components["schemas"]["Shown"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3660,7 +4756,25 @@ export interface operations {
                     "application/json": components["schemas"]["UserList"];
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -3691,7 +4805,25 @@ export interface operations {
                     "image/png": string;
                 };
             };
-            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
             default: {
                 headers: {
                     [name: string]: unknown;

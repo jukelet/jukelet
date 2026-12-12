@@ -1,6 +1,6 @@
 //! Rules (ADR 0009): which restrictions hold now, why a command is refused, and the counters of limits.
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -32,6 +32,7 @@ pub struct Explain {
 impl Operation for Explain {
     const NAME: &'static str = "rules.explain";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
     type Output = Explained;
 }
 
@@ -98,6 +99,7 @@ pub struct Reset {
 impl Operation for Reset {
     const NAME: &'static str = "counters.reset";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::EditRules;
     type Output = ();
 }
 
@@ -159,6 +161,7 @@ pub struct Log {
 impl Operation for Log {
     const NAME: &'static str = "rules.log";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewEveryProfile;
     type Output = Logged;
 }
 

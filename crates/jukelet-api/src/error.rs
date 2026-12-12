@@ -24,6 +24,9 @@ pub struct Error {
 pub enum ErrorKind {
     /// The input is malformed or names something that does not exist.
     Validation,
+    /// The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed:
+    /// `not-signed-in`, `sign-in-failed`.
+    Authentication,
     /// The caller may not do this.
     Permission,
     /// A rule refused it.
@@ -36,4 +39,23 @@ pub enum ErrorKind {
     ConfirmationPending,
     /// What the operation needs is not there now: an output, a surface, a plugin.
     Unavailable,
+    /// Too many tries failed lately for the name or from the sender: `too-many-attempts`. The answer says when to try
+    /// again.
+    Throttled,
+}
+
+impl ErrorKind {
+    /// The HTTP status an answer of this kind has.
+    pub fn status(self) -> u16 {
+        match self {
+            Self::Validation => 400,
+            Self::Authentication => 401,
+            Self::Permission | Self::Restriction => 403,
+            Self::NotPlayable => 422,
+            Self::Conflict => 409,
+            Self::ConfirmationPending => 202,
+            Self::Unavailable => 503,
+            Self::Throttled => 429,
+        }
+    }
 }

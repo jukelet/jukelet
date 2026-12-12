@@ -64,6 +64,11 @@
             "type": "string"
           },
           {
+            "const": "authentication",
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed:\n`not-signed-in`, `sign-in-failed`.",
+            "type": "string"
+          },
+          {
             "const": "permission",
             "description": "The caller may not do this.",
             "type": "string"
@@ -91,6 +96,11 @@
           {
             "const": "unavailable",
             "description": "What the operation needs is not there now: an output, a surface, a plugin.",
+            "type": "string"
+          },
+          {
+            "const": "throttled",
+            "description": "Too many tries failed lately for the name or from the sender: `too-many-attempts`. The answer says when to try\nagain.",
             "type": "string"
           }
         ]
@@ -645,7 +655,7 @@
     }
   },
   "info": {
-    "description": "The WebSocket of a Jukelet node (ADR 0007). A client sends a subscription, receives the current state of what it follows, and then every change. Messages are JSON text frames.",
+    "description": "The WebSocket of a Jukelet node (ADR 0007). A client sends a subscription, receives the current state of what it follows, and then every change. Messages are JSON text frames. Who may open it: a signed-in caller of any role, with the session's cookie and an `Origin` of the node's own address, or a program on the node's own machine.",
     "license": {
       "name": "MIT OR Apache-2.0"
     },

@@ -1,6 +1,6 @@
 //! Behaviours (ADR 0010, F-BEH-1): which value of a behaviour applies, and where it comes from.
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
@@ -49,6 +49,7 @@ pub struct Explain {
 impl Operation for Explain {
     const NAME: &'static str = "behaviour.explain";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     type Output = Explained;
 }
 

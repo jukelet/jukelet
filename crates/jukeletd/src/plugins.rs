@@ -1359,7 +1359,7 @@ screens:
         let mut tick = Rc::clone(&plugins).ticker(None);
         tick(&mut node);
         let caller = jukelet_host::caller::Caller::local();
-        let outputs = node.overview(&caller).outputs;
+        let outputs = node.overview(&caller).unwrap().outputs;
         assert_eq!(outputs.len(), 1);
         let fuse = (plugins.simulated.borrow().first())
             .map(|(_, _, fuse)| fuse.clone())
@@ -1373,7 +1373,7 @@ screens:
         let line = "output 'browser' (plugin 'simulated-output') panicked in tick: made to panic in tick. It is \
                     made anew in 1 s; until then its devices count as gone";
         assert_eq!(node.take_log(), [line]);
-        assert!(node.overview(&caller).outputs.is_empty());
+        assert!(node.overview(&caller).unwrap().outputs.is_empty());
         tick(&mut node);
         assert!(
             plugins.simulated.borrow().is_empty(),
@@ -1385,7 +1385,7 @@ screens:
         node.pump();
         let made = "output 'browser' (plugin 'simulated-output') was made anew";
         assert_eq!(node.take_log(), [made]);
-        assert_eq!(node.overview(&caller).outputs, outputs);
+        assert_eq!(node.overview(&caller).unwrap().outputs, outputs);
         assert_eq!(
             plugins.simulated.borrow().len(),
             1,

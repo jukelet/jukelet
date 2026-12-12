@@ -6,7 +6,7 @@ use crate::plugins::Linked;
 use crate::sound::{notes, wav};
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
-use jukelet_host::server::{Pages, Server};
+use jukelet_host::server::{Listen, Local, Pages, Server};
 use jukelet_host::users::Users;
 use std::io::Write;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -61,12 +61,17 @@ pub fn pages() -> Pages {
     }
 }
 
-/// Starts the demo and serves it until the program is stopped.
-pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
+/// Starts the demo and serves it until the program is stopped. With `require_sign_in`, a caller of this machine signs
+/// in too.
+pub fn run(port: u16, folder: Option<PathBuf>, require_sign_in: bool) -> Result<(), Vec<String>> {
     let folder = folder.unwrap_or_else(|| std::env::temp_dir().join("jukelet-demo"));
     let pages = pages();
     let ending = crate::listen_for_the_end();
-    let (server, console) = start(port, &folder, pages.clone())?;
+    let local = match require_sign_in {
+        true => Local::SignsIn,
+        false => Local::Trusted,
+    };
+    let (server, console) = start(port, &folder, pages.clone(), local)?;
     ending.serving();
     let address = server.address();
     let media = folder.join("media");
@@ -79,17 +84,25 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
             webui().display()
         ),
     };
+    let api = match local {
+        Local::Trusted => format!(
+            "  The API answers, for example:
+
+    curl 'http://{address}/api/v1/queries/surface.screen?surface=deck'
+    curl -X POST http://{address}/api/v1/commands/surface.press -d '{{\"surface\":\"deck\",\"key\":0}}'
+    curl 'http://{address}/api/v1/queries/playback.now-playing?output=demo/browser'
+"
+        ),
+        Local::SignsIn => "  Every caller signs in, as on the local network of a node that runs: set up its first user \
+                           in its page\n  with the setup code below, then sign in as that user.\n"
+            .to_owned(),
+    };
     let banner = format!(
         "Jukelet demo is running at http://{address}
 
   {page}
   Its tunes are in {}
-  The API answers, for example:
-
-    curl 'http://{address}/api/v1/queries/surface.screen?surface=deck'
-    curl -X POST http://{address}/api/v1/commands/surface.press -d '{{\"surface\":\"deck\",\"key\":0}}'
-    curl 'http://{address}/api/v1/queries/playback.now-playing?output=demo/browser'
-
+{api}
   Stop it with Ctrl-C.
 ",
         media.display()
@@ -106,10 +119,15 @@ pub fn run(port: u16, folder: Option<PathBuf>) -> Result<(), Vec<String>> {
     Ok(())
 }
 
-/// Writes the tunes, reads the configuration and starts a server with the node on this machine. The node keeps its
-/// users in memory, so that it starts without one each time and its setup can be tried; what it had to say on the
-/// console, its setup code, comes with the server.
-pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<(Server, Vec<String>), Vec<String>> {
+/// Writes the tunes, reads the configuration and starts a server with the node on this machine only, taking a caller of
+/// this machine as `local` says. The node keeps its users in memory, so that it starts without one each time and its
+/// setup can be tried; what it had to say on the console, its setup code, comes with the server.
+pub fn start(
+    port: u16,
+    folder: &Path,
+    pages: Pages,
+    local: Local,
+) -> Result<(Server, Vec<String>), Vec<String>> {
     let media = folder.join("media");
     for (name, beat, tune) in TUNES {
         let file = media.join(name);
@@ -133,7 +151,12 @@ pub fn start(port: u16, folder: &Path, pages: Pages) -> Result<(Server, Vec<Stri
     let console = Arc::new(Mutex::new(Vec::new()));
     let told = console.clone();
     jukelet_host::watch::say_with(crate::say);
-    let server = Server::start_with_pages(address, pages, move |media| {
+    let listen = Listen {
+        pages,
+        local,
+        ..Listen::at(address)
+    };
+    let server = Server::start_with(listen, move |media| {
         let plugins = Linked::default();
         let mut node = Node::start(&config, &plugins, Some(media))?;
         node.log_in_detail(crate::log::detailed());

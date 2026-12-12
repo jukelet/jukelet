@@ -24,7 +24,7 @@ fn with_folder() -> String {
 }
 
 fn requests(home: &Household) -> SourceRequests {
-    let mut requests = home.node.overview(&Caller::local()).requests;
+    let mut requests = home.node.overview(&Caller::local()).unwrap().requests;
     assert_eq!(requests.len(), 1, "{requests:?}");
     requests.remove(0)
 }

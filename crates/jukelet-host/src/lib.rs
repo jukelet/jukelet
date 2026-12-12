@@ -22,6 +22,7 @@ pub mod http;
 pub mod identity;
 pub mod messages;
 pub mod node;
+pub mod permissions;
 pub mod pictures;
 #[cfg(feature = "native")]
 mod proxy;

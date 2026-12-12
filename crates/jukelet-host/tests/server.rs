@@ -500,17 +500,24 @@ fn a_client_gets_only_what_it_subscribed_to() {
 }
 
 #[test]
-fn the_server_listens_on_this_machine_only_and_stops_when_asked() {
-    let refused = Server::start("0.0.0.0:0".parse().unwrap(), |_| {
-        unreachable!("the node is not started")
-    });
-    let Err(problems) = refused.map(|_| ()) else {
-        panic!("a public address must be refused")
-    };
-    assert!(
-        problems[0].contains("not a loopback address"),
-        "{problems:?}"
-    );
+fn the_server_listens_on_every_interface_when_asked_and_stops_when_asked() {
+    // `[::]` takes both families where the machine has IPv6, and IPv4 where it has not.
+    let every = Server::start("[::]:0".parse().unwrap(), |_media| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let node = Node::start(&config, &Simulators::default(), None)?;
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts");
+    let port = every.address().port();
+    assert!(every.address().ip().is_unspecified(), "{}", every.address());
+    let v4 = SocketAddr::from(([127, 0, 0, 1], port));
+    assert_eq!(get(v4, "/api/v1/queries/node.overview").status, 200);
+    if every.address().is_ipv6() {
+        let v6 = SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+        assert_eq!(get(v6, "/api/v1/queries/node.overview").status, 200);
+    }
+    every.stop();
 
     let failed = Server::start("127.0.0.1:0".parse().unwrap(), |_media| {
         Err(vec!["no such plugin".into()])
