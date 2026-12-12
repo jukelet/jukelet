@@ -116,14 +116,15 @@ Notes:
   misses at once; its 95th percentiles stayed where they were on 2026-12-01 (press feedback 0.005 to 0.029 ms warm, warm
   transitions 0.006 to 0.031 ms). What values cost is what the cascade's own benchmark measures.
 - Since milestone 0.5 `crates/jukelet-host/benches/history.rs` measures **an answer of `history.list`** (F-STAT-4),
-  which runs on the node's thread, so that a press coming meanwhile waits for it. It reads a year of a profile's
-  history in a database file, 365 days of 20 plays or 14,600 entries. It measures the first page, a page in the middle,
-  the year's last day asked for from the start, and the most an answer reads: 1,000 entries for starts and 500 more
-  for ends. The answer has no budget of its own; the run fails if its 95th percentile exceeds that of press feedback.
-  On an Apple M3 Pro on 2026-12-12, over three runs, the 95th percentiles were 0.21 to 0.45 ms for the first page,
-  0.20 to 0.21 ms in the middle, 0.77 to 1.7 ms for the last day from the start and 1.7 to 3.4 ms for the most an
-  answer reads. Reading the whole year took 74 answers and 17 to 18 ms in all, and reaching its last day from the
-  start 15 answers and 11 to 18 ms; the node takes presses between answers. Nothing was measured on a Raspberry Pi.
+  which runs on the node's thread, so that a press coming meanwhile waits for it. It reads a year of a profile's history
+  in a database file, 365 days of 20 plays or 14,600 entries. It measures the first page, a page in the middle, the
+  year's last day asked for from the start before the node has folded the year into its day index, and the most an
+  answer reads: 1,000 entries for starts and 500 more for ends. The answer has no budget of its own; the run fails if
+  its 95th percentile exceeds that of press feedback. On an Apple M3 Pro on 2026-12-12, over three runs, the 95th
+  percentiles were 0.21 to 0.45 ms for the first page, 0.20 to 0.21 ms in the middle, 0.77 to 1.7 ms for the last day
+  from the start and 1.7 to 3.4 ms for the most an answer reads. Reading the whole year took 74 answers and 17 to 18 ms
+  in all, and reaching its last day from the start 15 answers and 11 to 18 ms; the node takes presses between answers.
+  Nothing was measured on a Raspberry Pi.
 - The same benchmark measures **keeping the history** (F-STAT-5, NF-PRIV-1), which runs on the node's thread too, ten
   times over a new database file of the year: the ticks at which the node trims it to the 90 days it keeps by default,
   a step of at most 1,000 entries a tick; the parts of `history.delete`, each reading at most 1,000 entries, for a day
@@ -135,6 +136,14 @@ Notes:
   8.8 MB file, most of it erased, took 2.8 to 2.9 ms at the median and at most 23 ms. A purge writes again what the
   database holds, so it takes longer the more the database keeps; how long it takes on a Raspberry Pi, which sets the
   size above which a node purges only when it starts, was not measured.
+- The same benchmark measures **the totals of history** (F-STAT-3), which the node makes on its thread too: every tick
+  at which it folds the year from the start, a step of at most 1,000 entries a tick, five times over; the tick at which
+  it folds a minute of ten plays, as it does every minute; and the answer for the year's last day once the day index
+  begins it at that day's first play. The steps have no budget of their own; the run fails if their 95th percentile
+  exceeds that of press feedback. On an Apple M3 Pro on 2026-12-12, over three runs, the 95th percentiles were 1.4 to
+  2.5 ms for a tick that folds the year (at most 4.5 ms), 0.09 to 0.29 ms for a tick that folds a minute and 0.06 ms for
+  the last day from the start with the index, which one answer reaches. `jukeletd history rebuild`, which runs only
+  while no node does, made the year's totals again in 15 to 17 ms at the median. Nothing was measured on a Raspberry Pi.
 - Since milestone 0.5 the native program makes each plugin instance on a thread of its own and calls it there with a
   deadline (ADR 0042), and the press-feedback benchmark does the same with its surface and output; the key event is
   timed as it leaves the surface on the surface's thread. `crates/jukelet-host/benches/plugin_calls.rs` measures one

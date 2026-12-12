@@ -8,10 +8,12 @@
 //!
 //! - **the first page**: the first hundred plays and their ends;
 //! - **a page in the middle**: a hundred plays after a position half-way through the year;
-//! - **the last day from the start**: the period of the year's last day asked for without a position, which reads as
-//!   many entries as an answer reads for starts and finds none in the period;
+//! - **the last day from the start**: the period of the year's last day asked for without a position, before the node
+//!   has folded the year into its totals and day index, as at the first start of a node that has a year of history and
+//!   no index yet: an answer reads as many entries as it reads for starts and finds none in the period;
 //! - **the most an answer reads**: a period whose hundredth play comes at the last entry an answer reads for starts,
-//!   with a play whose end is never found, so that the answer reads as far for ends as it may.
+//!   with a play whose end is never found, so that the answer reads as far for ends as it may. The period's first play
+//!   is the history's first entry, so that the day index begins the answer there.
 //!
 //! Beside them it reports how many answers and how long, all told, it takes to read the whole year, and to reach the
 //! last day from the start, as the command line does when it is asked for that day; between two answers the node
@@ -26,6 +28,19 @@
 //! - **a part of a deletion of a whole history**: `history.delete` of what is left, part by part;
 //! - **the purge**: the tick at which the node, idle, purges what the deletions erased.
 //!
+//! Then it measures the totals (ADR 0017, F-STAT-3), which the node makes on its thread too:
+//!
+//! - **a tick that folds the year**: the node folds a history a step of at most 1,000 entries at a tick until it has
+//!   caught up, and this measures every tick from the first until the year is folded, five times over, the totals
+//!   taken away before each;
+//! - **a tick that folds a minute**: ten plays of the last day, twenty entries, recorded in a minute, which the node
+//!   folds at the next fold of every minute;
+//! - **the last day from the start, with the index**: the same period as above, which the day index now begins at the
+//!   day's first play.
+//!
+//! The run fails as well if the 95th percentile of a tick that folds exceeds the budget of press feedback. It reports
+//! how long `jukeletd history rebuild` takes to make the year's totals again, which runs only while no node does.
+//!
 //! The run fails if the 95th percentile of one answer, or the longest step or part, exceeds the budget of press
 //! feedback for the Full variant, which a press waiting behind it would spend. The purge has no such budget: the node
 //! purges only when nothing sounds and no key moved for 30 seconds, and the table says how long a press that came then
@@ -39,11 +54,13 @@
 
 use jukelet_api::history::Delete;
 use jukelet_api::history::{List, Listened};
+use jukelet_core::history::Folded;
 use jukelet_core::storage::{Store, Write};
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::caller::Caller;
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::parse;
+use jukelet_host::history::fold;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_host::storage::SqliteStore;
 use jukelet_plugin_api::host_events::HostEvents;
@@ -69,6 +86,11 @@ const ENTRIES_AT_ONCE: u64 = 1_000;
 const ENDS_AHEAD: u64 = 500;
 /// How often the server lets the node take a step of its own.
 const TICK: Duration = Duration::from_millis(100);
+/// How often the node folds the histories into their totals.
+const MINUTE: Duration = Duration::from_secs(60);
+/// How many times the year is folded from the start, and how many minutes of plays are folded.
+const CATCH_UPS: usize = 5;
+const MINUTES: u64 = 60;
 
 /// A household whose history is on, with Mia, whose history is the year, and Leo, whose history makes an answer read
 /// all it may.
@@ -197,8 +219,10 @@ fn year() -> Vec<Vec<u8>> {
     entries
 }
 
-/// Leo's history: the starts of 2026-01-01 an answer reads past for a period of 2026-01-02, then that day's hundred
-/// plays on speakers of their own, whose ends never come, and more plays than an answer reads for their ends.
+/// Leo's history: a play of 2026-01-02, then the starts of 2026-01-01 an answer reads past for a period of 2026-01-02,
+/// then that day's other 99 plays, each on a speaker of its own, whose ends never come, and more plays than an answer
+/// reads for their ends. The first play of 2026-01-02 is the history's first entry, as when the clock was ahead
+/// before it was set right, so that the day index begins the period there.
 fn the_most() -> Vec<Vec<u8>> {
     let mut entries = Vec::new();
     let mut session = 0;
@@ -206,10 +230,11 @@ fn the_most() -> Vec<Vec<u8>> {
         session += 1;
         started(session, NEW_YEAR + session * 1_000, &output, Some(date))
     };
+    entries.push(start("speaker-0".into(), "2026-01-02"));
     for _ in 0..ENTRIES_AT_ONCE - 100 {
         entries.push(start("tab".into(), "2026-01-01"));
     }
-    for speaker in 0..100 {
+    for speaker in 1..100 {
         entries.push(start(format!("speaker-{speaker}"), "2026-01-02"));
     }
     for _ in 0..ENDS_AHEAD + 100 {
@@ -367,6 +392,92 @@ fn delete(node: &mut Node, mut asked: Delete) -> Vec<Duration> {
     }
 }
 
+/// Whether the node has folded the history of `profile` up to its last entry, as `reader` reads the database.
+fn folded(reader: &SqliteStore, profile: &str) -> bool {
+    let last = reader.last(&format!("history/{profile}")).unwrap();
+    let kept = reader.get("history-folded", profile).unwrap();
+    let position = kept.map(|kept| serde_json::from_slice::<Folded>(&kept).unwrap().position);
+    position == Some(last)
+}
+
+/// Takes away the totals of every history, their day index and the records of their fold, as if the node had never
+/// folded them.
+fn forget_totals(reader: &mut SqliteStore) {
+    let mut batch = Vec::new();
+    for profile in ["mia", "leo"] {
+        batch.push(Write::Delete {
+            collection: "history-folded".into(),
+            key: profile.into(),
+        });
+        for collection in [
+            format!("history-totals/{profile}"),
+            format!("history-days/{profile}"),
+        ] {
+            for record in reader.scan(&collection, "", 10_000).unwrap() {
+                batch.push(Write::Delete {
+                    collection: collection.clone(),
+                    key: record.key,
+                });
+            }
+        }
+    }
+    reader.apply(batch).unwrap();
+}
+
+/// The time of each tick from a fold that begins until the node has folded the histories of Mia and Leo.
+fn catch_up(node: &mut Node, reader: &SqliteStore) -> Vec<Duration> {
+    let mut ticks = Vec::new();
+    let mut tick = MINUTE;
+    while !(folded(reader, "mia") && folded(reader, "leo")) {
+        assert!(ticks.len() < 100, "the node folds the year");
+        let started = Instant::now();
+        node.advance(tick);
+        ticks.push(started.elapsed());
+        tick = TICK;
+    }
+    ticks
+}
+
+/// The time of the tick at which the node folds the plays of Mia's that `reader` records in a minute, [`MINUTES`]
+/// times.
+fn minutes(node: &mut Node, reader: &mut SqliteStore) -> Vec<Duration> {
+    let last_day = date(DAYS - 1);
+    let mut session = DAYS * PLAYS_A_DAY;
+    let mut ticks = Vec::new();
+    for minute in 0..MINUTES {
+        let at = NEW_YEAR + DAYS * DAY_MS - DAY_MS / 2 + minute * 60_000;
+        let mut batch = Vec::new();
+        for play in 0..10 {
+            session += 1;
+            for entry in [
+                started(session, at + play * 6_000, "tab", Some(&last_day)),
+                ended(session, at + play * 6_000 + 5_000),
+            ] {
+                batch.push(Write::Append {
+                    journal: "history/mia".into(),
+                    entry,
+                });
+            }
+        }
+        reader.apply(batch).unwrap();
+        let mut tick = MINUTE;
+        while !folded(reader, "mia") {
+            assert!(
+                ticks.len() < 10 * MINUTES as usize,
+                "the node folds each minute"
+            );
+            let started = Instant::now();
+            node.advance(tick);
+            let took = started.elapsed();
+            tick = TICK;
+            if folded(reader, "mia") {
+                ticks.push(took);
+            }
+        }
+    }
+    ticks
+}
+
 fn percentile(samples: &[Duration], percent: usize) -> Duration {
     samples[(samples.len() * percent / 100).min(samples.len() - 1)]
 }
@@ -442,6 +553,61 @@ fn main() -> ExitCode {
         let (answers, took, plays) = walk(&mut node, query);
         println!("| {name} | {answers} | {plays} | {:.1} |", ms(took));
     }
+
+    let mut reader = SqliteStore::open(folder.join("state.db")).expect("the store opens again");
+    let mut years = Vec::new();
+    for round in 0..CATCH_UPS {
+        if round > 0 {
+            forget_totals(&mut reader);
+        }
+        years.extend(catch_up(&mut node, &reader));
+    }
+    let indexed = measure(&mut node, &query("mia", Some(&last_day), None));
+    let (answers, took, plays) = walk(&mut node, query("mia", Some(&last_day), None));
+    let minutes = minutes(&mut node, &mut reader);
+    println!(
+        "\nThe totals of the year, folded {CATCH_UPS} times from the start, and {MINUTES} minutes of ten plays each; in \
+         milliseconds.\n"
+    );
+    println!("| Measured | Times | p50 | p95 | max | Budget (p95) |");
+    println!("|---|---|---|---|---|---|");
+    for (name, mut samples) in [
+        ("A tick that folds the year", years),
+        ("A tick that folds a minute", minutes),
+        ("The last day from the start, with the index", indexed),
+    ] {
+        samples.sort();
+        let p95 = percentile(&samples, 95);
+        println!(
+            "| {name} | {} | {:.3} | {:.3} | {:.3} | {:.0} |",
+            samples.len(),
+            ms(percentile(&samples, 50)),
+            ms(p95),
+            ms(*samples.last().unwrap()),
+            ms(PRESS_FEEDBACK)
+        );
+        over |= p95 > PRESS_FEEDBACK;
+    }
+    println!("\n| Reading | Answers | Plays | All told |");
+    println!("|---|---|---|---|");
+    println!(
+        "| The last day, with the index | {answers} | {plays} | {:.1} |",
+        ms(took)
+    );
+    drop(node);
+    let mut rebuilds: Vec<Duration> = (0..CATCH_UPS)
+        .map(|_| {
+            let started = Instant::now();
+            fold::rebuild(&mut reader, &"mia".parse().unwrap()).expect("the year is folded again");
+            started.elapsed()
+        })
+        .collect();
+    rebuilds.sort();
+    println!(
+        "\n`jukeletd history rebuild` of the year, {CATCH_UPS} times: {:.1} ms at the median, at most {:.1} ms.",
+        ms(percentile(&rebuilds, 50)),
+        ms(*rebuilds.last().unwrap())
+    );
 
     let mut kept = Kept::default();
     for round in 0..ROUNDS {
