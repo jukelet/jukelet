@@ -573,6 +573,27 @@ fn a_private_profile_cannot_stay_and_a_public_one_takes_no_switch_back() {
     );
 }
 
+/// A private profile takes no PIN, which a device would ask for when it switches to the profile: none does.
+#[test]
+fn a_private_profile_takes_no_pin() {
+    assert_eq!(
+        problems(household(json!({
+            "name": "Dad", "home": "home", "visibility": "private",
+            "switch": { "pin": "required" }
+        }))),
+        [(
+            "profiles.dad.switch.pin".to_owned(),
+            "a private profile asks for no PIN: no device switches to it, and only a client of the API with the \
+             grant makes it active"
+                .to_owned()
+        )]
+    );
+    let public = validated(household(json!({
+        "name": "Dad", "home": "home", "switch": { "pin": "required" }
+    })));
+    assert!(public.profiles[&key("dad")].pin);
+}
+
 /// A private profile is refused where it would be offered on a station or made active by a device, a scene or a rule
 /// (F-PRF-3).
 #[test]

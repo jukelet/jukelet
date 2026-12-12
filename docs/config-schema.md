@@ -2630,7 +2630,8 @@ if private, `allow-switch-back-on-device` (F-PRF-3, F-PRF-8, F-PRF-12, ADR 0013)
   `not-permitted`.
 - While a private profile is active, the station shows its screens. Its keys of profiles and the switcher are marked
   unavailable and refused, unless `allow-switch-back-on-device: true` lets a device switch the station back to a
-  profile the station offers. Without the key a device may not. A public profile does not take the key.
+  profile the station offers. Without the key a device may not. A public profile does not take the key, and a
+  private one takes no `switch.pin`, which a device would ask for when it switches to the profile.
 - The station always goes back from a private profile to its default: after 30 minutes without input, or after the
   time `return.after-inactivity` gives. `return.stay-while-own-session-plays` is refused for a private profile. What
   the profile plays keeps playing, and stays its own (S-17).

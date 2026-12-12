@@ -1470,7 +1470,7 @@ pub enum Visibility {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SwitchDocument {
     /// `required`: a device asks for the profile's PIN, which is not configuration but set with `jukeletd pin` and
-    /// kept as a hash in the node's state folder (D26).
+    /// kept as a hash in the node's state folder (D26). A private profile takes none, as no device switches to it.
     #[serde(default)]
     pub pin: Option<PinDocument>,
 }
@@ -3799,11 +3799,21 @@ pub fn validate_with(
             .filter(|written| voice(&path, written, &mut problem))
             .or(household_voice)
             .cloned();
+        let private = profile.visibility == Visibility::Private;
         if let Some(SwitchDocument {
             pin: Some(PinDocument::Required),
         }) = &profile.switch
         {
-            known = known.with_pin();
+            // A device asks for the PIN when it switches to the profile, which it never does to a private one.
+            match private {
+                true => problem(
+                    format!("profiles.{key}.switch.pin"),
+                    "a private profile asks for no PIN: no device switches to it, and only a client of the API \
+                     with the grant makes it active"
+                        .into(),
+                ),
+                false => known = known.with_pin(),
+            }
         }
         if let Some(ExplorationDocument {
             pin_items: Some(true),
@@ -3811,7 +3821,6 @@ pub fn validate_with(
         {
             known = known.pinning_items();
         }
-        let private = profile.visibility == Visibility::Private;
         if private {
             known = known.kept_private();
         }
