@@ -17,8 +17,19 @@
 //! last day from the start, as the command line does when it is asked for that day; between two answers the node
 //! takes presses.
 //!
-//! The run fails if the 95th percentile of one answer exceeds the budget of press feedback for the Full variant, which
-//! a press waiting behind it would spend. The budgets are for a Raspberry Pi 4, and this runs wherever it is started,
+//! Then it keeps the history as the household says (ADR 0017, F-STAT-5, NF-PRIV-1), each also on the node's thread:
+//!
+//! - **a step of trimming**: the node's clock on the year's last day, which keeps the last 90 days of it, the node
+//!   trims the rest a step at each tick, and this measures every tick until the trim is done;
+//! - **a part of a deletion of a day**: `history.delete` of a day half-way through what is kept, part by part from
+//!   the start, each part reading as many entries as a part reads;
+//! - **a part of a deletion of a whole history**: `history.delete` of what is left, part by part;
+//! - **the purge**: the tick at which the node, idle, purges what the deletions erased.
+//!
+//! The run fails if the 95th percentile of one answer, or the longest step or part, exceeds the budget of press
+//! feedback for the Full variant, which a press waiting behind it would spend. The purge has no such budget: the node
+//! purges only when nothing sounds and no key moved for 30 seconds, and the table says how long a press that came then
+//! would wait. The budgets are for a Raspberry Pi 4, and this runs wherever it is started,
 //! so on a build machine the check only catches a regression of one or two orders of magnitude; the table is the
 //! result worth reading.
 //!
@@ -26,10 +37,12 @@
 //! cargo bench -p jukelet-host --bench history
 //! ```
 
+use jukelet_api::history::Delete;
 use jukelet_api::history::{List, Listened};
 use jukelet_core::storage::{Store, Write};
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::caller::Caller;
+use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::parse;
 use jukelet_host::node::{Node, Plugins, Settings};
 use jukelet_host::storage::SqliteStore;
@@ -54,6 +67,8 @@ const DAY_MS: u64 = 86_400_000;
 /// How many entries an answer reads at most for starts, and past them for ends, as the node reads them.
 const ENTRIES_AT_ONCE: u64 = 1_000;
 const ENDS_AHEAD: u64 = 500;
+/// How often the server lets the node take a step of its own.
+const TICK: Duration = Duration::from_millis(100);
 
 /// A household whose history is on, with Mia, whose history is the year, and Leo, whose history makes an answer read
 /// all it may.
@@ -257,6 +272,101 @@ fn walk(node: &mut Node, mut query: List) -> (usize, Duration, usize) {
     }
 }
 
+/// How many times the history is kept over a new database file.
+const ROUNDS: usize = 10;
+
+/// What keeping the history took, round after round.
+#[derive(Default)]
+struct Kept {
+    /// What the node said of the trim.
+    trimmed: String,
+    steps: Vec<Duration>,
+    day: Vec<Duration>,
+    whole: Vec<Duration>,
+    purges: Vec<Duration>,
+    /// The size of the database file and its log before the purge.
+    size: u64,
+}
+
+/// Keeps the history once over a new database file in `folder`: the year of Mia and the history of Leo, trimmed with
+/// the node's clock on the year's last day, which keeps the 90 days up to it; then a day of what is left deleted,
+/// then the rest, then the purge the deletions owe, once the node is idle.
+fn keeping(folder: &Path, config: &jukelet_host::config::Config, kept: &mut Kept) {
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::create_dir_all(folder).unwrap();
+    let mut store = SqliteStore::open(folder.join("state.db")).expect("the store opens");
+    keep(&mut store, "mia", year());
+    keep(&mut store, "leo", the_most());
+    let mut node = Node::start_keeping(
+        &folder.join("node"),
+        Box::new(store),
+        config,
+        &Plugged,
+        None,
+    )
+    .expect("the node starts");
+    node.use_clock(Box::new(Stopped(WallClock {
+        unix_ms: NEW_YEAR + (DAYS - 1) * DAY_MS + DAY_MS / 2,
+        synchronised: true,
+    })));
+    let mut trimmed = None;
+    while trimmed.is_none() && kept.steps.len() < 1_000 * ROUNDS {
+        let started = Instant::now();
+        node.advance(TICK);
+        kept.steps.push(started.elapsed());
+        trimmed =
+            (node.take_log().into_iter()).find(|line| line.contains("as the household keeps it"));
+    }
+    kept.trimmed = trimmed.expect("the node trims the year");
+    let middle = date(DAYS - 45);
+    let day = Delete {
+        profile: "mia".parse().unwrap(),
+        from: Some(middle.clone()),
+        to: Some(middle),
+        after: None,
+    };
+    kept.day.extend(delete(&mut node, day));
+    let whole = Delete {
+        profile: "mia".parse().unwrap(),
+        from: None,
+        to: None,
+        after: None,
+    };
+    kept.whole.extend(delete(&mut node, whole));
+    let database = |name: &str| std::fs::metadata(folder.join(name)).map_or(0, |file| file.len());
+    kept.size = database("state.db") + database("state.db-wal");
+    let started = Instant::now();
+    node.advance(Duration::from_secs(31));
+    kept.purges.push(started.elapsed());
+    let purged = (node.take_log().into_iter())
+        .any(|line| line.contains("is purged from the state database"));
+    assert!(purged, "the idle node purges what was deleted");
+}
+
+/// A clock that says the same time for ever.
+struct Stopped(WallClock);
+
+impl Clock for Stopped {
+    fn read(&self) -> WallClock {
+        self.0
+    }
+}
+
+/// The time of each part of the deletion `asked`, until the node has deleted all of it.
+fn delete(node: &mut Node, mut asked: Delete) -> Vec<Duration> {
+    let mut parts = Vec::new();
+    loop {
+        let started = Instant::now();
+        let part = (node.history_delete(&Caller::local(), &asked))
+            .expect("whoever uses this machine deletes history");
+        parts.push(started.elapsed());
+        match part.more_after {
+            Some(after) => asked.after = Some(after),
+            None => return parts,
+        }
+    }
+}
+
 fn percentile(samples: &[Duration], percent: usize) -> Duration {
     samples[(samples.len() * percent / 100).min(samples.len() - 1)]
 }
@@ -332,6 +442,45 @@ fn main() -> ExitCode {
         let (answers, took, plays) = walk(&mut node, query);
         println!("| {name} | {answers} | {plays} | {:.1} |", ms(took));
     }
+
+    let mut kept = Kept::default();
+    for round in 0..ROUNDS {
+        keeping(&folder.join(format!("keeping-{round}")), &config, &mut kept);
+    }
+    println!(
+        "\nKeeping the history, {ROUNDS} times over a new database file of the year: {}; in milliseconds.\n",
+        kept.trimmed
+    );
+    println!("| Step | Steps | p50 | p95 | max | Budget (p95) |");
+    println!("|---|---|---|---|---|---|");
+    for (name, mut samples) in [
+        ("A tick that trims", kept.steps),
+        ("A part of a deletion of a day", kept.day),
+        ("A part of a deletion of a whole history", kept.whole),
+    ] {
+        samples.sort();
+        let p95 = percentile(&samples, 95);
+        println!(
+            "| {name} | {} | {:.3} | {:.3} | {:.3} | {:.0} |",
+            samples.len(),
+            ms(percentile(&samples, 50)),
+            ms(p95),
+            ms(*samples.last().unwrap()),
+            ms(PRESS_FEEDBACK)
+        );
+        over |= p95 > PRESS_FEEDBACK;
+    }
+    kept.purges.sort();
+    println!(
+        "| The purge of a database file of {:.1} MB, most of it erased | {} | {:.3} | {:.3} | {:.3} | none: only \
+         when idle |",
+        kept.size as f64 / 1_000_000.0,
+        kept.purges.len(),
+        ms(percentile(&kept.purges, 50)),
+        ms(percentile(&kept.purges, 95)),
+        ms(*kept.purges.last().unwrap()),
+    );
+
     let _ = std::fs::remove_dir_all(&folder);
     if over {
         println!("\n**A 95th percentile above exceeds its budget on this machine.**");
