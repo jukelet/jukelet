@@ -98,6 +98,50 @@ fn a_lost_password_is_replaced_in_the_state_folder() {
     let _ = std::fs::remove_dir_all(state.parent().unwrap());
 }
 
+/// A change written to the audit trail whose identity data then cannot be written is said not made, in the trail and
+/// to whoever ran the command. Here the state folder takes no new file, as the identity data are written beside and
+/// moved into place, while the state database, held open as a running node holds it, takes its entries.
+#[cfg(unix)]
+#[test]
+fn a_password_that_cannot_be_kept_is_said_not_made_in_the_trail() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let state = state("user-password-unkept");
+    let node = Users::in_folder(&state);
+    node.create_first("ada", "made-up password").unwrap();
+    let held = SqliteStore::open(state.join("state.db")).unwrap();
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(state.join("probe"), "").is_ok() {
+        // Whoever runs this test may write everywhere, as root does; there is nothing to try then.
+        std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let refused = password("ada", &state, "a new made-up one\n");
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(refused.status.code(), Some(1), "{refused:?}");
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("cannot be written"), "{said}");
+    assert!(node.check("ada", "made-up password").unwrap().is_some());
+    let changes: Vec<_> = (trail(&held).into_iter())
+        .map(|(who, what, _)| (who, what))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            (
+                json!({ "kind": "local" }),
+                json!({ "kind": "user-password-set", "user": "ada" })
+            ),
+            (
+                json!({ "kind": "local" }),
+                json!({ "kind": "users-not-changed", "entry": 1 })
+            ),
+        ]
+    );
+    let _ = std::fs::remove_dir_all(state.parent().unwrap());
+}
+
 /// A change the node's audit trail cannot record is not made: here the state database cannot be opened, as a folder
 /// stands in its place.
 #[test]
