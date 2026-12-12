@@ -2014,6 +2014,24 @@ impl Period {
         }
     }
 
+    /// The first household date of the period that ends on `today`, the present one: the period is the dates from it
+    /// to `today`. A period of days has that many dates; one of years begins on the same date that many years before,
+    /// or on the 1st of March for the 29th of February in a year without one.
+    pub fn first_kept(self, today: crate::time::Date) -> crate::time::Date {
+        use crate::time::Date;
+        match self {
+            Self::Days(days) => Date::from_days(today.days() - i32::from(days) + 1),
+            Self::Years(years) => {
+                let (year, month, day) = today.ymd();
+                let year = year - i32::from(years);
+                (Date::from_ymd(year, month, day))
+                    .or_else(|| Date::from_ymd(year, 3, 1).filter(|_| (month, day) == (2, 29)))
+                    // Before the year 0: the first date there is.
+                    .unwrap_or(Date::from_days(i32::MIN))
+            }
+        }
+    }
+
     /// Whether the period is shorter than `other`. Periods of one unit compare by their numbers; a year counts as 365¼
     /// days against a period of days.
     pub fn is_shorter_than(self, other: Period) -> bool {
