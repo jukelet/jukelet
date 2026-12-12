@@ -949,6 +949,17 @@
             },
             "type": "array"
           },
+          "purge-owed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurgeOwed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The purge of what a person deleted of the history that the node owes, while it owes one (ADR 0040): until it is\nmade, what was deleted may still be read from the database file."
+          },
           "requests": {
             "default": [],
             "description": "What each source of the configuration asked of its service, in the order of their names.",
@@ -2848,6 +2859,20 @@
         "required": [
           "position-ms",
           "finished"
+        ],
+        "type": "object"
+      },
+      "PurgeOwed": {
+        "additionalProperties": false,
+        "description": "A purge of deleted history that the node owes, as `node.overview` says it.",
+        "properties": {
+          "waiting": {
+            "description": "What the purge waits for, as the node's log says it: a time with nothing playing and no key pressed, the next\nstart for a database too large to purge while the node runs, or an hour after a purge that was held, failed,\nas for want of room on the disk, or stopped before it ended.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "waiting"
         ],
         "type": "object"
       },

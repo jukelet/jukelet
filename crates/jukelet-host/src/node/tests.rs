@@ -2493,7 +2493,7 @@ fn an_integration_cannot_press_its_way_to_a_profile() {
 
 /// Every field of `node.overview`, as its OpenAPI schema has it, and whether an integration is told it as it is or is
 /// told `not shown to an integration` in place of a text of the host's.
-const OVERVIEW: [(&str, Told); 31] = [
+const OVERVIEW: [(&str, Told); 32] = [
     ("default-output", Told::AsItIs),
     ("failed[].again-in-s", Told::AsItIs),
     ("failed[].failure", Told::NotShown),
@@ -2504,6 +2504,7 @@ const OVERVIEW: [(&str, Told); 31] = [
     ("failed[].station", Told::AsItIs),
     ("keeps-changes", Told::AsItIs),
     ("outputs[]", Told::AsItIs),
+    ("purge-owed.waiting", Told::NotShown),
     ("requests[].requests", Told::AsItIs),
     ("requests[].source", Told::AsItIs),
     ("requests[].wait-s", Told::AsItIs),
@@ -2606,7 +2607,7 @@ fn values<'a>(
 
 /// `node.overview` tells an integration no text of the host's: of an instance that failed, not what happened to it; of a
 /// damaged state database it replaced, that it did and whether from a snapshot; of a snapshot it could not take, its
-/// kind and since when. Every field of the overview has its rule here, so that one the API adds fails this test until
+/// kind and since when; of a purge of deleted history that is owed, that it is. Every field of the overview has its rule here, so that one the API adds fails this test until
 /// it has one.
 #[test]
 fn an_integration_is_told_no_text_of_the_host() {
@@ -2641,6 +2642,13 @@ fn an_integration_is_told_no_text_of_the_host() {
         since: "2026-12-12T03:00:00Z".into(),
     };
     node.watch_snapshots(std::sync::Arc::new(std::sync::Mutex::new(vec![failed])));
+    node.keeping.owed = Some(crate::history::trim::Owed {
+        not_before: node.running + std::time::Duration::from_secs(3_600),
+        delayed: Some("an hour, as it failed: disk I/O error".into()),
+        large: None,
+        held_said: false,
+        failed_said: true,
+    });
     let local = serde_json::to_value(node.overview(&Caller::local()).unwrap()).unwrap();
     let integration = Caller::integration("bridge".parse().unwrap());
     let told = serde_json::to_value(node.overview(&integration).unwrap()).unwrap();
@@ -2674,6 +2682,7 @@ fn an_integration_is_told_no_text_of_the_host() {
         withheld,
         [
             "failed[].failure",
+            "purge-owed.waiting",
             "snapshots-failed[].reason",
             "state-replaced.damage",
             "state-replaced.kept-as",

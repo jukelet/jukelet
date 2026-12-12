@@ -501,6 +501,9 @@ fn the_overview_of_a_node() {
                 .into(),
             since: "2026-12-01T03:00:00Z".into(),
         }],
+        purge_owed: Some(jukelet_api::node::PurgeOwed {
+            waiting: "nothing playing and no key pressed for 30 s".into(),
+        }),
     };
     is_written_as(
         &described,
@@ -546,6 +549,7 @@ fn the_overview_of_a_node() {
                            and the copy takes about 2.1 MB",
                 "since": "2026-12-01T03:00:00Z",
             }],
+            "purge-owed": { "waiting": "nothing playing and no key pressed for 30 s" },
         }),
     );
     // A state replaced with no snapshot names none.
@@ -563,6 +567,7 @@ fn the_overview_of_a_node() {
     assert!(older.failed.is_empty());
     assert!(older.state_replaced.is_none());
     assert!(older.snapshots_failed.is_empty());
+    assert!(older.purge_owed.is_none());
 }
 
 #[test]
