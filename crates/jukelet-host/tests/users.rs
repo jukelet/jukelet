@@ -268,6 +268,7 @@ fn users_are_made_changed_and_taken_away_and_the_last_administrator_stays() {
     let set_password = |name: &str, password: &str| SetPassword {
         name: name.into(),
         password: password.into(),
+        current_password: None,
     };
     node.set_user_password(&caller, &set_password("bob", "a new made-up one"))
         .unwrap();

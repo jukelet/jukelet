@@ -719,8 +719,24 @@ fn a_user_changes_its_own_password_and_only_an_administrator_changes_another_s()
     )
     .unwrap();
     let bob = caller(Who::Member);
-    let own = json!({ "name": "bob", "password": "another made-up one" });
-    node.set_user_password(&bob, &input(own)).unwrap();
+    // A user gives the password it has to set its own, so that its session alone does not let anyone lock it out.
+    let own = |current: Option<&str>| {
+        let mut set = json!({ "name": "bob", "password": "another made-up one" });
+        if let Some(current) = current {
+            set["current-password"] = json!(current);
+        }
+        input::<jukelet_api::user::SetPassword>(set)
+    };
+    assert_eq!(
+        refused(node.set_user_password(&bob, &own(None))),
+        (ErrorKind::Validation, "current-password-needed".into())
+    );
+    assert_eq!(
+        refused(node.set_user_password(&bob, &own(Some("not the password")))),
+        (ErrorKind::Authentication, "current-password-wrong".into())
+    );
+    node.set_user_password(&bob, &own(Some("made-up password")))
+        .unwrap();
     assert_eq!(
         refused(node.set_user_password(
             &bob,
@@ -728,6 +744,16 @@ fn a_user_changes_its_own_password_and_only_an_administrator_changes_another_s()
         )),
         (ErrorKind::Permission, "administration-needed".into())
     );
+    // So does an administrator, for its own; not for another user's, nor does this machine.
+    let ada = caller(Who::Administrator);
+    let set = |name: &str| input(json!({ "name": name, "password": "a third made-up one" }));
+    assert_eq!(
+        refused(node.set_user_password(&ada, &set("ada"))),
+        (ErrorKind::Validation, "current-password-needed".into())
+    );
+    node.set_user_password(&ada, &set("bob")).unwrap();
+    node.set_user_password(&caller(Who::Local), &set("ada"))
+        .unwrap();
     // The guest may not even list the users.
     assert_eq!(
         refused(node.list_users(&caller(Who::Guest))),
@@ -1216,6 +1242,48 @@ fn signing_out_says_whom_the_node_takes_the_browser_for_next() {
         let next = request(at, "GET", "/api/v1/queries/session.status", &[&named], "");
         assert_eq!(next.json()["caller"], json!(after), "{host}");
     }
+    server.stop();
+}
+
+#[test]
+fn a_session_alone_does_not_set_its_user_s_password() {
+    let (server, _) = serve_signing_in(users_of_the_household());
+    let at = server.address();
+    // A browser left signed in: whoever has it guesses at the password it would need to set a new one.
+    let bob = signed_in(at, "bob");
+    let headers = [
+        format!("Cookie: jukelet-session={}", bob.cookie),
+        format!("jukelet-anti-forgery: {}", bob.anti_forgery),
+        format!("Origin: http://{at}"),
+        "Content-Type: application/json".to_owned(),
+    ];
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    let set = |current: &str| {
+        let body =
+            json!({ "name": "bob", "password": "a new made-up one", "current-password": current });
+        let reply = request(
+            at,
+            "POST",
+            "/api/v1/commands/user.set-password",
+            &headers,
+            &body.to_string(),
+        );
+        (reply.status, reply.json()["reason"].clone())
+    };
+    // Counted as failed sign-ins of the name are: after six, the next try waits, and so does signing in as bob
+    // elsewhere.
+    for _ in 0..6 {
+        assert_eq!(
+            set("not the password"),
+            (401, json!("current-password-wrong"))
+        );
+    }
+    assert_eq!(set("made-up password"), (429, json!("too-many-attempts")));
+    let elsewhere = sign_in(at, "bob", "made-up password");
+    assert_eq!(
+        (elsewhere.status, elsewhere.json()["reason"].clone()),
+        (429, json!("too-many-attempts"))
+    );
     server.stop();
 }
 

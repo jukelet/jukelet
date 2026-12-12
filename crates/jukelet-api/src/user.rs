@@ -131,12 +131,20 @@ impl Operation for SetRole {
 /// `user.set-password`: gives a user a new password in place of the one it had. Refused with `validation` for a name
 /// that is no user's (`no-such-user`) or a password that breaks the rules (`invalid-password`). A password that is
 /// lost is not replaced this way, but on the device (`jukeletd user password`).
+///
+/// A user who sets its own password, an administrator too, gives the one it has in `current-password`, so that whoever
+/// has its session, as a browser left signed in, cannot take the user over: refused with `validation` without it
+/// (`current-password-needed`) and with `authentication` for a wrong one (`current-password-wrong`), which is counted
+/// as a failed sign-in is. An administrator who sets another user's password does not give one.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SetPassword {
     pub name: String,
     /// 8 to 128 characters, any characters.
     pub password: String,
+    /// The password the user has now, when it sets its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_password: Option<String>,
 }
 
 /// The password is not shown, as for [`CreateUser`].

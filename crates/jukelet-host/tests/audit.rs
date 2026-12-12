@@ -529,6 +529,7 @@ fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code
         &SetPassword {
             name: named("bob"),
             password: PASSWORDS[2].into(),
+            current_password: None,
         },
     )
     .unwrap();
@@ -617,6 +618,7 @@ fn a_change_of_users_refused_to_its_caller_is_not_written() {
             &SetPassword {
                 name: "ada".into(),
                 password: PASSWORDS[2].into(),
+                current_password: None,
             },
         )
         .unwrap_err(),
@@ -695,6 +697,7 @@ fn a_change_of_users_the_trail_cannot_record_is_not_made() {
     let set = SetPassword {
         name: "bob".into(),
         password: PASSWORDS[2].into(),
+        current_password: None,
     };
     not_audited(node.set_user_password(&local, &set));
     not_audited(node.remove_user(&local, &RemoveUser { name: "bob".into() }));

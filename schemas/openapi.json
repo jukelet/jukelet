@@ -1096,7 +1096,7 @@
           },
           {
             "const": "authentication",
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed:\n`not-signed-in`, `sign-in-failed`.",
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed, or a\npassword the caller gave to prove who it is: `not-signed-in`, `sign-in-failed`, `current-password-wrong`.",
             "type": "string"
           },
           {
@@ -3664,8 +3664,15 @@
       },
       "SetPassword": {
         "additionalProperties": false,
-        "description": "`user.set-password`: gives a user a new password in place of the one it had. Refused with `validation` for a name\nthat is no user's (`no-such-user`) or a password that breaks the rules (`invalid-password`). A password that is\nlost is not replaced this way, but on the device (`jukeletd user password`).",
+        "description": "`user.set-password`: gives a user a new password in place of the one it had. Refused with `validation` for a name\nthat is no user's (`no-such-user`) or a password that breaks the rules (`invalid-password`). A password that is\nlost is not replaced this way, but on the device (`jukeletd user password`).\n\nA user who sets its own password, an administrator too, gives the one it has in `current-password`, so that whoever\nhas its session, as a browser left signed in, cannot take the user over: refused with `validation` without it\n(`current-password-needed`) and with `authentication` for a wrong one (`current-password-wrong`), which is counted\nas a failed sign-in is. An administrator who sets another user's password does not give one.",
         "properties": {
+          "current-password": {
+            "description": "The password the user has now, when it sets its own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name": {
             "type": "string"
           },

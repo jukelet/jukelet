@@ -24,8 +24,8 @@ pub struct Error {
 pub enum ErrorKind {
     /// The input is malformed or names something that does not exist.
     Validation,
-    /// The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed:
-    /// `not-signed-in`, `sign-in-failed`.
+    /// The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed, or a
+    /// password the caller gave to prove who it is: `not-signed-in`, `sign-in-failed`, `current-password-wrong`.
     Authentication,
     /// The caller may not do this.
     Permission,

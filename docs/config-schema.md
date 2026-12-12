@@ -1226,8 +1226,10 @@ configuration document, an export or a log (F-CFG-10, D340):
   `user.list` gives each user's name, role, acting profile and two lists of profiles, never a password or its hash.
   `user.create { name, role, password }` (refused `user-exists`, and `setup-needed` before the first administrator),
   `user.remove { name }`, `user.set-role { name, role }` and `user.set-password { name, password }` (each refused
-  `no-such-user` for a name that is no user's) change them, and say so in the log, without the password. A body of
-  `setup.finish`, `user.create` or `user.set-password` that cannot be read is refused without what it holds.
+  `no-such-user` for a name that is no user's) change them, and say so in the log, without the password. A user who
+  sets its own password gives the one it has, `current-password` (refused `current-password-needed` without it and
+  `current-password-wrong`). A body of `setup.finish`, `user.create` or `user.set-password` that cannot be read is
+  refused without what it holds.
 - A lost password, the administrator's too, is replaced only on the machine, by whoever can log in to it (D347):
   `jukeletd user password <name> --state <folder>` reads the new one from the first line of standard input, asked
   twice and not shown on a terminal, holds it to the rule above and keeps its hash, under the lock; a running node

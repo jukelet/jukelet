@@ -45,6 +45,10 @@ and is no tunnel or VPN (point-to-point, as WireGuard, Tailscale or `utun`), and
 own password stays signed in where it changed it. A session whose user may no longer act as its acting profile is taken
 for none, and its cookie away; signing in again says why. `session.status` says whom the node takes the caller for.
 
+A user who sets its own password with `user.set-password`, an administrator too, gives the one it has in
+`current-password`, so that a browser left signed in does not let whoever has it lock the user out. A wrong one is
+counted as a failed sign-in of the name is. An administrator who sets another user's password gives none.
+
 Every command of a session sends the session's anti-forgery token, which `session.sign-in` and `session.status`
 answer, in the header `jukelet-anti-forgery`, and the node's own origin in `Origin`. `session.sign-in` and
 `setup.finish` send the origin only: a page may sign in while it does not know the session that another of its tabs
@@ -73,7 +77,9 @@ must wait is answered 429 with the seconds in `Retry-After`. `setup.finish` is c
 |---|---|---|
 | 400 | `too-large` | The body is too long: 4 KiB at most for `session.*`, `setup.*` and `user.*`, 2 MiB for others. |
 | 401 | `not-signed-in` | The operation needs a signed-in caller. |
+| 400 | `current-password-needed` | A user sets its own password without the one it has. |
 | 401 | `sign-in-failed` | The name or the password is wrong; the answer does not say which. |
+| 401 | `current-password-wrong` | A user sets its own password, and the one it gave as its current one is wrong. |
 | 403 | `not-local` | The sender is not on the local network. |
 | 403 | `forwarded` | A proxy passed the request on. |
 | 403 | `foreign-origin` | The `Host` is not the node's, or `Origin` is another site. |

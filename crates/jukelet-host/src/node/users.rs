@@ -302,9 +302,34 @@ impl Node {
 
     /// `user.set-password`: gives a user a new password, and ends the user's sessions but the one the change is made
     /// in. The password is not said in the log, nor in the audit trail.
+    ///
+    /// A user who sets its own password gives the one it has, which is checked first: a session alone, as of a browser
+    /// left signed in, does not let whoever has it lock the user out. An administrator who sets another user's, this
+    /// machine, and `jukeletd user password` on the device, give none.
     pub fn set_user_password(&mut self, caller: &Caller, set: &SetPassword) -> Result<(), Error> {
         crate::permissions::check::<SetPassword>(caller, None)?;
         crate::permissions::may_change_user(caller, &set.name)?;
+        if caller.user_name() == Some(set.name.as_str()) {
+            let Some(current) = &set.current_password else {
+                return Err(Error {
+                    kind: ErrorKind::Validation,
+                    message: "a user who sets its own password gives the one it has in `current-password`".into(),
+                    reason: Some("current-password-needed".into()),
+                });
+            };
+            if self
+                .users
+                .check(&set.name, current)
+                .map_err(refused)?
+                .is_none()
+            {
+                return Err(Error {
+                    kind: ErrorKind::Authentication,
+                    message: "the password the user has now is not the one given".into(),
+                    reason: Some("current-password-wrong".into()),
+                });
+            }
+        }
         let given = Audited::UserPasswordSet {
             user: set.name.clone(),
         };
