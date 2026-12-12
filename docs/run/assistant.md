@@ -46,9 +46,11 @@ that asks for a profile's PIN, the command presses none of its keys and tells th
 screen just before each press, so a person who opens the PIN screen in that moment is not seen.
 
 A private profile stays private: the command calls it `private` where the node names it, says of what it plays only
-that it plays or is paused, and answers nothing about a profile that no station offers, its history included, in the
-same words whether the profile is private or the household has none of that name. A surface still shows what its
-device shows.
+that it plays or is paused, on the keys of a surface too, and answers nothing about a profile that no station offers,
+its history included, in the same words whether the profile is private or the household has none of that name. While
+a station listens as a private profile, the command neither reads nor presses its surfaces, and does not ask what the
+node would do as the station's profile, such as a search that names no profile. The household's own profile counts as
+private where no station offers it.
 
 The rest is not offered: changing the configuration, reading what it overrides, setting the node up, managing or
 listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit. An assistant that
