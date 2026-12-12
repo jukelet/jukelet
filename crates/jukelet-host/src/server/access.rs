@@ -630,6 +630,8 @@ pub(super) enum Tried {
 struct Failures {
     count: u32,
     last: Instant,
+    /// Kept until it is forgotten, never taken away to make room: the count of a browser or of a user's name.
+    kept: bool,
 }
 
 /// How many failures cost nothing.
@@ -657,7 +659,10 @@ pub(super) enum Busy {
 /// How long after its last failure a name or a sender is forgotten.
 pub(super) const FORGOTTEN: Duration = Duration::from_secs(60 * 60);
 
-/// How many names and senders are counted at most: when there are more, those that failed longest ago are forgotten.
+/// How many senders, and how many names that are no user's, are counted at most: when there are more of one, those of
+/// it that failed longest ago are forgotten. The names of users and the browsers they signed in on are never forgotten
+/// to make room, so that a sender cannot clear their counts by filling the throttle; there are as many of them as
+/// users, and at most [`DEVICES_PER_USER`](crate::users::DEVICES_PER_USER) browsers for each.
 const COUNTED: usize = 4096;
 
 impl Tried {
@@ -682,24 +687,46 @@ impl Throttle {
             .max()
     }
 
-    /// Counts a failed try for each of `tried` at `now`.
-    pub(super) fn failed(&mut self, tried: &[Tried], now: Instant) {
+    /// Counts a failed try for each of `tried` at `now`; `user` says whether the name tried is a user's.
+    pub(super) fn failed(&mut self, tried: &[Tried], now: Instant, user: bool) {
         self.forget(now);
         for tried in tried {
-            if !self.failures.contains_key(tried) && self.failures.len() >= COUNTED {
-                let oldest = (self.failures.iter())
-                    .min_by_key(|(_, failures)| failures.last)
-                    .map(|(tried, _)| tried.clone());
-                if let Some(oldest) = oldest {
-                    self.failures.remove(&oldest);
-                }
+            let kept = match tried {
+                Tried::Device(_) => true,
+                Tried::Name(_) => user,
+                Tried::Sender(_) => false,
+            };
+            if !kept && !self.failures.contains_key(tried) {
+                self.make_room(tried);
             }
             let failures = self.failures.entry(tried.clone()).or_insert(Failures {
                 count: 0,
                 last: now,
+                kept,
             });
             failures.count = failures.count.saturating_add(1);
             failures.last = now;
+            failures.kept = kept;
+        }
+    }
+
+    /// Forgets the count of the kind of `tried` that failed longest ago, of those that are not kept, if there are
+    /// [`COUNTED`] of them.
+    fn make_room(&mut self, tried: &Tried) {
+        let kind = std::mem::discriminant(tried);
+        let alike = || {
+            (self.failures.iter()).filter(|(other, failures)| {
+                std::mem::discriminant(*other) == kind && !failures.kept
+            })
+        };
+        if alike().count() < COUNTED {
+            return;
+        }
+        let oldest = alike()
+            .min_by_key(|(_, failures)| failures.last)
+            .map(|(tried, _)| tried.clone());
+        if let Some(oldest) = oldest {
+            self.failures.remove(&oldest);
         }
     }
 
@@ -951,15 +978,15 @@ mod tests {
         ];
         for _ in 0..FREE {
             assert_eq!(throttle.wait(&ada, start), None);
-            throttle.failed(&ada, start);
+            throttle.failed(&ada, start, true);
         }
         // The first failures cost nothing; the next waits a second, then two, then four.
         assert_eq!(throttle.wait(&ada, start), None);
-        throttle.failed(&ada, start);
+        throttle.failed(&ada, start, true);
         assert_eq!(throttle.wait(&ada, start), Some(Duration::from_secs(1)));
         let later = start + Duration::from_secs(1);
         assert_eq!(throttle.wait(&ada, later), None);
-        throttle.failed(&ada, later);
+        throttle.failed(&ada, later, true);
         assert_eq!(throttle.wait(&ada, later), Some(Duration::from_secs(2)));
         // The same name from elsewhere waits too, and the same sender for another name.
         let elsewhere = [
@@ -977,7 +1004,7 @@ mod tests {
         assert_eq!(throttle.wait(&bob, later), Some(Duration::from_secs(2)));
         // Many failures wait no longer than the longest.
         for _ in 0..40 {
-            throttle.failed(&ada, later);
+            throttle.failed(&ada, later, true);
         }
         assert_eq!(throttle.wait(&ada, later), Some(LONGEST));
         // A name that signs in is forgotten; its sender is not.
@@ -1006,19 +1033,52 @@ mod tests {
     }
 
     #[test]
+    fn senders_that_fill_the_throttle_do_not_clear_a_users_wait() {
+        let mut throttle = Throttle::default();
+        let now = Instant::now();
+        let ada = [
+            Tried::Name("ada".into()),
+            Tried::sender("192.0.2.4".parse().unwrap()),
+        ];
+        let browser = [Tried::Device("a made-up hash".into())];
+        for _ in 0..=FREE {
+            throttle.failed(&ada, now, true);
+            throttle.failed(&browser, now, true);
+        }
+        let waits =
+            |throttle: &mut Throttle| (throttle.wait(&ada[..1], now), throttle.wait(&browser, now));
+        let waiting = Some(Duration::from_secs(1));
+        assert_eq!(waits(&mut throttle), (waiting, waiting));
+        // Later, more senders than are counted each fail for a name that is no user's, as an IPv6 host can with an
+        // address of its network for each try.
+        let later = now + Duration::from_millis(10);
+        for each in 0..COUNTED + 10 {
+            let from = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 1, 2, 0, 0, 0, each as u16));
+            let tried = [Tried::Name(format!("x{each}")), Tried::sender(from)];
+            throttle.failed(&tried, later, false);
+        }
+        assert_eq!(waits(&mut throttle), (waiting, waiting));
+        // Senders and names that are no user's are counted only up to the cap of each, which the oldest left, Ada's
+        // sender among them; the name of a user is kept besides.
+        let senders = (throttle.failures.keys()).filter(|tried| matches!(tried, Tried::Sender(_)));
+        let names = (throttle.failures.keys()).filter(|tried| matches!(tried, Tried::Name(_)));
+        assert_eq!((senders.count(), names.count()), (COUNTED, COUNTED + 1));
+    }
+
+    #[test]
     fn two_senders_of_one_ipv6_network_are_counted_apart() {
         let mut throttle = Throttle::default();
         let now = Instant::now();
         let phone = [Tried::sender("2001:db8:1:2::1".parse().unwrap())];
         let tablet = [Tried::sender("2001:db8:1:2:ffff::9".parse().unwrap())];
         for _ in 0..=FREE {
-            throttle.failed(&phone, now);
+            throttle.failed(&phone, now, false);
         }
         assert_eq!(throttle.wait(&phone, now), Some(Duration::from_secs(1)));
         assert_eq!(throttle.wait(&tablet, now), None);
         let link = [Tried::sender("fe80::1".parse().unwrap())];
         let other_link = [Tried::sender("fe80::2".parse().unwrap())];
-        throttle.failed(&link, now);
+        throttle.failed(&link, now, false);
         assert_ne!(link, other_link);
         assert_eq!(throttle.wait(&other_link, now), None);
     }

@@ -50,6 +50,8 @@ Failed sign-ins are counted so that a stranger keeps no one from signing in wher
 - Any other try is counted for the name and for the sender, by its whole address. Guessing at one name from many
   addresses is as slow as from one.
 - A name no user can have fails at once and is counted for the sender only.
+- The counts of users' names and of their browsers are kept for their whole time. Senders, and names that are no
+  user's, are counted up to 4096 of each; past that, the one that failed longest ago is forgotten.
 
 After five failures, each next try waits a second, then twice as long after each further failure, up to 15 minutes.
 One try is checked at a time for each of these counts, and another waits until it is, for a minute at most. A try that
