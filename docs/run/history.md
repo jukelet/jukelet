@@ -70,7 +70,8 @@ sudo -u jukelet jukeletd history rebuild --state /var/lib/jukelet
 makes every profile's totals again from its history: those of each day the history holds plays of, from the date of its
 first play up to the present date on. A play dated later, by a clock that ran ahead for a while, does not count as the
 first. The totals of other days, whose plays may no longer be kept, stay as they were, and the command says which days
-those are. It is refused while the node runs.
+those are. It is refused while the node runs, and where the machine's clock is before every play of a history, as it
+would count none of them: set the clock right first.
 
 ## How long it is kept
 

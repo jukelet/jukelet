@@ -8,7 +8,7 @@
 
 use crate::run::STATE_DATABASE;
 use jukelet_domain::id::ConfigKey;
-use jukelet_host::history::fold::{self, Rebuilt};
+use jukelet_host::history::fold::{self, Rebuild, Rebuilt};
 use jukelet_host::storage::lock::{NotHeld, hold};
 use jukelet_host::storage::{Snapshot, SqliteStore};
 use std::path::Path;
@@ -70,18 +70,30 @@ pub fn rebuild(state: &Path) -> Result<Vec<String>, String> {
     let present = fold::present(SystemTime::now());
     let mut said = Vec::new();
     for profile in profiles {
-        let rebuilt = fold::rebuild(&mut store, &profile, present).map_err(|error| {
+        let cannot = |said: &[String], why: String| {
             let done = match said.is_empty() {
                 true => String::new(),
                 false => format!("{} Then ", said.join(" ")),
             };
-            format!(
-                "{done}the totals of {profile} cannot be made again: {error}; they are as they were"
-            )
-        })?;
+            format!("{done}the totals of {profile} cannot be made again: {why}")
+        };
+        let rebuilt = fold::rebuild(&mut store, &profile, present)
+            .map_err(|error| cannot(&said, format!("{error}; they are as they were")))?;
         said.push(match rebuilt {
-            Some(rebuilt) => told(&profile, &rebuilt),
-            None => format!("The history of {profile} holds nothing: there are no totals to make."),
+            Rebuild::Made(rebuilt) => told(&profile, &rebuilt),
+            Rebuild::Empty => {
+                format!("The history of {profile} holds nothing: there are no totals to make.")
+            }
+            Rebuild::Behind(earliest) => {
+                return Err(cannot(
+                    &said,
+                    format!(
+                        "the clock of this machine is before every play of its history, the earliest of them dated \
+                         {earliest}, so no play would count; they are as they were. Set the clock right, then \
+                         rebuild again"
+                    ),
+                ));
+            }
         });
     }
     Ok(said)
@@ -99,8 +111,7 @@ fn told(profile: &ConfigKey, rebuilt: &Rebuilt) -> String {
             days(rebuilt.made)
         ),
         None => format!(
-            "The history of {profile}, of {entries}, has no play dated up to {}: no totals were made",
-            rebuilt.present
+            "The history of {profile}, of {entries}, has no play with a date: no totals were made"
         ),
     };
     if let (Some(first), Some(last)) = (rebuilt.kept.first(), rebuilt.kept.last()) {
@@ -194,9 +205,8 @@ mod tests {
         };
         assert_eq!(
             told(&mia, &rebuilt),
-            "The history of mia, of 1 entry, has no play dated up to 2026-12-13: no totals were made; those of 12 \
-             days, 2026-10-01 to 2026-10-12, were kept as they were, as the history may no longer hold all their \
-             plays."
+            "The history of mia, of 1 entry, has no play with a date: no totals were made; those of 12 days, \
+             2026-10-01 to 2026-10-12, were kept as they were, as the history may no longer hold all their plays."
         );
         assert_eq!(
             listed(&dates(1, 12)),

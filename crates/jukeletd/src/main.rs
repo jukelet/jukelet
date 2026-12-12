@@ -135,7 +135,8 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--mad
                  dated up to the present on. The totals of other days, whose plays the household's
                  retention may have erased, stay as they were, and it says which. A node makes them as it
                  runs; this is for totals it cannot read. Refused while a node runs on the folder, as
-                 restore is. Run it as the user the node runs as.
+                 restore is, and where this machine's clock is before every play of a history. Run it
+                 as the user the node runs as.
   query          Ask a running node's API one of its queries, with its parameters as key=value, and
                  print the answer as JSON: `jukeletd query station.blocked station=living-room`.
                  The queries are those of schemas/openapi.json.
