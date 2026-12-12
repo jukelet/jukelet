@@ -1,0 +1,123 @@
+//! The history of what each profile listened to (ADR 0017, F-STAT-2, F-STAT-4, F-STAT-7): read through the API, never
+//! shown on a device.
+
+use crate::rules::Confidence;
+use crate::{Kind, Operation};
+use alloc::string::String;
+use alloc::vec::Vec;
+use jukelet_domain::id::{ConfigKey, ItemId};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+/// `history.list`: what a profile listened to, oldest first, a play to an entry. A play starts when its item was first
+/// heard and ends when it stopped, was replaced, the profile's history was switched off or the node shut down. Its
+/// date is the household date it started on, and a period of `from` and `to`, both household dates as ISO 8601 writes
+/// them and both in it, gives only the plays that started on those dates; a play from before the node first read a
+/// clock has no date and comes only without a period. `after` gives only the plays after a position an earlier answer
+/// gave; at most a hundred come in one answer. Only a caller that may view the profile reads its history; anyone else
+/// is answered `no-such-profile`, as for a profile the household does not have. A profile whose history is not kept
+/// answers `not-recorded`, with what was recorded before it was switched off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryList")]
+pub struct List {
+    #[schemars(with = "String")]
+    pub profile: ConfigKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+}
+
+impl Operation for List {
+    const NAME: &'static str = "history.list";
+    const KIND: Kind = Kind::Query;
+    type Output = Listened;
+}
+
+/// What a profile listened to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryListed")]
+pub struct Listened {
+    /// Whether the node records the profile's history now.
+    pub state: Recording,
+    pub plays: Vec<Play>,
+    /// The position to ask `after` to read on from, when the history may have more than this answer gave. A further
+    /// answer may then be empty. Missing when the answer read the history to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_after: Option<u64>,
+}
+
+/// Whether the node records a profile's history (F-STAT-6).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(rename = "HistoryRecording")]
+pub enum Recording {
+    /// What the profile listens to is recorded.
+    Recorded,
+    /// Nothing is recorded for the profile: the household's history is off, or the profile's.
+    NotRecorded,
+}
+
+/// One play: its position in the profile's history; the item and its title as it was asked for; the speaker and the
+/// station; what started it; when it started, as the time service had it, in UTC as RFC 3339 writes it, with the
+/// confidence of that time and the household date; and, once it ended, when, how long it was heard and whether the
+/// profile finished the item with it. A play without an end has not ended yet, or its end was lost, as to a power cut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryPlay")]
+pub struct Play {
+    pub position: u64,
+    /// The identifier of the play's session, which names it in the history.
+    pub session: String,
+    #[schemars(with = "String")]
+    pub item: ItemId,
+    pub title: String,
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub station: Option<ConfigKey>,
+    pub origin: Origin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<End>,
+}
+
+/// What started a play (F-STAT-2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryOrigin")]
+pub enum Origin {
+    /// A press on a surface of a station.
+    Device,
+    /// A user of the remote.
+    Remote,
+    /// A rule, by its name in the configuration.
+    Rule {
+        #[schemars(with = "String")]
+        rule: ConfigKey,
+    },
+    /// A queue that went on by itself after the item before.
+    Queue,
+}
+
+/// How a play ended: when, in UTC as RFC 3339 writes it (missing before the node first read a clock), how long its item
+/// was heard in milliseconds, pauses and announcements left out, and whether the profile finished the item with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "HistoryEnd")]
+pub struct End {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    pub heard_ms: u64,
+    pub finished: bool,
+}

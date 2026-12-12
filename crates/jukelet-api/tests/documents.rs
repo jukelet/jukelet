@@ -77,6 +77,7 @@ fn every_operation_has_its_path_and_its_method() {
             "config.overrides",
             "counters.reset",
             "favourite.set",
+            "history.list",
             "node.compatibility",
             "node.overview",
             "playback.now-playing",
