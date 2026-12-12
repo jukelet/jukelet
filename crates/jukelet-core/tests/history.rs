@@ -382,6 +382,7 @@ fn shutting_down_ends_what_plays() {
     assert_eq!(record(&mut core, [pass(1_000), Input::ShuttingDown]), []);
 }
 
+/// Nothing is recorded for a profile without history (F-STAT-6), nor for a start that was never heard: one that never
 /// became audible, or one the output only ever reported paused.
 #[test]
 fn nothing_is_recorded_without_history_or_without_sound() {
@@ -429,12 +430,15 @@ fn switching_history_off_ends_what_plays_and_records_nothing_more() {
     let mut core = node(true);
     let play = press(&mut core, STORY);
     let mut entries = record(&mut core, [reported(play, Transport::Playing), pass(3_000)]);
-    entries.extend(record(
-        &mut core,
-        [Input::SetupChanged {
-            setup: Box::new(setup(false)),
-        }],
-    ));
+    let outputs = core.step(Input::SetupChanged {
+        setup: Box::new(setup(false)),
+    });
+    // The story plays on: only the history stops.
+    assert!(
+        !(outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::Stop { .. }))),
+        "{outputs:?}"
+    );
+    entries.extend(recorded(&outputs));
     assert_eq!(entries.len(), 2, "{entries:?}");
     assert_eq!(
         entries[1].1.what,
@@ -449,9 +453,17 @@ fn switching_history_off_ends_what_plays_and_records_nothing_more() {
     let play = press(&mut core, STORY);
     assert_eq!(record(&mut core, [reported(play, Transport::Playing)]), []);
 
-    core.step(Input::SetupChanged {
-        setup: Box::new(setup(true)),
-    });
+    // Switched on again while the second story plays: that story is not recorded, the next item is.
+    let entries = record(
+        &mut core,
+        [
+            Input::SetupChanged {
+                setup: Box::new(setup(true)),
+            },
+            pass(1_000),
+        ],
+    );
+    assert_eq!(entries, []);
     let play = press(&mut core, RADIO);
     let entries = record(&mut core, [reported(play, Transport::Playing)]);
     assert!(
@@ -467,4 +479,30 @@ fn switching_history_off_ends_what_plays_and_records_nothing_more() {
         ),
         "{entries:?}"
     );
+}
+
+/// A story already playing when Mia's history is switched on is not recorded, also once it is heard again after a
+/// pause: recording starts with the next item.
+#[test]
+fn what_plays_when_history_is_switched_on_is_not_recorded() {
+    let mut core = node(false);
+    let play = press(&mut core, STORY);
+    let mut entries = record(&mut core, [reported(play, Transport::Playing), pass(1_000)]);
+    entries.extend(record(
+        &mut core,
+        [
+            Input::SetupChanged {
+                setup: Box::new(setup(true)),
+            },
+            pass(1_000),
+            reported(play, Transport::Paused),
+            reported(play, Transport::Playing),
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    ));
+    assert_eq!(entries, []);
+    let play = press(&mut core, STORY);
+    let entries = record(&mut core, [reported(play, Transport::Playing)]);
+    assert_eq!(entries.len(), 1, "{entries:?}");
 }
