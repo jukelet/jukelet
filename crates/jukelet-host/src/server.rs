@@ -419,6 +419,17 @@ impl Server {
             watch,
             access: Arc::new(Access::new(users, address.port(), local, Network::system())),
         };
+        // Who may reach the API depends on the networks of the machine's interfaces: the owner sees them in the log.
+        if !address.ip().is_loopback() {
+            let networks = api.access.network.local();
+            let _ = api.node.send(Ask::Note(match networks.is_empty() {
+                true => "the API answers this machine and its links only: no other network is taken as local".into(),
+                false => format!(
+                    "the API answers this machine, its links and these networks, taken as local: {}",
+                    networks.join(", ")
+                ),
+            }));
+        }
         let server = std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

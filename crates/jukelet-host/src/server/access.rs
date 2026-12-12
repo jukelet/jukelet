@@ -543,6 +543,68 @@ impl Network {
         let is = |subnets: &[Subnet]| subnets.iter().any(|subnet| subnet.address == address);
         is(&self.subnets(|subnets| !is(subnets)))
     }
+
+    /// The networks taken as local now, besides loopback and link-local, as `192.168.1.0/24`.
+    pub(super) fn local(&self) -> Vec<String> {
+        let mut networks: Vec<String> = (self.subnets(|_| false).iter())
+            .filter(|subnet| !subnet.address.is_loopback() && !link_local(subnet.address))
+            .map(|subnet| subnet.to_string())
+            .collect();
+        networks.sort();
+        networks.dedup();
+        networks
+    }
+}
+
+impl std::fmt::Display for Subnet {
+    /// The network, as `192.168.1.0/24` or `2001:db8:1:2::/64`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let network = match self.address {
+            IpAddr::V4(address) => {
+                let mask = u32::MAX
+                    .checked_shl(32 - u32::from(self.prefix.min(32)))
+                    .unwrap_or(0);
+                IpAddr::V4(Ipv4Addr::from(u32::from(address) & mask))
+            }
+            IpAddr::V6(address) => {
+                let mask = u128::MAX
+                    .checked_shl(128 - u32::from(self.prefix.min(128)))
+                    .unwrap_or(0);
+                IpAddr::V6(Ipv6Addr::from(u128::from(address) & mask))
+            }
+        };
+        write!(f, "{network}/{}", self.prefix)
+    }
+}
+
+/// An address of an interface, as the system lists it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Listed {
+    pub(super) subnet: Subnet,
+    /// Whether the interface is up.
+    pub(super) up: bool,
+    /// Whether the interface leads to one other end, as a tunnel or a VPN does (WireGuard, Tailscale, `utun`).
+    pub(super) point_to_point: bool,
+}
+
+/// The shortest prefix of a network of IPv4 taken as local; a shorter one is more than a household's.
+const SHORTEST_V4: u8 = 8;
+
+/// The shortest prefix of a network of IPv6 taken as local.
+const SHORTEST_V6: u8 = 48;
+
+/// The networks of `listed` taken as local: those of interfaces that are up and lead to a network rather than to one
+/// other end, with a prefix no shorter than a household's network can have. The network of a tunnel or a VPN is a
+/// network of others, as the whole of a tailnet, and one with the netmask `0.0.0.0` is the whole internet.
+pub(super) fn local_subnets(listed: impl IntoIterator<Item = Listed>) -> Vec<Subnet> {
+    (listed.into_iter())
+        .filter(|listed| listed.up && !listed.point_to_point)
+        .map(|listed| listed.subnet)
+        .filter(|subnet| match subnet.address {
+            IpAddr::V4(_) => subnet.prefix >= SHORTEST_V4,
+            IpAddr::V6(_) => subnet.prefix >= SHORTEST_V6,
+        })
+        .collect()
 }
 
 impl Subnet {
@@ -572,32 +634,38 @@ fn link_local(address: IpAddr) -> bool {
     }
 }
 
-/// The address and the network of every interface of this machine that has an address.
+/// The address and the network of every interface of this machine that has an address, of those taken as local
+/// ([`local_subnets`]).
 #[cfg(unix)]
 fn read_subnets() -> Vec<Subnet> {
+    use nix::net::if_::InterfaceFlags;
     let Ok(interfaces) = nix::ifaddrs::getifaddrs() else {
         return Vec::new();
     };
     let prefix = |mask: u128| u8::try_from(mask.leading_ones()).unwrap_or(0);
-    (interfaces.into_iter())
-        .filter_map(|interface| {
-            let address = interface.address?;
-            let netmask = interface.netmask?;
-            if let (Some(address), Some(netmask)) =
-                (address.as_sockaddr_in(), netmask.as_sockaddr_in())
-            {
-                return Some(Subnet {
-                    address: IpAddr::V4(address.ip()),
-                    prefix: prefix(u128::from(u32::from(netmask.ip())) << 96),
-                });
+    let listed = (interfaces.into_iter()).filter_map(|interface| {
+        let address = interface.address?;
+        let netmask = interface.netmask?;
+        let subnet = match (address.as_sockaddr_in(), netmask.as_sockaddr_in()) {
+            (Some(address), Some(netmask)) => Subnet {
+                address: IpAddr::V4(address.ip()),
+                prefix: prefix(u128::from(u32::from(netmask.ip())) << 96),
+            },
+            _ => {
+                let (address, netmask) = (address.as_sockaddr_in6()?, netmask.as_sockaddr_in6()?);
+                Subnet {
+                    address: IpAddr::V6(address.ip()),
+                    prefix: prefix(u128::from(netmask.ip())),
+                }
             }
-            let (address, netmask) = (address.as_sockaddr_in6()?, netmask.as_sockaddr_in6()?);
-            Some(Subnet {
-                address: IpAddr::V6(address.ip()),
-                prefix: prefix(u128::from(netmask.ip())),
-            })
+        };
+        Some(Listed {
+            subnet,
+            up: interface.flags.contains(InterfaceFlags::IFF_UP),
+            point_to_point: interface.flags.contains(InterfaceFlags::IFF_POINTOPOINT),
         })
-        .collect()
+    });
+    local_subnets(listed)
 }
 
 /// Where the interfaces cannot be listed, the private ranges stand for the local network: IPv4 RFC 1918 and IPv6
@@ -917,6 +985,59 @@ mod tests {
         ] {
             assert_eq!(same_origin(origin, "jukelet.lan:7878"), None, "{origin}");
         }
+    }
+
+    #[test]
+    fn the_networks_of_tunnels_and_of_more_than_a_household_are_not_local() {
+        let listed = |address: &str, prefix, up, point_to_point| Listed {
+            subnet: Subnet {
+                address: address.parse().unwrap(),
+                prefix,
+            },
+            up,
+            point_to_point,
+        };
+        let local = local_subnets([
+            // Loopback and the household's network, of both families.
+            listed("127.0.0.1", 8, true, false),
+            listed("::1", 128, true, false),
+            listed("192.0.2.10", 24, true, false),
+            listed("2001:db8:1:2::10", 64, true, false),
+            listed("fe80::10", 64, true, false),
+            // An interface that is down.
+            listed("198.51.100.10", 24, false, false),
+            // A VPN or a tailnet, which leads to one other end: its network is others'.
+            listed("100.101.102.103", 10, true, true),
+            listed("fd12:3456:789a::1", 48, true, true),
+            // A tunnel with the netmask 0.0.0.0, which would make the whole internet local.
+            listed("203.0.113.5", 0, true, true),
+            // Networks larger than a household's, on an interface that looks like any other.
+            listed("10.1.2.3", 7, true, false),
+            listed("2001:db8::10", 32, true, false),
+        ]);
+        let networks: Vec<String> = local.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            networks,
+            [
+                "127.0.0.0/8",
+                "::1/128",
+                "192.0.2.0/24",
+                "2001:db8:1:2::/64",
+                "fe80::/64"
+            ]
+        );
+        let network = Network::Fixed(local);
+        for from in [
+            "100.101.102.104",
+            "203.0.113.9",
+            "10.0.0.1",
+            "2001:db8:9::1",
+        ] {
+            assert!(!network.reaches(from.parse().unwrap()), "{from}");
+        }
+        assert!(network.reaches("192.0.2.99".parse().unwrap()));
+        // The log names the networks besides loopback and links.
+        assert_eq!(network.local(), ["192.0.2.0/24", "2001:db8:1:2::/64"]);
     }
 
     #[test]

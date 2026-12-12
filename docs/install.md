@@ -178,7 +178,8 @@ the machine, and finds the speakers when the network comes.
 The WebUI answers the whole local network at port 7878, as the second line above says: `http://192.168.1.20:7878`,
 or the machine's name, as `http://jukelet.local:7878`. It answers only senders of the local network, and only under
 the machine's address or a local name (one without a dot, or ending in `.local`, `.lan`, `.home`, `.home.arpa`,
-`.internal`); a request that came through a proxy is refused.
+`.internal`); a request that came through a proxy is refused. The networks it takes as local are those of the machine's
+interfaces, apart from tunnels and VPNs; its log names them when it starts.
 
 A node without users waits for its first one, who looks after it. Until then it prints a setup code in its log:
 
