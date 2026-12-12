@@ -24,6 +24,7 @@ use jukelet_domain::id::Slug;
 use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
 use serde_saphyr::granit_parser::{Event, Marker, Parser};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -98,7 +99,10 @@ impl LeftOut {
         let problems = (self.problems.iter())
             .chain(&self.managed)
             .map(|problem| format!("  {problem}"));
-        std::iter::once(first).chain(problems).collect()
+        // A pack's names and the names of its files are someone else's text.
+        (std::iter::once(first).chain(problems))
+            .map(|line| visible(&line).into_owned())
+            .collect()
     }
 
     /// What is wrong with it, and what is left out with it, as problems of the configuration.
@@ -1319,22 +1323,46 @@ fn few(names: &BTreeSet<String>) -> String {
         None | Some(0) => listed(names),
         Some(more) => {
             let first: Vec<String> = (names.iter().take(FEW))
-                .map(|name| format!("'{name}'"))
+                .map(|name| format!("'{}'", visible(name)))
                 .collect();
             format!("{} and {more} more", first.join(", "))
         }
     }
 }
 
-/// Names quoted, as `'a', 'b' and 'c'`.
+/// Names quoted, as `'a', 'b' and 'c'`, and [`visible`].
 fn listed<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
     let names: Vec<String> = (names.into_iter())
-        .map(|name| format!("'{name}'"))
+        .map(|name| format!("'{}'", visible(name)))
         .collect();
     match names.split_last() {
         None => String::new(),
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Whether a character steers a terminal, or the direction of the text around it, rather than being shown: a control
+/// of C0 or C1, or DEL, or an override or isolate of the direction of text (U+202A to U+202E, U+2066 to U+2069).
+#[must_use]
+pub fn steers(character: char) -> bool {
+    character.is_control() || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Text as a terminal or a log may show it: each character that [`steers`] written as its escape, as `\u{1b}`, so that
+/// text someone else wrote, a pack's name or a path it names, cannot hide, move or rewrite what is shown around it.
+#[must_use]
+pub fn visible(text: &str) -> Cow<'_, str> {
+    match text.chars().any(steers) {
+        false => Cow::Borrowed(text),
+        true => Cow::Owned(
+            (text.chars())
+                .map(|character| match steers(character) {
+                    true => character.escape_unicode().to_string(),
+                    false => character.to_string(),
+                })
+                .collect(),
+        ),
     }
 }
 
@@ -1630,7 +1658,22 @@ fn places(text: &str) -> BTreeMap<String, Place> {
 
 #[cfg(test)]
 mod tests {
-    use super::{place, places};
+    use super::{place, places, visible};
+
+    /// What steers a terminal or the direction of text is shown as its escape, and the rest as it is: concealing and
+    /// clearing sequences, a carriage return, a newline, DEL, a C1 control and an override of the direction.
+    #[test]
+    fn what_steers_a_terminal_is_shown_escaped() {
+        assert!(matches!(
+            visible("Classic tales, ÄÖ 🦊"),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        assert_eq!(
+            visible("Tales\u{1b}[8m\r\n\u{1b}[2J\u{7f}\u{9b}\u{202e}txt.exe"),
+            "Tales\\u{1b}[8m\\u{d}\\u{a}\\u{1b}[2J\\u{7f}\\u{9b}\\u{202e}txt.exe"
+        );
+        assert_eq!(visible("a\u{2066}b\u{2069}"), "a\\u{2066}b\\u{2069}");
+    }
 
     #[test]
     fn places_follow_lists_block_texts_and_merged_maps() {

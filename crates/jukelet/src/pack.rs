@@ -7,7 +7,7 @@ use crate::status::{command_or_reason, query_or_reason};
 use jukelet_api::config::{Change, Edit};
 use jukelet_host::config::managed::{Managed, Refusal};
 use jukelet_host::config::pack::{self, Checked, PERMITTED};
-use jukelet_host::config::{Diagnostic, Layer, Layers};
+use jukelet_host::config::{Diagnostic, Layer, Layers, steers, visible};
 use jukelet_host::storage::lock::{self, NotHeld, STATE_LOCK};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -46,17 +46,47 @@ fn brings(checked: &Checked) -> String {
 fn plays(checked: &Checked) -> String {
     let mut said = String::new();
     for (plugin, names) in &checked.sources {
-        let names: Vec<String> = names.iter().map(|name| format!("'{name}'")).collect();
-        let names = match names.split_last() {
-            None => continue,
-            Some((last, [])) => last.clone(),
-            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        let names: Vec<String> = names.iter().cloned().collect();
+        let Some(names) = quoted(&names) else {
+            continue;
         };
         said.push_str(&format!(
             "It plays from the household's source of the plugin '{plugin}' what it names there: {names}.\n"
         ));
     }
+    if steered(checked) {
+        said.push_str(STEERED);
+    }
     said
+}
+
+/// What a preview of a pack says where the pack's text has characters that steer a terminal.
+const STEERED: &str = "Some of what the pack writes has characters that steer a terminal or the direction of text: \
+                       they are shown here escaped, as \\u{1b}. Look at the pack with care.\n";
+
+/// Whether anything the pack writes, in its manifest or its documents, has a character that [`steers`] a terminal.
+fn steered(checked: &Checked) -> bool {
+    fn within(value: &Value) -> bool {
+        match value {
+            Value::String(text) => text.chars().any(steers),
+            Value::Array(values) => values.iter().any(within),
+            Value::Object(entries) => entries
+                .iter()
+                .any(|(key, value)| key.chars().any(steers) || within(value)),
+            _ => false,
+        }
+    }
+    let manifest = &checked.manifest;
+    let texts = (manifest.name.values())
+        .chain(&manifest.authors)
+        .chain(&manifest.licence)
+        .chain(&manifest.capabilities)
+        .chain(checked.sources.values().flatten());
+    texts.into_iter().any(|text| text.chars().any(steers))
+        || checked
+            .document
+            .iter()
+            .any(|(key, value)| key.chars().any(steers) || within(value))
 }
 
 /// `pack check`: whether the pack in a folder may be imported, or everything that is wrong with it.
@@ -135,8 +165,9 @@ pub fn import(
     out: &mut dyn Write,
     terminal: bool,
 ) -> Said {
+    // A refusal may quote the names of a pack's files, or what the node answered of the pack.
     let refused = |problem: String| Said {
-        problems: format!("jukelet: {problem}\n"),
+        problems: format!("jukelet: {}\n", visible(&problem)),
         ..Said::default()
     };
     let checked = match pack::check(&asked.folder) {
@@ -325,7 +356,7 @@ pub fn import(
                 .get("screens")
                 .and_then(|provided| provided.first()))
             .map_or_else(
-                || screens[0].clone(),
+                || visible(&screens[0]).into_owned(),
                 |screen| format!("{namespace}/{screen}")
             )
         );
@@ -543,8 +574,8 @@ fn unplaced(diagnostic: &Diagnostic, at: &Path) -> String {
     let whole = diagnostic.position.is_none()
         && (diagnostic.file.as_ref()).is_none_or(|file| *file == at.display().to_string());
     match whole {
-        true => diagnostic.message.clone(),
-        false => diagnostic.to_string(),
+        true => visible(&diagnostic.message).into_owned(),
+        false => visible(&diagnostic.to_string()).into_owned(),
     }
 }
 
@@ -582,7 +613,9 @@ fn kept(asked: &Import) -> &'static str {
 
 /// Names quoted and listed as a person reads them: 'a', 'b' and 'c'; nothing for none.
 fn quoted(names: &[String]) -> Option<String> {
-    let names: Vec<String> = names.iter().map(|name| format!("'{name}'")).collect();
+    let names: Vec<String> = (names.iter())
+        .map(|name| format!("'{}'", visible(name)))
+        .collect();
     match names.split_last() {
         None => None,
         Some((last, [])) => Some(last.clone()),
@@ -603,13 +636,13 @@ fn preview(checked: &Checked, bound: Option<&BTreeMap<String, String>>) -> Strin
     .cloned();
     let _ = write!(said, "The pack {} {}", manifest.namespace, manifest.version);
     if let Some(name) = name {
-        let _ = write!(said, ", {name}");
+        let _ = write!(said, ", {}", visible(&name));
     }
     if !manifest.authors.is_empty() {
-        let _ = write!(said, ", by {}", manifest.authors.join(", "));
+        let _ = write!(said, ", by {}", visible(&manifest.authors.join(", ")));
     }
     if let Some(licence) = &manifest.licence {
-        let _ = write!(said, ", licence {licence}");
+        let _ = write!(said, ", licence {}", visible(licence));
     }
     let _ = writeln!(said, ": {}.", brings(checked));
     for required in &manifest.plugins {
@@ -650,8 +683,11 @@ fn preview(checked: &Checked, bound: Option<&BTreeMap<String, String>>) -> Strin
     if !review.is_empty() {
         said.push_str("Look at these before importing, as they act at times of their own or change the volume:\n");
         for (at, what) in review {
-            let _ = writeln!(said, "  {at}: {}", what.join(", "));
+            let _ = writeln!(said, "  {}: {}", visible(&at), what.join(", "));
         }
+    }
+    if steered(checked) {
+        said.push_str(STEERED);
     }
     said
 }
