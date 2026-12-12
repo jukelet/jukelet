@@ -309,3 +309,60 @@ instructions, and the server's instructions say the same; each text is cut at 10
 - that a real assistant starts the bridge and calls its tools as the tests' made-up client does;
 - how a model uses the tool descriptions (S-05, S-24);
 - tokens, scopes and the confirmation, until users exist.
+
+### D. The configuration's JSON Schema (F-CFG-2)
+
+One definition of the configuration's shape for the WebUI's forms, MCP and editors of YAML: the types the core reads
+a document into, from which the JSON Schema is generated, as `openapi.json` is from the API's types.
+
+**What the code offered:** the shape was typed already, about 75 `*Document` types in
+`crates/jukelet-core/src/config.rs`, `request.rs` and `speech.rs`, read with `deny_unknown_fields`; `schemars` 1.2 was
+in the workspace for `jukelet-api`. Three types had a hand-written `Deserialize` (`BindingDocument`, `TemplateChoice`,
+`AttachedScreenDocument`), and rules made from templates were read as untyped data before the model read them
+(`config/templates.rs`).
+
+| id | what is built | needs hardware | state |
+|---|---|---|---|
+| D1 | `config::schema()` behind the core's feature `schema`, `schemas/config.json` generated and checked, patterns of keys and item identifiers, descriptions for those who write configuration, the documents the repository ships checked against it. **Serves** F-CFG-2. **Files** `crates/jukelet-core/src/config/schema.rs`, `crates/jukelet-domain/src/id/schema.rs`. **Shared** `config.rs`, `schemas/`, `config-schema.md`, `CONTRIBUTING.md`. **Needs** – | no | built: the derive on every document type, hand-written schemas of the three types and of rules made from templates and rule templates; the patterns of `Slug`, `ConfigKey` and `ItemId` checked against their parsers; about 75 doc comments rewritten, ADR numbers in descriptions included (D448); a test that no description names a decision, a plan or a row of one, a milestone, a review or an ADR; the defaults of the release, the demo's document (now `crates/jukeletd/src/demo.yaml`) and the migration tool's expected documents valid alone and merged; CI checks the core for RISC-V with the feature. After review: a template's `parameters:` and a rule's `with:` with nothing under them allowed, as the node takes them as none, which the schema had refused; a scope's word held to `household` and a named scope to exactly one member, not null; a parameter's `optional`, `default`, `min` and `max` not null, the bounds a whole number or a text; the schema's root `description` names what it does not check. Not built: patterns of durations and times (D3), `$remove` and documents of a layer (D2); exactly one member of a trigger, a condition, a restriction, an effect or a slot; a whole number written `50.0`, which JSON Schema takes as an integer and the node refuses. Not verified: the schema in an editor of YAML or in the WebUI |
+| D2 | A lenient schema for the document of one layer, with `$remove` and entities written in part, and one for a pack's documents. **Needs** D1 | no | not started |
+| D3 | The grammars of durations, times and anchors, the ranges and the defaults that `validate` holds, from constants that the schema and the reader share. The fields of a rule made from a template, of a rule template and of a parameter, which the schema's shapes (`config/schema.rs`) and the expansion's reader (`config/templates.rs`) each list by hand, from one list or held together by a test. **Needs** D1 | no | not started |
+| D4 | A query `config.schema`: the schema with the settings of the installed plugins, the behaviours and the rule templates. **Needs** D1, D2 | no | not started |
+| D5 | Plugins' settings typed in the schema that plugins declare. **Needs** D4 | no | not started |
+
+**Decisions:**
+- **D440**, **Where the schema comes from:** the types in `jukelet-core` that a document is read into, which stay there;
+  `jukelet-api` does not hold them. Reason: one definition, the one the node reads with. Decided by the owner
+  2026-12-12.
+- **D441**, **`schemars` behind a feature:** the features `schema` of `jukelet-core` and `jukelet-domain`, off by
+  default; the host's tests turn them on. Reason: firmware that only reads configuration does not carry it. Decided by
+  the owner 2026-12-12. Measured on 2026-12-12: a debug build of the core and the domain takes 13 to 15 s of CPU with
+  the feature and without it alike.
+- **D442**, **Durations and times:** they stay text (`90s`, `07:30`) and get a pattern in the schema. Reason: what a
+  person writes. Decided by the owner 2026-12-12; the patterns come with D3.
+- **D443**, **The validator of the tests:** boon 0.6.1 (MIT OR Apache-2.0, draft 2020-12, checked 2026-12-12), a
+  dev-dependency of `jukelet-host`. It adds 26 crates to `Cargo.lock`, among them `regex`, `url` and `idna`, all allowed
+  by `deny.toml`, and about 11 s to a debug build of the tests without a cache. Not `jsonschema` 0.65.0 (MIT):
+  `cargo deny` checks all features, and its features pull in pyo3, magnus, reqwest and aws-lc. Put to the owner, built
+  as recommended.
+- **D444**, **What the schema describes:** the effective document, the merge of the layers, before the rules made
+  from templates replace those that name them; not what `validate` checks beyond the shape (references, ranges,
+  times), nor behaviours' values and plugins' settings. An editor may flag a file of a layer that overrides part of
+  an entity until D2. Put to the owner, built as recommended.
+- **D445**, **Rules made from templates and rule templates:** shapes that only the schema has: a rule is either a
+  rule or `scope`, `template` and `with`; a template has `parameters`, whose `type` is one of the kinds the expansion
+  reads, and a `rule` of any fields. Reason: the reader takes them as data before the model reads them. Put to the
+  owner, built as recommended.
+- **D446**, **The file's form:** no `$id` until the schema is published at an address; `schema` is the constant `1`;
+  no `"default": null` on fields that may be left out, which says nothing more than leaving them out and has an
+  editor offer `null`; `on-error` of a scene's step, read only to be refused, is left out. Put to the owner, built as
+  recommended.
+- **D447**, **The demo's document:** moved from a Rust string to `crates/jukeletd/src/demo.yaml`, which the program
+  still compiles in, so that the test reads it. Put to the owner, built as recommended.
+- **D448**, **Descriptions:** the doc comments of the document types are the schema's descriptions, so they were
+  rewritten in D1 for a person who writes configuration: decision numbers, plan rows, ADR numbers and links to Rust
+  items removed, notes for developers moved to `//` comments, stale sentences corrected; what is not built is said in
+  section 10 of `config-schema.md`, not in the schema. A test keeps decisions, plans and their rows, milestones,
+  reviews and ADRs out. Put to the owner, built as recommended.
+- **D449**, **Linting the schema in CI:** boon checks the schema against the metaschema of draft 2020-12 when it
+  compiles it in the host's test, which CI runs; no job of its own in `schemas.yml`. Put to the owner, built as
+  recommended.
