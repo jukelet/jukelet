@@ -451,6 +451,47 @@ fn a_rule_s_play_counts_for_its_owner_and_the_active_profile_s_count_decides() {
     );
 }
 
+/// A rule written for a private profile plays for it only while it is active on the station: one that switches the
+/// station to another profile and then plays is refused, without naming the profile. A rule written for a public
+/// profile plays for it after such a switch, as one whose `play` names it does.
+#[test]
+fn a_rule_plays_for_a_private_profile_only_while_it_is_active() {
+    let then = json!([
+        { "do": "profile.switch", "with": { "profile": "mia" } },
+        { "do": "play", "with": { "item": STORY } }
+    ]);
+    let mut core = start(&config(json!({
+        "secret-to-mia": { "scope": { "profile": "secret" }, "when": { "press": "home/down" }, "then": then },
+        "dad-to-mia": { "scope": { "profile": "dad" }, "when": { "press": "home/up" }, "then": then }
+    })));
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("secret"),
+    });
+    let outputs = press(&mut core, DOWN_KEY);
+    let refusals: Vec<&Refusal> = (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(Event::PlayRefused { reason, .. }) => Some(reason),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(refusals, [&Refusal::OwnerNotActive], "{outputs:?}");
+    assert_eq!(played(&outputs), None);
+    assert_eq!(
+        core.active_profile(&key("hall"))
+            .map(|active| active.key.clone()),
+        Some(key("mia"))
+    );
+
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("dad"),
+    });
+    let asked = press(&mut core, UP_KEY);
+    heard(&mut core, asked);
+    assert_eq!(whose(&core).map(|(owner, _)| owner), Some(key("dad")));
+}
+
 /// A limit with an overrun holds what plays as whoever started it is held: a user's play only by the output's and the
 /// household's limits, a rule's play by the active profile's.
 #[test]

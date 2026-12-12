@@ -2627,7 +2627,9 @@ fn step_refusal(event: &Event) -> Option<(ErrorKind, String)> {
     Some(match event {
         Event::PlayRefused { reason, .. } => {
             let kind = match reason {
-                Refusal::Restricted { .. } | Refusal::NoAlarm { .. } => ErrorKind::Restriction,
+                Refusal::Restricted { .. } | Refusal::NoAlarm { .. } | Refusal::OwnerNotActive => {
+                    ErrorKind::Restriction
+                }
                 Refusal::UnknownItem | Refusal::NotPlayable(_) => ErrorKind::NotPlayable,
                 Refusal::OutputUnavailable { .. }
                 | Refusal::Offline
@@ -2707,6 +2709,7 @@ pub(super) fn key_refusal(refusal: &jukelet_core::Refusal) -> KeyRefusal {
             said.output = Some(output.clone());
             rules::RefusedBecause::AccountBusy
         }
+        Refusal::OwnerNotActive => rules::RefusedBecause::OwnerNotActive,
     };
     said
 }
