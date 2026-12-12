@@ -536,6 +536,20 @@ fn replace_damaged(
         backup::remove(&leftover).map_err(|error| cannot(error.to_string()))?;
     }
     if let Some(snapshot) = &snapshot {
+        // The damaged database is only renamed; the copy is what needs room.
+        let needed = storage::copied_size(snapshot);
+        tidy(snapshot);
+        let needed = needed
+            .map_err(|error| cannot(format!("'{}' cannot be read: {error}", snapshot.display())))?;
+        room(free_space(state), needed).map_err(|reason| {
+            cannot(format!(
+                "the node does not start, and nothing was changed, as the copy of the snapshot '{}' needs more room \
+                 than the disk of '{}' has: {reason}. Once it has that much free, the node replaces the database at \
+                 its next start",
+                snapshot.display(),
+                state.display()
+            ))
+        })?;
         let made = backup::write_new(&copy, |partial| {
             storage::copy(snapshot, partial).map_err(|error| error.to_string())?;
             storage::mark_restored(partial)
@@ -1332,6 +1346,41 @@ mod tests {
         assert_eq!(
             replaced.kept_as,
             "state-damaged-000003-2026-12-13T00-00-00Z.db"
+        );
+    }
+
+    /// A damaged state database is not replaced while the disk has less room than the copy of the snapshot takes: the
+    /// node does not start, the log says how much it lacks, and nothing is changed. With the room, it is replaced.
+    #[test]
+    fn a_damaged_state_is_not_replaced_without_room_for_the_copy() {
+        let state = folder("replaced-room");
+        let (database, log) = damaged_with_log(&state);
+        let (snapshot, _) = snapshot_of_pages(&state, 1, day(10), b"the snapshot");
+        let needed = storage::copied_size(&snapshot).unwrap();
+        tidy(&snapshot);
+        let before = names(&state);
+        FREE.set(Some(needed - 1));
+        let refused = at_start(&state, day(12)).unwrap_err();
+        FREE.set(None);
+        assert!(refused.contains("the node does not start"), "{refused}");
+        assert!(refused.contains(&megabytes(needed)), "{refused}");
+        assert!(refused.contains(&state.display().to_string()), "{refused}");
+        // SQLite's check leaves its index of the log beside the database, which holds nothing of its own.
+        let index = format!("{STATE_DATABASE}-shm");
+        assert_eq!(
+            (names(&state).into_iter())
+                .filter(|name| *name != index)
+                .collect::<Vec<_>>(),
+            before
+        );
+        assert_eq!(std::fs::read(state.join(STATE_DATABASE)).unwrap(), database);
+        let beside = backup::beside(&state.join(STATE_DATABASE), "-wal");
+        assert_eq!(std::fs::read(beside).unwrap(), log);
+
+        let replaced = at_start(&state, day(12)).unwrap().unwrap();
+        assert_eq!(
+            replaced.snapshot.as_deref(),
+            Some("state-000001-2026-12-11T00-00-00Z.db")
         );
     }
 
