@@ -112,12 +112,22 @@ pub(crate) struct Queue {
     pub(crate) at: usize,
     /// Whether the next plays by itself when an item comes to its end (`core.next` other than `none`).
     pub(crate) goes_on: bool,
-    /// Whether what follows is the albums of the item's artist, which the host lists after the item starts
-    /// (`core.next: artist`): until they come, the item is the queue.
+    /// Whether what follows is the albums of an artist, which the host lists after the item starts: the item's own
+    /// artist (`core.next: artist`), or the one `named`. Until they come, the queue is what the press had.
     pub(crate) artist: bool,
+    /// The artist a press entered to play, whose first tracks are the queue until all that were asked for are listed.
+    pub(crate) named: Option<Awaited>,
     /// Whether its entries go on where their owner left them (`core.resume`, D234), as the press that made the queue
     /// decided it: next, previous and the queue going on by itself keep to it.
     pub(crate) resumes: bool,
+}
+
+/// The artist whose tracks a queue waits for, as the press on the artist named it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Awaited {
+    pub(crate) artist: ItemId,
+    /// Whether the tracks follow in an order drawn when they come (`core.next: shuffle`).
+    pub(crate) shuffled: bool,
 }
 
 impl Queue {
@@ -1356,35 +1366,43 @@ impl Playback {
         Some((following, played))
     }
 
-    /// Puts `items` after the item of `output`'s session as its queue, where the session still plays `item` from a
-    /// queue that waits for the item's artist (`core.next: artist`), and the item last asked for there too. An item
-    /// that is in `items` too is passed over there: it plays first.
+    /// The artist that `output`'s session waits for with a queue that holds `item`, if a press named one.
+    pub(crate) fn awaited(&self, output: &ConfigKey, item: ItemId) -> Option<Awaited> {
+        let queue = self.session(output)?.queue.as_ref()?;
+        (queue.artist && queue.items.contains(&item))
+            .then_some(queue.named)
+            .flatten()
+    }
+
+    /// Puts `items` after the item of `output`'s session as its queue, where the session's queue waits for an artist's
+    /// tracks and holds `item`, which they were listed for, and for the item last asked for there too. What the queue
+    /// held up to the item that plays stays before them, and none of those is put after it again.
     pub(crate) fn follow_with(&mut self, output: &ConfigKey, item: ItemId, items: &[ItemId]) {
-        let waits = |queue: &Option<Queue>| {
-            queue
-                .as_ref()
-                .is_some_and(|queue| queue.artist && queue.items == [item])
+        let followed = |queue: &Option<Queue>| {
+            let queue =
+                (queue.as_ref()).filter(|queue| queue.artist && queue.items.contains(&item))?;
+            let mut played = queue.items[..=queue.at].to_vec();
+            let after: Vec<ItemId> = (items.iter().copied())
+                .filter(|entry| !played.contains(entry))
+                .collect();
+            played.extend(after);
+            Some(Queue {
+                items: played,
+                at: queue.at,
+                goes_on: queue.goes_on,
+                artist: false,
+                named: None,
+                resumes: queue.resumes,
+            })
         };
-        let mut queue = Queue {
-            items: vec![item],
-            at: 0,
-            goes_on: true,
-            artist: false,
-            resumes: false,
-        };
-        queue
-            .items
-            .extend(items.iter().copied().filter(|entry| *entry != item));
-        let Some(session) = (self.outputs.get_mut(output))
-            .and_then(|attached| attached.playing.as_mut())
-            .filter(|session| session.asked.item == item && waits(&session.queue))
-        else {
-            return;
-        };
-        queue.resumes = session.queue.as_ref().is_some_and(|queue| queue.resumes);
-        session.queue = Some(queue.clone());
-        if let Some(last) =
-            (self.last.get_mut(output)).filter(|last| last.item == item && waits(&last.queue))
+        if let Some(session) =
+            (self.outputs.get_mut(output)).and_then(|attached| attached.playing.as_mut())
+            && let Some(queue) = followed(&session.queue)
+        {
+            session.queue = Some(queue);
+        }
+        if let Some(last) = self.last.get_mut(output)
+            && let Some(queue) = followed(&last.queue)
         {
             last.queue = Some(queue);
         }

@@ -865,11 +865,14 @@ read at these places:
     or when none of them plays on it, so that it leads somewhere. `play-and-list` plays as `play` does and then shows
     the entries as `list` does, so that a listener hears the container at once and may still choose from it; where
     the press was refused nothing is shown. An artist's entries are its albums, so an artist that plays is asked for
-    the tracks of the first 10 albums its source lists for it, as `core.next: artist` asks, and not for all its
-    albums: they play in that order, or from one drawn at the press where `core.next` says `shuffle` for the artist,
-    and the key is busy for as long as 30 seconds while the source answers. With `play-and-list` the artist's albums
-    are listed once a track was asked to play. An artist none of whose tracks plays on the station's output marks the
-    key as refused.
+    tracks, not for all its albums. The press is answered by the tracks of the first album its source lists for it
+    that has any: the first of them plays, or one drawn at the press where `core.next` says `shuffle` for the artist,
+    and the key is busy for as long as 30 seconds while the source answers. Once a track plays, the tracks of the
+    artist's first 10 albums are asked for, as `core.next: artist` asks, and follow what played when they come, in
+    that order or in one drawn then; a source that does not list them within 30 seconds leaves the queue at the
+    first album. Where `core.next` says `none` for the artist, one track plays and nothing more is asked for. With
+    `play-and-list` the artist's albums are listed once a track was asked to play. An artist whose first album has
+    no track that plays on the station's output marks the key as refused.
   - `core.sort`: `source` (the default), the entries in the order their source lists them, or `title`, by the names
     they are shown with (their `core.label`, or else their title), ignoring case.
   - `core.next` (row D3, 2026-12-01): what plays after an entry pressed in the container's list comes to its end.

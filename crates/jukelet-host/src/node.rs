@@ -1032,7 +1032,7 @@ pub struct Node {
     marks: marks::Marks,
     /// The items whose artist's albums are listed for what plays after them, with the profile they play for, whose
     /// source answered `timeout`, by output and item, with how long they have been waited for.
-    listing_artists: BTreeMap<(ConfigKey, ItemId), (ConfigKey, Option<ConfigKey>, Duration)>,
+    listing_artists: BTreeMap<(ConfigKey, ItemId), ArtistAwaited>,
     /// The items whose sources could not reach them, or had not answered yet, when they were last asked for.
     unreached: BTreeSet<ItemId>,
     /// Of [`Self::unreached`], the items whose sources said they could not reach them: their tiles are offline, with
@@ -2643,8 +2643,14 @@ impl Node {
             self.list_series(series, waited + elapsed);
         }
         self.wait_for_marks(elapsed);
-        for ((output, item), (profile, mode, waited)) in std::mem::take(&mut self.listing_artists) {
-            self.list_artist(output, profile, mode, item, waited + elapsed);
+        for ((output, item), awaited) in std::mem::take(&mut self.listing_artists) {
+            let ArtistAwaited {
+                profile,
+                mode,
+                of,
+                waited,
+            } = awaited;
+            self.list_artist(output, profile, mode, item, of, waited + elapsed);
         }
         self.connect();
         if !self.core.waits() {
@@ -4684,7 +4690,8 @@ impl Node {
                     profile,
                     mode,
                     item,
-                }) => self.list_artist(output, profile, mode, item, Duration::ZERO),
+                    of,
+                }) => self.list_artist(output, profile, mode, item, of, Duration::ZERO),
                 CoreOutput::Effect(Effect::MarkFavourite {
                     profile,
                     modes,
@@ -4834,13 +4841,13 @@ impl Node {
         let counted = self.core.awaits_entries_to_show(surface, item);
         // The library is that of who pressed (contract 0.11).
         let account = self.account_for(&source, Some(surface), Some(item));
-        // An artist entered to play is listed by the tracks of its first albums, and is waited for as long as what
-        // follows an item of an artist is.
+        // An artist entered to play is listed by the tracks of its first album that has any, so that the press is
+        // answered soon: the others are asked for once a track plays. It is waited for as long as they are.
         let tracks = self.core.awaits_tracks_of_artist(surface, item);
         let wait = if tracks { ARTIST_WAIT } else { LISTING_WAIT };
         let listed = match self.sources.get_mut(&source) {
             Some(instance) if tracks => {
-                artist_albums(instance, &external, account.as_deref(), &mut said)
+                artist_albums(instance, &external, account.as_deref(), &mut said, true)
                     .map(Option::unwrap_or_default)
             }
             Some(instance) => children(
@@ -5486,13 +5493,16 @@ impl Node {
         profile: ConfigKey,
         mode: Option<ConfigKey>,
         item: ItemId,
+        of: Option<ItemId>,
         waited: Duration,
     ) {
         self.listing_artists.remove(&(output.clone(), item));
+        // The artist a press named is asked for itself, and else the item, whose artist its source names.
+        let asked = of.unwrap_or(item);
         let at = self
-            .placed_at(item)
-            .or_else(|| self.entries_at.get(&item).cloned());
-        let title = self.titles.get(&item).cloned().unwrap_or_default();
+            .placed_at(asked)
+            .or_else(|| self.entries_at.get(&asked).cloned());
+        let title = self.titles.get(&asked).cloned().unwrap_or_default();
         let Some((source, external)) = at else {
             self.log.push(format!(
                 "the node does not know where '{title}' is at its source any more; its artist's albums do not \
@@ -5505,7 +5515,9 @@ impl Node {
             .map(|account| account.to_string());
         let mut said = Vec::new();
         let listed = match self.sources.get_mut(&source) {
-            Some(instance) => artist_albums(instance, &external, account.as_deref(), &mut said),
+            Some(instance) => {
+                artist_albums(instance, &external, account.as_deref(), &mut said, false)
+            }
             None => Err(Listing::Failed(format!(
                 "there is no source '{source}' any more"
             ))),
@@ -5516,8 +5528,13 @@ impl Node {
         );
         let why = match listed {
             Err(Listing::Wait) if waited < ARTIST_WAIT => {
-                self.listing_artists
-                    .insert((output, item), (profile, mode, waited));
+                let awaited = ArtistAwaited {
+                    profile,
+                    mode,
+                    of,
+                    waited,
+                };
+                self.listing_artists.insert((output, item), awaited);
                 return;
             }
             Err(Listing::Wait) => format!("it did not answer within {} s", ARTIST_WAIT.as_secs()),
@@ -8317,16 +8334,27 @@ fn children(
     listed
 }
 
+/// The tracks of an artist's albums that a source has not listed yet, for an item that plays: whom they are listed
+/// for, under which mode, the artist a press named, and for how long they have been waited for.
+struct ArtistAwaited {
+    profile: ConfigKey,
+    mode: Option<ConfigKey>,
+    of: Option<ItemId>,
+    waited: Duration,
+}
+
 /// The tracks of the albums of the artist of the item `external` at its source (`core.next: artist`, and an artist
 /// entered to play): the artist is the item itself where the source describes it as one, and else the first of its
 /// ancestors that the source describes so; its albums the first [`ARTIST_ALBUMS`] of its
 /// entries that hold entries, as the source lists them, and their entries are listed as a press to play lists a
-/// container's. None if no ancestor is an artist.
+/// container's. With `first`, only the first of those albums that has entries is listed. None if no ancestor is an
+/// artist.
 fn artist_albums(
     instance: &mut SourceInstance,
     external: &str,
     account: Option<&str>,
     said: &mut Vec<String>,
+    first: bool,
 ) -> Result<Option<Vec<Listed>>, Listing> {
     // What follows an item that plays is asked as a press to play asks, also while the service asks to wait.
     let before = std::mem::replace(&mut instance.plugin.through, true);
@@ -8344,6 +8372,9 @@ fn artist_albums(
             Ok(entries) => {
                 any = true;
                 listed.extend(entries);
+                if first && !listed.is_empty() {
+                    break;
+                }
             }
             Err(Listing::Wait) => return Err(Listing::Wait),
             Err(Listing::Failed(why)) => {
