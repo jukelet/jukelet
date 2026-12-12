@@ -147,6 +147,29 @@ pub enum InstanceKind {
     Integration,
 }
 
+/// `plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second,
+/// whether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does
+/// (F-PLG-4). It is named as `failed` of `node.overview` names it. Refused with `conflict` (`not-failed`) for an
+/// instance that does not fail now: it runs again, or the configuration has none so named.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "PluginRestart")]
+pub struct RestartPlugin {
+    pub kind: InstanceKind,
+    pub name: String,
+    /// The station of a surface; none for a source or an output.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub station: Option<ConfigKey>,
+}
+
+impl Operation for RestartPlugin {
+    const NAME: &'static str = "plugin.restart";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
+    type Output = ();
+}
+
 /// What a source asked of its service, as `node.overview` says it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

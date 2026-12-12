@@ -72,6 +72,7 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
 | `config_overrides` | Its answer holds values of the configuration as they are written, which can hold an address with a password. |
 | `counters_reset` | Resetting a count lifts a limit, which waits for a confirmation outside the conversation. |
+| `plugin_restart` | Whoever looks after the node brings a plugin that failed back from the WebUI; no key on the device does it. |
 | `progress_finish` | A profile's progress is edited by a person; no key on the device does it. |
 | `series_refresh` | No key on the device does it; a series is listed again every hour. |
 | `series_restart` | Starting a series again cannot be undone, and no key on the device does it. |

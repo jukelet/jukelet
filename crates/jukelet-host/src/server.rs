@@ -58,7 +58,7 @@ use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
-use jukelet_api::node::{Compatibility, Overview};
+use jukelet_api::node::{Compatibility, Overview, RestartPlugin};
 use jukelet_api::playback::{NowPlaying, Stop};
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
@@ -132,6 +132,7 @@ enum Call {
         jukelet_api::rules::Reset,
         oneshot::Sender<Result<(), Error>>,
     ),
+    RestartPlugin(RestartPlugin, oneshot::Sender<Result<(), Error>>),
     Search(Search, oneshot::Sender<Result<serde_json::Value, Error>>),
     Favourites(
         Favourites,
@@ -633,6 +634,9 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::Finish(finish, answer) => drop(answer.send(node.finish_progress(caller, &finish))),
         Call::SetFavourite(set, answer) => drop(answer.send(node.set_favourite(caller, &set))),
         Call::ResetCounter(reset, answer) => drop(answer.send(node.reset_counter(caller, &reset))),
+        Call::RestartPlugin(restart, answer) => {
+            drop(answer.send(node.restart_plugin(caller, &restart)))
+        }
         Call::Favourites(query, answer) => {
             drop(answer.send(node.favourites(caller, &query).map(json)))
         }
@@ -1007,6 +1011,13 @@ async fn command(
                 Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
             }
         }
+        RestartPlugin::NAME => match serde_json::from_slice::<RestartPlugin>(&body) {
+            Ok(restart) => answer(&api, caller, |reply| Call::RestartPlugin(restart, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         SetFavourite::NAME => match serde_json::from_slice::<SetFavourite>(&body) {
             Ok(set) => answer(&api, caller, |reply| Call::SetFavourite(set, reply))
                 .await
