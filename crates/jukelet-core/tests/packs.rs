@@ -798,8 +798,10 @@ fn a_pack_names_no_shelf_of_an_account_s_library() {
         },
     });
     let (refused, _) = checked_requiring(&[pack], &["spotify"]);
-    let message = "a pack names no shelf of an account's library (`library/…`): that is all that the household's \
-                   account keeps of a kind, as every playlist it follows";
+    let message = "a pack names no `path` or `uri` that begins with a folder `library`: at a source with accounts \
+                   that is a shelf of an account's library, all that the household's account keeps of a kind, as \
+                   every playlist it follows, and the name is refused at every source, as a pack is checked where no \
+                   plugin says which have accounts";
     let mut expected: Vec<String> = [
         "series.albums.recipe.from.uri",
         "series.library.recipe.from.uri",

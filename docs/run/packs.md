@@ -49,6 +49,8 @@ Should the node give no answer, the pack stays in place, and the node's log says
   node holds the state folder, as while a backup is put back, nor while another import puts a pack in place.
 - It copies only what a node reads of a pack: files and folders whose names start with a dot stay behind. A link, a
   file with a second name, more than 4096 files or more than 256 MiB stop it, and nothing is put in place.
+- It imports no pack that names the whole of a source, or anything below a top folder named `library`, which stands
+  for an account's library at every source: rename such a folder of local files, or name the folders inside it.
 - It adds no key that opens the pack's screens: a placement of the household's, or a profile's home, names one, as
   `classic-tales/stories`.
 - It does not yet say whether the services have the items, nor whether the node has the capabilities a pack asks for.

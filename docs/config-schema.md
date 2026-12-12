@@ -2614,17 +2614,19 @@ sources of the plugins they name. Since row B4 (2026-12-12) `jukelet pack import
   entity is in one document, and every document says `schema: 1`.
 - A pack removes nothing: `$remove` is refused wherever it is written in a pack, since the layers below a pack's are not
   its own.
-- What a pack defines is read into the model and validated as a household's configuration is, on its own. A reference
-  is therefore to what the pack itself defines, or to an item by its identifier; one to what a household defines (a
-  screen, a template, a profile, a source) is refused as one to something that is not there (D305, threat model 4.6). A
-  station, which every node needs, is not looked for. An item or a container written by where its source has it
-  names the plugin in `source`, one the manifest requires, and a source of that plugin stands in for the household's
-  while the pack is checked (D368, below). Its `path` or `uri` names a folder or an item of the source, any of them,
-  but one that names the whole source, however written (empty, spaces, `/`, `.`, `./`), is refused (D472), and so is a
-  shelf of an account's library, whose first part is `library`, as `library/playlists`: all that the account keeps of
-  a kind (D473, section 14 of `plugin-api.md`). A pack explores only its own trees: a placement's `explore` and an
-  `explore: deny` name nodes of the pack's trees, and a node of a pack's tree lists no node of a source's tree
-  (`from`), as a source's tree is the household's library (D470).
+- What a pack defines is read into the model and validated as a household's configuration is, on its own. A reference is
+  therefore to what the pack itself defines, or to an item by its identifier; one to what a household defines (a screen,
+  a template, a profile, a source) is refused as one to something that is not there (D305, threat model 4.6). A station,
+  which every node needs, is not looked for. An item or a container written by where its source has it names the plugin
+  in `source`, one the manifest requires, and a source of that plugin stands in for the household's while the pack is
+  checked (D368, below). Its `path` or `uri` names a folder or an item of the source, any of them, but one that names
+  the whole source, however written (empty, spaces, `/`, `.`, `./`), is refused (D472), and so is a shelf of an
+  account's library, whose first part is `library`, as `library/playlists`: all that the account keeps of a kind (D473,
+  section 14 of `plugin-api.md`). The core cannot tell which plugins have accounts, as no plugin says so where a pack is
+  checked, so the name is refused at every source, a folder `library` of local files too, and the message says that the
+  name is the reason. A pack explores only its own trees: a placement's `explore` and an `explore: deny` name nodes of
+  the pack's trees, and a node of a pack's tree lists no node of a source's tree (`from`), as a source's tree is the
+  household's library (D470).
 - A rule template of a pack is checked as a template, whether it is used or not, and its rule is checked as the pack's
   other content is: made into a rule with a value in every hole (the parameter's default, or a made-up value of its
   kind) and validated with the pack, so that what the template names itself is the pack's own. What a hole stands for is

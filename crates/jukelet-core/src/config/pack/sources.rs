@@ -109,8 +109,10 @@ pub(super) fn too_wide(value: &Value, path: &str, problem: &mut impl FnMut(Strin
                              household's library"
                         }
                         None if is_shelf(name) => {
-                            "a pack names no shelf of an account's library (`library/…`): that is all that the \
-                             household's account keeps of a kind, as every playlist it follows"
+                            "a pack names no `path` or `uri` that begins with a folder `library`: at a source \
+                             with accounts that is a shelf of an account's library, all that the household's \
+                             account keeps of a kind, as every playlist it follows, and the name is refused at every \
+                             source, as a pack is checked where no plugin says which have accounts"
                         }
                         None => continue,
                     };
