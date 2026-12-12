@@ -708,13 +708,20 @@ fn a_pack_s_template_writes_the_plugin_of_a_source_itself() {
 
 #[test]
 fn a_pack_names_no_whole_source() {
-    // A series of the root of a source, an item without a URI, and the default of a template's hole and a value a rule
-    // of its mode gives one, each empty; a hole the household fills is its own to give.
+    // A series of the root of a source, however it is written, an item without a URI, and the default of a template's
+    // hole and a value a rule of its mode gives one, each empty; a hole the household fills is its own to give, and a
+    // folder whose name starts with a dot is a folder.
     let pack = json!({
         "schema": 1,
         "series": {
             "all": { "name": "All", "recipe": { "from": { "source": "files", "path": "" } } },
+            "root": { "name": "Root", "recipe": { "from": { "source": "files", "path": "/" } } },
+            "here": { "name": "Here", "recipe": { "from": { "source": "files", "path": "." } } },
+            "dot": { "name": "Dot", "recipe": { "from": { "source": "files", "path": "./" } } },
+            "spaces": { "name": "Spaces", "recipe": { "from": { "source": "files", "path": "  " } } },
+            "both": { "name": "Both", "recipe": { "from": { "source": "files", "path": " /./ " } } },
             "tales": { "name": "Tales", "recipe": { "from": { "source": "files", "path": "Tales" } } },
+            "hidden": { "name": "Hidden", "recipe": { "from": { "source": "files", "path": "./.Tales" } } },
         },
         "screens": {
             "stories": {
@@ -758,6 +765,11 @@ fn a_pack_names_no_whole_source() {
         "rule-templates.wake.parameters.story.default.path",
         "screens.stories.placements.nothing.item.uri",
         "series.all.recipe.from.path",
+        "series.both.recipe.from.path",
+        "series.dot.recipe.from.path",
+        "series.here.recipe.from.path",
+        "series.root.recipe.from.path",
+        "series.spaces.recipe.from.path",
     ]
     .iter()
     .map(|path| format!("0: {path}: {whole}"))
