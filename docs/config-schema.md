@@ -2615,8 +2615,9 @@ not read: a pack is a folder, put into the folder of packs by hand.
   screen, a template, a profile, a source) is refused as one to something that is not there (D305, threat model 4.6). A
   station, which every node needs, is not looked for. An item or a container written by where its source has it
   names the plugin in `source`, one the manifest requires, and a source of that plugin stands in for the household's
-  while the pack is checked (D368, below). A pack explores only its own trees: a placement's `explore` and an
-  `explore: deny` name nodes of the pack's trees, and a node of a pack's tree lists no node of a source's tree
+  while the pack is checked (D368, below). Its `path` or `uri` names a folder or an item of the source, any of them,
+  but an empty one, the whole source, is refused (D472). A pack explores only its own trees: a placement's `explore`
+  and an `explore: deny` name nodes of the pack's trees, and a node of a pack's tree lists no node of a source's tree
   (`from`), as a source's tree is the household's library (D470).
 - A rule template of a pack is checked as a template, whether it is used or not, and its rule is checked as the pack's
   other content is: made into a rule with a value in every hole (the parameter's default, or a made-up value of its
@@ -2693,11 +2694,17 @@ The layer `packs`:
   ```
 
   A pack is left out, as one that fails its checks, where the household has no source of a plugin the pack plays from,
-  several of which it names none, or names one that is not a source of that plugin; the notice says what to set. This
-  is read again whenever the files change: a second source of the plugin leaves out a pack that played from the only
-  one, until the household names one. Of a source, a pack reaches only the items and the containers it writes (D470).
-  An item is the same item from every source of its plugin (ADR 0020), so where a story was left is kept when the pack
-  plays from another source, and what plays when a pack leaves goes on to its end.
+  several of which it names none, or names one that is not a source of that plugin; the notice says what to set and
+  what the pack names at that source. This is read again whenever the files change: a second source of the plugin
+  leaves out a pack that played from the only one, until the household names one. Of a source, a pack reaches only the
+  items and the containers it writes (D470), which may be any folder of the source. The household's only source of a
+  plugin is bound without being named, also when the pack names folders of it (D472), so the node says in its log, when
+  it starts and whenever the files change, which source each pack plays from and every `path` and `uri` it names
+  there, and `jukelet pack check` lists them by plugin; `jukelet config check` gives the same lines as notes. A
+  `packs.<id>` of a pack that is not there, or a `packs.<id>.sources.<plugin>` of a plugin the pack does not require, is
+  noted in the same way, and refuses nothing. An item is the same item from every source of its plugin (ADR 0020), so
+  where a story was left is kept when the pack plays from another source, and what plays when a pack leaves goes on to
+  its end.
 - The household's files and the managed layer are above the packs and override what a pack says, value by value, as
   they override the defaults: `screens: { classic-tales/stories: { name: Bajki } }` renames the pack's screen.
 - `jukelet config show --origins` names a pack's file and line for what it says, found as the pack writes it, without
