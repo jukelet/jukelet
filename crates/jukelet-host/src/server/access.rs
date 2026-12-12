@@ -153,6 +153,9 @@ pub(super) struct Asked {
     /// Whether the page that asks was loaded over HTTPS, as its `Origin` or its session says, so that a cookie is set
     /// for HTTPS only.
     pub(super) secure: bool,
+    /// Whether the request is taken for a program of this machine when it carries no session, as the guard takes it:
+    /// so a sign-out says whom the node takes the caller for afterwards.
+    pub(super) this_machine: bool,
 }
 
 /// How long a refusal of one sender is not said again in the log.
@@ -253,9 +256,10 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
     // A program of this machine asks for the node under `localhost` or an address of loopback. A request from this
     // machine under another name was passed on by something that serves others, as a reverse proxy: it signs in.
     let machine = from.is_loopback() && loopback_host(host);
+    let this_machine = machine && access.local == Local::Trusted;
     let (caller, session) = match session {
         Some((caller, session)) => (caller, Some(session)),
-        None if machine && access.local == Local::Trusted => (Caller::local(), None),
+        None if this_machine => (Caller::local(), None),
         None => (Caller::anonymous(), None),
     };
     if let (Some(token), Some(_)) = (&cookie, &session) {
@@ -302,6 +306,7 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         user: session.map(|session| session.user),
         device,
         secure,
+        this_machine,
     });
     let mut response = next.run(request).await;
     // A session used a day after it was last is kept for its whole time again, in the browser as in the node; a

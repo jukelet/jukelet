@@ -6,7 +6,7 @@
 //! data and Argon2 takes its time on purpose. Failed tries are counted ([`Throttle`](super::access::Throttle)), and
 //! answered with the time to wait once there were too many.
 
-use super::access::{self, Access, Asked, Busy, Local, Tried};
+use super::access::{self, Access, Asked, Busy, Tried};
 use super::{Api, Ask, Call, UserCall, answer, ask, failure, respond};
 use crate::caller::Caller;
 use crate::users::{Refused, User, valid_name};
@@ -253,7 +253,8 @@ pub(super) async fn sign_out(api: &Api, asked: &Asked) -> Response {
             }
         }
     }
-    let caller = match asked.from.is_loopback() && api.access.local == Local::Trusted {
+    // Whom the node takes the caller for once it carries no session, as the guard does.
+    let caller = match asked.this_machine {
         true => SessionCaller::Local,
         false => SessionCaller::Nobody,
     };
