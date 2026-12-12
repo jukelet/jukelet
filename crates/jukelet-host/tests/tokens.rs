@@ -10,7 +10,7 @@ use jukelet_api::token::Scope;
 use jukelet_host::caller::{Access, Caller, Grants, Role};
 use jukelet_host::node::Node;
 use jukelet_host::permissions;
-use jukelet_host::server::{Listen, Local, Server, Tick};
+use jukelet_host::server::{AccessClock, Listen, Local, Server, Tick};
 use jukelet_host::users::Users;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -380,8 +380,14 @@ fn a_token_ends_when_it_expires_and_when_its_user_is_taken_away() {
 /// A server of the household on this machine that has every caller sign in or carry a token, as one of the local
 /// network must; the node keeps `users`.
 fn serve(users: Users) -> Server {
+    serve_held(users, AccessClock::system())
+}
+
+/// The household's node on `users`, by the clock `clock`.
+fn serve_held(users: Users, clock: AccessClock) -> Server {
     let listen = Listen {
         local: Local::SignsIn,
+        clock,
         ..Listen::at("127.0.0.1:0".parse().unwrap())
     };
     Server::start_with(listen, move |_media| {
@@ -702,4 +708,110 @@ fn a_sender_of_wrong_tokens_waits_and_keeps_no_user_from_signing_in() {
         "{}",
         String::from_utf8_lossy(&again.body)
     );
+}
+
+type Socket = tungstenite::WebSocket<std::net::TcpStream>;
+
+/// The stream of the API, opened with the token `secret`.
+fn stream_with(at: SocketAddr, secret: &str) -> Socket {
+    use tungstenite::client::IntoClientRequest;
+    let stream = std::net::TcpStream::connect(at).unwrap();
+    let mut request = format!("ws://{at}/api/v1/stream")
+        .into_client_request()
+        .unwrap();
+    let bearer = format!("Bearer {secret}").parse().unwrap();
+    request.headers_mut().insert("Authorization", bearer);
+    let (socket, _) = tungstenite::client(request, stream).expect("the stream opens");
+    socket
+}
+
+/// Whether the stream is closed within a few seconds; a stream that sends nothing in that time is open.
+fn closed(socket: &mut Socket) -> bool {
+    let waiting = std::time::Duration::from_secs(3);
+    socket.get_mut().set_read_timeout(Some(waiting)).unwrap();
+    loop {
+        match socket.read() {
+            Ok(tungstenite::Message::Close(_)) => return true,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return false;
+            }
+            Err(_) => return true,
+        }
+    }
+}
+
+#[test]
+fn a_stream_opened_with_a_token_ends_once_the_token_or_its_user_no_longer_allows_it() {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", Role::Administrator, "made-up password")
+        .unwrap();
+    users
+        .create("cat", Role::Member, "made-up password")
+        .unwrap();
+    let clock = AccessClock::held(None);
+    let server = serve_held(users.clone(), clock.clone());
+    let at = server.address();
+    let make = |name: &str, user: &str, days: u32| {
+        let session = signed_in(at, user);
+        let body =
+            json!({ "name": name, "scopes": ["read", "control", "administration"], "days": days });
+        let made = command(at, &session, "token.make", body);
+        assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+        made.json()["secret"].as_str().unwrap().to_owned()
+    };
+    let moved = |clock: &AccessClock| clock.advance(std::time::Duration::from_secs(1));
+
+    // A token that nothing happened to keeps its stream, however often the stream looks.
+    let kept = make("kept", "ada", 30);
+    let mut stream = stream_with(at, &kept);
+    moved(&clock);
+    assert!(
+        !closed(&mut stream),
+        "a token that goes on keeps its stream"
+    );
+
+    // Revoked.
+    let revoked = make("revoked", "ada", 30);
+    let mut stream = stream_with(at, &revoked);
+    let ada = signed_in(at, "ada");
+    let revoke = command(at, &ada, "token.revoke", json!({ "name": "revoked" }));
+    assert_eq!(revoke.status, 200);
+    moved(&clock);
+    assert!(closed(&mut stream), "a revoked token's stream ends");
+
+    // Ended.
+    let ending = make("ending", "ada", 1);
+    let mut stream = stream_with(at, &ending);
+    clock.advance(std::time::Duration::from_secs(2 * 24 * 60 * 60));
+    assert!(closed(&mut stream), "an ended token's stream ends");
+
+    // Its user is given a lower role.
+    let lowered = make("lowered", "bob", 30);
+    let mut stream = stream_with(at, &lowered);
+    users.set_role("bob", Role::Member).unwrap();
+    moved(&clock);
+    assert!(
+        closed(&mut stream),
+        "a stream ends when its token's user can do less"
+    );
+
+    // Its user is taken away.
+    let removed = make("removed", "cat", 30);
+    let mut stream = stream_with(at, &removed);
+    users.remove("cat").unwrap();
+    moved(&clock);
+    assert!(closed(&mut stream), "a stream ends with its token's user");
+
+    // The token that goes on still has its stream, and a new one.
+    let mut stream = stream_with(at, &kept);
+    moved(&clock);
+    assert!(!closed(&mut stream));
 }
