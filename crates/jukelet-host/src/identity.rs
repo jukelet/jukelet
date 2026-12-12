@@ -342,13 +342,19 @@ impl Identity {
     /// Makes the identity data of the state folder `folder` those of `copy`, every PIN, secret, webhook, sign-in and user,
     /// and writes the file, readable by its owner only, as every change is written. What the folder had is not read,
     /// so a file that cannot be read any more is replaced too.
-    pub fn put_back(folder: &Path, copy: Self) -> Result<(), String> {
-        let put = Self {
+    ///
+    /// The users' tokens are not put back: a copy older than the folder's data would bring back tokens revoked since,
+    /// and lose those made since, and nobody could tell which from the list. Every user makes its tokens again. Returns
+    /// how many tokens the copy had.
+    pub fn put_back(folder: &Path, copy: Self) -> Result<usize, String> {
+        let mut put = Self {
             path: folder.join(IDENTITY),
             ..copy
         };
+        let tokens = std::mem::take(&mut put.sessions.tokens).len();
         let _held = put.hold()?;
-        put.write()
+        put.write()?;
+        Ok(tokens)
     }
 
     /// Changes the identity data and writes the file, so that no change of another program is undone: nobody else
@@ -619,6 +625,32 @@ mod tests {
             std::env::temp_dir().join(format!("jukelet-identity-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         folder
+    }
+
+    #[test]
+    fn a_copy_put_back_brings_no_token_back() {
+        let from = folder("copy-tokens");
+        let users = crate::users::Users::in_folder(&from);
+        users.create_first("ada", "made-up password").unwrap();
+        let wanted = crate::users::Wanted {
+            name: "assistant",
+            scopes: &[jukelet_api::token::Scope::Read],
+            profiles: None,
+            expires: u64::MAX,
+        };
+        let at = crate::users::TokenTime::trusted(1_000);
+        let (_, secret) = (users.make_token_traced("ada", &wanted, at, &mut || Ok(()))).unwrap();
+        let copy = Identity::read_copy(&from.join(IDENTITY)).unwrap();
+        let to = folder("put-back-tokens");
+        std::fs::create_dir_all(&to).unwrap();
+        assert_eq!(Identity::put_back(&to, copy), Ok(1));
+        let put = crate::users::Users::in_folder(&to);
+        assert_eq!(put.tokens(None, 1_000).unwrap(), []);
+        assert!(put.token(&secret, 1_000).unwrap().is_none());
+        // The users come back, with their passwords.
+        assert!(put.check("ada", "made-up password").unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&from);
+        let _ = std::fs::remove_dir_all(&to);
     }
 
     #[test]
