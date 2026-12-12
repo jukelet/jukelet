@@ -60,6 +60,29 @@ What leaves with a pack that was running:
 A file of the household that names something of a pack that was left out, such as a profile's home screen, is an
 error like any name of something that is not there: the node does not start with it, or goes on as it was.
 
+### Where a pack plays from
+
+A pack names the plugin its stories and series play from, such as `podcasts`, and the node plays them from the
+household's source of that plugin. Where the household has more than one source of it, say which one in any of its
+files; a value set in the WebUI wins, as everywhere:
+
+```yaml
+packs:
+  classic-tales:
+    sources:
+      podcasts: pods        # the key of one of the household's sources
+```
+
+A pack is left out, and the log says what to set, when the household has no source of the plugin, has several and
+names none, or names one that is not a source of that plugin. Adding a second source of a plugin therefore leaves out a
+pack that played from the first, until the household names one.
+
+A pack plays only the stories, series and folders it names, from the source it plays from, and it cannot explore the
+source's tree as the household's screens can.
+
+When a pack plays from another source, or leaves and comes back, the node still knows where each story was left, and
+what was playing when the pack left plays on to its end.
+
 ## Integrations
 
 `integrations` connects the node to other systems of the house. Each entry has a name of the household's choice,
