@@ -16,18 +16,18 @@ does, the trail says who asked for a change and what it changed.
 | A new setup code was made | The code was entered wrong five times, which made it void, and the node made a new one in its place. |
 | The node was set up | Its first administrator was made with the setup code. |
 | A user was made, given a role, given a new password or taken away | Someone changed the node's users, in the WebUI, through the API or with `jukeletd user password`. |
-| A profile's history was deleted | Someone deleted a profile's history, whole or of some days. The entry names the profile and the days, nothing of what was played. It marks where the deletion began: a deletion is made in parts, one left half-way keeps its entry, and a part asked more than a minute after the one before has an entry of its own. `jukeletd restore` writes such an entry too, for each deletion it makes again in a backup it puts back. |
+| A profile's history was deleted | Someone deleted a profile's history, whole or of some days. The entry names the profile and the days, nothing of what was played. It marks where the deletion began: a deletion is made in parts, one left half-way keeps its entry, and a part asked more than a minute after the one before has an entry of its own. When `jukeletd restore` deletes a history again in a backup it puts back, it copies the deletion's entries into the backup's trail as they were, with when and who. |
 
 Each entry says when, and who asked: the user who was signed in, or *this machine* for a program on the machine the
-node runs on that asked without signing in. A setup code is made by the node itself, and `jukeletd user password` and
-`jukeletd restore` are run on the machine: all are *this machine*.
+node runs on that asked without signing in. A setup code is made by the node itself, and `jukeletd user password` is
+run on the machine: both are *this machine*.
 
 It never holds a password, the setup code, a value of the configuration or anything a person brought back from a
 music service's sign-in. It does name settings by their keys, and a profile's key is often a child's name, and it
 names users. These names stay in the trail as long as their entries do, also after the profile or the user is gone.
 
 It does not record an edit of the configuration's files, nor the commands of `jukeletd` other than
-`jukeletd user password` and the deletions that `jukeletd restore` makes again.
+`jukeletd user password`.
 
 ## Reading it
 

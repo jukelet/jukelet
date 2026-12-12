@@ -33,7 +33,8 @@
 //! does not, before the copy is put in place ([`jukelet_host::history::redo`]); where that database cannot be read, as
 //! one that is not there or is of a schema this program does not know, the copy is put back all the same and the
 //! restore says that deletions could not be looked for, since a restore is the way back from a lost or damaged
-//! database. A restore that cannot make a deletion again puts nothing back.
+//! database. One whose log cannot be moved into its file is left as it is, and nothing is put back, as below. A restore
+//! that cannot make a deletion again puts nothing back.
 //!
 //! A backup takes no lock, so it may run while a restore does. The restore first moves every commit of the old
 //! database's log into its file ([`storage::checkpoint`]), which waits for a copy that reads the log, so a backup
