@@ -259,6 +259,7 @@ fn a_batch_that_is_not_kept_makes_the_next_identifier_keep_the_time_again() {
     // The disk was full: the batch with the time kept was not.
     core.step(Input::StoreFailed {
         reason: "no space left".into(),
+        writes: kept.into_iter().collect(),
     });
     let (_, again) = core.record_id(RecordKind::Event);
     assert!(again.is_some(), "the time is kept again");

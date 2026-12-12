@@ -765,6 +765,9 @@ type AccountSaid = (Option<u64>, Option<String>, Option<String>);
 /// The tiles held back for a surface while what it is to show is described: its screen, page, pages and tiles.
 type Held = (ScreenId, usize, usize, Vec<Tile>);
 
+/// Why the store did not take a batch, and the core's writes it held: none for a journal of the node's own.
+type NotKept = (String, Vec<jukelet_core::storage::Write>);
+
 /// How long before a sign-in runs out the node says so (S-19, D175 of `plan-0.4.md`).
 const SIGN_IN_ENDS_SOON: Duration = Duration::from_secs(21 * 24 * 60 * 60);
 
@@ -4754,8 +4757,8 @@ impl Node {
             self.carry_out(answer, tell);
         }
         if tell {
-            for reason in failed {
-                let answer = self.core.step(Input::StoreFailed { reason });
+            for (reason, writes) in failed {
+                let answer = self.core.step(Input::StoreFailed { reason, writes });
                 self.carry_out(answer, false);
             }
         }
@@ -5679,8 +5682,8 @@ impl Node {
     }
 
     /// Applies the core's writes to the store; a store that does not take them is said in the log, and its reason is
-    /// added to `failed` for the core.
-    fn keep(&mut self, batch: Vec<jukelet_core::storage::Write>, failed: &mut Vec<String>) {
+    /// added to `failed` for the core with the writes, so that the core knows which of its writes were lost.
+    fn keep(&mut self, batch: Vec<jukelet_core::storage::Write>, failed: &mut Vec<NotKept>) {
         // The journals of the appends, in their order, which is that of the positions the store gives back.
         let appended: Vec<bool> = (batch.iter())
             .filter_map(|write| match write {
@@ -5690,6 +5693,8 @@ impl Node {
                 _ => None,
             })
             .collect();
+        // A copy for the core, should the store not take them: a batch is a few small writes.
+        let writes = batch.clone();
         match self.store.apply(batch) {
             // The rule log is kept as the journal of blocked interactions is (D104).
             Ok(positions) => {
@@ -5705,7 +5710,7 @@ impl Node {
                 self.log.push(format!(
                     "the node's state was not kept: {error}; what the step changed is lost if the node stops"
                 ));
-                failed.push(error.to_string());
+                failed.push((error.to_string(), writes));
             }
         }
     }
@@ -5891,7 +5896,7 @@ impl Node {
     /// older ones only while the journal has no more than [`KEPT_ENTRIES`] entries in all. An entry the store does not
     /// take is lost: it is said in the log and told to the core as every state not kept is, through `failed`; older
     /// entries that could not be dropped are said alone, since nothing is lost.
-    fn journal_blocked(&mut self, station: ConfigKey, what: Blocking, failed: &mut Vec<String>) {
+    fn journal_blocked(&mut self, station: ConfigKey, what: Blocking, failed: &mut Vec<NotKept>) {
         let (at, confidence) = self.stamp();
         self.journal_blocked_stamped(station, what, at, confidence, failed);
     }
@@ -5903,7 +5908,7 @@ impl Node {
         station: ConfigKey,
         what: Blocking,
         at: u64,
-        failed: &mut Vec<String>,
+        failed: &mut Vec<NotKept>,
     ) {
         self.journal_blocked_stamped(station, what, at, None, failed);
     }
@@ -5915,7 +5920,7 @@ impl Node {
         what: Blocking,
         at: u64,
         confidence: Option<jukelet_core::time::Confidence>,
-        failed: &mut Vec<String>,
+        failed: &mut Vec<NotKept>,
     ) {
         let journaled = Journaled {
             at,
@@ -5938,7 +5943,8 @@ impl Node {
                 self.log.push(format!(
                     "a blocked interaction was not journaled: {error}; it is lost"
                 ));
-                failed.push(error.to_string());
+                // A journal of the node's own: none of the core's writes was lost.
+                failed.push((error.to_string(), Vec::new()));
             }
         }
     }
@@ -6005,8 +6011,10 @@ impl Node {
                     self.log.push(format!(
                         "an entry of the audit trail was not written: {error}"
                     ));
+                    // A journal of the node's own: none of the core's writes was lost.
                     self.step(Input::StoreFailed {
                         reason: error.to_string(),
+                        writes: Vec::new(),
                     });
                 }
                 None
