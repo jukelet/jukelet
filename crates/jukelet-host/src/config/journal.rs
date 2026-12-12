@@ -533,6 +533,7 @@ mod tests {
             at: "2026-12-13T21:00:00Z".into(),
             who: Some(Who::User {
                 name: "parent".into(),
+                token: None,
             }),
             how: StepKind::Change,
             session: Some("panel-1".into()),

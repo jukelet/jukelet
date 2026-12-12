@@ -188,7 +188,8 @@ impl Node {
     /// Performs the operation of the API with this name and kind, with its input as JSON, as `caller` asked for it;
     /// the answer is the operation's output as JSON, `null` for a command that returns nothing, or the API's error. A
     /// name the API does not have, or not of that kind, is refused as the HTTP server refuses it. The operations of
-    /// users, of sessions and of the setup are not among them: the server performs those with what it keeps of users.
+    /// users and their tokens, of sessions and of the setup are not among them: the server performs those with what it
+    /// keeps of users.
     pub fn operate(
         &mut self,
         caller: &Caller,

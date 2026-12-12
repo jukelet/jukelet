@@ -9,7 +9,10 @@
 //!
 //! A caller who has not signed in is refused as not signed in (`authentication`, `not-signed-in`) for every operation
 //! not open to anyone; any other caller who lacks a grant is refused as not permitted (`permission`), with the grant
-//! it lacks as the reason.
+//! it lacks as the reason. A caller that calls with a token is refused, too, what a person confirms first (ADR 0023):
+//! the operations of [`jukelet_api::permission::PRIVILEGED`] and an edit of the configuration that needs the
+//! permission to administer the node (`permission`, `confirmation-needed`). The node cannot ask for a confirmation
+//! yet, so such a call is made signed in.
 
 use crate::caller::{Caller, ProfileScope};
 use jukelet_api::config::Edit;
@@ -95,10 +98,24 @@ pub fn permit(
             "the permission to administer the node",
         ),
     };
-    match granted {
-        true => Ok(()),
-        false => Err(not_permitted(reason, format!("'{name}' needs {what}"))),
+    if !granted {
+        return Err(not_permitted(reason, format!("'{name}' needs {what}")));
     }
+    match caller.token().is_some() && jukelet_api::permission::PRIVILEGED.contains(&name) {
+        true => Err(confirmation_needed(&format!("'{name}'"))),
+        false => Ok(()),
+    }
+}
+
+/// The refusal of what a person confirms first to a caller that calls with a token.
+fn confirmation_needed(what: &str) -> Error {
+    not_permitted(
+        "confirmation-needed",
+        format!(
+            "{what} is not made with a token until a person confirms it, which the node cannot ask for yet: make it \
+             signed in"
+        ),
+    )
 }
 
 /// Whether `caller` may view the history and statistics of `profile`, as an operation of the permission
@@ -230,15 +247,18 @@ pub fn may_edit(
                 "the permission to administer the node",
             ),
         };
+        let at = || match first {
+            Some(first) => format!("'{first}'"),
+            None => "the whole configuration".into(),
+        };
         if !granted {
-            let at = match first {
-                Some(first) => format!("'{first}'"),
-                None => "the whole configuration".into(),
-            };
             return Err(not_permitted(
                 reason,
-                format!("an edit of {at} needs {what}"),
+                format!("an edit of {} needs {what}", at()),
             ));
+        }
+        if section(first) == Section::Node && caller.token().is_some() {
+            return Err(confirmation_needed(&format!("an edit of {}", at())));
         }
     }
     Ok(())

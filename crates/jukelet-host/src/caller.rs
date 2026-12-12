@@ -7,9 +7,10 @@
 //! of the machine, only says who asks, so that every way in passes the same check.
 //!
 //! The grants are worked out from the role in one place, [`Grants::of`], which is ADR 0013's table of permissions.
-//! A caller never holds more than its role gives: a narrower one, as a token whose scopes leave something out, is
-//! made with [`Caller::within`], which can only take grants away.
+//! A caller never holds more than its role gives: a narrower one is made with [`Caller::within`], which can only take
+//! grants away, and a token's with [`Caller::with_token`], within what its scopes give ([`Grants::of_token`]).
 
+use jukelet_api::token::Scope;
 use jukelet_domain::id::ConfigKey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -180,6 +181,44 @@ impl Grants {
             || self.administer
     }
 
+    /// The most a token of the scopes `scopes` gives (ADR 0023), for a user whose own private profiles are `own`:
+    /// `read` views the history of profiles; `control` controls playback and activates the user's own private
+    /// profiles, never another user's; `administration` edits screens, series, cards, rules and limits, manages
+    /// profiles and administers the node. Where the token names `profiles`, it views and acts as these alone, and
+    /// manages none. A user's grants [`within`](Caller::within) this limit are the token's.
+    pub fn of_token(
+        scopes: &[Scope],
+        profiles: Option<&BTreeSet<ConfigKey>>,
+        own: &BTreeSet<ConfigKey>,
+    ) -> Self {
+        let read = scopes.contains(&Scope::Read);
+        let control = scopes.contains(&Scope::Control);
+        let administration = scopes.contains(&Scope::Administration);
+        let only = |all: Access| match profiles {
+            Some(profiles) => all.and(&Access::Only(profiles.clone())),
+            None => all,
+        };
+        Self {
+            control_playback: control,
+            edit_screens: administration,
+            edit_rules: administration,
+            activate_private: match control {
+                true => only(Access::Only(own.clone())),
+                false => Access::none(),
+            },
+            override_restrictions: control,
+            see_profiles: match read {
+                true => only(Access::Every),
+                false => Access::none(),
+            },
+            manage_profiles: match (administration, profiles) {
+                (true, None) => ProfileScope::Every,
+                _ => ProfileScope::None,
+            },
+            administer: administration,
+        }
+    }
+
     /// What these grants and `limit` both give.
     fn and(&self, limit: &Self) -> Self {
         Self {
@@ -214,6 +253,8 @@ pub struct Caller {
     session: Option<String>,
     /// Whether the grants were narrowed, as for a token's scopes.
     narrowed: bool,
+    /// The name of the token the user calls with, if it calls with one.
+    token: Option<String>,
 }
 
 impl Caller {
@@ -230,6 +271,7 @@ impl Caller {
             anonymous: false,
             session: None,
             narrowed: false,
+            token: None,
         }
     }
 
@@ -244,6 +286,7 @@ impl Caller {
             anonymous: true,
             session: None,
             narrowed: false,
+            token: None,
         }
     }
 
@@ -264,6 +307,7 @@ impl Caller {
             anonymous: false,
             session: None,
             narrowed: false,
+            token: None,
         }
     }
 
@@ -294,6 +338,7 @@ impl Caller {
             anonymous: false,
             session: None,
             narrowed: false,
+            token: None,
         })
     }
 
@@ -317,6 +362,25 @@ impl Caller {
         self
     }
 
+    /// The same caller calling with the token `name`, whose scopes and profiles give `limit`: [`within`](Self::within)
+    /// the limit, but refused where the narrower caller could not act as the user's acting profile. What it played
+    /// would otherwise go into the household's profile, not the one its user chose.
+    pub fn with_token(
+        self,
+        name: impl Into<String>,
+        limit: &Grants,
+    ) -> Result<Self, NotPermittedToAct> {
+        let acting = self.acting_profile.clone();
+        let mut narrower = self.within(limit);
+        if let Some(profile) = acting
+            && narrower.acting_profile.is_none()
+        {
+            return Err(NotPermittedToAct(profile));
+        }
+        narrower.token = Some(name.into());
+        Ok(narrower)
+    }
+
     /// The user who asks; none for whoever uses the API on this machine, and for someone who has not signed in.
     pub fn user_name(&self) -> Option<&str> {
         self.user.as_deref()
@@ -337,6 +401,11 @@ impl Caller {
         self.session.as_deref()
     }
 
+    /// The name of the token the user calls with, if it calls with one.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
+
     /// The profile the caller acts as, which owns what it plays; none for the household's profile.
     pub fn acting_profile(&self) -> Option<&ConfigKey> {
         self.acting_profile.as_ref()
@@ -349,8 +418,8 @@ impl Caller {
 
     /// Whether the caller's call of an operation that cannot be undone, as deleting a history, stands as confirmed by
     /// a person: one who uses this machine or a signed-in user, whose program asks before it calls. An integration is
-    /// not, nor a caller narrowed as for a token ([`Caller::within`]), as a program may hold the token without a
-    /// person.
+    /// not, nor a caller narrowed as for a token ([`Caller::within`]) or calling with one ([`Caller::with_token`]), as
+    /// a program may hold the token without a person.
     pub fn confirms(&self) -> bool {
         !self.narrowed && self.integration.is_none()
     }

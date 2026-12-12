@@ -226,6 +226,18 @@ pub const REFUSED: &[(&str, &str)] = &[
         "it makes the node's first administrator, which waits for a confirmation outside the conversation",
     ),
     (
+        "token.make",
+        "making a token waits for a confirmation outside the conversation",
+    ),
+    (
+        "token.list",
+        "the tokens of the household's users are identity data, for their users to read",
+    ),
+    (
+        "token.revoke",
+        "a person revokes a token, signed in, so that an assistant does not take away its own",
+    ),
+    (
         "user.list",
         "the household's users are identity data, for an administrator to read",
     ),
@@ -609,6 +621,9 @@ mod tests {
             "user.create",
             "audit.log",
             "user.set-role",
+            "token.make",
+            "token.list",
+            "token.revoke",
         ] {
             assert!(
                 !tools.iter().any(|tool| tool.operation == name),

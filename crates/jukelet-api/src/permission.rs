@@ -10,8 +10,54 @@
 //! the node's own machine that asks without signing in may do everything, as whoever has the machine has the
 //! configuration and the identity data too.
 //!
+//! A call made with a token ([`crate::token`]) has no more than its user's grants and its scopes give, and is refused
+//! for the operations of [`PRIVILEGED`], which a person confirms first (ADR 0023).
+//!
 //! [`Anyone`]: Permission::Anyone
 //! [`Setup`]: Permission::Setup
+
+use crate::Operation;
+use crate::account::{BeginSignIn, CompleteSignIn, FinishSignIn, SignOut};
+use crate::config::{
+    History as ConfigHistory, HistoryDelete as DeleteConfigHistory, Restore, Revert,
+};
+use crate::history::Delete as DeleteHistory;
+use crate::node::{ClearStateReplaced, RestartPlugin};
+use crate::rules::Reset;
+use crate::station::{StartMode, StopMode};
+use crate::token::{MakeToken, RevokeToken};
+use crate::user::{CreateUser, RemoveUser, SetPassword, SetRole};
+
+/// The operations a call made with a token may not make until a person confirms it (ADR 0023, F-MCP-7): those that
+/// make or change users and tokens, set the secrets of a source's account, reset a limit's count, delete a profile's
+/// history, which cannot be undone, start or end a mode, which changes the rules that bind a station, make a plugin's
+/// instance anew, and clear a replaced state database; and those that read the history of the configuration, which
+/// holds what a person wrote in every section, take back a step of it whoever made it, bring the documents back to
+/// before a step, or delete that history. Until the node asks for confirmations, such a call is refused
+/// (`confirmation-needed`); the user makes it signed in. An edit of the configuration that needs the permission to
+/// administer the node, as of plugins, sources and secrets, is refused the same way.
+pub const PRIVILEGED: [&str; 20] = [
+    CreateUser::NAME,
+    RemoveUser::NAME,
+    SetRole::NAME,
+    SetPassword::NAME,
+    MakeToken::NAME,
+    RevokeToken::NAME,
+    BeginSignIn::NAME,
+    FinishSignIn::NAME,
+    CompleteSignIn::NAME,
+    SignOut::NAME,
+    StartMode::NAME,
+    StopMode::NAME,
+    Reset::NAME,
+    DeleteHistory::NAME,
+    RestartPlugin::NAME,
+    ClearStateReplaced::NAME,
+    ConfigHistory::NAME,
+    Revert::NAME,
+    Restore::NAME,
+    DeleteConfigHistory::NAME,
+];
 
 /// What a caller needs to call an operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]

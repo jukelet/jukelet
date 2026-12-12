@@ -63,11 +63,14 @@ pub(crate) struct Tracing {
     pub(crate) written: Option<Option<u64>>,
 }
 
-/// Who a caller is, as the trail names it: its user, its integration, or the node's own machine for a caller with
-/// neither.
+/// Who a caller is, as the trail names it: its user and the token it calls with, its integration, or the node's own
+/// machine for a caller with neither.
 pub(crate) fn who(caller: &Caller) -> Who {
     match (caller.user_name(), caller.integration_key()) {
-        (Some(name), _) => Who::User { name: name.into() },
+        (Some(name), _) => Who::User {
+            name: name.into(),
+            token: caller.token().map(Into::into),
+        },
         (None, Some(key)) => Who::Integration { key: key.clone() },
         (None, None) => Who::Local,
     }

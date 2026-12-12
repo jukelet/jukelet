@@ -481,7 +481,89 @@
           },
           {
             "additionalProperties": false,
-            "description": "The change of the users that the entry at the position `entry` says was not made after all: it was written to\nthe trail once it was found possible, and the users could then not be kept. They are as they were before it.",
+            "description": "A token was made for its user (`token.make`), by its name, its scopes, its profiles and when it ends, in UTC as\nRFC 3339 writes it: not its secret.",
+            "properties": {
+              "expires": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "token-made",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "profiles": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "scopes": {
+                "items": {
+                  "$ref": "#/components/schemas/TokenScope"
+                },
+                "type": "array"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "user",
+              "name",
+              "scopes",
+              "expires"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A token was revoked (`token.revoke`).",
+            "properties": {
+              "kind": {
+                "const": "token-revoked",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "user": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "user",
+              "name"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A command of the API was called with a token, which the entry's `who` names: written before the node checks and\nreads the command, whatever then becomes of it, so that the trail shows what a token tried as well as what it\ndid. A command that is traced itself has its own entry after this one.",
+            "properties": {
+              "kind": {
+                "const": "token-used",
+                "type": "string"
+              },
+              "operation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "operation"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The change of the users or their tokens that the entry at the position `entry` says was not made after all: it\nwas written to the trail once it was found possible, and the users could then not be kept. They are as they were\nbefore it.",
             "properties": {
               "entry": {
                 "format": "uint64",
@@ -612,7 +694,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A user, by name.",
+            "description": "A user, by name, and the token it called with, by the token's name, if it called with one.",
             "properties": {
               "kind": {
                 "const": "user",
@@ -620,6 +702,12 @@
               },
               "name": {
                 "type": "string"
+              },
+              "token": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -2492,6 +2580,11 @@
         ],
         "type": "object"
       },
+      "ListTokens": {
+        "additionalProperties": false,
+        "description": "`token.list`: the tokens the caller may see that have not ended, in the order of their users and names: those of\nthe caller's user, or every user's for a caller that may administer the node.",
+        "type": "object"
+      },
       "ListUsers": {
         "additionalProperties": false,
         "description": "`user.list`: every user of the node, in the order of their names.",
@@ -2575,6 +2668,65 @@
         },
         "required": [
           "entries"
+        ],
+        "type": "object"
+      },
+      "MadeToken": {
+        "additionalProperties": false,
+        "description": "A token just made, with its secret.",
+        "properties": {
+          "secret": {
+            "description": "What a program sends as `Authorization: Bearer <secret>`. The node keeps only its hash and never gives it again.",
+            "type": "string"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Token"
+          }
+        },
+        "required": [
+          "token",
+          "secret"
+        ],
+        "type": "object"
+      },
+      "MakeToken": {
+        "additionalProperties": false,
+        "description": "`token.make`: makes a token for the caller's user, and answers with its secret, which no other call gives.\nRefused with `validation` for a caller without a user (`no-user`), a name that cannot name a token\n(`invalid-name`), no scope or a time out of bounds (`invalid-token`), and a token that could not act as the profile\nits user acts as (`acting-profile-left-out`) or names a profile the user may not act as (`no-such-profile`); with\n`conflict` for a name the user has a token of (`token-exists`) and for a user with as many tokens as a user may have\n(`too-many-tokens`, 32).",
+        "properties": {
+          "days": {
+            "description": "For how many days the token lasts: 1 to 365; 90 if not given.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "1 to 32 lower-case letters, digits and hyphens, starting with a letter.",
+            "type": "string"
+          },
+          "profiles": {
+            "description": "The only profiles the token may view and act as; none: every profile its user may.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "scopes": {
+            "description": "One scope at least.",
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
         ],
         "type": "object"
       },
@@ -3494,6 +3646,26 @@
             "type": "object"
           }
         ]
+      },
+      "RevokeToken": {
+        "additionalProperties": false,
+        "description": "`token.revoke`: ends a token at once. Refused with `validation` for a token that is no user's (`no-such-token`), and\nfor a caller without a user that names none (`no-user`).",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "user": {
+            "description": "The user whose token it is; none: the caller's own user. Another user's token needs the permission to\nadminister the node.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
       },
       "Role": {
         "description": "What a user may do (ADR 0013, ADR 0036). The node checks it on each operation.",
@@ -4825,6 +4997,95 @@
         ],
         "type": "object"
       },
+      "Token": {
+        "additionalProperties": false,
+        "description": "A token as the API tells it: everything but its secret, which the node gives once, when it makes the token.",
+        "properties": {
+          "expires": {
+            "description": "When the token ends, in UTC as RFC 3339 writes it.",
+            "type": "string"
+          },
+          "made": {
+            "description": "When the token was made, in UTC as RFC 3339 writes it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The token's name, which no other token of its user has.",
+            "type": "string"
+          },
+          "profiles": {
+            "description": "The only profiles the token views and acts as; none: every profile its user may.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/TokenScope"
+            },
+            "type": "array"
+          },
+          "used": {
+            "description": "When the token was first used on the last day it was used, in UTC as RFC 3339 writes it; none if it was never\nused.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user": {
+            "description": "The user the token belongs to.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user",
+          "name",
+          "scopes",
+          "made",
+          "expires"
+        ],
+        "type": "object"
+      },
+      "TokenList": {
+        "additionalProperties": false,
+        "description": "The tokens a caller may see.",
+        "properties": {
+          "tokens": {
+            "items": {
+              "$ref": "#/components/schemas/Token"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "tokens"
+        ],
+        "type": "object"
+      },
+      "TokenScope": {
+        "description": "What a token may do, as far as its user may.",
+        "oneOf": [
+          {
+            "const": "read",
+            "description": "View the history and statistics of profiles.",
+            "type": "string"
+          },
+          {
+            "const": "control",
+            "description": "Control playback, act as profiles and activate the user's own private profiles.",
+            "type": "string"
+          },
+          {
+            "const": "administration",
+            "description": "Edit screens, series, cards, rules and limits, manage profiles, and administer the node but for what a person\nconfirms first.",
+            "type": "string"
+          }
+        ]
+      },
       "Topic": {
         "description": "Something a client can follow.",
         "oneOf": [
@@ -5045,6 +5306,11 @@
         "in": "cookie",
         "name": "jukelet-session",
         "type": "apiKey"
+      },
+      "token": {
+        "description": "The secret of a token that `token.make` gave, for a program: it calls as the token's user, with no more than the user may do and the token's scopes give.",
+        "scheme": "bearer",
+        "type": "http"
       }
     }
   },
@@ -5061,7 +5327,7 @@
   "paths": {
     "/api/v1/commands/account.sign-in.begin": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "account.sign-in.begin",
         "requestBody": {
           "content": {
@@ -5092,7 +5358,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5102,7 +5368,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5122,12 +5388,13 @@
           }
         ],
         "summary": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/account.sign-in.complete": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "account.sign-in.complete",
         "requestBody": {
           "content": {
@@ -5158,7 +5425,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5168,7 +5435,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5188,12 +5455,13 @@
           }
         ],
         "summary": "`account.sign-in.complete`: completes a sign-in with the service's answer as the node's page `/accounts/finish` was opened with it, by the project's relay page: the state the node gave the sign-in, with the code or the service's refusal",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/account.sign-in.finish": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "account.sign-in.finish",
         "requestBody": {
           "content": {
@@ -5224,7 +5492,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5234,7 +5502,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5254,12 +5522,13 @@
           }
         ],
         "summary": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  What was brought back carries the sign-in's state, and the first answer taken with it counts, whether it came here or to `account.sign-in.complete`",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/account.sign-out": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "account.sign-out",
         "requestBody": {
           "content": {
@@ -5290,7 +5559,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5300,7 +5569,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5320,7 +5589,8 @@
           }
         ],
         "summary": "`account.sign-out`: signs an account out on the node",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/config.change": {
@@ -5356,7 +5626,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5366,7 +5636,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5383,6 +5653,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`config.change`: change the household's documents",
@@ -5391,7 +5664,7 @@
     },
     "/api/v1/commands/config.history-delete": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "config.history-delete",
         "requestBody": {
           "content": {
@@ -5422,7 +5695,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5432,7 +5705,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5452,12 +5725,13 @@
           }
         ],
         "summary": "`config.history-delete`: delete every step of the history of the configuration",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/config.restore": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "config.restore",
         "requestBody": {
           "content": {
@@ -5488,7 +5762,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5498,7 +5772,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5518,12 +5792,13 @@
           }
         ],
         "summary": "`config.restore`: bring the household's documents back to what they were before a step, by taking back that step and every later one, newest first",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/config.revert": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "config.revert",
         "requestBody": {
           "content": {
@@ -5554,7 +5829,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5564,7 +5839,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5584,7 +5859,8 @@
           }
         ],
         "summary": "`config.revert`: take back one step of the history, whoever made it, by applying its patch in reverse to the documents as they are now",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/config.undo": {
@@ -5620,7 +5896,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5630,7 +5906,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5647,6 +5923,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`config.undo`: take back the caller's last step that is not taken back yet, of the editing session `session` if it names one",
@@ -5655,7 +5934,7 @@
     },
     "/api/v1/commands/counters.reset": {
       "post": {
-        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.",
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. Not a call made with a token, until a person can confirm it.",
         "operationId": "counters.reset",
         "requestBody": {
           "content": {
@@ -5686,7 +5965,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5696,7 +5975,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5716,7 +5995,8 @@
           }
         ],
         "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have",
-        "x-permission": "edit-rules"
+        "x-permission": "edit-rules",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/favourite.set": {
@@ -5752,7 +6032,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5762,7 +6042,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5779,6 +6059,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away",
@@ -5787,7 +6070,7 @@
     },
     "/api/v1/commands/history.delete": {
       "post": {
-        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.",
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member. Not a call made with a token, until a person can confirm it.",
         "operationId": "history.delete",
         "requestBody": {
           "content": {
@@ -5818,7 +6101,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5828,7 +6111,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5848,12 +6131,13 @@
           }
         ],
         "summary": "`history.delete`: delete what a profile listened to, of a period or whole, and the totals of those days (F-STAT-5, NF-PRIV-1, ADR 0017)",
-        "x-permission": "edit-rules"
+        "x-permission": "edit-rules",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/node.clear-state-replaced": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "node.clear-state-replaced",
         "requestBody": {
           "content": {
@@ -5884,7 +6168,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5894,7 +6178,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5914,7 +6198,8 @@
           }
         ],
         "summary": "`node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the node has read it, by deleting the file `state-replaced.json` of the node's state folder, and nothing else",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/playback.set-volume": {
@@ -5950,7 +6235,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -5960,7 +6245,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -5977,6 +6262,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling",
@@ -6016,7 +6304,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6026,7 +6314,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6043,6 +6331,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`playback.stop`: stop what Jukelet plays on an output",
@@ -6051,7 +6342,7 @@
     },
     "/api/v1/commands/plugin.restart": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "plugin.restart",
         "requestBody": {
           "content": {
@@ -6082,7 +6373,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6092,7 +6383,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6112,7 +6403,8 @@
           }
         ],
         "summary": "`plugin.restart`: makes a plugin instance that failed anew at the node's next step, which comes within a second, whether it waits to be made anew or was given up, and forgets how often it failed, as a change of its settings does (F-PLG-4)",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/progress.finish": {
@@ -6148,7 +6440,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6158,7 +6450,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6175,6 +6467,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`progress.finish`: mark an item finished for a profile (F-PRG-5)",
@@ -6214,7 +6509,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6224,7 +6519,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6241,6 +6536,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`scene.run`: run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it does (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one would be refused, none runs and the call is refused with `step-refused`, saying which step and why",
@@ -6280,7 +6578,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6290,7 +6588,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6307,6 +6605,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`series.refresh`: have a series listed from its source now",
@@ -6346,7 +6647,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6356,7 +6657,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6373,6 +6674,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`series.restart`: start a series again for a profile: every entry it began starts from its beginning, unfinished",
@@ -6412,7 +6716,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6422,7 +6726,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6439,6 +6743,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start. \"Continue series\" plays it next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it resumes first",
@@ -6478,7 +6785,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "429": {
             "content": {
@@ -6515,6 +6822,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`session.sign-in`: signs a user in with its name and its password, and sets the session's cookie and the cookie [`DEVICE_COOKIE`], which names the browser as one the user signed in on",
@@ -6554,7 +6864,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6572,6 +6882,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`session.sign-out`: ends the session the request carries, if it carries one, and takes its cookie away",
@@ -6611,7 +6924,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6621,7 +6934,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "429": {
             "content": {
@@ -6658,6 +6971,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`setup.finish`: makes the node's first user, an administrator, with the setup code the device shows",
@@ -6697,7 +7013,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6707,7 +7023,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6725,6 +7041,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a key of it is pressed, in place of what each shows; then each shows what it showed before",
@@ -6733,7 +7052,7 @@
     },
     "/api/v1/commands/station.start-mode": {
       "post": {
-        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member.",
+        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member. Not a call made with a token, until a person can confirm it.",
         "operationId": "station.start-mode",
         "requestBody": {
           "content": {
@@ -6764,7 +7083,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6774,7 +7093,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6794,12 +7113,13 @@
           }
         ],
         "summary": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does",
-        "x-permission": "override-restrictions"
+        "x-permission": "override-restrictions",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/station.stop-mode": {
       "post": {
-        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member.",
+        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member. Not a call made with a token, until a person can confirm it.",
         "operationId": "station.stop-mode",
         "requestBody": {
           "content": {
@@ -6830,7 +7150,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6840,7 +7160,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6860,7 +7180,8 @@
           }
         ],
         "summary": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does",
-        "x-permission": "override-restrictions"
+        "x-permission": "override-restrictions",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/station.switch-profile": {
@@ -6896,7 +7217,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6906,7 +7227,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6923,6 +7244,9 @@
           {
             "antiForgery": [],
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`station.switch-profile`: make a profile the active one of a station (F-PRF-2)",
@@ -6962,7 +7286,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -6972,7 +7296,76 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`surface.press`: a key of a surface was pressed, by someone who sees its screen elsewhere",
+        "x-permission": "control-playback"
+      }
+    },
+    "/api/v1/commands/token.make": {
+      "post": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too. Not a call made with a token, until a person can confirm it.",
+        "operationId": "token.make",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeToken"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -6991,13 +7384,81 @@
             "session": []
           }
         ],
-        "summary": "`surface.press`: a key of a surface was pressed, by someone who sees its screen elsewhere",
-        "x-permission": "control-playback"
+        "summary": "`token.make`: makes a token for the caller's user, and answers with its secret, which no other call gives. Refused with `validation` for a caller without a user (`no-user`), a name that cannot name a token (`invalid-name`), no scope or a time out of bounds (`invalid-token`), and a token that could not act as the profile its user acts as (`acting-profile-left-out`) or names a profile the user may not act as (`no-such-profile`); with `conflict` for a name the user has a token of (`token-exists`) and for a user with as many tokens as a user may have (`too-many-tokens`, 32)",
+        "x-permission": "signed-in",
+        "x-privileged": true
+      }
+    },
+    "/api/v1/commands/token.revoke": {
+      "post": {
+        "description": "Who may call it: A caller that may administer the node, or a user for itself. Not a call made with a token, until a person can confirm it.",
+        "operationId": "token.revoke",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`token.revoke`: ends a token at once",
+        "x-permission": "administer-or-self",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/user.create": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "user.create",
         "requestBody": {
           "content": {
@@ -7028,7 +7489,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7038,7 +7499,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7058,12 +7519,13 @@
           }
         ],
         "summary": "`user.create`: makes a user, with no acting profile and no profiles of its own or permitted",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/user.remove": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "user.remove",
         "requestBody": {
           "content": {
@@ -7094,7 +7556,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7104,7 +7566,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7124,12 +7586,13 @@
           }
         ],
         "summary": "`user.remove`: takes a user away",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/user.set-password": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node, or a user for itself.",
+        "description": "Who may call it: A caller that may administer the node, or a user for itself. Not a call made with a token, until a person can confirm it.",
         "operationId": "user.set-password",
         "requestBody": {
           "content": {
@@ -7160,7 +7623,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7170,7 +7633,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7190,12 +7653,13 @@
           }
         ],
         "summary": "`user.set-password`: gives a user a new password in place of the one it had",
-        "x-permission": "administer-or-self"
+        "x-permission": "administer-or-self",
+        "x-privileged": true
       }
     },
     "/api/v1/commands/user.set-role": {
       "post": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "user.set-role",
         "requestBody": {
           "content": {
@@ -7226,7 +7690,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7236,7 +7700,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7256,7 +7720,8 @@
           }
         ],
         "summary": "`user.set-role`: gives a user another role",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/queries/account.notices": {
@@ -7283,7 +7748,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7293,7 +7758,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7309,6 +7774,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`account.notices`: what the node has to say about the accounts of its sources, for a person to act on",
@@ -7353,7 +7821,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7363,7 +7831,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7379,6 +7847,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and out, who set up the node and made, changed and took away its users, who cleared what the node said of a damaged state database it replaced, and who had a plugin instance that failed made anew",
@@ -7491,7 +7962,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7501,7 +7972,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7517,6 +7988,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one",
@@ -7525,7 +7999,7 @@
     },
     "/api/v1/queries/config.history": {
       "get": {
-        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "description": "Who may call it: A caller that may administer the node: an administrator. Not a call made with a token, until a person can confirm it.",
         "operationId": "config.history",
         "parameters": [
           {
@@ -7559,7 +8033,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7569,7 +8043,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7588,7 +8062,8 @@
           }
         ],
         "summary": "`config.history`: the steps of the history of the configuration, oldest first (ADR 0044)",
-        "x-permission": "administer"
+        "x-permission": "administer",
+        "x-privileged": true
       }
     },
     "/api/v1/queries/config.overrides": {
@@ -7615,7 +8090,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7625,7 +8100,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7641,6 +8116,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`config.overrides`: what the household's documents override of the packs and the defaults, value by value",
@@ -7682,7 +8160,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7692,7 +8170,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7708,6 +8186,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults",
@@ -7782,7 +8263,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7792,7 +8273,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7808,6 +8289,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`history.list`: what a profile listened to, oldest first, a play to an entry",
@@ -7838,7 +8322,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7848,7 +8332,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7864,6 +8348,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5, ADR 0015)",
@@ -7894,7 +8381,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7904,7 +8391,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7920,6 +8407,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet",
@@ -7959,7 +8449,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -7969,7 +8459,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -7985,6 +8475,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`playback.now-playing`: what Jukelet is playing on an output",
@@ -8024,7 +8517,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8034,7 +8527,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8050,6 +8543,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`profile.favourites`: the favourites of a profile, the one it marked last first",
@@ -8117,7 +8613,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8127,7 +8623,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8143,6 +8639,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule",
@@ -8209,7 +8708,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8219,7 +8718,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8235,6 +8734,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted",
@@ -8274,7 +8776,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8284,7 +8786,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8300,6 +8802,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library",
@@ -8351,7 +8856,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8361,7 +8866,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8377,6 +8882,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry",
@@ -8407,7 +8915,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8424,6 +8932,9 @@
           {},
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`session.status`: who the node takes the caller for, and whether the node waits for its first administrator",
@@ -8454,7 +8965,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8464,7 +8975,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8481,6 +8992,9 @@
           {},
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`setup.status`: whether the node waits for its first administrator",
@@ -8591,7 +9105,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8601,7 +9115,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8617,6 +9131,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station",
@@ -8669,7 +9186,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8679,7 +9196,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8695,6 +9212,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence",
@@ -8734,7 +9254,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8744,7 +9264,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8760,6 +9280,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13)",
@@ -8799,7 +9322,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8809,7 +9332,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8825,6 +9348,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`station.profile`: which profile is active on a station, and which can be chosen there",
@@ -8864,7 +9390,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8874,7 +9400,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8890,9 +9416,71 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`surface.screen`: what a surface shows now",
+        "x-permission": "signed-in"
+      }
+    },
+    "/api/v1/queries/token.list": {
+      "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
+        "operationId": "token.list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenList"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`token.list`: the tokens the caller may see that have not ended, in the order of their users and names: those of the caller's user, or every user's for a caller that may administer the node",
         "x-permission": "signed-in"
       }
     },
@@ -8920,7 +9508,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8930,7 +9518,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -8946,6 +9534,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "`user.list`: every user of the node, in the order of their names",
@@ -8986,7 +9577,7 @@
                 }
               }
             },
-            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
           },
           "403": {
             "content": {
@@ -8996,7 +9587,7 @@
                 }
               }
             },
-            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
           },
           "default": {
             "content": {
@@ -9012,6 +9603,9 @@
         "security": [
           {
             "session": []
+          },
+          {
+            "token": []
           }
         ],
         "summary": "The image of a tile, by the hash a screen names it with"
