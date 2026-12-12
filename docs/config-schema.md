@@ -2479,7 +2479,12 @@ rules:
   not in the rule log.
 - Steps do not wait for the answer of an HTTP request, and one that fails stops nothing (ADR 0035); `on-error` is
   refused. A request of a press is sent with no rule, said in the node's log as "of a press", and not in the rule log.
-- The API's command to run a scene waits for MCP (row G of 0.3).
+- The API's `scene.run` (`station`, `scene`) runs a scene on a station as a key of the station would, a pack's scene
+  too: its steps are checked on a copy of the core for the station's active profile, and none runs if one would be
+  refused (`step-refused`, naming the step). A scene a key would not run is refused before any step
+  (`not-for-a-key`): one that starts or stops a mode, switches the profile before its last step, switches to a profile
+  that asks for its PIN, or switches while the station's active profile keeps its devices from switching. What it
+  plays goes to the history as asked from the remote, and it is not in the rule log.
 
 ### Integrations as built
 
