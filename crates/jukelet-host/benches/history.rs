@@ -21,11 +21,13 @@
 //!
 //! Then it keeps the history as the household says (ADR 0017, F-STAT-5, NF-PRIV-1), each also on the node's thread:
 //!
-//! - **a step of trimming**: the node's clock on the year's last day, which keeps the last 90 days of it, the node
-//!   trims the rest a step at each tick, and this measures every tick until the trim is done;
+//! - **a step of trimming**: the node's clock on the year's last day, which keeps the last 90 days of its plays and the
+//!   last 180 of its totals, the node folds the year into its totals, which a trim waits for, and then trims the rest
+//!   a step at each tick, the plays and the totals of the days before; this measures every tick of the trim until it
+//!   is done;
 //! - **a part of a deletion of a day**: `history.delete` of a day half-way through what is kept, part by part from
-//!   the start, each part reading as many entries as a part reads;
-//! - **a part of a deletion of a whole history**: `history.delete` of what is left, part by part;
+//!   the start, each part reading as many entries as a part reads, with the day's totals;
+//! - **a part of a deletion of a whole history**: `history.delete` of what is left, part by part, with its totals;
 //! - **the purge**: the tick at which the node, idle, purges what the deletions erased.
 //!
 //! Then it measures the totals (ADR 0017, F-STAT-3), which the node makes on its thread too:
@@ -106,6 +108,15 @@ profiles:
 screens:
   home: { name: Home, placements: {} }
 ";
+
+/// The household of the keeping of history: 90 days of plays and 180 days of totals.
+fn keeping_home() -> jukelet_host::config::Config {
+    let kept = HOME.replace(
+        "household: { history: true }",
+        "household: { history: true, retention: { detail: 90d, totals: 180d } }",
+    );
+    parse(&kept, "home.yaml").expect("the document is valid")
+}
 
 /// A simulated speaker for the station, and nothing else: the household has no source and the station no surface.
 struct Plugged;
@@ -313,9 +324,10 @@ struct Kept {
     size: u64,
 }
 
-/// Keeps the history once over a new database file in `folder`: the year of Mia and the history of Leo, trimmed with
-/// the node's clock on the year's last day, which keeps the 90 days up to it; then a day of what is left deleted,
-/// then the rest, then the purge the deletions owe, once the node is idle.
+/// Keeps the history once over a new database file in `folder`: the year of Mia and the history of Leo, folded into
+/// their totals and then trimmed with the node's clock on the year's last day, which keeps the 90 days up to it of
+/// plays and 180 of totals; then a day of what is left deleted, then the rest, then the purge the deletions owe, once
+/// the node is idle.
 fn keeping(folder: &Path, config: &jukelet_host::config::Config, kept: &mut Kept) {
     let _ = std::fs::remove_dir_all(folder);
     std::fs::create_dir_all(folder).unwrap();
@@ -334,8 +346,16 @@ fn keeping(folder: &Path, config: &jukelet_host::config::Config, kept: &mut Kept
         unix_ms: NEW_YEAR + (DAYS - 1) * DAY_MS + DAY_MS / 2,
         synchronised: true,
     })));
+    // The fold goes first, which the other measures time.
+    let reader = SqliteStore::open(folder.join("state.db")).expect("the store opens again");
+    while !(folded(&reader, "mia") && folded(&reader, "leo")) {
+        node.advance(TICK);
+    }
     let mut trimmed = None;
-    while trimmed.is_none() && kept.steps.len() < 1_000 * ROUNDS {
+    let mut ticks = 0;
+    while trimmed.is_none() {
+        assert!(ticks < 1_000, "the node trims the year");
+        ticks += 1;
         let started = Instant::now();
         node.advance(TICK);
         kept.steps.push(started.elapsed());
@@ -610,8 +630,13 @@ fn main() -> ExitCode {
     );
 
     let mut kept = Kept::default();
+    let keeping_home = keeping_home();
     for round in 0..ROUNDS {
-        keeping(&folder.join(format!("keeping-{round}")), &config, &mut kept);
+        keeping(
+            &folder.join(format!("keeping-{round}")),
+            &keeping_home,
+            &mut kept,
+        );
     }
     println!(
         "\nKeeping the history, {ROUNDS} times over a new database file of the year: {}; in milliseconds.\n",
