@@ -174,6 +174,11 @@ pub fn start(
         if let Some(identity) = identity {
             node.use_identity(identity);
         }
+        // The clock first, so that what the node writes as it takes its users, as a setup code, has its time.
+        node.use_clock(Box::new(match untrusted_clock {
+            true => SystemClock::untrusted(),
+            false => SystemClock::new(),
+        }));
         node.use_users(users);
         *told.lock().unwrap_or_else(PoisonError::into_inner) = node.take_console();
         if let Some(folder) = speech {
@@ -181,10 +186,6 @@ pub fn start(
         }
         // Sign-ins that nothing uses any more are listed and removed by the node itself (D181).
         node.use_kept_sign_ins(Box::new(crate::plugins::SignInsKept(plugins.clone())));
-        node.use_clock(Box::new(match untrusted_clock {
-            true => SystemClock::untrusted(),
-            false => SystemClock::new(),
-        }));
         // The connectivity service looks at the system's network on a thread of its own (ADR 0018).
         node.use_probe(Box::new(jukelet_host::connectivity::SystemProbe::new()));
         // What went wrong at the start is worth a line: a device that is not there, a file that is missing.
