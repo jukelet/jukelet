@@ -324,11 +324,15 @@ fn asked(needed: u64) -> u64 {
         .saturating_add(needed)
 }
 
+/// What [`second_names`] adds to the name of the state database for the second name it tries.
+const SECOND_NAME: &str = ".second-name";
+
 /// Whether the file system of the state folder `state` gives a file a second name, as [`keep`] gives the damaged
-/// database one: tried on the state database itself, under a name that is taken away at once.
+/// database one: tried on the state database itself, under a name that is taken away at once, and at the next start
+/// ([`at_start`]) where a power cut came first.
 fn second_names(state: &Path) -> bool {
     let database = state.join(STATE_DATABASE);
-    let tried = backup::beside(&database, ".second-name");
+    let tried = backup::beside(&database, SECOND_NAME);
     let _ = std::fs::remove_file(&tried);
     let given = std::fs::hard_link(&database, &tried).is_ok();
     let _ = std::fs::remove_file(&tried);
@@ -436,7 +440,9 @@ fn migrates(found: i64, known: i64) -> bool {
 /// Looks at the state database of the state folder `state` before a node opens it, at the moment `now`, and returns
 /// how it replaced it, if it did.
 ///
-/// 1. A replacement that a power cut stopped is finished first.
+/// 1. What a start that a power cut stopped left is cleared first: the second name it tried for the database
+///    ([`second_names`]), which holds the household's state as the database does, is taken away, and a replacement
+///    under way is finished.
 /// 2. When SQLite's quick check finds the database damaged, it is kept under another name and replaced, as this module
 ///    says. A database that a replacement put in place is checked too, unless the snapshot it was copied from passed
 ///    the integrity check just before.
@@ -446,6 +452,14 @@ fn migrates(found: i64, known: i64) -> bool {
 /// damage, as a page that the storage medium fails to give, says nothing of what the database holds.
 pub fn at_start(state: &Path, now: SystemTime) -> Result<Option<StateReplaced>, String> {
     let mut replaced = None;
+    let tried = backup::beside(&state.join(STATE_DATABASE), SECOND_NAME);
+    if let Err(error) = backup::remove(&tried) {
+        crate::say(&format!(
+            "'{}', a second name of the state database that a start which stopped half-way left, cannot be deleted: \
+             {error}. It holds the household's state: delete it",
+            tried.display()
+        ));
+    }
     let replacing = state.join(REPLACING);
     if exists(&replacing) {
         let decided = read_replaced(&replacing).map_err(|reason| {
@@ -1858,6 +1872,25 @@ mod tests {
                 assert_eq!(at_start(&state, day(13)).unwrap(), None);
             }
         }
+    }
+
+    /// The second name of the state database that a start tried, and that a power cut left, goes at the next start:
+    /// it holds the household's state. The database stays as it was.
+    #[test]
+    fn a_second_name_left_by_a_power_cut_goes_at_the_next_start() {
+        let state = folder("second-name");
+        let database_path = state.join(STATE_DATABASE);
+        database(&database_path, b"the household's");
+        let tried = backup::beside(&database_path, SECOND_NAME);
+        std::fs::hard_link(&database_path, &tried).unwrap();
+        assert_eq!(at_start(&state, day(1)).unwrap(), None);
+        assert!(!tried.exists());
+        assert_eq!(
+            marker(&database_path).as_deref(),
+            Some(&b"the household's"[..])
+        );
+        // With none left, the start goes as before.
+        assert_eq!(at_start(&state, day(1)).unwrap(), None);
     }
 
     /// A replacement that a power cut stopped is finished at the next start, and the database it put in place is
