@@ -1980,19 +1980,17 @@ rules:
 
   - `when` is exactly one of: `time: "HH:MM"`, the household's time of day, with an optional `days` (`mon` to `sun`,
     every day without it); `inactivity: <time>` (`90s`, `20m`, `2h`), nobody pressed a key of a station for that long
-    while its output played, counted in running time, once until the next press; the count starts again when the
-    output stops playing, a call of the API is no press (see "Scenes as built"), and a change of the configuration does
-    not fire such a rule again; `playback: started |
-    ended | stopped`, with the optional `items` and `types` of D95: started is when the output reports the item audible,
-    ended when it came to its end by itself, stopped when it stopped before (stopped, taken over or replaced);
-    `press: <screen>/<placement>`, a placement of a screen of the configuration, after the press is handled (a pack's
-    screen as `classic-tales/stories/calm`);
-    `profile: switched`, with an optional `to: <profile>`; `timer: <name>`, when a timer that a rule started runs
-    out, its name one lower-case word or, for a pack's timer, its namespace and one (`classic-tales/sleep`); and
-    since row C2 `webhook: <name>`, when the incoming webhook of that name is called, on every station the rule binds
-    (see "Incoming webhooks as built"). Cards and entities of Home Assistant come with their rows; a change of mode is
-    no trigger (row B5): the rule that starts a mode does what goes with it, and a mode's own rules bind while it is
-    active.
+    while its output played, counted in running time, once until the next press; the count starts again when the output
+    stops playing, a call of the API is no press (see "Scenes as built"), and a change of the configuration does not
+    fire such a rule again; `playback: started | ended | stopped`, with the optional `items` and `types` of D95: started
+    is when the output reports the item audible, ended when it came to its end by itself, stopped when it stopped before
+    (stopped, taken over or replaced); `press: <screen>/<placement>`, a placement of a screen of the configuration,
+    after the press is handled (a pack's screen as `classic-tales/stories/calm`); `profile: switched`, with an optional
+    `to: <profile>`; `timer: <name>`, when a timer that a rule started runs out, its name one lower-case word or, for a
+    pack's timer, its namespace and one (`classic-tales/sleep`); and since row C2 `webhook: <name>`, when the incoming
+    webhook of that name is called, on every station the rule binds (see "Incoming webhooks as built"). Cards and
+    entities of Home Assistant come with their rows; a change of mode is no trigger (row B5): the rule that starts a
+    mode does what goes with it, and a mode's own rules bind while it is active.
   - The actions are `volume.set` (`percent`), `volume.step` (`by`), `playback.stop`, `play` (`item`, a reference as a
     placement's `item` writes it), `profile.switch` (`profile`), `timer.start` (`timer`, a name, and `after`, a time)
     and `timer.cancel` (`timer`), and since row C2 `http.request` (`request`, a key of `http-requests`; see "HTTP
@@ -2472,9 +2470,11 @@ rules:
   again, nor the count of a `when: { inactivity }`. It ends a fade that a press would end, since whoever called wants
   what plays now. If the fade was the stop of a sleep timer, that one counts again from the call: the rule of
   inactivity alone, the station's other rules of inactivity counting on, or the `last-press` timer, started again for
-  its `after`. What plays then fades out and stops again after that time. A press during such a fade ends it as well:
-  the rule of inactivity counts again from the press, but a `last-press` timer that ran out does not start again, and
-  what plays goes on until something stops it.
+  its `after`. What plays then fades out and stops again after that time. A sleep timer whose stop comes while another
+  fade goes on joins that fade, and counts again when a call ends it. A press during such a fade ends it as well: the
+  rule of inactivity counts again from the press, but a `last-press` timer that ran out does not start again, and what
+  plays goes on until something stops it. A stop at a time of day, or of a timer `from: start`, whose fade a press or a
+  call ends does not come back either.
 - A press runs a scene as its steps (`scene.run` as a gesture's action or a step of its list): they are checked on a
   copy of the core and the press is refused as a whole if one would be, with `StepsRefused`, as any list of steps is
   (D128). There `play` does what a key of the item does. A press's list has at most 16 steps with those of its scenes,
