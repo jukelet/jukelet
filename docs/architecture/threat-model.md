@@ -138,6 +138,9 @@ is unsupported and why. *As built in 0.1*: the API listens on loopback only; the
 (decision D1 of `plan-0.1.md`) serves the files and the HTTPS streams the node hands to outputs, the streams fetched
 by the node from the internet as they are asked for (4.11), under names salted with a secret of the node, to senders on loopback, private and link-local addresses only, as far as a sender's address reaches the node
 unchanged (a router that rewrites the address of a forwarded port defeats the check, as the residual above says).
+*As built in 0.4*: the API and the WebUI listen on every interface, with the checks of the sender, of forwarding
+headers, of `Host` and of `Origin` above; a caller of the local network signs in, and only a program on loopback may
+do everything without; `--loopback` keeps them on the machine. The panel's warning is not built.
 
 ### 4.11 Outbound requests chosen by users or data
 *Threat*: HTTP actions, remote icons, radio URLs or feed URLs are used to reach internal services (request

@@ -151,6 +151,8 @@ The first lines say where the node is and where speakers fetch its files:
 
 ```text
 Jukelet is running at http://127.0.0.1:7878
+  The local network reaches it at http://192.168.1.20:7878
+
   Its configuration is /etc/jukelet
   Changes made through it are in /var/lib/jukelet/managed.yaml, which is not there yet
   Speakers on the network fetch its files from http://192.168.1.20:7879/media
@@ -173,14 +175,37 @@ the machine, and finds the speakers when the network comes.
 
 ## 7. Use it from another computer
 
-In this version the node's API and its WebUI answer on the machine itself only, `127.0.0.1:7878`. From another
-computer they are reached through SSH, which carries the port:
+The WebUI answers the whole local network at port 7878, as the second line above says: `http://192.168.1.20:7878`,
+or the machine's name, as `http://jukelet.local:7878`. It answers only senders of the local network, and only under
+the machine's address or a local name (one without a dot, or ending in `.local`, `.lan`, `.home`, `.home.arpa`,
+`.internal`); a request that came through a proxy is refused.
+
+A node without users waits for its first one, who looks after it. Until then it prints a setup code in its log:
+
+```text
+No one is set up yet. Open Jukelet's web page and enter the setup code 7KQM-2XRB.
+```
+
+`journalctl -u jukelet | grep "setup code"` finds it. Open the WebUI, enter the code, a name and a password: that user
+is the node's administrator, and is signed in. "Show the code on the device" puts the code on the keys of the control
+surface for two minutes instead. Everyone else signs in with the name and the password the administrator gave them.
+A browser stays signed in for 30 days after it was last used, until it signs out, or until its user's password or role
+changes.
+
+A program on the node's machine may do everything without signing in: `jukelet status` there, or from another
+computer through SSH, which carries the port to the machine itself:
 
 ```sh
 ssh -L 7878:127.0.0.1:7878 pi
 ```
 
-and then `http://127.0.0.1:7878` in a browser there, or `jukelet status` on either machine.
+To keep the WebUI and the API on the machine itself, as before the first user is set up on a network that others
+share, put `--loopback` into the options:
+
+```sh
+# /etc/default/jukelet
+JUKELET_OPTIONS=--media 0.0.0.0:7879 --loopback
+```
 
 The commands that write the node's secrets keep them in its state folder, which only the account `jukelet` may
 read; they are run as that account, and the node reads them when it starts:
