@@ -190,7 +190,7 @@ impl Node {
     /// `progress.finish`: marks an item finished for a profile (F-PRG-5).
     pub fn finish_progress(&mut self, caller: &Caller, finish: &Finish) -> Result<(), Error> {
         crate::permissions::check::<Finish>(caller, None)?;
-        self.seen_profile(&finish.profile, self.sees(caller, &finish.profile))?;
+        self.seen_profile(&finish.profile, !self.hidden_from(caller, &finish.profile))?;
         if !self.core.knows(finish.item) && !self.core.in_series(finish.item) {
             return Err(Error {
                 kind: ErrorKind::Validation,
@@ -251,7 +251,7 @@ impl Node {
     pub fn step_back_series(&mut self, caller: &Caller, step: &StepBack) -> Result<(), Error> {
         crate::permissions::check::<StepBack>(caller, None)?;
         self.known_series(&step.series)?;
-        self.seen_profile(&step.profile, self.sees(caller, &step.profile))?;
+        self.seen_profile(&step.profile, !self.hidden_from(caller, &step.profile))?;
         self.step(Input::StepBackSeries {
             series: step.series.clone(),
             profile: step.profile.clone(),
@@ -264,7 +264,10 @@ impl Node {
     pub fn restart_series(&mut self, caller: &Caller, restart: &Restart) -> Result<(), Error> {
         crate::permissions::check::<Restart>(caller, None)?;
         self.known_series(&restart.series)?;
-        self.seen_profile(&restart.profile, self.sees(caller, &restart.profile))?;
+        self.seen_profile(
+            &restart.profile,
+            !self.hidden_from(caller, &restart.profile),
+        )?;
         self.step(Input::RestartSeries {
             series: restart.series.clone(),
             profile: restart.profile.clone(),
@@ -289,13 +292,6 @@ impl Node {
             Some(_) => Ok(()),
             None => Err(no_series(series)),
         }
-    }
-
-    /// Whether `caller` may know that `profile` is a profile: any profile that is no one's private one, as stations
-    /// offer them to anyone in the room, and a private one whose history it may view or that it may activate.
-    fn sees(&self, caller: &Caller, profile: &ConfigKey) -> bool {
-        let private = (self.core.profile(profile)).is_some_and(|profile| profile.private);
-        !private || caller.grants().may_act_as(profile)
     }
 
     /// That the node knows `profile`, and that the caller may see it (`seen`). A profile the caller may not see is
@@ -398,7 +394,7 @@ impl Node {
     /// `counters.reset`: sets a profile's count of a counter to 0 for today (D108).
     pub fn reset_counter(&mut self, caller: &Caller, reset: &rules::Reset) -> Result<(), Error> {
         crate::permissions::check::<rules::Reset>(caller, None)?;
-        self.seen_profile(&reset.profile, self.sees(caller, &reset.profile))?;
+        self.seen_profile(&reset.profile, !self.hidden_from(caller, &reset.profile))?;
         let counter = (reset.counter.parse().ok())
             .filter(|counter| self.core.has_counter(counter))
             .ok_or_else(|| Error {
@@ -441,7 +437,7 @@ impl Node {
             .expect("the core has an active profile for each station it runs");
         let profile = query.profile.as_ref().unwrap_or(active);
         // A private profile the call names that the caller may not see is answered as one there is not.
-        let seen = query.profile.is_none() || self.sees(caller, profile);
+        let seen = query.profile.is_none() || !self.hidden_from(caller, profile);
         if !seen || !behaviours.has_profile(profile) {
             return Err(invalid(
                 "no-such-profile",
