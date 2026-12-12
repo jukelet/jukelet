@@ -500,6 +500,12 @@ fn a_damaged_database_is_told_from_a_whole_one() {
     let before = fs::read(&page).unwrap();
     let damage = storage::damage(&page).unwrap();
     assert!(damage.is_some(), "the check finds the page");
+    assert!(
+        damage
+            .as_deref()
+            .is_some_and(|damage| !damage.contains('\n')),
+        "what the check found is one line for the log: {damage:?}"
+    );
     assert_eq!(
         fs::read(&page).unwrap(),
         before,
