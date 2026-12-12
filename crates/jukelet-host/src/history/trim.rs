@@ -524,11 +524,12 @@ struct Part {
 /// Every part erases the totals of the period's days, at most [`TOTALS_AT_ONCE`](fold::TOTALS_AT_ONCE) of them, and the
 /// fold's plays of those days whose ends it waits for, so that the totals never hold more than the history still does,
 /// also where the fold runs between two parts or the deletion stops half-way. A part that leaves totals to erase
-/// answers a position to go on after, past what it read. The day index of the dates whose first plays a part erased
-/// goes once the deletion has read the journal to its end; until then a single record of them, of the latest date,
-/// begins where the next part reads, so that the index bounds where their plays that are left begin and names one date
-/// of them alone. The last part of a whole history takes away every record of its totals and index, then the record of
-/// its fold, and the record naming the profile last.
+/// answers a position to go on after: the last it read, or the one it was asked to go on after where it read none,
+/// which then does not grow. The day index of the dates whose first plays a part erased goes once the deletion has read
+/// the journal to its end; until then a single record of them, of the latest date, begins where the next part reads, so
+/// that the index bounds where their plays that are left begin and names one date of them alone. The last part of a
+/// whole history takes away every record of its totals and index, then the record of its fold, and the record naming
+/// the profile last.
 pub(crate) fn delete(
     store: &dyn Store,
     profile: &ConfigKey,
@@ -625,10 +626,11 @@ pub(crate) fn delete(
         ]);
         deletion.gone = true;
     }
-    // Totals left to erase: the next part goes on after what this one read, and after the position it was asked for.
+    // Totals left to erase: the next part goes on after what this one read, or after the position it was asked for
+    // where it read nothing, so that a start written meanwhile is read; the totals it erased are its progress.
     deletion.more_after = part
         .more_after
-        .or_else(|| more_totals.then(|| part.through.max(after.map_or(0, |after| after + 1))));
+        .or_else(|| more_totals.then(|| part.through.max(after.unwrap_or(0))));
     Ok(deletion)
 }
 
@@ -1068,6 +1070,51 @@ mod tests {
 
         let part = deleted(&mut store, years, None);
         assert!(!part.erased(), "nothing is left to delete: {part:?}");
+    }
+
+    /// A part that reads no entry and leaves totals to erase answers the position it was asked to go on after, so that
+    /// the next part reads a start the household writes in between at the position after it.
+    #[test]
+    fn a_deletion_of_totals_alone_reads_a_start_written_between_its_parts() {
+        let mut store = MemoryStore::default();
+        append(&mut store, &plays(1, 1, "2026-12-03"));
+        fold(&mut store, 1_000, 1);
+        let first = date("2020-01-01").days();
+        let old: Vec<Write> = (0..fold::TOTALS_AT_ONCE as i32 * 2)
+            .map(|day| Write::Put {
+                collection: fold::totals(&mia()),
+                key: Date::from_days(first + day).to_string(),
+                value: b"{}".to_vec(),
+            })
+            .collect();
+        store.apply(old).unwrap();
+        let since = Period {
+            from: Some(date("2020-01-01")),
+            to: None,
+        };
+
+        let part = deleted(&mut store, since, None);
+        assert_eq!(part.more_after, Some(2), "the part read the play there is");
+        let part = deleted(&mut store, since, Some(2));
+        assert_eq!(part.entries, 0);
+        assert_eq!(
+            part.more_after,
+            Some(2),
+            "a part that read nothing stays where it was asked"
+        );
+
+        append(&mut store, &plays(2, 2, "2026-12-03"));
+        assert_eq!(positions(&store), [3, 4]);
+        let mut entries = 0;
+        let mut after = part.more_after;
+        while let Some(more) = after {
+            let part = deleted(&mut store, since, Some(more));
+            entries += part.entries;
+            after = part.more_after;
+        }
+        assert_eq!(entries, 2, "the play written in between is deleted");
+        assert!(positions(&store).is_empty());
+        assert!(keys(&store, &fold::totals(&mia())).is_empty());
     }
 
     /// A whole history goes with all its totals and its index, and the records of its fold and its name go with the
