@@ -1973,10 +1973,12 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
     assert!(!folder.join(".stat").exists());
 }
 
-/// Something that answers `config.change` as a node does, with `status` and `body`, and keeps each request it is sent.
+/// Something that answers `config.change` as a node does, with `status` and `body`, and keeps each request it is sent;
+/// with `keeps`, it writes a managed file as a node that takes a change does, before it answers a command.
 fn changing(
     status: &'static str,
     body: &'static str,
+    keeps: Option<(PathBuf, &'static str)>,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -2005,6 +2007,9 @@ fn changing(
                 first.trim(),
                 String::from_utf8_lossy(&sent)
             ));
+            if let Some((file, text)) = keeps.as_ref().filter(|_| first.starts_with("POST")) {
+                std::fs::write(file, text).unwrap();
+            }
             let answer = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
                  Connection: close\r\n\r\n{body}",
@@ -2117,6 +2122,7 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
     let (refusing, _) = changing(
         "400 Bad Request",
         r#"{"kind":"validation","message":"not today"}"#,
+        None,
     );
     let (code, _, problems) = import(&["--yes", "--source", "podcasts=feeds", "--node", &refusing]);
     assert_eq!(code, Some(1));
@@ -2141,8 +2147,25 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
     );
     assert!(pack.join("pack.yaml").exists());
     std::fs::remove_dir_all(&pack).unwrap();
+    // A node that takes the change and does not keep it in the managed file of the state folder runs on another.
+    let (elsewhere, _) = changing("200 OK", "null", None);
+    let (code, _, problems) =
+        import(&["--yes", "--source", "podcasts=feeds", "--node", &elsewhere]);
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        format!(
+            "jukelet: the node at {elsewhere} took the sources chosen, and .state/managed.yaml does not hold them: it \
+             is not the node that runs on .state, and keeps them in a managed file of its own, so the pack is taken \
+             out again and nothing is imported; name the node of .state with --node\n"
+        )
+    );
+    assert!(!pack.exists());
     // The source chosen and the profile attached go to the node as one change, which it takes whole or not at all.
-    let (node, asked) = changing("200 OK", "null");
+    let managed = "schema: 1\npacks:\n  classic-tales:\n    sources:\n      podcasts: feeds\nprofiles:\n  guests:\n    \
+                   screens: [music, classic-tales/grimm, classic-tales/stories]\n";
+    let keeps = Some((folder.join(".state/managed.yaml"), managed));
+    let (node, asked) = changing("200 OK", "null", keeps);
     let arguments = [
         "--yes",
         "--source",
@@ -2175,5 +2198,4 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         ]
     );
     assert!(folder.join(".state/packs/classic-tales/pack.yaml").exists());
-    assert!(!folder.join(".state/managed.yaml").exists());
 }
