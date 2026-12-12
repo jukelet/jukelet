@@ -439,7 +439,13 @@ pub fn damage(path: &Path) -> Result<Option<String>, StoreError> {
         {
             lines.push(error.to_string());
         }
-        Err(error) => return Err(failed(error)),
+        // SQLite stops the check with an error of the storage medium after the line that names the page it could not
+        // read, which says more.
+        Err(error) => {
+            return Err(judged(&lines)
+                .err()
+                .map_or_else(|| failed(error), StoreError::Failed));
+        }
     }
     judged(&lines).map_err(StoreError::Failed)
 }
