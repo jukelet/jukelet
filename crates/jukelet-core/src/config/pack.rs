@@ -29,6 +29,7 @@ use alloc::collections::BTreeMap;
 use alloc::collections::btree_map::Entry;
 use alloc::format;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use jukelet_domain::id::Slug;
 use semver::{Version, VersionReq};
@@ -450,7 +451,7 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
                         behaviours(&value, &at, &mut problem);
                         actions(&value, &at, section == TEMPLATES, &mut problem);
                         if section == TEMPLATES {
-                            webhook_default(&value, &at, &mut problem);
+                            holes_only(&value, &at, &mut problem);
                         }
                         let section = (document.entry(section.clone()))
                             .or_insert_with(|| Value::Object(Map::new()));
@@ -473,7 +474,7 @@ pub fn gather(documents: &[Written<'_>]) -> Gathered {
 
 /// Refuses what a rule of a pack's mode may not do as it is made: one made from a template of the pack is looked at
 /// with the values the pack gives it, so that a value is refused for the field it fills, as one written there is. A
-/// template refused already is not looked at again in the rules made from it.
+/// template refused already is not looked at again in the rules made from it. A mode's rule reads no counter.
 fn made_rules(
     document: &Map<String, Value>,
     said: &BTreeMap<String, BTreeMap<String, usize>>,
@@ -508,27 +509,98 @@ fn made_rules(
             {
                 actions(rule, &at, false, &mut problem);
             }
+            if let Some(condition) = rule.get("if") {
+                read_counters(condition, &format!("{at}.if"), &mut problem);
+            }
         }
     }
 }
 
-/// Refuses a default of the parameter whose hole names the webhook that a pack's template, written at `path`, listens
-/// to: a webhook is the household's, so the household's rule made from the template names it.
-fn webhook_default(template: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
-    let webhook = (template.get("rule"))
-        .and_then(|rule| rule.get("when"))
-        .and_then(|when| when.get("webhook"))
-        .and_then(Value::as_str)
-        .and_then(templates::hole);
-    let Some(name) = webhook else {
+/// Refuses a condition of a pack's mode, at `path`, that reads a counter.
+fn read_counters(condition: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
+    let Value::Object(condition) = condition else {
         return;
     };
-    let parameter = (template.get("parameters")).and_then(|parameters| parameters.get(name));
-    if parameter.is_some_and(|parameter| parameter.get("default").is_some()) {
-        let message = format!(
-            "`{name}` names a webhook, which is the household's: in a pack's template it has no default"
+    if condition.contains_key("counter") {
+        let message = "a pack's mode reads no counter: a counter is the household's, kept by its rules, and the \
+                       rules of a mode keep none";
+        problem(format!("{path}.counter"), message.into());
+    }
+    for field in ["all", "any"] {
+        if let Some(Value::Array(inner)) = condition.get(field) {
+            for (number, inner) in inner.iter().enumerate() {
+                read_counters(inner, &format!("{path}.{field}.{number}"), problem);
+            }
+        }
+    }
+    if let Some(inner) = condition.get("not") {
+        read_counters(inner, &format!("{path}.not"), problem);
+    }
+}
+
+/// Refuses the names of counters and webhooks that a pack's template, written at `path`, gives itself: a counter and
+/// a webhook are the household's, so the template names them only by a hole, which the household's rule made from it
+/// fills (`$rule` names the rule's own counter), and such a hole's parameter has no default.
+fn holes_only(template: &Value, path: &str, problem: &mut impl FnMut(String, String)) {
+    let Some(rule) = template.get("rule") else {
+        return;
+    };
+    let parameters = template.get("parameters").and_then(Value::as_object);
+    let mut hole_at = |value: &Value, at: String, fixed: &str, what: &str| {
+        let Some(written) = value.as_str() else {
+            return;
+        };
+        match templates::hole(written) {
+            None => problem(at, fixed.into()),
+            Some(name) => {
+                let parameter = parameters.and_then(|parameters| parameters.get(name));
+                if parameter.is_some_and(|parameter| parameter.get("default").is_some()) {
+                    let message = format!(
+                        "`{name}` names {what}, which is the household's: in a pack's template it has no default"
+                    );
+                    problem(format!("{path}.parameters.{name}.default"), message);
+                }
+            }
+        }
+    };
+    if let Some(name) = rule.get("counter").and_then(|counter| counter.get("name")) {
+        let fixed = "a pack's template names the counter its rule keeps by a hole, as `$rule`, which the \
+                     household's rule made from it fills: a counter is the household's";
+        hole_at(
+            name,
+            format!("{path}.rule.counter.name"),
+            fixed,
+            "a counter",
         );
-        problem(format!("{path}.parameters.{name}.default"), message);
+    }
+    if let Some(webhook) = rule.get("when").and_then(|when| when.get("webhook"))
+        && webhook.as_str().and_then(templates::hole).is_some()
+    {
+        hole_at(
+            webhook,
+            format!("{path}.rule.when.webhook"),
+            "",
+            "a webhook",
+        );
+    }
+    let mut conditions = vec![(rule.get("if"), format!("{path}.rule.if"))];
+    while let Some((condition, at)) = conditions.pop() {
+        let Some(Value::Object(condition)) = condition else {
+            continue;
+        };
+        if let Some(counter) = condition.get("counter") {
+            let fixed = "a pack's template reads a counter by a hole, which the household's rule made from it \
+                         fills: a counter is the household's";
+            hole_at(counter, format!("{at}.counter"), fixed, "a counter");
+        }
+        for field in ["all", "any"] {
+            if let Some(Value::Array(inner)) = condition.get(field) {
+                for (number, inner) in inner.iter().enumerate() {
+                    conditions.push((Some(inner), format!("{at}.{field}.{number}")));
+                }
+            }
+        }
+        conditions.push((condition.get("not"), format!("{at}.not")));
     }
 }
 
