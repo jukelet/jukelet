@@ -457,3 +457,53 @@ fn a_pack_that_fails_its_checks_is_left_out_at_the_start_and_on_a_change() {
     let overview = node.request("GET", "/api/v1/queries/node.overview", "");
     assert!(overview.contains(r#""study""#), "{overview}");
 }
+
+/// What the panel changed of a pack that fails its checks is left out with the pack: the node starts without both, says
+/// so, leaves the managed file as it is, and applies the change again once the pack passes its checks.
+#[test]
+fn what_the_panel_changed_of_a_pack_left_out_comes_back_with_the_pack() {
+    let (folder, _) = household("packs-managed-left-out");
+    let state = folder.join(".state");
+    let pack = state.join("packs/broken");
+    std::fs::create_dir_all(&pack).unwrap();
+    let manifest = "schema: 1\nid: broken\nname: { en: A pack }\nversion: 1.0.0\n";
+    std::fs::write(pack.join("pack.yaml"), manifest).unwrap();
+    let stories = "schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements:\n      \
+                   wolf: { order: 10, label: The wolf }\n";
+    std::fs::write(pack.join("stories.yaml"), stories).unwrap();
+    // It names the household's screen, which a pack may not.
+    let outward = "schema: 1\nscreens:\n  outward:\n    name: Outward\n    placements:\n      \
+                   tunes: { order: 10, screen: tunes }\n";
+    std::fs::write(pack.join("outward.yaml"), outward).unwrap();
+    // What renaming the pack's tile in the panel writes.
+    let managed =
+        "schema: 1\nscreens:\n  broken/stories:\n    placements:\n      wolf: { label: The fox }\n";
+    std::fs::write(state.join("managed.yaml"), managed).unwrap();
+
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    assert!(node.screen().contains(r#""label":"First""#));
+    until(
+        "the log names the pack and what the panel changed of it",
+        || {
+            let log = node.log();
+            log.contains(&format!(
+            "{} is left out of the configuration",
+            pack.display()
+        )) && log.contains(
+            "screens.broken/stories: the pack 'broken' is left out, and what was changed for it in the panel is \
+             not applied until it is back",
+        )
+        },
+    );
+    let overrides = |node: &Running| node.request("GET", "/api/v1/queries/config.overrides", "");
+    assert!(!overrides(&node).contains("broken/stories"));
+
+    std::fs::remove_file(pack.join("outward.yaml")).unwrap();
+    until("what the panel changed comes back with the pack", || {
+        overrides(&node).contains(r#""broken/stories","placements","wolf","label""#)
+    });
+    assert_eq!(
+        std::fs::read_to_string(state.join("managed.yaml")).unwrap(),
+        managed
+    );
+}

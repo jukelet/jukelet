@@ -69,6 +69,9 @@ pub struct LeftOut {
     /// Whether it is a pack's folder.
     pub pack: bool,
     pub problems: Vec<Diagnostic>,
+    /// What the layer `managed` says of the pack's own entities, which is left out with the pack, the file as it is:
+    /// a change made for them in the panel, applied again once the pack passes its checks.
+    pub managed: Vec<Diagnostic>,
 }
 
 impl LeftOut {
@@ -89,8 +92,19 @@ impl LeftOut {
             ),
             false => format!("No pack is read from {}:", self.path.display()),
         };
-        let problems = self.problems.iter().map(|problem| format!("  {problem}"));
+        let problems = (self.problems.iter())
+            .chain(&self.managed)
+            .map(|problem| format!("  {problem}"));
         std::iter::once(first).chain(problems).collect()
+    }
+
+    /// What is wrong with it, and what is left out with it, as problems of the configuration.
+    #[must_use]
+    pub fn said(&self) -> Vec<Diagnostic> {
+        (self.problems.iter())
+            .chain(&self.managed)
+            .cloned()
+            .collect()
     }
 
     /// A pack's folder left out for what is wrong with it.
@@ -99,6 +113,7 @@ impl LeftOut {
             path,
             pack: true,
             problems,
+            managed: Vec::new(),
         }
     }
 
@@ -114,6 +129,7 @@ impl LeftOut {
                 path: None,
                 message,
             }],
+            managed: Vec::new(),
         }
     }
 }
@@ -597,16 +613,15 @@ impl Layers {
         let running = self.running()?;
         match running.left_out.is_empty() {
             true => Ok(running.config),
-            false => Err((running.left_out.into_iter())
-                .flat_map(|left_out| left_out.problems)
-                .collect()),
+            false => Err(running.left_out.iter().flat_map(LeftOut::said).collect()),
         }
     }
 
     /// The configuration a node runs: the merge of the layers without the packs that fail their checks, each left out
-    /// whole ([`Layers::contents`]), read and validated as [`Layers::config`] does. What is wrong with the rest is an
-    /// error, which says so where it names something of a pack that is left out; it comes after what is wrong with
-    /// those packs.
+    /// whole with what the layer `managed` says of its entities ([`Layers::contents`]), read and validated as
+    /// [`Layers::config`] does. What is wrong with the rest is an error, which says so where it names something of a
+    /// pack that is left out, in its message or in the keys that lead to it; it comes after what is wrong with those
+    /// packs.
     pub fn running(&self) -> Result<Running, Vec<Diagnostic>> {
         let (merged, expanded, left_out) = self.expanded()?;
         match self.validated(&merged, &expanded) {
@@ -615,8 +630,13 @@ impl Layers {
                 let namespaces: Vec<String> =
                     left_out.iter().filter_map(LeftOut::namespace).collect();
                 let named = |mut diagnostic: Diagnostic| {
-                    let pack = (namespaces.iter())
-                        .find(|namespace| diagnostic.message.contains(&format!("'{namespace}/")));
+                    let pack = namespaces.iter().find(|namespace| {
+                        let within = format!("{namespace}/");
+                        diagnostic.message.contains(&format!("'{within}"))
+                            || (diagnostic.path.iter())
+                                .flat_map(|path| path.split('.'))
+                                .any(|key| key.starts_with(&within))
+                    });
                     if let Some(pack) = pack {
                         diagnostic.message = format!(
                             "{}; it is of the pack '{pack}', which is left out, as it fails its checks",
@@ -625,7 +645,7 @@ impl Layers {
                     }
                     diagnostic
                 };
-                let packs = left_out.into_iter().flat_map(|left_out| left_out.problems);
+                let packs = left_out.iter().flat_map(LeftOut::said);
                 Err(packs.chain(diagnostics.into_iter().map(named)).collect())
             }
         }
@@ -686,8 +706,9 @@ impl Layers {
     /// their checks: a pack that cannot be read, one with a document that is not valid YAML, one that `jukelet pack
     /// check` would refuse, and one whose namespace is also the key of a source or a tree of the household's, as
     /// `explore: <namespace>/…` would name a node of both. A pack is left out whole: its documents stand as documents
-    /// that say nothing. A document of the household's that is not valid YAML gives one diagnostic, and nothing
-    /// further is looked at.
+    /// that say nothing, and the entities of its namespace in the layer `managed`, which the panel changed, are left
+    /// out with it. A document of the household's that is not valid YAML gives one diagnostic, and nothing further is
+    /// looked at.
     fn contents(&self) -> Result<Contents, Vec<Diagnostic>> {
         let mut diagnostics = Vec::new();
         let mut contents = Vec::new();
@@ -753,8 +774,50 @@ impl Layers {
                 }
             }
         }
+        self.leave_out_managed(&mut contents, &mut left_out);
         left_out.sort_by(|one, other| one.path.cmp(&other.path));
         Ok((contents, left_out))
+    }
+
+    /// Takes out of the documents of the layer `managed`, in `contents`, every entity in the namespace of a pack that
+    /// is left out, and says it with the pack. What the panel changed of a pack's screen or mode cannot stand without
+    /// the pack's own, and a node runs without the pack; the file is not touched, so the change is applied again
+    /// once the pack passes its checks. A household's own entity that names one of the pack's is not taken out.
+    fn leave_out_managed(&self, contents: &mut [Map<String, Value>], left_out: &mut [LeftOut]) {
+        for (document, content) in self.documents.iter().zip(contents.iter_mut()) {
+            if document.layer != Layer::Managed {
+                continue;
+            }
+            let mut found = None;
+            for (section, value) in content.iter_mut() {
+                let Value::Object(entities) = value else {
+                    continue;
+                };
+                let of_packs: Vec<(String, usize)> = (entities.keys())
+                    .filter_map(|key| {
+                        let (namespace, _) = key.split_once('/')?;
+                        let pack = (left_out.iter())
+                            .position(|pack| pack.namespace().as_deref() == Some(namespace))?;
+                        Some((key.clone(), pack))
+                    })
+                    .collect();
+                for (key, pack) in of_packs {
+                    entities.remove(&key);
+                    let places = found.get_or_insert_with(|| places(&document.text));
+                    let path = format!("{section}.{key}");
+                    let message = format!(
+                        "the pack '{}' is left out, and what was changed for it in the panel is not applied until \
+                         it is back",
+                        left_out[pack].namespace().unwrap_or_default()
+                    );
+                    left_out[pack].managed.push(Diagnostic {
+                        position: shown(places, &path, &message),
+                        path: Some(path),
+                        ..document.diagnostic(None, message)
+                    });
+                }
+            }
+        }
     }
 
     /// The keys of the household's own sources and trees, which `explore` names the nodes of, with the word for each.
