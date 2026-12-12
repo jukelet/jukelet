@@ -3,6 +3,7 @@
 
 use crate::node::InstanceKind;
 use crate::rules::Confidence;
+use crate::token::Scope;
 use crate::user::Role;
 use crate::{Kind, Operation, Permission};
 use alloc::string::String;
@@ -70,8 +71,12 @@ pub enum Who {
     /// Whoever used the API on the node's own machine, without a user, a program of that machine beside the node, as
     /// `jukeletd user password`, or the node itself.
     Local,
-    /// A user, by name.
-    User { name: String },
+    /// A user, by name, and the token it called with, by the token's name, if it called with one.
+    User {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        token: Option<String>,
+    },
     /// An integration of the configuration (F-ACT-12), by its key.
     Integration {
         #[schemars(with = "String")]
@@ -134,8 +139,26 @@ pub enum Audited {
     UserRoleSet { user: String, role: Role },
     /// A user was given a new password (`user.set-password`): not the password.
     UserPasswordSet { user: String },
-    /// The change of the users that the entry at the position `entry` says was not made after all: it was written to
-    /// the trail once it was found possible, and the users could then not be kept. They are as they were before it.
+    /// A token was made for its user (`token.make`), by its name, its scopes, its profiles and when it ends, in UTC as
+    /// RFC 3339 writes it: not its secret.
+    TokenMade {
+        user: String,
+        name: String,
+        scopes: Vec<Scope>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<Vec<String>>")]
+        profiles: Option<Vec<ConfigKey>>,
+        expires: String,
+    },
+    /// A token was revoked (`token.revoke`).
+    TokenRevoked { user: String, name: String },
+    /// A command of the API was called with a token, which the entry's `who` names: written before the node checks and
+    /// reads the command, whatever then becomes of it, so that the trail shows what a token tried as well as what it
+    /// did. A command that is traced itself has its own entry after this one.
+    TokenUsed { operation: String },
+    /// The change of the users or their tokens that the entry at the position `entry` says was not made after all: it
+    /// was written to the trail once it was found possible, and the users could then not be kept. They are as they were
+    /// before it.
     UsersNotChanged { entry: u64 },
     /// What `state-replaced` of `node.overview` said was cleared (`node.clear-state-replaced`): the file that said it
     /// is deleted from the state folder. Written before it is deleted; a file that then cannot be deleted is followed

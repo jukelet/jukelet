@@ -71,6 +71,7 @@ use jukelet_api::setup::{FinishSetup, SetupStatus, ShowSetupCode};
 use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
+use jukelet_api::token::{ListTokens, MakeToken, RevokeToken};
 use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
 use jukelet_api::{Kind, Operation, VERSION};
 use serde::Serialize;
@@ -112,7 +113,7 @@ pub enum Pages {
 /// A request to the node, with the place for its answer.
 enum Ask {
     /// An operation of the API, and who asks for it.
-    By(Caller, Box<Call>),
+    By(Box<Caller>, Box<Call>),
     /// The local file or the stream served under a name; an output fetches it, and no caller asks.
     Media(String, oneshot::Sender<Option<Media>>),
     /// An incoming webhook was called with this token; the answer says whether it is a webhook's.
@@ -134,6 +135,8 @@ enum Call {
         jukelet_api::rules::RunScene,
         oneshot::Sender<Result<(), Error>>,
     ),
+    /// A command, by its name, that the caller calls with a token: written to the audit trail before it is checked.
+    TokenUsed(String, oneshot::Sender<Result<(), Error>>),
     Finish(Finish, oneshot::Sender<Result<(), Error>>),
     SetFavourite(SetFavourite, oneshot::Sender<Result<(), Error>>),
     ResetCounter(
@@ -243,6 +246,9 @@ enum UserCall {
     Remove(RemoveUser, Reply),
     SetRole(SetRole, Reply),
     SetPassword(SetPassword, Reply),
+    MakeToken(MakeToken, Reply),
+    ListTokens(Reply),
+    RevokeToken(RevokeToken, Reply),
 }
 
 /// The place for an answer in the API's JSON.
@@ -669,6 +675,9 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::Stop(stop, answer) => drop(answer.send(node.stop(caller, &stop))),
         Call::SetVolume(set, answer) => drop(answer.send(node.set_output_volume(caller, &set))),
         Call::RunScene(run, answer) => drop(answer.send(node.run_scene(caller, &run))),
+        Call::TokenUsed(operation, answer) => {
+            drop(answer.send(node.token_used(caller, &operation)));
+        }
         Call::Finish(finish, answer) => drop(answer.send(node.finish_progress(caller, &finish))),
         Call::SetFavourite(set, answer) => drop(answer.send(node.set_favourite(caller, &set))),
         Call::ResetCounter(reset, answer) => drop(answer.send(node.reset_counter(caller, &reset))),
@@ -828,6 +837,11 @@ fn perform_user(node: &mut Node, caller: &Caller, call: UserCall) {
         UserCall::SetRole(set, answer) => (answer, node.set_user_role(caller, &set).map(json)),
         UserCall::SetPassword(set, answer) => {
             (answer, node.set_user_password(caller, &set).map(json))
+        }
+        UserCall::MakeToken(make, answer) => (answer, node.make_token(caller, &make).map(json)),
+        UserCall::ListTokens(answer) => (answer, node.list_tokens(caller).map(json)),
+        UserCall::RevokeToken(revoke, answer) => {
+            (answer, node.revoke_token(caller, &revoke).map(json))
         }
     };
     drop(answer.send(answered));
@@ -1017,13 +1031,14 @@ pub(crate) fn address_on_the_network() -> Option<std::net::IpAddr> {
 /// The most bytes the body of a command has.
 const BODY_MOST: usize = 2 * 1024 * 1024;
 
-/// The most bytes the body of a command of signing in, of the setup or on users has: a name and a password or two.
+/// The most bytes the body of a command of signing in, of the setup, on users or on tokens has: a name and a password or
+/// two, or a token's name, scopes and profiles.
 const SMALL_BODY_MOST: usize = 4 * 1024;
 
 /// The most bytes the body of the command `name` has.
 fn body_most(name: &str) -> usize {
     match name.split_once('.') {
-        Some(("session" | "setup" | "user", _)) => SMALL_BODY_MOST,
+        Some(("session" | "setup" | "user" | "token", _)) => SMALL_BODY_MOST,
         _ => BODY_MOST,
     }
 }
@@ -1035,6 +1050,16 @@ async fn command(
     Path(name): Path<String>,
     body: axum::body::Body,
 ) -> Response {
+    // A command called with a token is written to the audit trail before it is checked and read, whatever then becomes
+    // of it, so that the trail shows what a token tried as well as what it did.
+    let known = crate::permissions::of(&name).is_some_and(|(kind, _)| kind == Kind::Command);
+    if caller.token().is_some() && known {
+        let used = name.clone();
+        let written = answer(&api, caller.clone(), |reply| Call::TokenUsed(used, reply)).await;
+        if let Err(error) = written {
+            return respond(&error);
+        }
+    }
     if let Some(refused) = permitted(&api, &caller, &name, Kind::Command).await {
         return refused;
     }
@@ -1261,6 +1286,20 @@ async fn command(
                  `guest`",
             ),
         },
+        MakeToken::NAME => match serde_json::from_slice::<MakeToken>(&body) {
+            Ok(make) => {
+                let call = |reply| Call::User(UserCall::MakeToken(make, reply));
+                answer(&api, caller, call).await.into_response_or_error()
+            }
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        RevokeToken::NAME => match serde_json::from_slice::<RevokeToken>(&body) {
+            Ok(revoke) => {
+                let call = |reply| Call::User(UserCall::RevokeToken(revoke, reply));
+                answer(&api, caller, call).await.into_response_or_error()
+            }
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         SetPassword::NAME => match serde_json::from_slice::<SetPassword>(&body) {
             Ok(set) => sessions::set_password(&api, caller, &asked, set).await,
             Err(_) => failure(
@@ -1411,6 +1450,15 @@ async fn query(
             }
             Err(error) => Err(error),
         },
+        ListTokens::NAME => match read::<ListTokens>(&uri) {
+            Ok(ListTokens {}) => {
+                answer(&api, caller, |reply| {
+                    Call::User(UserCall::ListTokens(reply))
+                })
+                .await
+            }
+            Err(error) => Err(error),
+        },
         ListUsers::NAME => match read::<ListUsers>(&uri) {
             Ok(ListUsers {}) => {
                 answer(&api, caller, |reply| Call::User(UserCall::List(reply))).await
@@ -1435,7 +1483,7 @@ async fn tile(
         return refused;
     }
     match ask(&api, |reply| {
-        Ask::By(caller, Box::new(Call::Tile(hash, reply)))
+        Ask::By(Box::new(caller), Box::new(Call::Tile(hash, reply)))
     })
     .await
     {
@@ -1977,7 +2025,7 @@ async fn snapshot(
 ) -> Result<(), ()> {
     let (position, events) = ask(api, |reply| {
         Ask::By(
-            caller.clone(),
+            Box::new(caller.clone()),
             Box::new(Call::Snapshot(topics.to_vec(), reply)),
         )
     })
@@ -2045,7 +2093,10 @@ async fn answer<T>(
     caller: Caller,
     request: impl FnOnce(oneshot::Sender<Result<T, Error>>) -> Call,
 ) -> Result<T, Error> {
-    ask(api, |reply| Ask::By(caller, Box::new(request(reply)))).await?
+    ask(api, |reply| {
+        Ask::By(Box::new(caller), Box::new(request(reply)))
+    })
+    .await?
 }
 
 trait IntoResponseOrError {
@@ -2199,7 +2250,7 @@ mod callers {
         let router = router(api_with(node, changes, local, users), Pages::None);
         // Dropping what was asked drops the place for its answer, so the request fails at once.
         let taker = std::thread::spawn(move || match inbox.recv() {
-            Ok(Ask::By(caller, _)) => Some(caller),
+            Ok(Ask::By(caller, _)) => Some(*caller),
             _ => None,
         });
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -2542,7 +2593,7 @@ mod callers {
             panic!("the subscription did not ask for the state of its topics");
         };
         let _ = answer.send((0, Vec::new()));
-        assert_eq!(caller, Caller::local());
+        assert_eq!(*caller, Caller::local());
 
         drop(socket);
         let _ = stop.send(());

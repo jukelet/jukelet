@@ -11,7 +11,9 @@ The node's WebUI, the `jukelet` command and other programs speak to the node thr
 flowchart LR
     request[A request] --> network{From the local network,<br/>under a local name?}
     network -- no --> refused[403]
-    network -- yes --> session{A session's cookie?}
+    network -- yes --> token{A token?}
+    token -- yes --> program[Its user, within the token's scopes]
+    token -- no --> session{A session's cookie?}
     session -- yes --> user[The signed-in user, by its role]
     session -- no --> machine{From the node's own machine?}
     machine -- yes --> local[Everything]
@@ -19,6 +21,8 @@ flowchart LR
 ```
 
 - **A signed-in user** may do what its role grants (administrator, member or guest), as the table below says.
+- **A program with a token** may do what the token's user may and the token's scopes give, but not what a person
+  confirms first (see [Tokens](#tokens)).
 - **A program on the node's own machine** that does not sign in may do everything: whoever has the machine has its
   configuration and its identity data too. It asks under `localhost` or an address of loopback, at any port, as
   through a tunnel to another port. A request from the machine under another name, the machine's own name too, signs
@@ -72,22 +76,56 @@ Failed sign-ins are counted so that a stranger keeps no one from signing in wher
 
 After five failures, each next try waits a second, then twice as long after each further failure, up to 15 minutes.
 One try is checked at a time for each of these counts, and another waits until it is, for a minute at most. A try that
-must wait is answered 429 with the seconds in `Retry-After`. `setup.finish` is counted for its sender the same way.
+must wait is answered 429 with the seconds in `Retry-After`. `setup.finish` is counted for its sender the same way, and
+so is a request with a token the node does not know, which counts for no user.
+
+## Tokens
+
+A program calls as a user with a token, which the user makes signed in with `token.make`: a name, one or more scopes,
+the profiles it is limited to if any, and the days it lasts (1 to 365, 90 if not given). The answer holds the token's
+secret, which begins with `jukelet-` and is shown this once; the node keeps only its hash. The program sends it with
+every request as `Authorization: Bearer <secret>`, and is then its user, from any machine of the local network. A
+request with a token is no session's: it needs no cookie, no anti-forgery token and no `Origin`.
+
+Each scope gives, as far as the user may:
+
+- `read`: views the history and statistics of profiles.
+- `control`: controls playback, and activates the user's own private profiles, never another user's.
+- `administration`: edits screens, series, cards, rules and limits, manages profiles, and administers the node.
+
+A token that names profiles views and acts as those alone, and manages none. What a token may do is worked out at each
+call from its user as the user is then: a user who loses a permission loses it in its tokens too. A token acts as its
+user's acting profile, and is refused (`token-cannot-act`) while it may not act as it, rather than acting as another;
+`token.make` refuses such a token at once (`acting-profile-left-out`).
+
+A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
+confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
+`counters.reset`, `history.delete`, `station.start-mode`, `station.stop-mode`, `plugin.restart`,
+`node.clear-state-replaced`, `config.history`, `config.revert`, `config.restore`, `config.history-delete`, and an edit
+of the configuration that needs administer. The user makes these signed in.
+
+`token.list` gives the caller's own tokens, or every user's to one that may administer the node; `token.revoke` ends
+one at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role
+leaves it. A user has 32 tokens at most. The audit trail has each token made and revoked, and each command a token
+calls, before the node checks it.
 
 ## Refusals
 
 | Status | Reason | Why |
 |---|---|---|
-| 400 | `too-large` | The body is too long: 4 KiB at most for `session.*`, `setup.*` and `user.*`, 2 MiB for others. |
+| 400 | `too-large` | The body is too long: 4 KiB at most for `session.*`, `setup.*`, `user.*` and `token.*`, 2 MiB for others. |
 | 401 | `not-signed-in` | The operation needs a signed-in caller. |
 | 400 | `current-password-needed` | A user sets its own password without the one it has. |
 | 401 | `sign-in-failed` | The name or the password is wrong; the answer does not say which. |
 | 401 | `current-password-wrong` | A user sets its own password, and the one it gave as its current one is wrong. |
+| 401 | `token-not-valid` | The token is none the node knows: never made, ended or revoked. |
 | 403 | `not-local` | The sender is not on the local network. |
 | 403 | `forwarded` | A proxy passed the request on. |
 | 403 | `foreign-origin` | The `Host` is not the node's, or `Origin` is another site. |
 | 403 | `anti-forgery` | A command or a stream of a session without the token or the node's origin. |
 | 403 | `…-needed` | The caller's role does not grant what the operation needs, as `administration-needed`. |
+| 403 | `confirmation-needed` | A call with a token of what a person confirms first. |
+| 403 | `token-cannot-act` | The token may not act as the profile its user acts as. |
 | 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
 
 ## Permissions
@@ -175,6 +213,9 @@ of its own.
 | `station.switch-profile` | control-playback |
 | `surface.press` | control-playback |
 | `surface.screen` | signed-in |
+| `token.list` | signed-in |
+| `token.make` | signed-in |
+| `token.revoke` | administer-or-self |
 | `user.create` | administer |
 | `user.list` | administer |
 | `user.remove` | administer |

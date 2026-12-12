@@ -5,9 +5,10 @@
 //! `jukeletd secret`, the tokens of incoming webhooks, made with `jukeletd hook`, and what a source keeps of the
 //! sign-in of an account at its service (F-CFG-10, D87 of `plan-0.4.md`), written by the node when someone signs in
 //! and when the service renews what it gave ([`SignIns`]), and the users of the node with their roles and the hashes
-//! of their passwords, the sessions they signed in to and the browsers they signed in on ([`crate::users`]).
+//! of their passwords, the sessions they signed in to, the browsers they signed in on and the hashes of their tokens'
+//! secrets ([`crate::users`]).
 
-use crate::users::{self, DeviceRecord, Record, SessionRecord, Sessions};
+use crate::users::{self, DeviceRecord, Record, SessionRecord, Sessions, TokenRecord};
 use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -46,6 +47,9 @@ struct Document {
     /// Each browser users signed in on, by the hash of its token.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     devices: BTreeMap<String, DeviceRecord>,
+    /// Each token of a user, by the hash of its secret.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    tokens: BTreeMap<String, TokenRecord>,
 }
 
 /// The identity data of a node, as its file has them.
@@ -148,6 +152,16 @@ impl Identity {
                         ));
                     }
                 }
+                for (hash, token) in &document.tokens {
+                    if let Some(why) = (!valid_token(hash))
+                        .then_some("it is not kept by the hash of a secret")
+                        .or_else(|| token.invalid())
+                    {
+                        return Err(cannot(format!(
+                            "a token is not one this program kept: {why}"
+                        )));
+                    }
+                }
                 (
                     document.pins,
                     document.secrets,
@@ -157,6 +171,7 @@ impl Identity {
                     Sessions {
                         open: document.sessions,
                         devices: document.devices,
+                        tokens: document.tokens,
                     },
                 )
             }
@@ -406,6 +421,7 @@ impl Identity {
             users: self.users.clone(),
             sessions: self.sessions.open.clone(),
             devices: self.sessions.devices.clone(),
+            tokens: self.sessions.tokens.clone(),
         };
         let text = serde_json::to_vec_pretty(&document).map_err(|error| error.to_string())?;
         if let Some(folder) = self.path.parent() {

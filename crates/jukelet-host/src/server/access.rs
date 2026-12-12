@@ -2,18 +2,20 @@
 //!
 //! Every request passes [`guard`] before anything else reads it. The guard refuses what does not come from this
 //! machine or its local network, what a proxy passed on, and what a page of another site makes a browser send; then it
-//! finds the caller: a signed-in user by the cookie of its session, a program of this machine that did not sign in, or
-//! nobody. What the caller may do is decided by the operation (`crate::permissions`).
+//! finds the caller: a program that calls with a token by the token's secret in `Authorization`, a signed-in user by
+//! the cookie of its session, a program of this machine that did not sign in, or nobody. What the caller may do is
+//! decided by the operation (`crate::permissions`).
 //!
 //! Failed sign-ins and failed entries of the setup code are counted in memory ([`Throttle`]): by the browser, where it
-//! brings the token of one the user signed in on before, else by the name and by the sender. After a few, more tries
-//! are refused for a time that grows with each failure, without the node or the server waiting for anything.
+//! brings the token of one the user signed in on before, else by the name and by the sender. A secret that is no
+//! token's is counted by the sender alone. After a few, more tries are refused for a time that grows with each failure,
+//! without the node or the server waiting for anything.
 
 use super::{Api, Ask};
 use crate::caller::Caller;
-use crate::users::{Session, Users};
+use crate::users::{Carried, Session, Users};
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::header::{COOKIE, HOST, ORIGIN, SET_COOKIE, UPGRADE};
+use axum::http::header::{AUTHORIZATION, COOKIE, HOST, ORIGIN, SET_COOKIE, UPGRADE};
 use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -146,7 +148,7 @@ pub(super) struct Asked {
     pub(super) from: IpAddr,
     /// The token of the session the request carries, if it is one that has not ended.
     pub(super) token: Option<String>,
-    /// The user of that session.
+    /// The user of that session, or of the token the request carries.
     pub(super) user: Option<crate::users::User>,
     /// The token of the browser's cookie, which names it as one a user signed in on; sent with the sign-in only.
     pub(super) device: Option<String>,
@@ -180,8 +182,11 @@ const REFUSALS_KEPT: usize = 1024;
 ///   be `Host` itself. A command of a session must come with `Origin` and with the session's anti-forgery token, which
 ///   only a page of the node can read; a cookie that is `SameSite=Strict` is not sent by a page of another site either.
 ///
-/// The caller is the user of the session the request's cookie names, if it has not ended; else a program of this
-/// machine, [`Caller::local`], for a sender on this machine; else nobody, [`Caller::anonymous`].
+/// The caller is the user of the token whose secret the request carries as `Authorization: Bearer <secret>`, within
+/// what the token gives, if it carries one: a token that is none, has ended or was revoked is refused, and so is one
+/// whose user acts as a profile the token may not act as. Else it is the user of the session the request's cookie
+/// names, if it has not ended; else a program of this machine, [`Caller::local`], for a sender on this machine; else
+/// nobody, [`Caller::anonymous`]. A request that carries a token is no session's: its cookie is not read.
 pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Next) -> Response {
     let access = &api.access;
     let from = (request.extensions().get::<ConnectInfo<SocketAddr>>())
@@ -238,10 +243,18 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         },
     };
 
-    // Pages and their files are anyone's; the API and media need a caller, found from the session.
+    // Pages and their files are anyone's; the API and media need a caller, found from a token or a session.
     let path = request.uri().path();
     let needs_caller = path.starts_with("/api/") || path.starts_with("/media/");
-    let cookie = cookie(request.headers());
+    let (token, token_user) = match needs_caller {
+        true => match token_caller(&api, request.headers(), from).await {
+            Ok(Some((caller, user))) => (Some(caller), Some(user)),
+            Ok(None) => (None, None),
+            Err(refused) => return *refused,
+        },
+        false => (None, None),
+    };
+    let cookie = cookie(request.headers()).filter(|_| token.is_none());
     let session = match (&cookie, needs_caller) {
         (Some(token), true) => match session(access, token).await {
             Ok(session) => session,
@@ -259,10 +272,11 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
     // machine under another name was passed on by something that serves others, as a reverse proxy: it signs in.
     let machine = from.is_loopback() && loopback_host(host);
     let this_machine = machine && access.local == Local::Trusted;
-    let (caller, session) = match session {
-        Some((caller, session)) => (caller, Some(session)),
-        None if this_machine => (Caller::local(), None),
-        None => (Caller::anonymous(), None),
+    let (caller, session) = match (token, session) {
+        (Some(caller), _) => (caller, None),
+        (None, Some((caller, session))) => (caller, Some(session)),
+        (None, None) if this_machine => (Caller::local(), None),
+        (None, None) => (Caller::anonymous(), None),
     };
     if let (Some(token), Some(_)) = (&cookie, &session) {
         let upgrade = request.headers().contains_key(UPGRADE);
@@ -306,7 +320,7 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
     request.extensions_mut().insert(Asked {
         from,
         token: session.as_ref().and(cookie.clone()),
-        user: session.map(|session| session.user),
+        user: session.map(|session| session.user).or(token_user),
         device,
         secure,
         this_machine,
@@ -334,6 +348,85 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
 fn signs_in(path: &str) -> bool {
     let command = |name| format!("/api/v{VERSION}/commands/{name}");
     path == command(SessionSignIn::NAME) || path == command(FinishSetup::NAME)
+}
+
+/// The caller of the token whose secret `headers` carry in `Authorization`, if they carry one, and its user as the user
+/// is now: the caller is the user within what the token gives. A header of another scheme is no token, and leaves the
+/// caller to the session or the machine.
+///
+/// A secret that is no token's counts as a failed try of the sender, `from`, as a failed sign-in does, and a sender
+/// with too many waits before any token of its is looked at. It is not counted for a user: a wrong secret names none,
+/// and whoever sends one keeps no user from signing in elsewhere.
+async fn token_caller(
+    api: &Api,
+    headers: &HeaderMap,
+    from: IpAddr,
+) -> Result<Option<(Caller, crate::users::User)>, Box<Response>> {
+    let header = (headers.get(AUTHORIZATION)).and_then(|value| value.to_str().ok());
+    let Some(secret) = header.and_then(bearer) else {
+        return Ok(None);
+    };
+    let tried = [Tried::sender(from)];
+    let throttle = || (api.access.throttle.lock()).unwrap_or_else(PoisonError::into_inner);
+    if let Some(wait) = throttle().wait(&tried, api.access.clock.instant()) {
+        return Err(Box::new(throttled(wait)));
+    }
+    let users = api.access.users.clone();
+    let secret = secret.to_owned();
+    let now = api.access.clock.unix();
+    let found = tokio::task::spawn_blocking(move || users.token(&secret, now)).await;
+    let carried = match found {
+        Ok(Ok(Some(carried))) => carried,
+        Ok(Ok(None)) => {
+            // A wrong secret names no user: it counts for the sender alone.
+            throttle().failed(&tried, api.access.clock.instant(), false);
+            let _ = api.node.send(Ask::Note(format!(
+                "a request from {from} carried a token the node does not know"
+            )));
+            return Err(Box::new(super::failure(
+                ErrorKind::Authentication,
+                "token-not-valid",
+                "the token is not one the node knows: it was never made, has ended or was revoked",
+            )));
+        }
+        Ok(Err(refused)) => {
+            let message = format!("the tokens cannot be read: {refused}");
+            return Err(Box::new(super::respond(&not_read(&message))));
+        }
+        Err(_) => {
+            let refused = super::respond(&not_read("the tokens could not be read"));
+            return Err(Box::new(refused));
+        }
+    };
+    let Carried { user, name, limit } = carried;
+    let caller = (user.caller()).and_then(|caller| caller.with_token(&name, &limit));
+    let cannot_act = |cannot: crate::caller::NotPermittedToAct| Error {
+        kind: ErrorKind::Permission,
+        message: format!(
+            "the token '{name}' cannot act as the profile '{}' its user acts as: change the profile the user acts \
+             as, or make a token that may act as it",
+            cannot.0
+        ),
+        reason: Some("token-cannot-act".into()),
+    };
+    match caller {
+        Ok(caller) => Ok(Some((caller, user))),
+        Err(cannot) => Err(Box::new(super::respond(&cannot_act(cannot)))),
+    }
+}
+
+/// The secret of a value of `Authorization` of the scheme `Bearer`, which is named in any case.
+fn bearer(value: &str) -> Option<&str> {
+    let (scheme, secret) = value.trim().split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| secret.trim())
+}
+
+fn not_read(message: &str) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: message.into(),
+        reason: Some("users-not-kept".into()),
+    }
 }
 
 /// The session of `token`, as the users have it now, read off the server's thread as it reads a file.

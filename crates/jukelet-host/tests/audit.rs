@@ -180,7 +180,10 @@ fn a_change_of_the_configuration_is_written_by_its_paths_without_its_values() {
         [
             (Who::Local, changed),
             (
-                Who::User { name: "mum".into() },
+                Who::User {
+                    name: "mum".into(),
+                    token: None
+                },
                 Audited::ConfigChanged {
                     edits: vec![Edited::Drop { path: path(&RADIO) }],
                 },
@@ -387,7 +390,10 @@ fn sign_ins_and_sign_outs_are_written_without_what_was_brought_or_who_the_servic
         said(&mut node),
         [
             (
-                Who::User { name: "mum".into() },
+                Who::User {
+                    name: "mum".into(),
+                    token: None
+                },
                 Audited::SignedIn {
                     source: source.clone(),
                     account: "kids".into(),
@@ -558,7 +564,10 @@ fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code
         Some("last-administrator")
     );
 
-    let by_ada = Who::User { name: named("ada") };
+    let by_ada = Who::User {
+        name: named("ada"),
+        token: None,
+    };
     let bob = named("bob");
     assert_eq!(
         said(node),
@@ -740,6 +749,93 @@ fn a_change_of_users_the_trail_cannot_record_is_not_made() {
                 user: "bob".into(),
                 role: UserRole::Member,
             },
+        ]
+    );
+}
+
+#[test]
+fn a_token_the_trail_cannot_record_is_not_made_revoked_or_used() {
+    let store = Refusing::default();
+    let refusing = store.refusing.clone();
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("audit/untraced-tokens");
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
+        .expect("the node starts");
+    let users = Users::in_memory();
+    users.create_first("ada", PASSWORDS[0]).unwrap();
+    node.use_users(users.clone());
+    let ada = user("ada", Role::Administrator);
+    let make: jukelet_api::token::MakeToken =
+        serde_json::from_value(json!({ "name": "assistant", "scopes": ["read"], "days": 1 }))
+            .unwrap();
+    let not_audited = |error: jukelet_api::error::Error| {
+        assert_eq!(
+            (error.kind, error.reason.as_deref()),
+            (ErrorKind::Unavailable, Some("not-audited")),
+            "{}",
+            error.message
+        );
+    };
+
+    refusing.set(true);
+    not_audited(node.make_token(&ada, &make).unwrap_err());
+    assert_eq!(users.tokens(None, 0).unwrap(), []);
+    refusing.set(false);
+    let made = node.make_token(&ada, &make).unwrap();
+    let carried = users.token(&made.secret, 0).unwrap().unwrap();
+    let with_token = ada
+        .clone()
+        .with_token(&carried.name, &carried.limit)
+        .unwrap();
+
+    refusing.set(true);
+    let revoke = serde_json::from_value(json!({ "name": "assistant" })).unwrap();
+    not_audited(node.revoke_token(&ada, &revoke).unwrap_err());
+    assert_eq!(users.tokens(None, 0).unwrap().len(), 1);
+    not_audited(node.token_used(&with_token, "playback.stop").unwrap_err());
+    // A caller without a token writes nothing for its commands.
+    node.token_used(&ada, "playback.stop").unwrap();
+
+    refusing.set(false);
+    node.token_used(&with_token, "playback.stop").unwrap();
+    node.revoke_token(&ada, &revoke).unwrap();
+    let written = said(&mut node);
+    let by_ada = Who::User {
+        name: "ada".into(),
+        token: None,
+    };
+    let with_it = Who::User {
+        name: "ada".into(),
+        token: Some("assistant".into()),
+    };
+    assert_eq!(
+        written,
+        [
+            (
+                by_ada.clone(),
+                Audited::TokenMade {
+                    user: "ada".into(),
+                    name: "assistant".into(),
+                    scopes: vec![jukelet_api::token::Scope::Read],
+                    profiles: None,
+                    expires: made.token.expires.clone(),
+                }
+            ),
+            (
+                with_it,
+                Audited::TokenUsed {
+                    operation: "playback.stop".into()
+                }
+            ),
+            (
+                by_ada,
+                Audited::TokenRevoked {
+                    user: "ada".into(),
+                    name: "assistant".into()
+                }
+            ),
         ]
     );
 }
@@ -1005,7 +1101,10 @@ fn a_cleared_replacement_is_written_before_it_is_cleared() {
     assert_eq!(
         said(&mut node),
         [(
-            Who::User { name: "ada".into() },
+            Who::User {
+                name: "ada".into(),
+                token: None
+            },
             Audited::StateReplacedCleared
         )]
     );

@@ -1092,7 +1092,10 @@ fn the_audit_trail() {
                     position: 9,
                     at: "2026-12-11T19:00:01Z".into(),
                     confidence: None,
-                    who: Who::User { name: "mum".into() },
+                    who: Who::User {
+                        name: "mum".into(),
+                        token: None,
+                    },
                     what: Audited::SignedIn {
                         source: "spotify".parse().unwrap(),
                         account: "family".into(),
@@ -1128,7 +1131,10 @@ fn the_audit_trail() {
                     position: 13,
                     at: "2026-12-11T19:00:05Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "ada".into() },
+                    who: Who::User {
+                        name: "ada".into(),
+                        token: None,
+                    },
                     what: Audited::UserCreated {
                         user: "bob".into(),
                         role: jukelet_api::user::Role::Member,
@@ -1138,7 +1144,10 @@ fn the_audit_trail() {
                     position: 14,
                     at: "2026-12-11T19:00:06Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "ada".into() },
+                    who: Who::User {
+                        name: "ada".into(),
+                        token: None,
+                    },
                     what: Audited::UserRoleSet {
                         user: "bob".into(),
                         role: jukelet_api::user::Role::Guest,
@@ -1148,21 +1157,30 @@ fn the_audit_trail() {
                     position: 15,
                     at: "2026-12-11T19:00:07Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "bob".into() },
+                    who: Who::User {
+                        name: "bob".into(),
+                        token: None,
+                    },
                     what: Audited::UserPasswordSet { user: "bob".into() },
                 },
                 Entry {
                     position: 16,
                     at: "2026-12-11T19:00:08Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "ada".into() },
+                    who: Who::User {
+                        name: "ada".into(),
+                        token: None,
+                    },
                     what: Audited::UserRemoved { user: "bob".into() },
                 },
                 Entry {
                     position: 17,
                     at: "2026-12-11T19:00:09Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "ada".into() },
+                    who: Who::User {
+                        name: "ada".into(),
+                        token: None,
+                    },
                     what: Audited::UsersNotChanged { entry: 16 },
                 },
                 Entry {
@@ -1183,21 +1201,30 @@ fn the_audit_trail() {
                     position: 20,
                     at: "2026-12-11T19:00:12Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "ada".into() },
+                    who: Who::User {
+                        name: "ada".into(),
+                        token: None,
+                    },
                     what: Audited::StateReplacedCleared,
                 },
                 Entry {
                     position: 21,
                     at: "2026-12-11T19:00:13Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "ada".into() },
+                    who: Who::User {
+                        name: "ada".into(),
+                        token: None,
+                    },
                     what: Audited::StateReplacedNotCleared { entry: 20 },
                 },
                 Entry {
                     position: 22,
                     at: "2026-12-11T19:00:14Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "ada".into() },
+                    who: Who::User {
+                        name: "ada".into(),
+                        token: None,
+                    },
                     what: Audited::PluginRestarted {
                         instance: jukelet_api::node::InstanceKind::Surface,
                         name: "virtual-surface/0".into(),
@@ -1208,7 +1235,10 @@ fn the_audit_trail() {
                     position: 23,
                     at: "2026-12-11T19:00:15Z".into(),
                     confidence: Some(Confidence::Trusted),
-                    who: Who::User { name: "ada".into() },
+                    who: Who::User {
+                        name: "ada".into(),
+                        token: None,
+                    },
                     what: Audited::PluginRestarted {
                         instance: jukelet_api::node::InstanceKind::Source,
                         name: "radio".into(),
@@ -1271,5 +1301,114 @@ fn the_audit_trail() {
             ],
             "more-after": 23,
         }),
+    );
+}
+
+#[test]
+fn tokens_and_what_the_audit_trail_says_of_them() {
+    use jukelet_api::audit::{Audited, Who};
+    use jukelet_api::token::{
+        ListTokens, MadeToken, MakeToken, RevokeToken, Scope, Token, TokenList,
+    };
+    assert_eq!(
+        (MakeToken::NAME, MakeToken::KIND),
+        ("token.make", Kind::Command)
+    );
+    assert_eq!(
+        (ListTokens::NAME, ListTokens::KIND),
+        ("token.list", Kind::Query)
+    );
+    assert_eq!(
+        (RevokeToken::NAME, RevokeToken::KIND),
+        ("token.revoke", Kind::Command)
+    );
+    is_written_as(
+        &MakeToken {
+            name: "assistant".into(),
+            scopes: vec![Scope::Read, Scope::Control],
+            profiles: Some(vec!["family".parse().unwrap()]),
+            days: Some(30),
+        },
+        json!({ "name": "assistant", "scopes": ["read", "control"], "profiles": ["family"], "days": 30 }),
+    );
+    is_written_as(
+        &MakeToken {
+            name: "assistant".into(),
+            scopes: vec![Scope::Administration],
+            profiles: None,
+            days: None,
+        },
+        json!({ "name": "assistant", "scopes": ["administration"] }),
+    );
+    let token = Token {
+        user: "ada".into(),
+        name: "assistant".into(),
+        scopes: vec![Scope::Read],
+        profiles: None,
+        made: "2026-12-12T08:00:00Z".into(),
+        expires: "2027-03-12T08:00:00Z".into(),
+        used: Some("2026-12-12T09:30:00Z".into()),
+    };
+    let written = json!({
+        "user": "ada",
+        "name": "assistant",
+        "scopes": ["read"],
+        "made": "2026-12-12T08:00:00Z",
+        "expires": "2027-03-12T08:00:00Z",
+        "used": "2026-12-12T09:30:00Z",
+    });
+    is_written_as(
+        &TokenList {
+            tokens: vec![token.clone()],
+        },
+        json!({ "tokens": [written.clone()] }),
+    );
+    let made = MadeToken {
+        token,
+        secret: "jukelet-made-up".into(),
+    };
+    is_written_as(
+        &made,
+        json!({ "token": written, "secret": "jukelet-made-up" }),
+    );
+    assert!(!format!("{made:?}").contains("jukelet-made-up"));
+    is_written_as(
+        &RevokeToken {
+            user: None,
+            name: "assistant".into(),
+        },
+        json!({ "name": "assistant" }),
+    );
+
+    is_written_as(
+        &Who::User {
+            name: "ada".into(),
+            token: Some("assistant".into()),
+        },
+        json!({ "kind": "user", "name": "ada", "token": "assistant" }),
+    );
+    is_written_as(
+        &Audited::TokenMade {
+            user: "ada".into(),
+            name: "assistant".into(),
+            scopes: vec![Scope::Read],
+            profiles: Some(vec!["family".parse().unwrap()]),
+            expires: "2027-03-12T08:00:00Z".into(),
+        },
+        json!({ "kind": "token-made", "user": "ada", "name": "assistant", "scopes": ["read"],
+                "profiles": ["family"], "expires": "2027-03-12T08:00:00Z" }),
+    );
+    is_written_as(
+        &Audited::TokenRevoked {
+            user: "ada".into(),
+            name: "assistant".into(),
+        },
+        json!({ "kind": "token-revoked", "user": "ada", "name": "assistant" }),
+    );
+    is_written_as(
+        &Audited::TokenUsed {
+            operation: "playback.stop".into(),
+        },
+        json!({ "kind": "token-used", "operation": "playback.stop" }),
     );
 }

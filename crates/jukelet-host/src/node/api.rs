@@ -3022,7 +3022,7 @@ const BLOCKED_AT_ONCE: usize = 100;
 const AUDITED_AT_ONCE: usize = 100;
 
 /// A moment, in milliseconds since 1970 in UTC, as RFC 3339 writes it in UTC, to the second.
-fn utc(millis: u64) -> String {
+pub(crate) fn utc(millis: u64) -> String {
     let seconds = millis / 1000;
     let (days, of_day) = ((seconds / 86_400) as i64, seconds % 86_400);
     // The civil date of a count of days since 1970-01-01, after Howard Hinnant's `civil_from_days`.

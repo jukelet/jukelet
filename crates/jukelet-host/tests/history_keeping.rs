@@ -1256,11 +1256,11 @@ fn a_member_deletes_a_history_it_may_view_or_of_its_own_profile() {
     }
     let trail = deletions(&mut home.node);
     assert_eq!(trail.len(), 2);
-    assert!(
-        trail
-            .iter()
-            .all(|(who, _)| *who == Who::User { name: "bob".into() })
-    );
+    let bob = Who::User {
+        name: "bob".into(),
+        token: None,
+    };
+    assert!(trail.iter().all(|(who, _)| *who == bob));
 }
 
 /// A signed-in administrator, not on the node's machine, may delete a history, and the trail names them.
@@ -1284,7 +1284,13 @@ fn an_administrator_deletes_a_history_from_elsewhere() {
     assert!(store.positions("mia").is_empty());
     let trail = deletions(&mut home.node);
     assert_eq!(trail.len(), 1);
-    assert_eq!(trail[0].0, Who::User { name: "ada".into() });
+    assert_eq!(
+        trail[0].0,
+        Who::User {
+            name: "ada".into(),
+            token: None,
+        }
+    );
 }
 
 /// Every part of a deletion is in the audit trail but one that goes on from the part the node made last, for the same

@@ -35,6 +35,11 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+mod tokens;
+
+pub(crate) use tokens::TokenRecord;
+pub use tokens::{Carried, TOKENS_PER_USER, Wanted, secret_form, valid_token_name};
+
 /// The most characters a user's name has.
 pub const NAME_LENGTH: usize = 32;
 
@@ -91,6 +96,8 @@ pub(crate) struct Sessions {
     pub(crate) open: BTreeMap<String, SessionRecord>,
     /// Each browser users signed in on, by the hash of its token.
     pub(crate) devices: BTreeMap<String, DeviceRecord>,
+    /// Each token of a user, by the hash of its secret.
+    pub(crate) tokens: BTreeMap<String, TokenRecord>,
 }
 
 /// What a sign-in opened: the token of the session, and the token of the browser it was made on.
@@ -222,6 +229,14 @@ pub enum Refused {
     NotKept(String),
     /// The change was not made, as the audit trail could not record it (see [`Trace`]).
     Untraced,
+    /// The user has a token of this name already.
+    TokenExists,
+    /// The user has no token of this name.
+    NoSuchToken,
+    /// The user has as many tokens as a user may have.
+    TooManyTokens,
+    /// The token could not act as the profile its user acts as.
+    TokenCannotAct(ConfigKey),
 }
 
 impl fmt::Display for Refused {
@@ -238,6 +253,17 @@ impl fmt::Display for Refused {
                 "the node has no user yet: its first, an administrator, is made with the setup code",
             ),
             Refused::Untraced => f.write_str("the audit trail could not record the change"),
+            Refused::TokenExists => f.write_str("the user has a token of this name already"),
+            Refused::NoSuchToken => f.write_str("the user has no token of this name"),
+            Refused::TooManyTokens => write!(
+                f,
+                "the user has {TOKENS_PER_USER} tokens already: revoke one first"
+            ),
+            Refused::TokenCannotAct(profile) => write!(
+                f,
+                "the token could not act as the profile '{profile}' its user acts as: give it the scope `read`, or \
+                 `control` for the user's own private profile, and the profile if it names any"
+            ),
         }
     }
 }
@@ -367,6 +393,7 @@ fn token_form(token: &str) -> bool {
 /// and forgets the browsers no user signed in on for [`DEVICE_DAYS`] days, and on each the names that are no user's. A
 /// clock that went back ends none.
 fn prune(users: &BTreeMap<String, Record>, sessions: &mut Sessions, now: u64) {
+    tokens::prune_tokens(users, sessions, now);
     sessions.open.retain(|_, session| {
         users.contains_key(&session.user)
             && now.saturating_sub(session.used) < SESSION_DAYS * DAY_SECONDS
@@ -599,6 +626,7 @@ impl Users {
             users.remove(name);
             end_sessions_of(sessions, name, None);
             forget_devices_of(sessions, name);
+            tokens::forget_tokens_of(sessions, name);
             Ok(((), true))
         })
     }

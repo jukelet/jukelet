@@ -1,4 +1,5 @@
-//! The setup of a node without users and the operations on its users (ADR 0023), as the API asks for them.
+//! The setup of a node without users and the operations on its users and their tokens (ADR 0023), as the API asks for
+//! them.
 //!
 //! A node that has no user waits for its first administrator: it makes a setup code ([`SetupCode`]), says it in its
 //! log and on its console, and shows it on its control surfaces when the page of the setup asks for it. Whoever enters
@@ -16,6 +17,11 @@
 //! caller after; those on users need the permission to administer the node, but a user's own password, which the user
 //! may change too. A change of a user's password ends the user's other sessions, as [`Users::set_password`] says.
 //!
+//! A signed-in user makes, lists and revokes its own tokens, and one that may administer the node lists and revokes
+//! every user's; making or revoking one with a token is refused until a person can confirm it
+//! ([`jukelet_api::permission::PRIVILEGED`]). A token's making and revoking are traced as a change of the users is,
+//! never with its secret, and each command a token calls is written before the node checks it ([`Node::token_used`]).
+//!
 //! What changes the users is written to the audit trail with who asked: the user's name, and its role where it got one,
 //! never a password or the setup code. The entry is written once the change is found possible and before the users are
 //! kept, as a change of the configuration's is: a change the trail cannot record is not made (`not-audited`), and one
@@ -25,12 +31,16 @@
 use super::Node;
 use crate::caller::Caller;
 use crate::setup::{SetupCode, WRONG_ENTRIES};
-use crate::users::{Refused, Trace, User, Users};
+use crate::users::{Refused, Trace, User, Users, Wanted};
 use jukelet_api::audit::Audited;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::setup::{FinishSetup, SetupNeeded, SetupStatus, ShowSetupCode};
+use jukelet_api::token::{
+    DAYS, DAYS_MOST, ListTokens, MadeToken, MakeToken, RevokeToken, TokenList,
+};
 use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole, UserList};
 use jukelet_core::{Input, Notice};
+use std::collections::BTreeSet;
 
 /// How long the control surfaces show the setup code when the page of the setup asks.
 pub const SHOWN_FOR_MILLIS: u64 = 120_000;
@@ -342,6 +352,137 @@ impl Node {
         Ok(())
     }
 
+    /// `token.make`: makes a token for the caller's user, and gives its secret this once. The token is written to the
+    /// audit trail before it is kept, without its secret, and one the trail cannot record is not made.
+    pub fn make_token(&mut self, caller: &Caller, make: &MakeToken) -> Result<MadeToken, Error> {
+        crate::permissions::check::<MakeToken>(caller, None)?;
+        let user = caller.user_name().ok_or_else(|| {
+            no_user("a token belongs to a user, and the caller is none: sign in to make one")
+        })?;
+        let user = user.to_owned();
+        let invalid = |message: String| Error {
+            kind: ErrorKind::Validation,
+            message,
+            reason: Some("invalid-token".into()),
+        };
+        if make.scopes.is_empty() {
+            return Err(invalid(
+                "a token has one scope at least: `read`, `control` or `administration`".into(),
+            ));
+        }
+        let days = make.days.unwrap_or(DAYS);
+        if !(1..=DAYS_MOST).contains(&days) {
+            return Err(invalid(format!(
+                "a token lasts 1 to {DAYS_MOST} days, not {days}"
+            )));
+        }
+        // A profile the user may not act as is answered as a key that is no profile, so that the answer does not say
+        // that it is one.
+        let unknown = (make.profiles.iter().flatten())
+            .find(|profile| !crate::permissions::may_act_as(caller, profile));
+        if let Some(profile) = unknown {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("there is no profile '{profile}' the user may act as"),
+                reason: Some("no-such-profile".into()),
+            });
+        }
+        let now = self.stamp().0 / 1000;
+        let wanted = Wanted {
+            name: &make.name,
+            scopes: &make.scopes,
+            profiles: make.profiles.as_deref(),
+            expires: now.saturating_add(u64::from(days) * 24 * 60 * 60),
+        };
+        let made = Audited::TokenMade {
+            user: user.clone(),
+            name: make.name.clone(),
+            scopes: make
+                .scopes
+                .iter()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            profiles: (make.profiles.as_ref()).map(|profiles| {
+                profiles
+                    .iter()
+                    .cloned()
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect()
+            }),
+            expires: crate::node::utc(wanted.expires.saturating_mul(1000)),
+        };
+        let (token, secret) = self.traced(caller, made, |users, trace| {
+            users.make_token_traced(&user, &wanted, now, trace)
+        })?;
+        self.log
+            .push(format!("the user '{user}' made the token '{}'", token.name));
+        Ok(MadeToken { token, secret })
+    }
+
+    /// `token.list`: the tokens that have not ended, of the caller's user, or of every user for a caller that may
+    /// administer the node.
+    pub fn list_tokens(&mut self, caller: &Caller) -> Result<TokenList, Error> {
+        crate::permissions::check::<ListTokens>(caller, None)?;
+        let now = self.stamp().0 / 1000;
+        let tokens = match (caller.grants().administer, caller.user_name()) {
+            (true, _) => self.users.tokens(None, now),
+            (false, Some(user)) => self.users.tokens(Some(user), now),
+            (false, None) => Ok(Vec::new()),
+        };
+        Ok(TokenList {
+            tokens: tokens.map_err(refused)?,
+        })
+    }
+
+    /// `token.revoke`: ends a token of the caller's user, or of another user for a caller that may administer the node.
+    pub fn revoke_token(&mut self, caller: &Caller, revoke: &RevokeToken) -> Result<(), Error> {
+        crate::permissions::check::<RevokeToken>(caller, None)?;
+        let user = match (&revoke.user, caller.user_name()) {
+            (Some(user), _) => user.clone(),
+            (None, Some(user)) => user.to_owned(),
+            (None, None) => return Err(no_user("name the user whose token it is")),
+        };
+        crate::permissions::may_change_user(caller, &user)?;
+        let revoked = Audited::TokenRevoked {
+            user: user.clone(),
+            name: revoke.name.clone(),
+        };
+        self.traced(caller, revoked, |users, trace| {
+            users.revoke_token_traced(&user, &revoke.name, trace)
+        })?;
+        self.log.push(format!(
+            "the token '{}' of the user '{user}' is revoked",
+            revoke.name
+        ));
+        Ok(())
+    }
+
+    /// Writes to the audit trail that `caller` calls the command `operation` with its token, before the command is
+    /// checked and read; nothing for a caller without a token. A command the trail cannot record is refused
+    /// (`not-audited`).
+    pub fn token_used(&mut self, caller: &Caller, operation: &str) -> Result<(), Error> {
+        if caller.token().is_none() {
+            return Ok(());
+        }
+        let used = Audited::TokenUsed {
+            operation: operation.into(),
+        };
+        match self.audit(caller, used) {
+            Some(_) => Ok(()),
+            None => Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: format!(
+                    "'{operation}' was not made: the audit trail could not record that a token called it; the node's \
+                     log says why"
+                ),
+                reason: Some("not-audited".into()),
+            }),
+        }
+    }
+
     /// Makes a `change` of the users that `caller` asked for, tracing it as `what`: the entry is written once the change
     /// is found possible and before the users are kept, and a change the trail cannot record is not made. One whose
     /// users then cannot be kept gets a second entry that says it was not made.
@@ -391,6 +532,15 @@ fn notice(code: &SetupCode) -> Notice {
     }
 }
 
+/// The refusal of a call about a user's token by a caller without a user, which names none.
+fn no_user(message: &str) -> Error {
+    Error {
+        kind: ErrorKind::Validation,
+        message: message.into(),
+        reason: Some("no-user".into()),
+    }
+}
+
 fn setup_done() -> Error {
     Error {
         kind: ErrorKind::Conflict,
@@ -409,6 +559,10 @@ fn refused(refused: Refused) -> Error {
         Refused::LastAdministrator => (ErrorKind::Conflict, "last-administrator"),
         Refused::NotFirst => (ErrorKind::Conflict, "setup-done"),
         Refused::NoUsers => (ErrorKind::Conflict, "setup-needed"),
+        Refused::TokenExists => (ErrorKind::Conflict, "token-exists"),
+        Refused::NoSuchToken => (ErrorKind::Validation, "no-such-token"),
+        Refused::TooManyTokens => (ErrorKind::Conflict, "too-many-tokens"),
+        Refused::TokenCannotAct(_) => (ErrorKind::Validation, "acting-profile-left-out"),
         Refused::NotKept(_) => return not_kept(refused),
         Refused::Untraced => {
             return Error {

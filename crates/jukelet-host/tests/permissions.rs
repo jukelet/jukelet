@@ -117,6 +117,10 @@ fn table(name: &str) -> &'static str {
         | "user.set-role" => "yyppap",
         // The user the call names is checked once it is read: a user may change its own password.
         "user.set-password" => "yyyyay",
+        // A user makes, lists and revokes its own tokens; one that may administer the node lists and revokes every
+        // user's. A caller without a user, as a program of the node's own machine or an integration, is refused once
+        // the call is read: it has no tokens.
+        "token.make" | "token.list" | "token.revoke" => "yyyyay",
         other => panic!(
             "the operation '{other}' has no rule in this table: give it one here, and in the table of the API's \
              reference"
@@ -199,6 +203,56 @@ fn a_caller_narrowed_to_controlling_playback_gets_no_more_than_its_grants() {
     }
 }
 
+/// A caller with a token stands in its user's column, less what a person confirms first, which it is refused as
+/// needing a confirmation (`confirmation-needed`), and less what its scopes do not give: a token of every scope gets its
+/// user's column, one of `read` alone no more than the column of a caller that may view history and nothing else.
+#[test]
+fn a_token_stands_in_its_user_s_column_less_what_a_person_confirms_first() {
+    use jukelet_api::token::Scope;
+    use jukelet_host::caller::Grants;
+    let every = [Scope::Read, Scope::Control, Scope::Administration];
+    for who in [Who::Administrator, Who::Member, Who::Guest] {
+        let limit = Grants::of_token(&every, None, &BTreeSet::new());
+        let token = caller(who).with_token("assistant", &limit).unwrap();
+        let read = Grants::of_token(&[Scope::Read], None, &BTreeSet::new());
+        let reading = caller(who).with_token("reader", &read).unwrap();
+        for (name, _, permission) in jukelet_api::document::permissions() {
+            let privileged = jukelet_api::permission::PRIVILEGED.contains(&name);
+            let column = match privileged {
+                true => 'p',
+                false => expected(name, who),
+            };
+            let answer = permissions::permit(&token, name, permission, Some(false));
+            assert_eq!(
+                refusal(&answer),
+                column,
+                "{name} called by {who:?} with a token: {answer:?}"
+            );
+            if privileged && expected(name, who) == 'y' {
+                let reason = answer.unwrap_err().reason;
+                assert_eq!(reason.as_deref(), Some("confirmation-needed"), "{name}");
+            }
+            let answer = permissions::permit(&reading, name, permission, Some(false));
+            let may = !privileged
+                && expected(name, who) == 'y'
+                && matches!(
+                    permission,
+                    Permission::Anyone
+                        | Permission::Setup
+                        | Permission::SignedIn
+                        | Permission::ViewProfile
+                        | Permission::ViewEveryProfile
+                        | Permission::AdministerOrSelf
+                );
+            assert_eq!(
+                answer.is_ok(),
+                may,
+                "{name} called by {who:?} with a token of read: {answer:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_reference_of_the_api_gives_every_operation_its_permission() {
     let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/api.md");
@@ -262,6 +316,8 @@ fn example(name: &str) -> Value {
         "plugin.restart" => json!({ "kind": "output", "name": "nobody-here" }),
         "surface.press" => json!({ "surface": "deck", "key": 1 }),
         "surface.screen" => json!({ "surface": "deck" }),
+        "token.make" => json!({ "name": "assistant", "scopes": ["read"] }),
+        "token.revoke" => json!({ "name": "nobody-here" }),
         "user.create" => json!({ "name": "dan", "role": "guest", "password": "made-up password" }),
         "user.remove" => json!({ "name": "nobody-here" }),
         "user.set-password" => json!({ "name": "nobody-here", "password": "made-up password" }),
@@ -329,6 +385,9 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "station.switch-profile" => done(node.switch_profile(caller, &given(name))),
         "surface.press" => done(node.press(caller, &given(name))),
         "surface.screen" => done(node.screen(caller, &given(name))),
+        "token.make" => done(node.make_token(caller, &given(name))),
+        "token.list" => done(node.list_tokens(caller)),
+        "token.revoke" => done(node.revoke_token(caller, &given(name))),
         "user.create" => done(node.create_user(caller, &given(name))),
         "user.list" => done(node.list_users(caller)),
         "user.remove" => done(node.remove_user(caller, &given(name))),
@@ -374,10 +433,10 @@ fn every_operation_of_the_node_checks_its_caller_first() {
     }
 }
 
-/// The operations the HTTP server performs itself, with what it keeps of users and sessions, which the node's
-/// `operate` does not take.
+/// The operations the HTTP server performs itself, with what it keeps of users, their tokens and sessions, which the
+/// node's `operate` does not take.
 fn of_the_server(name: &str) -> bool {
-    ["session.", "setup.", "user."]
+    ["session.", "setup.", "user.", "token."]
         .iter()
         .any(|prefix| name.starts_with(prefix))
 }

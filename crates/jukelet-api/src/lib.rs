@@ -39,6 +39,7 @@ pub mod setup;
 pub mod station;
 pub mod stream;
 pub mod surface;
+pub mod token;
 pub mod user;
 
 pub use permission::Permission;

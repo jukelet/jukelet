@@ -16,6 +16,7 @@ use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
 use crate::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
+use crate::permission::PRIVILEGED;
 use crate::playback::{NowPlaying, SetVolume, Stop};
 use crate::rules;
 use crate::screen::Users;
@@ -26,6 +27,7 @@ use crate::setup::{FinishSetup, SetupStatus, ShowSetupCode};
 use crate::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use crate::stream::{Message, Subscribe};
 use crate::surface::{Press, Screen};
+use crate::token::{ListTokens, MakeToken, RevokeToken};
 use crate::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
 use crate::{Kind, Operation, Permission, VERSION};
 use alloc::format;
@@ -118,6 +120,9 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<RemoveUser>(schemas),
         describe::<SetRole>(schemas),
         describe::<SetPassword>(schemas),
+        describe::<MakeToken>(schemas),
+        describe::<ListTokens>(schemas),
+        describe::<RevokeToken>(schemas),
     ];
     operations.sort_by_key(|operation| operation.name);
     operations
@@ -197,7 +202,8 @@ pub fn openapi() -> Value {
     });
     let not_signed_in = json!({
         "description": "The caller has not signed in, and the operation is not open to a caller who has not \
-                        (`authentication`, `not-signed-in`).",
+                        (`authentication`, `not-signed-in`); or the request carries a token that is no token, has \
+                        ended or was revoked (`authentication`, `token-not-valid`).",
         "content": content(error.clone()),
     });
     let refused = json!({
@@ -206,7 +212,9 @@ pub fn openapi() -> Value {
                         from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), \
                         it names a host that is not a local one or comes from a page of another site \
                         (`foreign-origin`), or a command of a session lacks the session's anti-forgery token \
-                        (`anti-forgery`).",
+                        (`anti-forgery`). A call made with a token is refused for what a person confirms first \
+                        (`confirmation-needed`), and when its user acts as a profile the token may not act as \
+                        (`token-cannot-act`).",
         "content": content(error.clone()),
     });
     let throttled = json!({
@@ -220,6 +228,7 @@ pub fn openapi() -> Value {
     });
     let session = json!({ "session": [] });
     let command = json!({ "session": [], "antiForgery": [] });
+    let bearer = json!({ "token": [] });
     let mut paths = Map::new();
     for operation in &operations {
         let folder = match operation.kind {
@@ -233,11 +242,17 @@ pub fn openapi() -> Value {
         }
         described.insert(
             "description".into(),
-            json!(format!(
-                "Who may call it: {}",
-                operation.permission.described()
-            )),
+            json!(match PRIVILEGED.contains(&operation.name) {
+                true => format!(
+                    "Who may call it: {} Not a call made with a token, until a person can confirm it.",
+                    operation.permission.described()
+                ),
+                false => format!("Who may call it: {}", operation.permission.described()),
+            }),
         );
+        if PRIVILEGED.contains(&operation.name) {
+            described.insert("x-privileged".into(), json!(true));
+        }
         described.insert("x-permission".into(), json!(operation.permission.word()));
         let mut responses = Map::new();
         responses.insert(
@@ -260,11 +275,13 @@ pub fn openapi() -> Value {
             Kind::Query => session.clone(),
         };
         let open = matches!(operation.permission, Permission::Anyone | Permission::Setup);
+        let privileged = PRIVILEGED.contains(&operation.name);
         described.insert(
             "security".into(),
-            match open {
-                true => json!([{}, signed]),
-                false => json!([signed]),
+            match (open, privileged) {
+                (true, _) => json!([{}, signed, bearer]),
+                (false, true) => json!([signed]),
+                (false, false) => json!([signed, bearer]),
             },
         );
         let method = match operation.kind {
@@ -292,7 +309,7 @@ pub fn openapi() -> Value {
                             kept for ever.",
             "parameters": [{ "name": "hash", "in": "path", "required": true, "schema": { "type": "string" } }],
             "description": "Who may fetch it: a signed-in caller of any role, a guest too.",
-            "security": [session],
+            "security": [session, bearer],
             "responses": {
                 "200": {
                     "description": "The image.",
@@ -332,6 +349,12 @@ pub fn openapi() -> Value {
                     "name": ANTI_FORGERY,
                     "description": "The session's anti-forgery token, which `session.status` gives: every command \
                                     of a session sends it, with an `Origin` of the node's own address.",
+                },
+                "token": {
+                    "type": "http",
+                    "scheme": "bearer",
+                    "description": "The secret of a token that `token.make` gave, for a program: it calls as the \
+                                    token's user, with no more than the user may do and the token's scopes give.",
                 },
             },
         },

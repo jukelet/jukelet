@@ -1,0 +1,705 @@
+//! Tokens that a program carries (ADR 0023, F-USR-2): made, listed and revoked by their users, kept as hashes, never
+//! with more than their users and their scopes give, and written to the audit trail whenever they make or call
+//! something.
+
+mod common;
+
+use common::*;
+use jukelet_api::error::ErrorKind;
+use jukelet_api::token::Scope;
+use jukelet_host::caller::{Access, Caller, Grants, Role};
+use jukelet_host::node::Node;
+use jukelet_host::permissions;
+use jukelet_host::server::{Listen, Local, Server, Tick};
+use jukelet_host::users::Users;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+fn profiles(keys: &[&str]) -> BTreeSet<jukelet_domain::id::ConfigKey> {
+    keys.iter().map(|key| key.parse().unwrap()).collect()
+}
+
+/// A folder of its own for the identity data of one test.
+fn folder(name: &str) -> PathBuf {
+    let folder = std::env::temp_dir().join(format!("jukelet-tokens-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    folder
+}
+
+/// A user of `role`, acting as `acting`, with its own private profiles `own` and the profiles `permitted`, calling
+/// with a token of `scopes`, limited to `limited` where given.
+fn with_token(
+    role: Role,
+    acting: Option<&str>,
+    own: &[&str],
+    permitted: &[&str],
+    scopes: &[Scope],
+    limited: Option<&[&str]>,
+) -> Result<Caller, jukelet_host::caller::NotPermittedToAct> {
+    let user = Caller::user(
+        "ada",
+        role,
+        acting.map(|key| key.parse().unwrap()),
+        profiles(own),
+        profiles(permitted),
+    )
+    .unwrap();
+    let limited = limited.map(profiles);
+    user.with_token(
+        "assistant",
+        &Grants::of_token(scopes, limited.as_ref(), &profiles(own)),
+    )
+}
+
+#[test]
+fn a_token_gives_no_more_than_its_user_and_its_scopes() {
+    // A member's token of every scope does not administer the node, which the member does not.
+    let every = [Scope::Read, Scope::Control, Scope::Administration];
+    let member = with_token(Role::Member, None, &[], &["family"], &every, None).unwrap();
+    assert!(!member.grants().administer);
+    assert!(member.grants().control_playback && member.grants().edit_screens);
+    // An administrator's token of `read` views history and controls nothing.
+    let reader = with_token(Role::Administrator, None, &[], &[], &[Scope::Read], None).unwrap();
+    assert_eq!(reader.grants().see_profiles, Access::Every);
+    assert!(!reader.grants().control_playback && !reader.grants().administer);
+    // A token of `control` activates its user's own private profiles, never another user's that its user may.
+    let control = with_token(
+        Role::Administrator,
+        None,
+        &["ada-own"],
+        &["bob-own"],
+        &[Scope::Control],
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        control.grants().activate_private,
+        Access::Only(profiles(&["ada-own"]))
+    );
+    // A token that names profiles views those alone, and manages none.
+    let limited = with_token(
+        Role::Administrator,
+        None,
+        &[],
+        &[],
+        &every,
+        Some(&["family"]),
+    )
+    .unwrap();
+    assert_eq!(
+        limited.grants().see_profiles,
+        Access::Only(profiles(&["family"]))
+    );
+    assert_eq!(
+        limited.grants().manage_profiles,
+        jukelet_host::caller::ProfileScope::None
+    );
+    assert_eq!(limited.token(), Some("assistant"));
+}
+
+#[test]
+fn a_token_that_could_not_act_as_its_user_s_profile_is_refused_and_not_moved() {
+    // The user acts as the household's profile, which it may view: a token of `control` alone may not act as it.
+    // `Caller::within` would have it act as the household's default; a token is refused instead.
+    let refused = with_token(
+        Role::Member,
+        Some("family"),
+        &[],
+        &["family"],
+        &[Scope::Control],
+        None,
+    );
+    assert_eq!(refused.unwrap_err().0, "family".parse().unwrap());
+    let user = Caller::user(
+        "bob",
+        Role::Member,
+        Some("family".parse().unwrap()),
+        BTreeSet::new(),
+        profiles(&["family"]),
+    )
+    .unwrap();
+    let limit = Grants::of_token(&[Scope::Control], None, &BTreeSet::new());
+    assert_eq!(user.clone().within(&limit).acting_profile(), None);
+    // With `read`, or naming the profile with it, the token acts as the user does.
+    let reads = with_token(
+        Role::Member,
+        Some("family"),
+        &[],
+        &["family"],
+        &[Scope::Read],
+        Some(&["family"]),
+    );
+    assert_eq!(
+        reads.unwrap().acting_profile(),
+        Some(&"family".parse().unwrap())
+    );
+    // A token of `control` acts as its user's own private profile.
+    let own = with_token(
+        Role::Member,
+        Some("bob-own"),
+        &["bob-own"],
+        &[],
+        &[Scope::Control],
+        None,
+    );
+    assert!(own.is_ok());
+}
+
+#[test]
+fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
+    let every = [Scope::Read, Scope::Control, Scope::Administration];
+    let token = with_token(Role::Administrator, None, &[], &[], &every, None).unwrap();
+    let signed_in = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
+    for (name, _, permission) in jukelet_api::document::permissions() {
+        let with_token = permissions::permit(&token, name, permission, Some(false));
+        let privileged = jukelet_api::permission::PRIVILEGED.contains(&name);
+        match privileged {
+            true => {
+                let error = with_token.unwrap_err();
+                assert_eq!(
+                    (error.kind, error.reason.as_deref()),
+                    (ErrorKind::Permission, Some("confirmation-needed")),
+                    "{name}"
+                );
+            }
+            false => assert!(with_token.is_ok(), "{name}: {with_token:?}"),
+        }
+        // Signed in, the administrator calls each of them.
+        assert!(
+            permissions::permit(&signed_in, name, permission, Some(false)).is_ok(),
+            "{name}"
+        );
+    }
+    // An edit of the configuration that needs the permission to administer the node is one too; screens are not.
+    let edit = |path: &[&str]| {
+        let path: Vec<String> = path.iter().map(|part| (*part).to_owned()).collect();
+        vec![jukelet_api::config::Edit::Drop { path }]
+    };
+    let screens = permissions::may_edit(&token, &edit(&["screens", "stories"]), |_| false);
+    assert!(screens.is_ok(), "{screens:?}");
+    let plugins = permissions::may_edit(&token, &edit(&["plugins", "catalogue"]), |_| false);
+    assert_eq!(
+        plugins.unwrap_err().reason.as_deref(),
+        Some("confirmation-needed")
+    );
+    assert!(permissions::may_edit(&signed_in, &edit(&["plugins", "catalogue"]), |_| false).is_ok());
+}
+
+#[test]
+fn a_token_is_shown_once_kept_as_a_hash_listed_and_revoked() {
+    let folder = folder("kept");
+    let users = Users::in_folder(&folder);
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", Role::Member, "made-up password")
+        .unwrap();
+    let mut home = household(HOUSEHOLD);
+    home.node.use_users(users.clone());
+    let ada = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
+    let bob = Caller::user(
+        "bob",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        profiles(&["family"]),
+    )
+    .unwrap();
+    let make = |name: &str, scopes: Value| {
+        serde_json::from_value::<jukelet_api::token::MakeToken>(
+            json!({ "name": name, "scopes": scopes }),
+        )
+        .unwrap()
+    };
+
+    let made = home
+        .node
+        .make_token(&bob, &make("assistant", json!(["read", "control"])))
+        .unwrap();
+    assert!(made.secret.starts_with("jukelet-"), "{}", made.secret);
+    assert_eq!(
+        (made.token.user.as_str(), made.token.name.as_str()),
+        ("bob", "assistant")
+    );
+    assert_eq!(made.token.used, None);
+    assert!(!format!("{made:?}").contains(&made.secret));
+    // The identity data keep the hash of the secret, never the secret.
+    let identity = std::fs::read_to_string(folder.join("identity.json")).unwrap();
+    assert!(!identity.contains(&made.secret));
+    assert!(identity.contains(&jukelet_host::users::session_hash(&made.secret)));
+    // A name the user has a token of is refused; another user may have it.
+    let again = home
+        .node
+        .make_token(&bob, &make("assistant", json!(["read"])))
+        .unwrap_err();
+    assert_eq!(again.reason.as_deref(), Some("token-exists"));
+    home.node
+        .make_token(&ada, &make("assistant", json!(["administration"])))
+        .unwrap();
+    // No scope, a time out of bounds and a bad name are refused.
+    let none = home
+        .node
+        .make_token(&bob, &make("empty", json!([])))
+        .unwrap_err();
+    assert_eq!(none.reason.as_deref(), Some("invalid-token"));
+    let long =
+        serde_json::from_value(json!({ "name": "long", "scopes": ["read"], "days": 366 })).unwrap();
+    assert_eq!(
+        home.node
+            .make_token(&bob, &long)
+            .unwrap_err()
+            .reason
+            .as_deref(),
+        Some("invalid-token")
+    );
+    let name = home
+        .node
+        .make_token(&bob, &make("Kitchen", json!(["read"])))
+        .unwrap_err();
+    assert_eq!(name.reason.as_deref(), Some("invalid-name"));
+    // A profile the user may not act as is answered as a key that is no profile.
+    let hidden = serde_json::from_value(
+        json!({ "name": "hidden", "scopes": ["read"], "profiles": ["ada-own"] }),
+    );
+    let hidden = home.node.make_token(&bob, &hidden.unwrap()).unwrap_err();
+    assert_eq!(hidden.reason.as_deref(), Some("no-such-profile"));
+    // The local machine has no user to make one for.
+    let local = home
+        .node
+        .make_token(&Caller::local(), &make("local", json!(["read"])))
+        .unwrap_err();
+    assert_eq!(local.reason.as_deref(), Some("no-user"));
+
+    // A member lists its own tokens; an administrator every user's.
+    let names = |caller: &Caller, node: &mut Node| -> Vec<(String, String)> {
+        let list = node.list_tokens(caller).unwrap();
+        list.tokens
+            .into_iter()
+            .map(|token| (token.user, token.name))
+            .collect()
+    };
+    let pair = |user: &str, name: &str| (user.to_owned(), name.to_owned());
+    assert_eq!(names(&bob, &mut home.node), [pair("bob", "assistant")]);
+    assert_eq!(
+        names(&ada, &mut home.node),
+        [pair("ada", "assistant"), pair("bob", "assistant")]
+    );
+    // The token is found by its secret, and its use is written once a day.
+    let found = users.token(&made.secret, 1_000_000).unwrap().unwrap();
+    assert_eq!(
+        (found.user.name.as_str(), found.name.as_str()),
+        ("bob", "assistant")
+    );
+    assert!(
+        users
+            .token("jukelet-not-a-secret", 1_000_000)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        home.node.list_tokens(&bob).unwrap().tokens[0]
+            .used
+            .is_some()
+    );
+
+    // A member revokes its own token, not another user's; an administrator revokes any.
+    let revoke = |user: Option<&str>, name: &str| {
+        serde_json::from_value::<jukelet_api::token::RevokeToken>(
+            json!({ "user": user, "name": name }),
+        )
+        .unwrap()
+    };
+    let other = home
+        .node
+        .revoke_token(&bob, &revoke(Some("ada"), "assistant"))
+        .unwrap_err();
+    assert_eq!(other.reason.as_deref(), Some("administration-needed"));
+    home.node
+        .revoke_token(&bob, &revoke(None, "assistant"))
+        .unwrap();
+    assert!(users.token(&made.secret, 1_000_000).unwrap().is_none());
+    let gone = home
+        .node
+        .revoke_token(&bob, &revoke(None, "assistant"))
+        .unwrap_err();
+    assert_eq!(gone.reason.as_deref(), Some("no-such-token"));
+    home.node
+        .revoke_token(&Caller::local(), &revoke(Some("ada"), "assistant"))
+        .unwrap();
+    assert_eq!(names(&ada, &mut home.node), []);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_token_ends_when_it_expires_and_when_its_user_is_taken_away() {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", Role::Member, "made-up password")
+        .unwrap();
+    let wanted = |expires| jukelet_host::users::Wanted {
+        name: "assistant",
+        scopes: &[Scope::Read],
+        profiles: None,
+        expires,
+    };
+    let (_, secret) = users
+        .make_token_traced("bob", &wanted(2_000), 1_000, &mut || Ok(()))
+        .unwrap();
+    assert!(users.token(&secret, 1_999).unwrap().is_some());
+    assert!(users.token(&secret, 2_000).unwrap().is_none());
+    assert_eq!(users.tokens(None, 2_000).unwrap(), []);
+    // A user taken away takes its tokens with it, also from a user made later under its name.
+    let (_, secret) = users
+        .make_token_traced("bob", &wanted(u64::MAX), 2_000, &mut || Ok(()))
+        .unwrap();
+    assert!(users.token(&secret, 2_500).unwrap().is_some());
+    users.remove("bob").unwrap();
+    users
+        .create("bob", Role::Member, "made-up password")
+        .unwrap();
+    assert!(users.token(&secret, 2_500).unwrap().is_none());
+    assert_eq!(users.tokens(None, 2_500).unwrap(), []);
+}
+
+/// A server of the household on this machine that has every caller sign in or carry a token, as one of the local
+/// network must; the node keeps `users`.
+fn serve(users: Users) -> Server {
+    let listen = Listen {
+        local: Local::SignsIn,
+        ..Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    Server::start_with(listen, move |_media| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let mut node = Node::start(&config, &Simulators::default(), None)?;
+        node.use_users(users);
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts")
+}
+
+/// The headers of a command of the session that `name` signs in to.
+fn signed_in(at: SocketAddr, name: &str) -> Vec<String> {
+    let body = json!({ "name": name, "password": "made-up password" }).to_string();
+    let reply = request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-in",
+        &["Content-Type: application/json"],
+        &body,
+    );
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let cookie = (reply.head.lines())
+        .find_map(|line| line.strip_prefix("set-cookie: jukelet-session="))
+        .and_then(|line| line.split(';').next())
+        .unwrap()
+        .to_owned();
+    let anti_forgery = reply.json()["anti-forgery"].as_str().unwrap().to_owned();
+    vec![
+        format!("Cookie: jukelet-session={cookie}"),
+        format!("jukelet-anti-forgery: {anti_forgery}"),
+        format!("Origin: http://{at}"),
+        "Content-Type: application/json".into(),
+    ]
+}
+
+fn command(at: SocketAddr, headers: &[String], name: &str, body: Value) -> Reply {
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    request(
+        at,
+        "POST",
+        &format!("/api/v1/commands/{name}"),
+        &headers,
+        &body.to_string(),
+    )
+}
+
+fn query(at: SocketAddr, headers: &[String], name: &str) -> Reply {
+    let headers: Vec<&str> = headers.iter().map(String::as_str).collect();
+    request(at, "GET", &format!("/api/v1/queries/{name}"), &headers, "")
+}
+
+fn bearer(secret: &str) -> Vec<String> {
+    vec![
+        format!("Authorization: Bearer {secret}"),
+        "Content-Type: application/json".into(),
+    ]
+}
+
+fn status_and_reason(reply: &Reply) -> (u16, Value) {
+    let reason = match reply.body.is_empty() {
+        true => Value::Null,
+        false => reply.json()["reason"].clone(),
+    };
+    (reply.status, reason)
+}
+
+#[test]
+fn a_program_calls_with_its_token_as_its_user_and_each_command_is_traced() {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let server = serve(users);
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let made = command(
+        at,
+        &ada,
+        "token.make",
+        json!({ "name": "assistant", "scopes": ["read", "control", "administration"], "days": 7 }),
+    );
+    assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+    let secret = made.json()["secret"].as_str().unwrap().to_owned();
+    let token = bearer(&secret);
+
+    // The token calls as ada, from a machine that would otherwise sign in.
+    assert_eq!(query(at, &token, "user.list").status, 200);
+    let status = query(at, &token, "session.status").json();
+    assert_eq!(status["user"], json!("ada"));
+    let stopped = command(
+        at,
+        &token,
+        "playback.stop",
+        json!({ "output": "browser/tab" }),
+    );
+    assert_eq!(
+        stopped.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&stopped.body)
+    );
+    // What a person confirms first is refused, and so is a token that is none.
+    let create = json!({ "name": "dan", "role": "guest", "password": "made-up password" });
+    assert_eq!(
+        status_and_reason(&command(at, &token, "user.create", create)),
+        (403, json!("confirmation-needed"))
+    );
+    assert_eq!(
+        status_and_reason(&command(
+            at,
+            &token,
+            "token.make",
+            json!({ "name": "more", "scopes": ["read"] })
+        )),
+        (403, json!("confirmation-needed"))
+    );
+    let unknown =
+        bearer("jukelet-0000000000000000000000000000000000000000000000000000000000000000");
+    assert_eq!(
+        status_and_reason(&query(at, &unknown, "node.overview")),
+        (401, json!("token-not-valid"))
+    );
+
+    // The trail has the token's making, without its secret, and every command it called, by the token.
+    let trail = query(at, &token, "audit.log").json();
+    let entries = trail["entries"].as_array().unwrap();
+    assert!(!trail.to_string().contains(&secret));
+    let made_entry = (entries.iter())
+        .find(|entry| entry["what"]["kind"] == json!("token-made"))
+        .unwrap();
+    assert_eq!(made_entry["who"], json!({ "kind": "user", "name": "ada" }));
+    assert_eq!(
+        made_entry["what"]["scopes"],
+        json!(["read", "control", "administration"])
+    );
+    let used: Vec<&Value> = (entries.iter())
+        .filter(|entry| entry["what"]["kind"] == json!("token-used"))
+        .map(|entry| &entry["what"]["operation"])
+        .collect();
+    assert_eq!(
+        used,
+        [
+            &json!("playback.stop"),
+            &json!("user.create"),
+            &json!("token.make")
+        ]
+    );
+    let by_token = (entries.iter())
+        .find(|entry| entry["what"]["kind"] == json!("token-used"))
+        .unwrap();
+    assert_eq!(
+        by_token["who"],
+        json!({ "kind": "user", "name": "ada", "token": "assistant" })
+    );
+
+    // Revoked, it is refused at once.
+    let revoked = command(at, &ada, "token.revoke", json!({ "name": "assistant" }));
+    assert_eq!(
+        revoked.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&revoked.body)
+    );
+    assert_eq!(
+        status_and_reason(&query(at, &token, "session.status")),
+        (401, json!("token-not-valid"))
+    );
+}
+
+#[test]
+fn a_token_whose_user_now_acts_as_a_profile_it_may_not_act_as_is_refused() {
+    let folder = folder("acting");
+    let users = Users::in_folder(&folder);
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", Role::Member, "made-up password")
+        .unwrap();
+    // bob acts as his own profile; the identity data are changed as a person changes them by hand.
+    let identity = folder.join("identity.json");
+    let change = |change: &dyn Fn(&mut Value)| {
+        let mut data: Value = serde_json::from_slice(&std::fs::read(&identity).unwrap()).unwrap();
+        change(&mut data["users"]["bob"]);
+        std::fs::write(&identity, data.to_string()).unwrap();
+    };
+    change(&|bob| {
+        bob["acting_profile"] = json!("dad");
+        bob["own_profiles"] = json!(["dad"]);
+        bob["permitted_profiles"] = json!(["family"]);
+    });
+    let server = serve(users);
+    let at = server.address();
+    let bob = signed_in(at, "bob");
+    // A token that could not act as his profile is not made.
+    let reader = command(
+        at,
+        &bob,
+        "token.make",
+        json!({ "name": "reader", "scopes": ["read"], "profiles": ["family"] }),
+    );
+    assert_eq!(
+        status_and_reason(&reader),
+        (400, json!("acting-profile-left-out"))
+    );
+    let made = command(
+        at,
+        &bob,
+        "token.make",
+        json!({ "name": "remote", "scopes": ["control"] }),
+    );
+    assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+    let token = bearer(made.json()["secret"].as_str().unwrap());
+    assert_eq!(query(at, &token, "session.status").status, 200);
+    // Then he acts as the household's profile, which the token may not act as: it is refused, not moved there.
+    change(&|bob| bob["acting_profile"] = json!("family"));
+    assert_eq!(
+        status_and_reason(&query(at, &token, "session.status")),
+        (403, json!("token-cannot-act"))
+    );
+    drop(server);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn identity_data_with_a_token_this_program_did_not_keep_are_refused() {
+    let folder = folder("edited");
+    let users = Users::in_folder(&folder);
+    users.create_first("ada", "made-up password").unwrap();
+    let identity = folder.join("identity.json");
+    let mut data: Value = serde_json::from_slice(&std::fs::read(&identity).unwrap()).unwrap();
+    let hash = "0".repeat(64);
+    let token =
+        json!({ "user": "ada", "name": "assistant", "scopes": ["read"], "made": 0, "expires": 1 });
+    let with = |field: &str, value: Value| {
+        let mut token = token.clone();
+        token[field] = value;
+        token
+    };
+    for (key, token) in [
+        (hash.clone(), with("scopes", json!([]))),
+        ("not-a-hash".into(), token.clone()),
+        (hash.clone(), with("name", json!("Assistant"))),
+        (hash.clone(), with("user", json!("Ada"))),
+    ] {
+        data["tokens"] = json!({ key: token });
+        std::fs::write(&identity, data.to_string()).unwrap();
+        let refused = users.tokens(None, 0).unwrap_err().to_string();
+        assert!(
+            refused.contains("a token is not one this program kept"),
+            "{refused}"
+        );
+    }
+    data["tokens"] = json!({ hash: token });
+    std::fs::write(&identity, data.to_string()).unwrap();
+    assert_eq!(users.tokens(None, 0).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_sender_of_wrong_tokens_waits_and_keeps_no_user_from_signing_in() {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let server = serve(users);
+    let at = server.address();
+    // ada signs in on her browser first, which the node then knows.
+    let body = json!({ "name": "ada", "password": "made-up password" }).to_string();
+    let first = request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-in",
+        &["Content-Type: application/json"],
+        &body,
+    );
+    assert_eq!(first.status, 200);
+    let device = (first.head.lines())
+        .find_map(|line| line.strip_prefix("set-cookie: jukelet-device="))
+        .and_then(|line| line.split(';').next())
+        .unwrap()
+        .to_owned();
+    let ada = signed_in(at, "ada");
+    let made = command(
+        at,
+        &ada,
+        "token.make",
+        json!({ "name": "assistant", "scopes": ["read"] }),
+    );
+    let token = bearer(made.json()["secret"].as_str().unwrap());
+
+    let wrong = bearer("jukelet-1111111111111111111111111111111111111111111111111111111111111111");
+    // Five failures cost nothing; the sixth makes the next try wait.
+    for _ in 0..6 {
+        assert_eq!(
+            status_and_reason(&query(at, &wrong, "session.status")),
+            (401, json!("token-not-valid"))
+        );
+    }
+    // The sender waits now, with every token, before any is looked at.
+    let waits = query(at, &wrong, "session.status");
+    assert_eq!(status_and_reason(&waits), (429, json!("too-many-attempts")));
+    assert!(waits.head.contains("retry-after: "), "{}", waits.head);
+    assert_eq!(query(at, &token, "session.status").status, 429);
+    // The wrong tokens named no user: ada signs in on her browser, which is counted by itself.
+    let cookie = format!("Cookie: jukelet-device={device}");
+    let again = request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-in",
+        &["Content-Type: application/json", &cookie],
+        &body,
+    );
+    assert_eq!(
+        again.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&again.body)
+    );
+}

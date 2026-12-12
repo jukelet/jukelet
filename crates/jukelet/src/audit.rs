@@ -6,6 +6,7 @@ use crate::status::read;
 use jukelet_api::audit::{Audited, Edited, Entry, Trail, Who};
 use jukelet_api::node::InstanceKind;
 use jukelet_api::rules::Confidence;
+use jukelet_api::token::Scope;
 use jukelet_api::user::Role;
 use std::fmt::Write;
 
@@ -58,7 +59,11 @@ fn line(entry: &Entry) -> String {
     };
     let who = match &entry.who {
         Who::Local => "this machine".to_string(),
-        Who::User { name } => format!("the user {name}"),
+        Who::User { name, token: None } => format!("the user {name}"),
+        Who::User {
+            name,
+            token: Some(token),
+        } => format!("the user {name} with the token {token}"),
         Who::Integration { key } => format!("the integration {key}"),
     };
     format!(
@@ -114,6 +119,28 @@ fn what(what: &Audited) -> String {
             format!("changed {user}'s role to {}", role_word(*role))
         }
         Audited::UserPasswordSet { user } => format!("gave the user {user} a new password"),
+        Audited::TokenMade {
+            user,
+            name,
+            scopes,
+            profiles,
+            expires,
+        } => {
+            let scopes: Vec<&str> = scopes.iter().map(|scope| scope_word(*scope)).collect();
+            let profiles = match profiles {
+                Some(profiles) => {
+                    let profiles: Vec<String> = profiles.iter().map(ToString::to_string).collect();
+                    format!(", for the profiles {}", profiles.join(", "))
+                }
+                None => String::new(),
+            };
+            format!(
+                "made the token {name} of {user} ({}{profiles}), until {expires}",
+                scopes.join(", ")
+            )
+        }
+        Audited::TokenRevoked { user, name } => format!("revoked the token {name} of {user}"),
+        Audited::TokenUsed { operation } => format!("called {operation}"),
         Audited::UsersNotChanged { entry } => {
             format!("the change of the users of entry {entry} was not made after all")
         }
@@ -148,6 +175,15 @@ fn what(what: &Audited) -> String {
             };
             format!("deleted the history of {profile}, {period}")
         }
+    }
+}
+
+/// A scope of a token in a word, as the API writes it.
+fn scope_word(scope: Scope) -> &'static str {
+    match scope {
+        Scope::Read => "read",
+        Scope::Control => "control",
+        Scope::Administration => "administration",
     }
 }
 
@@ -200,7 +236,10 @@ mod tests {
             position: 4,
             at: "2026-12-11T19:00:01Z".into(),
             confidence: Some(Confidence::Uncertain),
-            who: Who::User { name: "mum".into() },
+            who: Who::User {
+                name: "mum".into(),
+                token: None,
+            },
             what: Audited::SignedOut {
                 source: "spotify".parse().unwrap(),
                 account: "family".into(),

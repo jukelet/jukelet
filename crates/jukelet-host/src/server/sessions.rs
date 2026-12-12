@@ -287,6 +287,11 @@ pub(super) async fn status(api: &Api, caller: &Caller, asked: &Asked) -> Respons
     };
     let session = match (&asked.user, &asked.token) {
         (Some(user), Some(token)) => signed_in(user, token, setup_needed),
+        // A program that calls with a token is its user, and has no session to protect from forgery.
+        (Some(user), None) => Session {
+            anti_forgery: None,
+            ..signed_in(user, "", setup_needed)
+        },
         _ => Session {
             caller: match caller.is_anonymous() {
                 true => SessionCaller::Nobody,
