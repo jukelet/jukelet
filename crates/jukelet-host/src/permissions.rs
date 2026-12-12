@@ -1,0 +1,241 @@
+//! Whether a caller may call an operation of the API (ADR 0013, ADR 0023, ADR 0036).
+//!
+//! Each operation names the permission it needs ([`jukelet_api::Permission`]); this module is the one place that
+//! decides from it and from the caller's grants whether the caller may go on. The node's operations ask it first
+//! thing, whoever carries the call to them, and the HTTP server asks it too before it reads a request's body, so that
+//! a caller who may not call an operation learns nothing from what it sent. Where the permission depends on what the
+//! call names, a profile, a user or the sections of the configuration an edit changes, the operation asks the
+//! functions below once it has read the call.
+//!
+//! A caller who has not signed in is refused as not signed in (`authentication`, `not-signed-in`) for every operation
+//! not open to anyone; any other caller who lacks a grant is refused as not permitted (`permission`), with the grant
+//! it lacks as the reason.
+
+use crate::caller::{Caller, ProfileScope};
+use jukelet_api::config::Edit;
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::{Kind, Operation, Permission};
+use jukelet_domain::id::ConfigKey;
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+/// The kind and the permission of every operation of the API, by its name.
+static OPERATIONS: LazyLock<BTreeMap<&'static str, (Kind, Permission)>> = LazyLock::new(|| {
+    (jukelet_api::document::permissions().into_iter())
+        .map(|(name, kind, permission)| (name, (kind, permission)))
+        .collect()
+});
+
+/// The kind and the permission of the operation of this name, if the API has one.
+pub fn of(name: &str) -> Option<(Kind, Permission)> {
+    OPERATIONS.get(name).copied()
+}
+
+/// Whether `caller` may call the operation `O`, as far as the operation's permission says before the call is read.
+/// `setup_needed` says whether the node has no user yet, where that is known; an operation of the setup is open to a
+/// caller who has not signed in only while it has none.
+pub fn check<O: Operation>(caller: &Caller, setup_needed: Option<bool>) -> Result<(), Error> {
+    permit(caller, O::NAME, O::PERMISSION, setup_needed)
+}
+
+/// Whether `caller` may call the operation `name`, which needs `permission`, as far as that says before the call is
+/// read. See [`check`].
+pub fn permit(
+    caller: &Caller,
+    name: &str,
+    permission: Permission,
+    setup_needed: Option<bool>,
+) -> Result<(), Error> {
+    let grants = caller.grants();
+    match permission {
+        Permission::Anyone => return Ok(()),
+        Permission::Setup if setup_needed == Some(true) => return Ok(()),
+        _ if caller.is_anonymous() => return Err(not_signed_in(name)),
+        _ => {}
+    }
+    let (granted, reason, what) = match permission {
+        Permission::Anyone
+        | Permission::Setup
+        | Permission::SignedIn
+        | Permission::ViewProfile
+        | Permission::AdministerOrSelf => (true, "", ""),
+        Permission::ControlPlayback | Permission::ControlProfile => (
+            grants.control_playback,
+            "control-needed",
+            "the permission to control playback",
+        ),
+        Permission::EditScreens => (
+            grants.edit_screens,
+            "screen-editing-needed",
+            "the permission to edit screens, series and cards",
+        ),
+        Permission::EditRules => (
+            grants.edit_rules,
+            "rule-editing-needed",
+            "the permission to edit rules and to correct progress and counters",
+        ),
+        Permission::OverrideRestrictions => (
+            grants.override_restrictions,
+            "override-needed",
+            "the permission to override standing restrictions",
+        ),
+        Permission::ViewEveryProfile => (
+            grants.see_profiles == crate::caller::Access::Every,
+            "history-needed",
+            "the permission to view the history of every profile",
+        ),
+        Permission::EditConfiguration | Permission::EditAny => (
+            grants.may_edit(),
+            "editing-needed",
+            "a permission to edit the configuration",
+        ),
+        Permission::Administer => (
+            grants.administer,
+            "administration-needed",
+            "the permission to administer the node",
+        ),
+    };
+    match granted {
+        true => Ok(()),
+        false => Err(not_permitted(reason, format!("'{name}' needs {what}"))),
+    }
+}
+
+/// Whether `caller` may view the history and statistics of `profile`, as an operation of the permission
+/// [`Permission::ViewProfile`] asks once it has read which profile the call names.
+pub fn may_view(caller: &Caller, profile: &ConfigKey) -> Result<(), Error> {
+    match caller.grants().see_profiles.allows(profile) {
+        true => Ok(()),
+        false => Err(not_permitted(
+            "history-needed",
+            format!("the caller may not view the history of the profile '{profile}'"),
+        )),
+    }
+}
+
+/// Whether `caller` may act as `profile`: view its history or activate it, as an operation of the permission
+/// [`Permission::ControlProfile`] asks once it has read which profile the call names.
+pub fn may_act_as(caller: &Caller, profile: &ConfigKey) -> Result<(), Error> {
+    match caller.grants().may_act_as(profile) {
+        true => Ok(()),
+        false => Err(not_permitted(
+            "profile-not-permitted",
+            format!("the caller may not act as the profile '{profile}'"),
+        )),
+    }
+}
+
+/// Whether `caller` may change the user `name`: administer the node, or be that user, as an operation of the
+/// permission [`Permission::AdministerOrSelf`] asks once it has read which user the call names.
+pub fn may_change_user(caller: &Caller, name: &str) -> Result<(), Error> {
+    match caller.grants().administer || caller.user_name() == Some(name) {
+        true => Ok(()),
+        false => Err(not_permitted(
+            "administration-needed",
+            "only a caller that may administer the node changes another user".into(),
+        )),
+    }
+}
+
+/// What an edit of a section of the configuration needs (the first key of its path).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Section {
+    /// What the surfaces show and what their keys do.
+    Screens,
+    /// What applies to a listener, and when.
+    Rules,
+    /// The profiles, or one of them.
+    Profiles,
+    /// The rest: the household, its sources, outputs, stations, plugins, requests and voices.
+    Node,
+}
+
+fn section(first: Option<&str>) -> Section {
+    match first {
+        Some(
+            "screens" | "templates" | "series" | "collections" | "trees" | "items" | "behaviours"
+            | "cards",
+        ) => Section::Screens,
+        Some("rules" | "rule-templates" | "modes" | "scenes") => Section::Rules,
+        Some("profiles") => Section::Profiles,
+        _ => Section::Node,
+    }
+}
+
+/// Whether `caller` may make every edit of a configuration change, each by the section it changes, as
+/// [`Permission::EditConfiguration`] describes. `private` says whether a profile is a user's own private profile,
+/// which only a caller that may manage every profile changes; an edit of the whole map of profiles may change one.
+pub fn may_edit(
+    caller: &Caller,
+    edits: &[Edit],
+    private: impl Fn(&str) -> bool,
+) -> Result<(), Error> {
+    let grants = caller.grants();
+    for edit in edits {
+        let path = match edit {
+            Edit::Set { path, .. } | Edit::Drop { path } => path,
+        };
+        let first = path.first().map(String::as_str);
+        let (granted, reason, what) = match section(first) {
+            Section::Screens => (
+                grants.edit_screens,
+                "screen-editing-needed",
+                "the permission to edit screens, series and cards",
+            ),
+            Section::Rules => (
+                grants.edit_rules,
+                "rule-editing-needed",
+                "the permission to edit rules and limits",
+            ),
+            Section::Profiles => {
+                let public = path.get(1).is_some_and(|profile| !private(profile));
+                let granted = match grants.manage_profiles {
+                    ProfileScope::Every => true,
+                    ProfileScope::Public => public,
+                    ProfileScope::None => false,
+                };
+                (
+                    granted,
+                    "profile-management-needed",
+                    match public {
+                        true => "the permission to manage profiles",
+                        false => "the permission to manage every profile, private ones too",
+                    },
+                )
+            }
+            Section::Node => (
+                grants.administer,
+                "administration-needed",
+                "the permission to administer the node",
+            ),
+        };
+        if !granted {
+            let at = match first {
+                Some(first) => format!("'{first}'"),
+                None => "the whole configuration".into(),
+            };
+            return Err(not_permitted(
+                reason,
+                format!("an edit of {at} needs {what}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The refusal of a caller who has not signed in.
+pub fn not_signed_in(name: &str) -> Error {
+    Error {
+        kind: ErrorKind::Authentication,
+        message: format!("sign in first: '{name}' is not open to a caller who has not signed in"),
+        reason: Some("not-signed-in".into()),
+    }
+}
+
+fn not_permitted(reason: &str, message: String) -> Error {
+    Error {
+        kind: ErrorKind::Permission,
+        message,
+        reason: Some(reason.into()),
+    }
+}

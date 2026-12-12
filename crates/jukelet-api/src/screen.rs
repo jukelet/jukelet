@@ -1,6 +1,6 @@
 //! Screens of the library, as the household shares them between profiles (F-SCR-1).
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -20,6 +20,7 @@ pub struct Users {
 impl Operation for Users {
     const NAME: &'static str = "screen.users";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     type Output = Used;
 }
 

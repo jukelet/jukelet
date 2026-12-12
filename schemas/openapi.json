@@ -1095,6 +1095,11 @@
             "type": "string"
           },
           {
+            "const": "authentication",
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not; or a sign-in failed:\n`not-signed-in`, `sign-in-failed`.",
+            "type": "string"
+          },
+          {
             "const": "permission",
             "description": "The caller may not do this.",
             "type": "string"
@@ -1122,6 +1127,11 @@
           {
             "const": "unavailable",
             "description": "What the operation needs is not there now: an output, a surface, a plugin.",
+            "type": "string"
+          },
+          {
+            "const": "throttled",
+            "description": "Too many tries failed lately for the name or from the sender: `too-many-attempts`. The answer says when to try\nagain.",
             "type": "string"
           }
         ]
@@ -3541,6 +3551,96 @@
         ],
         "type": "object"
       },
+      "Session": {
+        "additionalProperties": false,
+        "description": "Who the node takes the caller of a request for.",
+        "properties": {
+          "anti-forgery": {
+            "description": "The session's anti-forgery token: every command of the session sends it in the header `jukelet-anti-forgery`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "caller": {
+            "$ref": "#/components/schemas/SessionCaller"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Role"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The signed-in user's role."
+          },
+          "setup-needed": {
+            "description": "Whether the node has no user yet: `setup.finish` makes the first, an administrator.",
+            "type": "boolean"
+          },
+          "user": {
+            "description": "The signed-in user's name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "caller",
+          "setup-needed"
+        ],
+        "type": "object"
+      },
+      "SessionCaller": {
+        "description": "Whom the node takes a caller for.",
+        "oneOf": [
+          {
+            "const": "user",
+            "description": "A signed-in user.",
+            "type": "string"
+          },
+          {
+            "const": "local",
+            "description": "A program on the node's own machine, which needs no sign-in.",
+            "type": "string"
+          },
+          {
+            "const": "nobody",
+            "description": "Nobody the node knows: a caller who has not signed in.",
+            "type": "string"
+          }
+        ]
+      },
+      "SessionSignIn": {
+        "additionalProperties": false,
+        "description": "`session.sign-in`: signs a user in with its name and its password, and sets the session's cookie. Refused with\n`authentication` when the name or the password is wrong (`sign-in-failed`, which does not say which), and with\n`throttled` after too many failed tries for the name or from the sender (`too-many-attempts`), with the seconds\nto wait in the header `Retry-After`.",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "password"
+        ],
+        "type": "object"
+      },
+      "SessionSignOut": {
+        "additionalProperties": false,
+        "description": "`session.sign-out`: ends the session the request carries, if it carries one, and takes its cookie away.",
+        "type": "object"
+      },
+      "SessionStatus": {
+        "additionalProperties": false,
+        "description": "`session.status`: who the node takes the caller for, and whether the node waits for its first administrator.",
+        "type": "object"
+      },
       "SetFavourite": {
         "additionalProperties": false,
         "description": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away. The item is one the node\nknows or an entry of a series, as for `progress.finish`; marking another is refused with `unknown-item`. Taking a mark\naway is never refused, so that a favourite whose item is gone can be taken away. Asking for what is so already\nchanges nothing and succeeds.",
@@ -4250,6 +4350,20 @@
         ],
         "type": "object"
       }
+    },
+    "securitySchemes": {
+      "antiForgery": {
+        "description": "The session's anti-forgery token, which `session.status` gives: every command of a session sends it, with an `Origin` of the node's own address.",
+        "in": "header",
+        "name": "jukelet-anti-forgery",
+        "type": "apiKey"
+      },
+      "session": {
+        "description": "The cookie `session.sign-in` and `setup.finish` set: HTTP-only and same-site. A program on the node's own machine needs no session: what it asks without one, it asks as that machine, which may do everything.",
+        "in": "cookie",
+        "name": "jukelet-session",
+        "type": "apiKey"
+      }
     }
   },
   "info": {
@@ -4265,6 +4379,7 @@
   "paths": {
     "/api/v1/commands/account.sign-in.begin": {
       "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "account.sign-in.begin",
         "requestBody": {
           "content": {
@@ -4287,6 +4402,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4295,14 +4430,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before for it",
+        "x-permission": "administer"
       }
     },
     "/api/v1/commands/account.sign-in.finish": {
       "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "account.sign-in.finish",
         "requestBody": {
           "content": {
@@ -4325,6 +4468,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4333,14 +4496,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another",
+        "x-permission": "administer"
       }
     },
     "/api/v1/commands/account.sign-out": {
       "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "account.sign-out",
         "requestBody": {
           "content": {
@@ -4363,6 +4534,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4371,14 +4562,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`account.sign-out`: signs an account out on the node"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`account.sign-out`: signs an account out on the node",
+        "x-permission": "administer"
       }
     },
     "/api/v1/commands/config.change": {
       "post": {
+        "description": "Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.",
         "operationId": "config.change",
         "requestBody": {
           "content": {
@@ -4401,6 +4600,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4409,14 +4628,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`config.change`: change the managed layer"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`config.change`: change the managed layer",
+        "x-permission": "edit-configuration"
       }
     },
     "/api/v1/commands/counters.reset": {
       "post": {
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.",
         "operationId": "counters.reset",
         "requestBody": {
           "content": {
@@ -4439,6 +4666,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4447,14 +4694,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`counters.reset`: sets a profile's count of a counter to 0 for today, as a user who allows one more does. Refused for a counter or a profile the household does not have",
+        "x-permission": "edit-rules"
       }
     },
     "/api/v1/commands/favourite.set": {
       "post": {
+        "description": "Who may call it: A caller that may control playback, for a profile whose history it may view or a private profile it may activate.",
         "operationId": "favourite.set",
         "requestBody": {
           "content": {
@@ -4477,6 +4732,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4485,14 +4760,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away",
+        "x-permission": "control-profile"
       }
     },
     "/api/v1/commands/playback.stop": {
       "post": {
+        "description": "Who may call it: A caller that may control playback: an administrator or a member.",
         "operationId": "playback.stop",
         "requestBody": {
           "content": {
@@ -4515,6 +4798,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4523,14 +4826,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`playback.stop`: stop what Jukelet plays on an output"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`playback.stop`: stop what Jukelet plays on an output",
+        "x-permission": "control-playback"
       }
     },
     "/api/v1/commands/progress.finish": {
       "post": {
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.",
         "operationId": "progress.finish",
         "requestBody": {
           "content": {
@@ -4553,6 +4864,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4561,14 +4892,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`progress.finish`: mark an item finished for a profile (F-PRG-5)"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`progress.finish`: mark an item finished for a profile (F-PRG-5)",
+        "x-permission": "edit-rules"
       }
     },
     "/api/v1/commands/series.refresh": {
       "post": {
+        "description": "Who may call it: A caller that may edit screens, series and cards: an administrator or a member.",
         "operationId": "series.refresh",
         "requestBody": {
           "content": {
@@ -4591,6 +4930,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4599,14 +4958,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`series.refresh`: have a series listed from its source now"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`series.refresh`: have a series listed from its source now",
+        "x-permission": "edit-screens"
       }
     },
     "/api/v1/commands/series.restart": {
       "post": {
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.",
         "operationId": "series.restart",
         "requestBody": {
           "content": {
@@ -4629,6 +4996,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4637,14 +5024,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`series.restart`: start a series again for a profile: every entry it began starts from its beginning, unfinished"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`series.restart`: start a series again for a profile: every entry it began starts from its beginning, unfinished",
+        "x-permission": "edit-rules"
       }
     },
     "/api/v1/commands/series.step-back": {
       "post": {
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.",
         "operationId": "series.step-back",
         "requestBody": {
           "content": {
@@ -4667,6 +5062,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4675,14 +5090,155 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start. \"Continue series\" plays it next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it resumes first"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start. \"Continue series\" plays it next when the entries before it are finished and, in mode `resume`, no other entry was left part-way, which it resumes first",
+        "x-permission": "edit-rules"
+      }
+    },
+    "/api/v1/commands/session.sign-in": {
+      "post": {
+        "description": "Who may call it: Anyone, also a caller who has not signed in.",
+        "operationId": "session.sign-in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionSignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too many tries failed lately for the name or from the sender (`throttled`, `too-many-attempts`).",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before trying again.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {},
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`session.sign-in`: signs a user in with its name and its password, and sets the session's cookie",
+        "x-permission": "anyone"
+      }
+    },
+    "/api/v1/commands/session.sign-out": {
+      "post": {
+        "description": "Who may call it: Anyone, also a caller who has not signed in.",
+        "operationId": "session.sign-out",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionSignOut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {},
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`session.sign-out`: ends the session the request carries, if it carries one, and takes its cookie away",
+        "x-permission": "anyone"
       }
     },
     "/api/v1/commands/setup.finish": {
       "post": {
+        "description": "Who may call it: Anyone while the node has no user yet; once it has one, a signed-in caller.",
         "operationId": "setup.finish",
         "requestBody": {
           "content": {
@@ -4705,6 +5261,45 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Too many tries failed lately for the name or from the sender (`throttled`, `too-many-attempts`).",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before trying again.",
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4713,14 +5308,23 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`setup.finish`: makes the node's first user, an administrator, with the setup code the device shows"
+        "security": [
+          {},
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`setup.finish`: makes the node's first user, an administrator, with the setup code the device shows",
+        "x-permission": "setup"
       }
     },
     "/api/v1/commands/setup.show-code": {
       "post": {
+        "description": "Who may call it: Anyone while the node has no user yet; once it has one, a signed-in caller.",
         "operationId": "setup.show-code",
         "requestBody": {
           "content": {
@@ -4743,6 +5347,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4751,14 +5375,23 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a key of it is pressed, in place of what each shows; then each shows what it showed before"
+        "security": [
+          {},
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`setup.show-code`: shows the setup code on every control surface attached to the node, for two minutes or until a key of it is pressed, in place of what each shows; then each shows what it showed before",
+        "x-permission": "setup"
       }
     },
     "/api/v1/commands/station.start-mode": {
       "post": {
+        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member.",
         "operationId": "station.start-mode",
         "requestBody": {
           "content": {
@@ -4781,6 +5414,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4789,14 +5442,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`station.start-mode`: make a mode the active one of a station, in place of the one active there, as a rule's `mode.start` does",
+        "x-permission": "override-restrictions"
       }
     },
     "/api/v1/commands/station.stop-mode": {
       "post": {
+        "description": "Who may call it: A caller that may override standing restrictions: an administrator or a member.",
         "operationId": "station.stop-mode",
         "requestBody": {
           "content": {
@@ -4819,6 +5480,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4827,14 +5508,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`station.stop-mode`: end the mode active on a station, as a rule's `mode.stop` does",
+        "x-permission": "override-restrictions"
       }
     },
     "/api/v1/commands/station.switch-profile": {
       "post": {
+        "description": "Who may call it: A caller that may control playback: an administrator or a member.",
         "operationId": "station.switch-profile",
         "requestBody": {
           "content": {
@@ -4857,6 +5546,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4865,14 +5574,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.switch-profile`: make a profile the active one of a station (F-PRF-2)"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`station.switch-profile`: make a profile the active one of a station (F-PRF-2)",
+        "x-permission": "control-playback"
       }
     },
     "/api/v1/commands/surface.press": {
       "post": {
+        "description": "Who may call it: A caller that may control playback: an administrator or a member.",
         "operationId": "surface.press",
         "requestBody": {
           "content": {
@@ -4895,6 +5612,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4903,14 +5640,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`surface.press`: a key of a surface was pressed"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`surface.press`: a key of a surface was pressed",
+        "x-permission": "control-playback"
       }
     },
     "/api/v1/commands/user.create": {
       "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "user.create",
         "requestBody": {
           "content": {
@@ -4933,6 +5678,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4941,14 +5706,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`user.create`: makes a user, with no acting profile and no profiles of its own or permitted"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`user.create`: makes a user, with no acting profile and no profiles of its own or permitted",
+        "x-permission": "administer"
       }
     },
     "/api/v1/commands/user.remove": {
       "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "user.remove",
         "requestBody": {
           "content": {
@@ -4971,6 +5744,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -4979,14 +5772,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`user.remove`: takes a user away"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`user.remove`: takes a user away",
+        "x-permission": "administer"
       }
     },
     "/api/v1/commands/user.set-password": {
       "post": {
+        "description": "Who may call it: A caller that may administer the node, or a user for itself.",
         "operationId": "user.set-password",
         "requestBody": {
           "content": {
@@ -5009,6 +5810,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5017,14 +5838,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`user.set-password`: gives a user a new password in place of the one it had"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`user.set-password`: gives a user a new password in place of the one it had",
+        "x-permission": "administer-or-self"
       }
     },
     "/api/v1/commands/user.set-role": {
       "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "user.set-role",
         "requestBody": {
           "content": {
@@ -5047,6 +5876,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5055,14 +5904,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`user.set-role`: gives a user another role"
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`user.set-role`: gives a user another role",
+        "x-permission": "administer"
       }
     },
     "/api/v1/queries/account.notices": {
       "get": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "account.notices",
         "parameters": [],
         "responses": {
@@ -5076,6 +5933,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5084,14 +5961,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`account.notices`: what the node has to say about the accounts of its sources, for a person to act on"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`account.notices`: what the node has to say about the accounts of its sources, for a person to act on",
+        "x-permission": "administer"
       }
     },
     "/api/v1/queries/audit.log": {
       "get": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "audit.log",
         "parameters": [
           {
@@ -5119,6 +6003,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5127,14 +6031,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and out, and who set up the node and made, changed and took away its users"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and out, and who set up the node and made, changed and took away its users",
+        "x-permission": "administer"
       }
     },
     "/api/v1/queries/behaviour.explain": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "behaviour.explain",
         "parameters": [
           {
@@ -5230,6 +6141,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5238,14 +6169,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on, with every place of the cascade that sets one",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/config.overrides": {
       "get": {
+        "description": "Who may call it: A caller that may edit any part of the configuration.",
         "operationId": "config.overrides",
         "parameters": [],
         "responses": {
@@ -5259,6 +6197,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5267,14 +6225,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`config.overrides`: what the managed layer overrides in the layers below it, value by value"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`config.overrides`: what the managed layer overrides in the layers below it, value by value",
+        "x-permission": "edit-any"
       }
     },
     "/api/v1/queries/config.schema": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "config.schema",
         "parameters": [
           {
@@ -5299,6 +6264,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5307,14 +6292,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`config.schema`: the JSON Schema of the configuration as this node reads it, whole or one section: what each section takes, with its options, patterns, ranges and defaults",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/history.list": {
       "get": {
+        "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
         "operationId": "history.list",
         "parameters": [
           {
@@ -5372,6 +6364,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5380,14 +6392,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`history.list`: what a profile listened to, oldest first, a play to an entry"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`history.list`: what a profile listened to, oldest first, a play to an entry",
+        "x-permission": "view-profile"
       }
     },
     "/api/v1/queries/node.compatibility": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "node.compatibility",
         "parameters": [],
         "responses": {
@@ -5401,6 +6420,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5409,14 +6448,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5, ADR 0015)"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`node.compatibility`: which of the items the node knows of its sources each attached output plays (F-OUT-5, ADR 0015)",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/node.overview": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "node.overview",
         "parameters": [],
         "responses": {
@@ -5430,6 +6476,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5438,14 +6504,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/playback.now-playing": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "playback.now-playing",
         "parameters": [
           {
@@ -5468,6 +6541,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5476,14 +6569,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`playback.now-playing`: what Jukelet is playing on an output"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`playback.now-playing`: what Jukelet is playing on an output",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/profile.favourites": {
       "get": {
+        "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
         "operationId": "profile.favourites",
         "parameters": [
           {
@@ -5506,6 +6606,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5514,14 +6634,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`profile.favourites`: the favourites of a profile, the one it marked last first"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`profile.favourites`: the favourites of a profile, the one it marked last first",
+        "x-permission": "view-profile"
       }
     },
     "/api/v1/queries/rules.explain": {
       "get": {
+        "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
         "operationId": "rules.explain",
         "parameters": [
           {
@@ -5572,6 +6699,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5580,14 +6727,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`rules.explain`: what the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule",
+        "x-permission": "view-profile"
       }
     },
     "/api/v1/queries/rules.log": {
       "get": {
+        "description": "Who may call it: A caller that may view the history of every profile: an administrator.",
         "operationId": "rules.log",
         "parameters": [
           {
@@ -5637,6 +6791,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5645,14 +6819,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`rules.log`: what the household's rules did (F-RULE-6), oldest first, as the node journals it with the time service's time and its confidence: the rules that fired, each action and what became of it, the schedules skipped, the chains of rules cut, the timers that ran out, and the presses a rule restricted",
+        "x-permission": "view-every-profile"
       }
     },
     "/api/v1/queries/screen.users": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "screen.users",
         "parameters": [
           {
@@ -5675,6 +6856,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5683,14 +6884,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`screen.users`: the profiles that use a screen of the library (F-SCR-1): those that can be chosen on a station of the node and have the screen, attached to them or, without a list of screens, as every one of the library",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/series.entries": {
       "get": {
+        "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
         "operationId": "series.entries",
         "parameters": [
           {
@@ -5725,6 +6933,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5733,14 +6961,68 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`series.entries`: a series' list, after the corrections of its configuration, and, for a profile, how far it got in each entry",
+        "x-permission": "view-profile"
+      }
+    },
+    "/api/v1/queries/session.status": {
+      "get": {
+        "description": "Who may call it: Anyone, also a caller who has not signed in.",
+        "operationId": "session.status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Session"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {},
+          {
+            "session": []
+          }
+        ],
+        "summary": "`session.status`: who the node takes the caller for, and whether the node waits for its first administrator",
+        "x-permission": "anyone"
       }
     },
     "/api/v1/queries/setup.status": {
       "get": {
+        "description": "Who may call it: Anyone while the node has no user yet; once it has one, a signed-in caller.",
         "operationId": "setup.status",
         "parameters": [],
         "responses": {
@@ -5754,6 +7036,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5762,14 +7064,22 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`setup.status`: whether the node waits for its first administrator"
+        "security": [
+          {},
+          {
+            "session": []
+          }
+        ],
+        "summary": "`setup.status`: whether the node waits for its first administrator",
+        "x-permission": "setup"
       }
     },
     "/api/v1/queries/source.search": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "source.search",
         "parameters": [
           {
@@ -5863,6 +7173,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5871,14 +7201,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as it acts on a station",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/station.blocked": {
       "get": {
+        "description": "Who may call it: A caller that may view the history of every profile: an administrator.",
         "operationId": "station.blocked",
         "parameters": [
           {
@@ -5914,6 +7251,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5922,14 +7279,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`station.blocked`: the interactions a station blocked (S-09, F-RULE-5): wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence",
+        "x-permission": "view-every-profile"
       }
     },
     "/api/v1/queries/station.mode": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "station.mode",
         "parameters": [
           {
@@ -5952,6 +7316,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5960,14 +7344,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13)"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`station.mode`: the mode active on a station, if one is, and the modes of the configuration, which can be started there (F-PRF-13)",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/station.profile": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "station.profile",
         "parameters": [
           {
@@ -5990,6 +7381,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -5998,14 +7409,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`station.profile`: which profile is active on a station, and which can be chosen there"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`station.profile`: which profile is active on a station, and which can be chosen there",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/surface.screen": {
       "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
         "operationId": "surface.screen",
         "parameters": [
           {
@@ -6028,6 +7446,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6036,14 +7474,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`surface.screen`: what a surface shows now"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`surface.screen`: what a surface shows now",
+        "x-permission": "signed-in"
       }
     },
     "/api/v1/queries/user.list": {
       "get": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
         "operationId": "user.list",
         "parameters": [],
         "responses": {
@@ -6057,6 +7502,26 @@
             },
             "description": "The answer."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6065,15 +7530,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
-        "summary": "`user.list`: every user of the node, in the order of their names"
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`user.list`: every user of the node, in the order of their names",
+        "x-permission": "administer"
       }
     },
     "/api/v1/tiles/{hash}": {
       "get": {
-        "description": "The hash names the pixels, so the image at an address never changes and may be kept for ever.",
+        "description": "Who may fetch it: a signed-in caller of any role, a guest too.",
         "operationId": "tiles.get",
         "parameters": [
           {
@@ -6097,6 +7568,26 @@
             },
             "description": "The image."
           },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
           "default": {
             "content": {
               "application/json": {
@@ -6105,11 +7596,21 @@
                 }
               }
             },
-            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
           }
         },
+        "security": [
+          {
+            "session": []
+          }
+        ],
         "summary": "The image of a tile, by the hash a screen names it with"
       }
     }
-  }
+  },
+  "security": [
+    {
+      "session": []
+    }
+  ]
 }

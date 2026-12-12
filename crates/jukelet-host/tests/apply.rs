@@ -162,7 +162,7 @@ fn a_change_that_cannot_be_applied_leaves_the_node_as_it_was() {
     );
     assert_eq!(home.node.take_events(), []);
     assert_eq!(
-        home.node.overview(&Caller::local()).outputs,
+        home.node.overview(&Caller::local()).unwrap().outputs,
         [key("browser/tab")]
     );
 
@@ -307,7 +307,7 @@ fn an_output_that_leaves_the_configuration_stops_and_the_new_one_plays() {
             .is_err()
     );
     assert_eq!(
-        home.node.overview(&Caller::local()).default_output,
+        home.node.overview(&Caller::local()).unwrap().default_output,
         key("kitchen/tab")
     );
     assert_eq!(home.state("kitchen/tab"), None);

@@ -25,10 +25,16 @@ impl Drop for Demo {
 
 /// Starts `jukeletd demo` on a free port with its files in a folder of this test.
 fn start(folder: &Path) -> Demo {
+    start_with(folder, &[])
+}
+
+/// As [`start`], with more options.
+fn start_with(folder: &Path, options: &[&str]) -> Demo {
     let _ = std::fs::remove_dir_all(folder);
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
         .args(["demo", "--port", "0", "--dir"])
         .arg(folder)
+        .args(options)
         .stdout(Stdio::piped())
         .spawn()
         .expect("the program starts");
@@ -223,4 +229,32 @@ fn the_demo_keeps_running_when_nobody_reads_what_it_prints() {
         "",
     );
     assert_eq!(status, 200, "and its node still answers");
+}
+
+#[test]
+fn a_demo_that_requires_signing_in_says_its_setup_code_and_answers_nobody_else() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("demo-sign-in");
+    let mut demo = start_with(&folder, &["--require-sign-in"]);
+    let address = demo.address.clone();
+    let mut output = demo.output.take().unwrap();
+    let mut said = String::new();
+    while !said.contains("the setup code ") {
+        assert_ne!(output.read_line(&mut said).unwrap(), 0, "{said}");
+    }
+    assert!(said.contains("Every caller signs in"), "{said}");
+
+    // A program of this machine that did not sign in is nobody: it may learn that, and set the demo up.
+    let (status, body) = request(&address, "GET", "/api/v1/queries/session.status", "");
+    assert_eq!(
+        (status, body.as_str()),
+        (200, r#"{"caller":"nobody","setup-needed":true}"#)
+    );
+    let (status, body) = request(
+        &address,
+        "GET",
+        "/api/v1/queries/surface.screen?surface=deck",
+        "",
+    );
+    assert_eq!(status, 401, "{body}");
+    assert!(body.contains("not-signed-in"), "{body}");
 }

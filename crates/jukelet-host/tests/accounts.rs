@@ -64,7 +64,7 @@ fn played(events: &[Event]) -> bool {
 }
 
 fn signed_in(node: &Node) -> bool {
-    node.overview(&Caller::local()).sources[0].accounts[0].signed_in
+    node.overview(&Caller::local()).unwrap().sources[0].accounts[0].signed_in
 }
 
 /// A node that starts while the only account of a service is not signed in cannot have its items described. Their
@@ -239,7 +239,7 @@ fn a_source_without_accounts_in_the_configuration_has_none() {
     let without = SERVICE.replace("    accounts: { home: {} }\n", "");
     let config = parse(&without, "home.yaml").unwrap();
     let mut node = Node::start(&config, &plugins, None).expect("the node starts");
-    assert!(node.overview(&Caller::local()).sources.is_empty());
+    assert!(node.overview(&Caller::local()).unwrap().sources.is_empty());
     assert_eq!(said(&node, 0), "Tune");
     assert!(played(&press(&mut node, &plugins, 0)));
 }
@@ -343,7 +343,7 @@ fn accounts_that_the_source_does_not_know_are_said_once_and_marked() {
         !log.iter().any(|line| line.contains("is not signed in")),
         "no sign-in ran out: {log:?}"
     );
-    let account = &node.overview(&Caller::local()).sources[0].accounts[0];
+    let account = &node.overview(&Caller::local()).unwrap().sources[0].accounts[0];
     assert!(!account.known && !account.signed_in);
     assert_eq!(said(&node, 1), "Song, authorisation needed");
     node.advance(ACCOUNTS_EVERY);
@@ -355,7 +355,7 @@ fn accounts_that_the_source_does_not_know_are_said_once_and_marked() {
     plugins.accounts.run_out("home");
     let config = parse(SERVICE, "home.yaml").unwrap();
     let node = Node::start(&config, &plugins, None).expect("the node starts");
-    assert!(node.overview(&Caller::local()).sources[0].accounts[0].known);
+    assert!(node.overview(&Caller::local()).unwrap().sources[0].accounts[0].known);
 }
 
 /// A source that the configuration gives no accounts and whose service asks for a sign-in all the same: all its tiles
@@ -379,7 +379,7 @@ fn a_source_without_accounts_that_needs_a_sign_in_says_so_on_its_tiles_until_it_
     assert_eq!(said(&node, 1), "Song, authorisation needed");
     let song = press(&mut node, &plugins, 1);
     assert!(!played(&song), "{song:?}");
-    let overview = node.overview(&Caller::local());
+    let overview = node.overview(&Caller::local()).unwrap();
     assert_eq!(overview.sources.len(), 1);
     assert!(overview.sources[0].refuses && overview.sources[0].accounts.is_empty());
     // The key says that the press was refused; the log is not written for every press of a listener.
@@ -405,7 +405,7 @@ fn a_source_without_accounts_that_needs_a_sign_in_says_so_on_its_tiles_until_it_
         ),
         "{log}"
     );
-    assert!(node.overview(&Caller::local()).sources.is_empty());
+    assert!(node.overview(&Caller::local()).unwrap().sources.is_empty());
     assert_eq!(said(&node, 0), "Tune");
     assert!(played(&press(&mut node, &plugins, 0)));
 }
@@ -425,11 +425,11 @@ fn a_source_that_refuses_while_its_accounts_are_signed_in_says_so_on_its_tiles()
     // refused, none answered, the source as a whole asks for a sign-in.
     press(&mut node, &plugins, 2);
     node.advance(MOMENT);
-    assert!(!node.overview(&Caller::local()).sources[0].refuses);
+    assert!(!node.overview(&Caller::local()).unwrap().sources[0].refuses);
     node.advance(DESCRIBE_EVERY);
     node.advance(MOMENT);
     assert!(signed_in(&node), "as the source last said");
-    assert!(node.overview(&Caller::local()).sources[0].refuses);
+    assert!(node.overview(&Caller::local()).unwrap().sources[0].refuses);
     assert_eq!(said(&node, 1), "Song, authorisation needed");
 }
 
@@ -638,13 +638,13 @@ fn an_item_refused_for_itself_does_not_starve_the_items_after_it() {
     assert_eq!(said(&node, 0), "Rhyme, authorisation needed");
     assert_eq!(said(&node, 1), "Tune");
     assert_eq!(said(&node, 2), "First song");
-    assert!(!node.overview(&Caller::local()).sources[0].refuses);
+    assert!(!node.overview(&Caller::local()).unwrap().sources[0].refuses);
     for _ in 0..3 {
         node.advance(DESCRIBE_AGAIN);
     }
     assert_eq!(said(&node, 1), "Tune");
     assert!(played(&press(&mut node, &plugins, 1)));
-    assert!(!node.overview(&Caller::local()).sources[0].refuses);
+    assert!(!node.overview(&Caller::local()).unwrap().sources[0].refuses);
 
     // The account that can read it signs in: it is described and plays.
     plugins.accounts.sign_in("kids");
@@ -677,7 +677,7 @@ fn items_refused_for_themselves_do_not_put_their_source_out() {
     assert_eq!(said(&node, 0), "Rhyme, authorisation needed");
     assert_eq!(said(&node, 2), "Verse, authorisation needed");
     assert_eq!(said(&node, 1), "Tune");
-    let overview = node.overview(&Caller::local());
+    let overview = node.overview(&Caller::local()).unwrap();
     assert!(overview.sources.iter().all(|source| !source.refuses));
 
     // Round after round only the two refused items are asked for, and both refuse: still theirs alone.

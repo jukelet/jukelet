@@ -220,12 +220,13 @@ fn switch_to(node: &mut Node, profile: &str) {
 
 /// The accounts of the streaming service as `node.overview` gives them: each with whether it is signed in.
 fn accounts(node: &Node) -> serde_json::Value {
-    serde_json::to_value(node.overview(&Caller::local())).unwrap()["sources"].clone()
+    serde_json::to_value(node.overview(&Caller::local()).unwrap()).unwrap()["sources"].clone()
 }
 
 /// The notices about accounts as the API gives them.
 fn notices(node: &Node) -> serde_json::Value {
-    serde_json::to_value(node.account_notices(&Caller::local())).unwrap()["notices"].clone()
+    serde_json::to_value(node.account_notices(&Caller::local()).unwrap()).unwrap()["notices"]
+        .clone()
 }
 
 /// The time of [`Noon`], in seconds since 1970.
@@ -544,14 +545,18 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
     node.advance(ACCOUNTS_EVERY);
     assert_eq!(node.take_log(), [] as [&str; 0]);
     let kinds = |node: &Node| -> Vec<(String, String)> {
-        (node.account_notices(&Caller::local()).notices.iter())
-            .map(|notice| {
-                let kind = serde_json::to_value(notice.kind).unwrap();
-                (notice.account.clone(), kind.as_str().unwrap().to_owned())
-            })
-            .collect()
+        (node
+            .account_notices(&Caller::local())
+            .unwrap()
+            .notices
+            .iter())
+        .map(|notice| {
+            let kind = serde_json::to_value(notice.kind).unwrap();
+            (notice.account.clone(), kind.as_str().unwrap().to_owned())
+        })
+        .collect()
     };
-    let noticed = node.account_notices(&Caller::local()).notices;
+    let noticed = node.account_notices(&Caller::local()).unwrap().notices;
     assert_eq!(
         kinds(&node),
         [
@@ -576,7 +581,7 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
         Some("the clock was not synchronised at the sign-in"),
     );
     node.advance(ACCOUNTS_EVERY);
-    let noticed = node.account_notices(&Caller::local()).notices;
+    let noticed = node.account_notices(&Caller::local()).unwrap().notices;
     assert_eq!(
         kinds(&node),
         [("kids".to_owned(), "sign-in-end-unknown".to_owned())]
@@ -718,14 +723,14 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
     // What the accounts of the configuration use is not listed.
     keeping.keep("streaming", "family", false);
     keeping.keep("streaming", "kids", false);
-    assert_eq!(node.account_notices(&Caller::local()).notices, []);
+    assert_eq!(node.account_notices(&Caller::local()).unwrap().notices, []);
 
     // An account that was taken out, a source that was taken out or given another key, and what is kept for an
     // account of another app than its source runs with now.
     keeping.keep("streaming", "guests", false);
     keeping.keep("music", "family", false);
     keeping.0.borrow_mut()[1].of_another_app = true;
-    let noticed = node.account_notices(&Caller::local()).notices;
+    let noticed = node.account_notices(&Caller::local()).unwrap().notices;
     let said: Vec<_> = (noticed.iter())
         .map(|notice| {
             let kind = serde_json::to_value(notice.kind).unwrap();
@@ -770,7 +775,7 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
     // While what is kept cannot be read no such notice is given: the log says so once, and once when it is over.
     *keeping.1.borrow_mut() = Some("the made-up file is not readable".into());
     node.advance(ACCOUNTS_EVERY * 3);
-    assert_eq!(node.account_notices(&Caller::local()).notices, []);
+    assert_eq!(node.account_notices(&Caller::local()).unwrap().notices, []);
     assert_eq!(
         node.take_log(),
         [
@@ -784,7 +789,13 @@ fn a_kept_sign_in_that_nothing_uses_is_listed_and_removed_on_request() {
         node.take_log(),
         ["what is kept of sign-ins can be read again"]
     );
-    assert_eq!(node.account_notices(&Caller::local()).notices.len(), 3);
+    assert_eq!(
+        node.account_notices(&Caller::local())
+            .unwrap()
+            .notices
+            .len(),
+        3
+    );
 
     // Signed out, each is removed: by the node itself where no source runs for it, and through its source where
     // one does.

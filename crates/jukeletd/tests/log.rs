@@ -56,7 +56,7 @@ impl Drop for Running {
 /// lines of its log as they come.
 fn start(file: &Path, arguments: &[&str]) -> (Running, String, Receiver<String>) {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0"])
+        .args(["run", "--loopback", "--port", "0"])
         .args(arguments)
         .arg(file)
         .stdout(Stdio::piped())

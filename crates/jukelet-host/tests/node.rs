@@ -415,7 +415,7 @@ fn an_unplugged_surface_comes_back_with_what_the_node_shows_now() {
         home.node.take_events(),
         [Event::SurfaceDetached { surface }]
     );
-    assert_eq!(home.node.overview(&Caller::local()).surfaces, []);
+    assert_eq!(home.node.overview(&Caller::local()).unwrap().surfaces, []);
     home.tick();
     assert_eq!(playing(&home), Some((item("sam/1"), State::Playing)));
     assert_eq!(home.key(0, 0), None, "an unplugged deck shows nothing");
@@ -428,7 +428,7 @@ fn an_unplugged_surface_comes_back_with_what_the_node_shows_now() {
         matches!(home.node.take_events()[..], [Event::SurfaceAttached { surface: back }] if back != surface)
     );
     assert_eq!(
-        home.node.overview(&Caller::local()).surfaces,
+        home.node.overview(&Caller::local()).unwrap().surfaces,
         ["deck".parse().unwrap()]
     );
     assert_eq!(

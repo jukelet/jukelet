@@ -937,6 +937,7 @@ fn the_overview_names_every_station_and_each_answers_for_itself() {
     let node = Node::start(&config, &plugins, None).unwrap();
     let names: Vec<String> = node
         .overview(&Caller::local())
+        .unwrap()
         .stations
         .iter()
         .map(ToString::to_string)
@@ -1571,8 +1572,11 @@ fn every_operation_of_the_api_is_performed_by_its_name() {
         }
         let asked = reason(node.operate_for_integration(&bridge, other, name, "{}"));
         assert_eq!(asked.as_deref(), Some("not-for-integrations"), "'{name}'");
-        // The operations of users and of the setup are the server's.
-        if name.starts_with("user.") || name.starts_with("setup.") {
+        // The operations of users, of sessions and of the setup are the server's.
+        if ["user.", "session.", "setup."]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
             continue;
         }
         let answer = node.operate(&Caller::local(), kind, name, r#""a text""#);
@@ -1934,7 +1938,7 @@ fn an_integration_that_panics_is_made_anew_after_a_wait() {
         ]
     );
     assert_eq!(
-        node.overview(&Caller::local()).failed,
+        node.overview(&Caller::local()).unwrap().failed,
         [FailedInstance {
             kind: InstanceKind::Integration,
             name: "bridge".into(),
@@ -1963,7 +1967,7 @@ fn an_integration_that_panics_is_made_anew_after_a_wait() {
         (handed.iter()).any(|event| event.contains("surface-changed")),
         "{handed:?}"
     );
-    assert_eq!(node.overview(&Caller::local()).failed, []);
+    assert_eq!(node.overview(&Caller::local()).unwrap().failed, []);
     // It acts for the household again.
     second.borrow_mut().send(
         Kind::Command,
@@ -2005,7 +2009,7 @@ fn an_integration_that_keeps_failing_is_given_up() {
         matches!(lines.as_slice(), [line] if line.contains("It failed 5 times within 10 minutes and is not made anew")),
         "{lines:?}"
     );
-    let failed = node.overview(&Caller::local()).failed;
+    let failed = node.overview(&Caller::local()).unwrap().failed;
     assert!(
         matches!(
             failed.as_slice(),
@@ -2030,13 +2034,13 @@ fn an_integration_that_keeps_failing_is_given_up() {
     let elsewhere = parse(&elsewhere, "home.yaml").unwrap();
     assert_eq!(node.apply(&elsewhere, &plugins), Ok(true));
     assert!(Rc::ptr_eq(&plugins.bridge(), &before));
-    assert_eq!(node.overview(&Caller::local()).failed, failed);
+    assert_eq!(node.overview(&Caller::local()).unwrap().failed, failed);
 
     // A change of its settings makes it anew, and its failures count from none.
     let changed = parse(&bridged(", settings: { again: true }"), "home.yaml").unwrap();
     assert_eq!(node.apply(&changed, &plugins), Ok(true));
     assert!(!Rc::ptr_eq(&plugins.bridge(), &before));
-    assert_eq!(node.overview(&Caller::local()).failed, []);
+    assert_eq!(node.overview(&Caller::local()).unwrap().failed, []);
 }
 
 /// A node whose integration 'bridge', with the secret 'broker-password' in its settings, panicked in its turn and
@@ -2077,7 +2081,7 @@ fn what_a_failed_integration_said_is_shown_without_secrets() {
         matches!(lines.as_slice(), [line] if line.contains(shown)),
         "{lines:?}"
     );
-    let failed = node.overview(&Caller::local()).failed;
+    let failed = node.overview(&Caller::local()).unwrap().failed;
     assert_eq!(
         (failed.iter())
             .map(|failed| failed.failure.as_str())
@@ -2097,7 +2101,7 @@ fn what_a_failed_plugin_said_is_bounded_in_the_overview() {
         matches!(lines.as_slice(), [line] if line.contains(&said)),
         "{lines:?}"
     );
-    let failed = node.overview(&Caller::local()).failed;
+    let failed = node.overview(&Caller::local()).unwrap().failed;
     let [failed] = failed.as_slice() else {
         panic!("{failed:?}");
     };
@@ -2113,7 +2117,10 @@ fn an_integration_is_not_told_what_a_failed_plugin_said() {
     let said = "the profile 'made-up-private-profile' was not expected";
     let (mut node, _plugins, _folder) = bridge_that_said(said);
     let bridge: ConfigKey = "bridge".parse().unwrap();
-    let failed = node.overview(&Caller::integration(bridge.clone())).failed;
+    let failed = node
+        .overview(&Caller::integration(bridge.clone()))
+        .unwrap()
+        .failed;
     assert!(
         matches!(failed.as_slice(), [FailedInstance { kind: InstanceKind::Integration, name, failure, .. }]
             if name == "bridge" && failure == "not shown to an integration"),
@@ -2130,7 +2137,7 @@ fn an_integration_is_not_told_what_a_failed_plugin_said() {
         "{asked}"
     );
     // A person who may see the node is told it.
-    let failed = node.overview(&Caller::local()).failed;
+    let failed = node.overview(&Caller::local()).unwrap().failed;
     assert!(
         failed[0].failure.contains("made-up-private-profile"),
         "{failed:?}"

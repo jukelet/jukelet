@@ -92,6 +92,9 @@ fn every_operation_has_its_path_and_its_method() {
             "series.refresh",
             "series.restart",
             "series.step-back",
+            "session.sign-in",
+            "session.sign-out",
+            "session.status",
             "setup.finish",
             "setup.show-code",
             "setup.status",
@@ -129,7 +132,52 @@ fn every_operation_has_its_path_and_its_method() {
                 .is_some_and(|summary| !summary.is_empty()),
             "{name} has a summary"
         );
+        // Who may call it, and how it is refused: every operation can be refused before it is read, and every one
+        // that is not open to anyone answers a caller who has not signed in.
+        assert!(
+            path[method]["description"]
+                .as_str()
+                .is_some_and(|said| said.starts_with("Who may call it: ")),
+            "{name} says who may call it"
+        );
+        assert!(path[method]["x-permission"].is_string(), "{name}");
+        assert!(path[method]["responses"]["403"].is_object(), "{name}");
+        let open = path[method]["x-permission"] == "anyone";
+        assert_eq!(
+            path[method]["responses"]["401"].is_object(),
+            !open,
+            "{name}"
+        );
+        assert!(path[method]["security"].is_array(), "{name}");
     }
+    let throttled: Vec<&String> = (document["paths"].as_object().unwrap().iter())
+        .filter(|(_, path)| {
+            path.as_object()
+                .unwrap()
+                .values()
+                .any(|method| method["responses"]["429"].is_object())
+        })
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(
+        throttled,
+        [
+            "/api/v1/commands/session.sign-in",
+            "/api/v1/commands/setup.finish"
+        ]
+    );
+    let schemes = &document["components"]["securitySchemes"];
+    assert_eq!(
+        (&schemes["session"]["in"], &schemes["session"]["name"]),
+        (&"cookie".into(), &"jukelet-session".into())
+    );
+    assert_eq!(
+        (
+            &schemes["antiForgery"]["in"],
+            &schemes["antiForgery"]["name"]
+        ),
+        (&"header".into(), &"jukelet-anti-forgery".into())
+    );
 }
 
 #[test]

@@ -19,9 +19,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: jukeletd demo [--port <port>] [--dir <folder>]
-       jukeletd run <configuration> [--state <folder>] [--port <port>] [--media <address>:<port>]
-                    [--hooks <address>:<port>]
+Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in]
+       jukeletd run <configuration> [--state <folder>] [--port <port>] [--loopback]
+                    [--media <address>:<port>] [--hooks <address>:<port>]
                     [--untrusted-clock]
        jukeletd pin <profile> --state <folder> [--clear]
        jukeletd secret <name> --state <folder> [--clear]
@@ -34,10 +34,17 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
        jukeletd --version
        Every command also takes --log-time <on|off> and --detailed-log.
 
-  demo           Start a node with simulated devices and generated sound.
+  demo           Start a node with simulated devices and generated sound, for this machine only. A program
+                 or a browser of this machine may do everything there without signing in.
+  --require-sign-in
+                 Have every caller of the demo sign in, a browser of this machine too, as one of the local
+                 network must on a node that runs; the setup code of its first user is printed.
   run            Start a node with a configuration and the devices of this machine. The configuration is
                  a file, or a folder with every *.yaml and *.yml file in and below it. An edit to it is
-                 applied while the node runs, or reported and left out if it is not valid.
+                 applied while the node runs, or reported and left out if it is not valid. Its WebUI and
+                 API answer this machine and its local network: a person there signs in with a name and
+                 a password; a program of this machine may do everything without. A node without users
+                 prints a setup code, with which the first, an administrator, is made in the WebUI.
   --state <folder>
                  Where the node keeps what it writes itself: managed.yaml, the changes made through
                  the panel and the API, which override the configuration value by value, packs,
@@ -49,7 +56,9 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>]
                  configuration folder, or below a folder there whose name starts with a dot.
   --managed <file>
                  That one file by its own path, in place of managed.yaml in --state.
-  --port <port>  The port of the API on this machine (default 7878; 0 picks a free one).
+  --port <port>  The port of the WebUI and the API (default 7878; 0 picks a free one).
+  --loopback     Serve the WebUI and the API to this machine only, on its loopback address, as before
+                 the first user is set up on a machine that others share.
   --media <address>:<port>
                  Serve the local files the node hands to network speakers at this address of the local
                  network too, and nothing else there; 0.0.0.0 is every interface, named to the speakers by
@@ -154,6 +163,8 @@ enum Command {
     Demo {
         port: u16,
         folder: Option<PathBuf>,
+        /// Whether a caller of this machine signs in too.
+        require_sign_in: bool,
     },
     Run {
         files: PathBuf,
@@ -161,6 +172,8 @@ enum Command {
         state: Option<PathBuf>,
         managed: Option<PathBuf>,
         port: u16,
+        /// Whether the API serves this machine only.
+        loopback: bool,
         media: Option<std::net::SocketAddr>,
         hooks: Option<std::net::SocketAddr>,
         /// Whether the machine's clock is never to be trusted (D44 of the plan of 0.3).
@@ -218,10 +231,11 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
         None | Some("--help" | "-h" | "help") => Ok(Command::Help),
         Some("--version" | "-V") => Ok(Command::Version),
         Some("demo") => {
-            let (mut port, mut folder) = (7878, None);
+            let (mut port, mut folder, mut require_sign_in) = (7878, None, false);
             while let Some(option) = arguments.next() {
                 let mut value = || arguments.next().ok_or(format!("{option} needs a value"));
                 match option {
+                    "--require-sign-in" => require_sign_in = true,
                     "--port" => {
                         let text = value()?;
                         port = text
@@ -232,7 +246,11 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     other => return Err(format!("demo has no option '{other}'")),
                 }
             }
-            Ok(Command::Demo { port, folder })
+            Ok(Command::Demo {
+                port,
+                folder,
+                require_sign_in,
+            })
         }
         Some(command @ ("pin" | "secret" | "hook")) => {
             let (mut profile, mut state, mut clear) = (None, None, false);
@@ -412,9 +430,10 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
         Some("run") => {
             let (mut port, mut file, mut managed, mut state, mut media, mut hooks) =
                 (7878, None, None, None, None, None);
-            let mut untrusted_clock = false;
+            let (mut untrusted_clock, mut loopback) = (false, false);
             while let Some(argument) = arguments.next() {
                 match argument {
+                    "--loopback" => loopback = true,
                     "--managed" => {
                         let path = arguments.next().ok_or("--managed needs a value")?;
                         managed = Some(PathBuf::from(path));
@@ -469,6 +488,7 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 state,
                 managed,
                 port,
+                loopback,
                 media,
                 hooks,
                 untrusted_clock,
@@ -569,8 +589,12 @@ fn main() -> ExitCode {
     match parsed {
         Ok(Command::Help) => print!("{USAGE}"),
         Ok(Command::Version) => println!("jukeletd {}", env!("CARGO_PKG_VERSION")),
-        Ok(Command::Demo { port, folder }) => {
-            if let Err(problems) = demo::run(port, folder) {
+        Ok(Command::Demo {
+            port,
+            folder,
+            require_sign_in,
+        }) => {
+            if let Err(problems) = demo::run(port, folder, require_sign_in) {
                 for problem in problems {
                     say(&problem);
                 }
@@ -582,6 +606,7 @@ fn main() -> ExitCode {
             state,
             managed,
             port,
+            loopback,
             media,
             hooks,
             untrusted_clock,
@@ -590,7 +615,7 @@ fn main() -> ExitCode {
                 &files,
                 state.as_deref(),
                 managed.as_deref(),
-                port,
+                (port, loopback),
                 (media, hooks),
                 untrusted_clock,
             ) {
@@ -770,7 +795,7 @@ fn user_password(name: &str, state: &std::path::Path) -> Result<(), String> {
         .map_err(|problems| format!("nothing was changed: {}", problems.join("; ")))?;
     let mut entry = None;
     let mut untraced = None;
-    let set = users.set_password_traced(name, &password, &mut || {
+    let set = users.set_password_traced(name, &password, None, &mut || {
         let given = Audited::UserPasswordSet { user: name.into() };
         match audit::write_local(&mut trail, given) {
             Ok(position) => {
@@ -804,7 +829,7 @@ fn user_password(name: &str, state: &std::path::Path) -> Result<(), String> {
         }
         (Err(refused), None, None) => return Err(refused.to_string()),
     }
-    println!("The user '{name}' has a new password.");
+    println!("The user '{name}' has a new password; its sessions have ended.");
     Ok(())
 }
 
@@ -912,14 +937,24 @@ mod tests {
             command("demo"),
             Ok(Command::Demo {
                 port: 7878,
-                folder: None
+                folder: None,
+                require_sign_in: false,
             })
         );
         assert_eq!(
             command("demo --dir /tmp/jukelet --port 0"),
             Ok(Command::Demo {
                 port: 0,
-                folder: Some("/tmp/jukelet".into())
+                folder: Some("/tmp/jukelet".into()),
+                require_sign_in: false,
+            })
+        );
+        assert_eq!(
+            command("demo --require-sign-in --port 0"),
+            Ok(Command::Demo {
+                port: 0,
+                folder: None,
+                require_sign_in: true,
             })
         );
         assert_eq!(command("demo --port"), Err("--port needs a value".into()));
@@ -943,6 +978,7 @@ mod tests {
                 state: None,
                 managed: None,
                 port: 7878,
+                loopback: false,
                 media: None,
                 hooks: None,
                 untrusted_clock: false,
@@ -955,6 +991,20 @@ mod tests {
                 state: None,
                 managed: Some("state/managed.yaml".into()),
                 port: 0,
+                loopback: false,
+                media: None,
+                hooks: None,
+                untrusted_clock: false,
+            })
+        );
+        assert_eq!(
+            command("run home.yaml --loopback"),
+            Ok(Command::Run {
+                files: "home.yaml".into(),
+                state: None,
+                managed: None,
+                port: 7878,
+                loopback: true,
                 media: None,
                 hooks: None,
                 untrusted_clock: false,
@@ -967,6 +1017,7 @@ mod tests {
                 state: None,
                 managed: None,
                 port: 7878,
+                loopback: false,
                 media: None,
                 hooks: None,
                 untrusted_clock: true,
@@ -979,6 +1030,7 @@ mod tests {
                 state: None,
                 managed: None,
                 port: 7878,
+                loopback: false,
                 media: Some("0.0.0.0:7879".parse().unwrap()),
                 hooks: None,
                 untrusted_clock: false,
@@ -999,6 +1051,7 @@ mod tests {
                 state: Some("/var/lib/jukelet".into()),
                 managed: Some("/var/lib/jukelet/managed.yaml".into()),
                 port: 7878,
+                loopback: false,
                 media: None,
                 hooks: None,
                 untrusted_clock: false,
@@ -1011,6 +1064,7 @@ mod tests {
                 state: Some("state".into()),
                 managed: Some("elsewhere.yaml".into()),
                 port: 7878,
+                loopback: false,
                 media: None,
                 hooks: None,
                 untrusted_clock: false,

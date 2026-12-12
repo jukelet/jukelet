@@ -98,6 +98,9 @@ serde_urlencoded = "0.7.1"
 wasm-bindgen = "0.2.130"
 web-time = "1.1.0"
 sha2 = { version = "0.11.2", default-features = false }
+# Opens the API's listener on every interface of both families, which the standard library cannot ask for. Already in
+# the build through tokio.
+socket2 = { version = "0.6.5", default-features = false }
 syn = { version = "2", default-features = false, features = ["full", "parsing"] }
 tokio = { version = "1.54.1", default-features = false, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7.20", default-features = false, features = ["io"] }

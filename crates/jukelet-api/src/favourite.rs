@@ -1,7 +1,7 @@
 //! Favourites (F-ACT-14): the items a profile marked as its own, kept on the node, and the command with which
 //! a user marks one or takes the mark away without a device.
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -19,6 +19,7 @@ pub struct Favourites {
 impl Operation for Favourites {
     const NAME: &'static str = "profile.favourites";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
     type Output = FavouriteList;
 }
 
@@ -61,5 +62,6 @@ pub struct SetFavourite {
 impl Operation for SetFavourite {
     const NAME: &'static str = "favourite.set";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlProfile;
     type Output = ();
 }

@@ -4,7 +4,7 @@
 //! what is changed through this API goes to the layer `managed`, which lies over the files and overrides them
 //! value by value. A change here never rewrites a file.
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use schemars::JsonSchema;
@@ -24,6 +24,7 @@ pub struct Change {
 impl Operation for Change {
     const NAME: &'static str = "config.change";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::EditConfiguration;
     type Output = ();
 }
 
@@ -51,6 +52,7 @@ pub struct Overrides {}
 impl Operation for Overrides {
     const NAME: &'static str = "config.overrides";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::EditAny;
     type Output = Overridden;
 }
 
@@ -69,6 +71,7 @@ pub struct Schema {
 impl Operation for Schema {
     const NAME: &'static str = "config.schema";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     /// A JSON Schema of draft 2020-12.
     type Output = Value;
 }

@@ -56,7 +56,7 @@ fn start(file: &Path) -> (Running, String) {
 /// Starts `jukeletd run` with these arguments on a free port.
 fn start_with(arguments: &[&std::ffi::OsStr]) -> (Running, String) {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0"])
+        .args(["run", "--loopback", "--port", "0"])
         .args(arguments)
         .stdout(Stdio::piped())
         .spawn()
@@ -157,7 +157,7 @@ fn a_node_runs_from_a_folder_of_documents_and_a_managed_file() {
 fn a_configuration_that_is_missing_or_wrong_is_reported_and_nothing_runs() {
     let run = |file: &Path| {
         let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-            .args(["run", "--port", "0"])
+            .args(["run", "--loopback", "--port", "0"])
             .arg(file)
             .output()
             .expect("the program starts");
@@ -217,7 +217,7 @@ fn every_stream_deck_is_one_surface() {
     );
     let (_, file) = folder("run-twice", &twice);
     let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0"])
+        .args(["run", "--loopback", "--port", "0"])
         .arg(&file)
         .output()
         .expect("the program starts");
@@ -235,7 +235,7 @@ fn the_stream_deck_plugin_takes_no_settings() {
     );
     let (_, file) = folder("run-settings", &configuration);
     let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0"])
+        .args(["run", "--loopback", "--port", "0"])
         .arg(&file)
         .output()
         .expect("the program starts");
@@ -257,7 +257,7 @@ fn the_radio_source_checks_its_stations() {
         let configuration = CONFIGURATION.replacen("sources:\n", &source, 1);
         let (_, file) = folder("run-radio", &configuration);
         let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-            .args(["run", "--port", "0"])
+            .args(["run", "--loopback", "--port", "0"])
             .arg(&file)
             .output()
             .expect("the program starts");
@@ -286,7 +286,7 @@ fn the_radio_source_checks_its_stations() {
         &CONFIGURATION.replacen("sources:\n", source, 1),
     );
     let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0"])
+        .args(["run", "--loopback", "--port", "0"])
         .arg(&file)
         .output()
         .expect("the program starts");
@@ -303,7 +303,7 @@ fn the_podcast_source_checks_its_feeds() {
         let configuration = CONFIGURATION.replacen("sources:\n", &source, 1);
         let (_, file) = folder("run-podcasts", &configuration);
         let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-            .args(["run", "--port", "0"])
+            .args(["run", "--loopback", "--port", "0"])
             .arg(&file)
             .output()
             .expect("the program starts");
@@ -363,7 +363,7 @@ fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
     newer.pragma_update(None, "user_version", 99).unwrap();
     drop(newer);
     let refused = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0"])
+        .args(["run", "--loopback", "--port", "0"])
         .arg(&file)
         .arg("--state")
         .arg(&state)
@@ -389,6 +389,7 @@ fn a_node_keeps_its_state_in_a_database_in_its_state_folder() {
 fn a_node_without_users_says_its_setup_code() {
     let (folder, file) = folder("run-setup", CONFIGURATION);
     let state = folder.join(".state/node");
+    // Without --loopback, as a household runs it: the local network reaches it too.
     let run = || {
         let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
             .args(["run", "--port", "0"])
@@ -419,6 +420,10 @@ fn a_node_without_users_says_its_setup_code() {
     };
 
     let (said, log) = run();
+    assert!(
+        said.contains("\n  The local network reaches it at "),
+        "{said}"
+    );
     let line = (said.lines())
         .find(|line| line.starts_with("No one is set up yet."))
         .unwrap_or_else(|| panic!("{said}"));
@@ -523,7 +528,7 @@ fn a_virtual_surface_is_named_by_its_id() {
     );
     let (_, file) = folder("run-surface-id-wrong", &wrong);
     let output = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0"])
+        .args(["run", "--loopback", "--port", "0"])
         .arg(&file)
         .output()
         .expect("the program starts");

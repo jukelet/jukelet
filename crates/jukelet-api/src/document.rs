@@ -21,12 +21,13 @@ use crate::rules;
 use crate::screen::Users;
 use crate::search::Search;
 use crate::series::{Entries, Finish, Refresh, Restart, StepBack};
+use crate::session::{ANTI_FORGERY, COOKIE, SessionSignIn, SessionSignOut, SessionStatus};
 use crate::setup::{FinishSetup, SetupStatus, ShowSetupCode};
 use crate::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use crate::stream::{Message, Subscribe};
 use crate::surface::{Press, Screen};
 use crate::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
-use crate::{Kind, Operation, VERSION};
+use crate::{Kind, Operation, Permission, VERSION};
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec;
@@ -39,6 +40,8 @@ use serde_json::{Map, Value, json};
 pub struct Described {
     pub name: &'static str,
     pub kind: Kind,
+    /// Who may call it.
+    pub permission: Permission,
     /// The schema of what the operation takes: the body of a command, the parameters of a query.
     pub input: Value,
     /// The schema of what it answers with.
@@ -49,6 +52,7 @@ fn describe<O: Operation>(schemas: &mut SchemaGenerator) -> Described {
     Described {
         name: O::NAME,
         kind: O::KIND,
+        permission: O::PERMISSION,
         input: schemas.subschema_for::<O>().to_value(),
         output: schemas.subschema_for::<O::Output>().to_value(),
     }
@@ -92,6 +96,9 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Refresh>(schemas),
         describe::<Restart>(schemas),
         describe::<StepBack>(schemas),
+        describe::<SessionSignIn>(schemas),
+        describe::<SessionSignOut>(schemas),
+        describe::<SessionStatus>(schemas),
         describe::<SetupStatus>(schemas),
         describe::<ShowSetupCode>(schemas),
         describe::<FinishSetup>(schemas),
@@ -113,6 +120,19 @@ pub fn names() -> Vec<(&'static str, Kind)> {
         .map(|operation| (operation.name, operation.kind))
         .collect()
 }
+
+/// The name, the kind and the permission of every operation, for code that checks callers.
+pub fn permissions() -> Vec<(&'static str, Kind, Permission)> {
+    let operations = operations(&mut generator());
+    operations
+        .into_iter()
+        .map(|operation| (operation.name, operation.kind, operation.permission))
+        .collect()
+}
+
+/// The operations whose failed tries are counted, and which are refused for a while after too many: a sign-in and
+/// the entry of the setup code.
+pub const THROTTLED: [&str; 2] = [SessionSignIn::NAME, FinishSetup::NAME];
 
 /// A schema generator whose references point into the documents' shared schemas.
 fn generator() -> SchemaGenerator {
@@ -160,10 +180,35 @@ pub fn openapi() -> Value {
 
     let failure = json!({
         "description": "The operation was not carried out. The kind of the error decides the status: \
-                        validation 400, permission and restriction 403, not-playable 422, conflict 409, \
-                        confirmation-pending 202, unavailable 503.",
+                        validation 400, authentication 401, permission and restriction 403, not-playable 422, \
+                        conflict 409, throttled 429, confirmation-pending 202, unavailable 503.",
+        "content": content(error.clone()),
+    });
+    let not_signed_in = json!({
+        "description": "The caller has not signed in, and the operation is not open to a caller who has not \
+                        (`authentication`, `not-signed-in`).",
+        "content": content(error.clone()),
+    });
+    let refused = json!({
+        "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as \
+                        `administration-needed`); or the request was refused before it was read: it did not come \
+                        from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), \
+                        it names a host that is not a local one or comes from a page of another site \
+                        (`foreign-origin`), or a command of a session lacks the session's anti-forgery token \
+                        (`anti-forgery`).",
+        "content": content(error.clone()),
+    });
+    let throttled = json!({
+        "description": "Too many tries failed lately for the name or from the sender (`throttled`, \
+                        `too-many-attempts`).",
+        "headers": { "Retry-After": {
+            "description": "The seconds to wait before trying again.",
+            "schema": { "type": "integer", "minimum": 1 },
+        }},
         "content": content(error),
     });
+    let session = json!({ "session": [] });
+    let command = json!({ "session": [], "antiForgery": [] });
     let mut paths = Map::new();
     for operation in &operations {
         let folder = match operation.kind {
@@ -176,11 +221,40 @@ pub fn openapi() -> Value {
             described.insert("summary".into(), json!(summary));
         }
         described.insert(
-            "responses".into(),
-            json!({
-                "200": { "description": "The answer.", "content": content(operation.output.clone()) },
-                "default": failure,
-            }),
+            "description".into(),
+            json!(format!(
+                "Who may call it: {}",
+                operation.permission.described()
+            )),
+        );
+        described.insert("x-permission".into(), json!(operation.permission.word()));
+        let mut responses = Map::new();
+        responses.insert(
+            "200".into(),
+            json!({ "description": "The answer.", "content": content(operation.output.clone()) }),
+        );
+        if operation.permission != Permission::Anyone {
+            responses.insert("401".into(), not_signed_in.clone());
+        }
+        responses.insert("403".into(), refused.clone());
+        if THROTTLED.contains(&operation.name) {
+            responses.insert("429".into(), throttled.clone());
+        }
+        responses.insert("default".into(), failure.clone());
+        described.insert("responses".into(), Value::Object(responses));
+        // A session's command carries its anti-forgery token; an operation open to anyone needs neither, and a
+        // program on the node's own machine needs neither for any operation (the schemes say so).
+        let signed = match operation.kind {
+            Kind::Command => command.clone(),
+            Kind::Query => session.clone(),
+        };
+        let open = matches!(operation.permission, Permission::Anyone | Permission::Setup);
+        described.insert(
+            "security".into(),
+            match open {
+                true => json!([{}, signed]),
+                false => json!([signed]),
+            },
         );
         let method = match operation.kind {
             Kind::Command => {
@@ -206,11 +280,15 @@ pub fn openapi() -> Value {
             "description": "The hash names the pixels, so the image at an address never changes and may be \
                             kept for ever.",
             "parameters": [{ "name": "hash", "in": "path", "required": true, "schema": { "type": "string" } }],
+            "description": "Who may fetch it: a signed-in caller of any role, a guest too.",
+            "security": [session],
             "responses": {
                 "200": {
                     "description": "The image.",
                     "content": { "image/png": { "schema": { "type": "string", "contentMediaType": "image/png" } } },
                 },
+                "401": not_signed_in,
+                "403": refused,
                 "default": failure,
             },
         }}),
@@ -225,7 +303,27 @@ pub fn openapi() -> Value {
             json!({ "name": LICENCE, "identifier": LICENCE }),
         ),
         "paths": paths,
-        "components": { "schemas": schemas },
+        "security": [{ "session": [] }],
+        "components": {
+            "schemas": schemas,
+            "securitySchemes": {
+                "session": {
+                    "type": "apiKey",
+                    "in": "cookie",
+                    "name": COOKIE,
+                    "description": "The cookie `session.sign-in` and `setup.finish` set: HTTP-only and same-site. \
+                                    A program on the node's own machine needs no session: what it asks without \
+                                    one, it asks as that machine, which may do everything.",
+                },
+                "antiForgery": {
+                    "type": "apiKey",
+                    "in": "header",
+                    "name": ANTI_FORGERY,
+                    "description": "The session's anti-forgery token, which `session.status` gives: every command \
+                                    of a session sends it, with an `Origin` of the node's own address.",
+                },
+            },
+        },
     })
 }
 
@@ -262,7 +360,9 @@ pub fn asyncapi() -> Value {
         "info": info(
             "Jukelet event stream",
             "The WebSocket of a Jukelet node (ADR 0007). A client sends a subscription, receives the current \
-             state of what it follows, and then every change. Messages are JSON text frames.",
+             state of what it follows, and then every change. Messages are JSON text frames. Who may open it: a \
+             signed-in caller of any role, with the session's cookie and an `Origin` of the node's own address, or \
+             a program on the node's own machine.",
             // AsyncAPI 3.0 has no SPDX field in its licence object; OpenAPI 3.1 has.
             json!({ "name": LICENCE }),
         ),

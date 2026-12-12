@@ -168,7 +168,7 @@ impl Node {
     /// Performs the operation of the API with this name and kind, with its input as JSON, as `caller` asked for it;
     /// the answer is the operation's output as JSON, `null` for a command that returns nothing, or the API's error. A
     /// name the API does not have, or not of that kind, is refused as the HTTP server refuses it. The operations of
-    /// users and of the setup are not among them: the server performs those with what it keeps of users.
+    /// users, of sessions and of the setup are not among them: the server performs those with what it keeps of users.
     pub fn operate(
         &mut self,
         caller: &Caller,
@@ -227,11 +227,11 @@ impl Node {
             (Kind::Query, rules::Log::NAME) => self.rules_log(caller, &read(input)?).map(json),
             (Kind::Query, Compatibility::NAME) => {
                 read::<Compatibility>(input)?;
-                Ok(json(self.compatibility(caller)))
+                self.compatibility(caller).map(json)
             }
             (Kind::Query, Overview::NAME) => {
                 read::<Overview>(input)?;
-                Ok(json(self.overview(caller)))
+                self.overview(caller).map(json)
             }
             (Kind::Query, audit::Log::NAME) => self.audit_log(caller, &read(input)?).map(json),
             (Kind::Query, history::List::NAME) => {
@@ -239,7 +239,7 @@ impl Node {
             }
             (Kind::Query, Notices::NAME) => {
                 read::<Notices>(input)?;
-                Ok(json(self.account_notices(caller)))
+                self.account_notices(caller).map(json)
             }
             (kind, name) => Err(Error {
                 kind: ErrorKind::Validation,

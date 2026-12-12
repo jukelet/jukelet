@@ -1,0 +1,282 @@
+//! Signing in and out (ADR 0023), which the server answers itself: a session is the server's business, kept with the
+//! users, and checking a password takes long enough that it must not hold up the node. The node is asked only whether
+//! it waits for its first administrator.
+//!
+//! A password is checked, and a session opened or ended, off the server's thread, as they read and write the identity
+//! data and Argon2 takes its time on purpose. Failed tries are counted ([`Throttle`](super::access::Throttle)), and
+//! answered with the time to wait once there were too many.
+
+use super::access::{self, Access, Asked, Local, Tried};
+use super::{Api, Ask, Call, UserCall, answer, ask, failure, respond};
+use crate::caller::Caller;
+use crate::users::{Refused, User};
+use axum::body::Bytes;
+use axum::http::HeaderValue;
+use axum::http::header::SET_COOKIE;
+use axum::response::{IntoResponse, Json, Response};
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::session::{Session, SessionCaller, SessionSignIn};
+use jukelet_api::setup::FinishSetup;
+use std::sync::{Arc, PoisonError};
+use std::time::Instant;
+
+/// `session.sign-in`: the user of the name, if the password is its own, gets a new session and its cookie. A session
+/// the request carried is ended, so that a browser holds one at a time.
+pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response {
+    // What a body that cannot be read says is not passed on: it may hold the password.
+    let Ok(SessionSignIn { name, password }) = serde_json::from_slice::<SessionSignIn>(body) else {
+        return failure(
+            ErrorKind::Validation,
+            "malformed",
+            "the command takes `name` and `password`, each a text",
+        );
+    };
+    let tried = [Tried::Name(name.clone()), Tried::sender(asked.from)];
+    let checking = match begin(api, &tried) {
+        Ok(checking) => checking,
+        Err(wait) => return access::throttled(wait),
+    };
+    let users = api.access.users.clone();
+    let ending = asked.token.clone();
+    let checked = tokio::task::spawn_blocking(move || -> Result<Signed, Refused> {
+        // The try is counted and ends here, with the check, so that one whose asker went away counts all the same and
+        // the next waits for it.
+        let checking = checking;
+        let Some(user) = users.check(&name, &password)? else {
+            checking.failed();
+            return Ok(Signed::Failed);
+        };
+        if let Err(not) = user.caller() {
+            return Ok(Signed::CannotAct(not.to_string()));
+        }
+        let token = users.open_session(&user.name, access::now())?;
+        if let Some(ending) = ending {
+            users.end_session(&ending)?;
+        }
+        Ok(Signed::In(user, token))
+    })
+    .await;
+    match checked {
+        Ok(Ok(Signed::In(user, token))) => {
+            throttle(api).succeeded(&Tried::Name(user.name.clone()));
+            let session = signed_in(&user, &token, false);
+            with_cookie(
+                Json(session).into_response(),
+                &access::session_cookie(&token, asked.secure),
+            )
+        }
+        Ok(Ok(Signed::Failed)) => {
+            let wait = throttle(api).wait(&tried[1..], Instant::now());
+            // The name is not said: it may be a password typed into the wrong field.
+            let _ = api.node.send(Ask::Note(match wait {
+                Some(wait) => format!(
+                    "a sign-in from {} failed; its next try waits {} s",
+                    asked.from,
+                    wait.as_secs().max(1)
+                ),
+                None => format!("a sign-in from {} failed", asked.from),
+            }));
+            failure(
+                ErrorKind::Authentication,
+                "sign-in-failed",
+                "the name or the password is wrong",
+            )
+        }
+        Ok(Ok(Signed::CannotAct(why))) => {
+            failure(ErrorKind::Permission, "acting-profile-not-permitted", &why)
+        }
+        Ok(Err(refused)) => respond(&not_kept(&refused)),
+        Err(_) => failure(
+            ErrorKind::Unavailable,
+            "users-not-kept",
+            "the sign-in could not be checked",
+        ),
+    }
+}
+
+/// A try being checked. While it is, another for its name or its sender waits, so that tries made at once wait as
+/// tries made one after another would; it is checked no more when this is dropped, also when whoever asked went away.
+struct Checking {
+    access: Arc<Access>,
+    tried: Vec<Tried>,
+}
+
+impl Checking {
+    /// Counts the try as failed.
+    fn failed(&self) {
+        (self.access.throttle.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .failed(&self.tried, Instant::now());
+    }
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        (self.access.throttle.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .end(&self.tried);
+    }
+}
+
+/// Begins to check a try for `tried`, or says how long it must wait.
+fn begin(api: &Api, tried: &[Tried]) -> Result<Checking, std::time::Duration> {
+    throttle(api)
+        .begin(tried, Instant::now())
+        .map(|()| Checking {
+            access: api.access.clone(),
+            tried: tried.to_vec(),
+        })
+}
+
+/// What a sign-in came to.
+enum Signed {
+    In(User, String),
+    Failed,
+    CannotAct(String),
+}
+
+/// `session.sign-out`: ends the session the request carries, if it carries one, and takes its cookie away.
+pub(super) async fn sign_out(api: &Api, asked: &Asked) -> Response {
+    if let Some(token) = asked.token.clone() {
+        let users = api.access.users.clone();
+        match tokio::task::spawn_blocking(move || users.end_session(&token)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(refused)) => return respond(&not_kept(&refused)),
+            Err(_) => {
+                return failure(
+                    ErrorKind::Unavailable,
+                    "users-not-kept",
+                    "the session could not be ended",
+                );
+            }
+        }
+    }
+    let caller = match asked.from.is_loopback() && api.access.local == Local::Trusted {
+        true => SessionCaller::Local,
+        false => SessionCaller::Nobody,
+    };
+    match setup_needed(api).await {
+        Ok(setup_needed) => with_cookie(
+            Json(Session {
+                caller,
+                user: None,
+                role: None,
+                anti_forgery: None,
+                setup_needed,
+            })
+            .into_response(),
+            &access::no_session_cookie(asked.secure),
+        ),
+        Err(error) => respond(&error),
+    }
+}
+
+/// `session.status`: whom the node takes the caller for, with the session's anti-forgery token for a user.
+pub(super) async fn status(api: &Api, caller: &Caller, asked: &Asked) -> Response {
+    let setup_needed = match setup_needed(api).await {
+        Ok(needed) => needed,
+        Err(error) => return respond(&error),
+    };
+    let session = match (&asked.user, &asked.token) {
+        (Some(user), Some(token)) => signed_in(user, token, setup_needed),
+        _ => Session {
+            caller: match caller.is_anonymous() {
+                true => SessionCaller::Nobody,
+                false => SessionCaller::Local,
+            },
+            user: None,
+            role: None,
+            anti_forgery: None,
+            setup_needed,
+        },
+    };
+    Json(session).into_response()
+}
+
+/// `setup.finish`, as the node answers it; a wrong code counts as a failed try of the sender, and the first
+/// administrator, once made, is signed in. The tries are counted by the sender only: the name is no user's yet, and
+/// counting it would let a stranger keep the household from the name it wants.
+pub(super) async fn finish_setup(
+    api: &Api,
+    caller: Caller,
+    asked: &Asked,
+    finish: FinishSetup,
+) -> Response {
+    let tried = [Tried::sender(asked.from)];
+    let checking = match begin(api, &tried) {
+        Ok(checking) => checking,
+        Err(wait) => return access::throttled(wait),
+    };
+    let name = finish.name.clone();
+    let made = answer(api, caller, |reply| {
+        Call::User(UserCall::FinishSetup(finish, reply))
+    })
+    .await;
+    match made {
+        Ok(user) => {
+            drop(checking);
+            let users = api.access.users.clone();
+            let opened =
+                tokio::task::spawn_blocking(move || users.open_session(&name, access::now())).await;
+            let response = Json(user).into_response();
+            match opened {
+                Ok(Ok(token)) => {
+                    with_cookie(response, &access::session_cookie(&token, asked.secure))
+                }
+                // The administrator is made all the same; it signs in as any user does.
+                problem => {
+                    let problem = match problem {
+                        Ok(Err(refused)) => refused.to_string(),
+                        _ => "the session could not be opened".to_owned(),
+                    };
+                    let _ = api.node.send(Ask::Note(format!(
+                        "the first administrator was made but not signed in: {problem}"
+                    )));
+                    response
+                }
+            }
+        }
+        Err(error) => {
+            if error.reason.as_deref() == Some("setup-code-wrong") {
+                checking.failed();
+            }
+            drop(checking);
+            respond(&error)
+        }
+    }
+}
+
+/// The session of `user`, signed in with `token`.
+fn signed_in(user: &User, token: &str, setup_needed: bool) -> Session {
+    Session {
+        caller: SessionCaller::User,
+        user: Some(user.name.clone()),
+        role: Some(user.role.into()),
+        anti_forgery: Some(crate::users::anti_forgery(token)),
+        setup_needed,
+    }
+}
+
+/// Whether the node waits for its first administrator; asking makes its setup code and says it, if it has none.
+pub(super) async fn setup_needed(api: &Api) -> Result<bool, Error> {
+    ask(api, Ask::SetupNeeded).await?
+}
+
+fn throttle(api: &Api) -> std::sync::MutexGuard<'_, access::Throttle> {
+    (api.access.throttle.lock()).unwrap_or_else(PoisonError::into_inner)
+}
+
+fn with_cookie(mut response: Response, cookie: &str) -> Response {
+    if let Ok(value) = HeaderValue::from_str(cookie) {
+        response.headers_mut().insert(SET_COOKIE, value);
+    }
+    response
+}
+
+fn not_kept(refused: &Refused) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: format!("the users cannot be read or kept: {refused}"),
+        reason: Some("users-not-kept".into()),
+    }
+}

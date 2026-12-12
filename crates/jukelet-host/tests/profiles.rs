@@ -98,7 +98,10 @@ fn a_station_starts_with_its_default_profile() {
             .unwrap(),
         profiles(named("family", "Rodzina"))
     );
-    assert_eq!(home.node.overview(&Caller::local()).stations, [key("demo")]);
+    assert_eq!(
+        home.node.overview(&Caller::local()).unwrap().stations,
+        [key("demo")]
+    );
 }
 
 #[test]

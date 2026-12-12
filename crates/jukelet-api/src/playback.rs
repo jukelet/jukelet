@@ -1,6 +1,6 @@
 //! Playback: what an output plays.
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use schemars::JsonSchema;
@@ -17,6 +17,7 @@ pub struct NowPlaying {
 impl Operation for NowPlaying {
     const NAME: &'static str = "playback.now-playing";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     type Output = Playing;
 }
 
@@ -61,6 +62,7 @@ pub struct Stop {
 impl Operation for Stop {
     const NAME: &'static str = "playback.stop";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
     type Output = ();
 }
 

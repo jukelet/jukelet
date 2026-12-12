@@ -4,7 +4,7 @@
 //! image by its hash from `GET /api/v1/tiles/{hash}`, and sends input with [`Press`]. The texts make the same
 //! screen usable without the images (ADR 0022).
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, Slug};
@@ -27,6 +27,7 @@ pub struct Press {
 impl Operation for Press {
     const NAME: &'static str = "surface.press";
     const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
     type Output = ();
 }
 
@@ -53,6 +54,7 @@ pub struct Screen {
 impl Operation for Screen {
     const NAME: &'static str = "surface.screen";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     type Output = Shown;
 }
 

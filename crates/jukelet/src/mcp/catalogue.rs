@@ -153,6 +153,18 @@ pub const REFUSED: &[(&str, &str)] = &[
          person enters it",
     ),
     (
+        "session.sign-in",
+        "a person signs in to the node in its WebUI; an assistant on the node's machine needs no session",
+    ),
+    (
+        "session.sign-out",
+        "a person signs out of the node in its WebUI; an assistant on the node's machine has no session",
+    ),
+    (
+        "session.status",
+        "it says whom the node takes a browser for, which only the WebUI needs",
+    ),
+    (
         "setup.status",
         "a person sets the node up, at the device, with the code it shows",
     ),

@@ -1215,13 +1215,13 @@ fn audit_log_prints_the_trail_page_by_page_and_says_a_refusal() {
     let refusing = answering(&[(
         "/api/v1/queries/audit.log",
         "403 Forbidden",
-        r#"{"kind":"permission","message":"the audit trail is read only by those who may administer the node","reason":"administration-needed"}"#,
+        r#"{"kind":"permission","message":"'audit.log' needs the permission to administer the node","reason":"administration-needed"}"#,
     )]);
     let (code, _, problems) = jukelet(here, &["audit", "log", "--node", &refusing]);
     assert_eq!(code, Some(1));
     assert_eq!(
         problems,
-        "jukelet: the node refused audit.log: the audit trail is read only by those who may administer the node\n"
+        "jukelet: the node refused audit.log: 'audit.log' needs the permission to administer the node\n"
     );
 }
 

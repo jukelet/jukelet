@@ -89,7 +89,7 @@ impl Drop for Running {
 /// Starts `jukeletd run` with the configuration `file` and the state folder `state`, and waits until it serves.
 fn start(file: &Path, state: &Path) -> Running {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0", "--state"])
+        .args(["run", "--loopback", "--port", "0", "--state"])
         .arg(state)
         .arg(file)
         .stdout(Stdio::piped())
@@ -462,7 +462,7 @@ fn a_restore_is_refused_while_a_node_runs_and_puts_the_copies_back_after() {
     );
 
     let second = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0", "--state"])
+        .args(["run", "--loopback", "--port", "0", "--state"])
         .arg(&state)
         .arg(&file)
         .stdout(Stdio::piped())

@@ -1,6 +1,6 @@
 //! The node itself: what it has.
 
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -15,6 +15,7 @@ pub struct Overview {}
 impl Operation for Overview {
     const NAME: &'static str = "node.overview";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     type Output = Described;
 }
 
@@ -209,6 +210,7 @@ pub struct Compatibility {}
 impl Operation for Compatibility {
     const NAME: &'static str = "node.compatibility";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::SignedIn;
     type Output = Compatible;
 }
 

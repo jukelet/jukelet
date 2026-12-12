@@ -303,7 +303,10 @@ fn a_surface_that_panics_is_let_go_and_the_other_surface_still_answers() {
     let calls = deck.calls().len();
 
     // The deck is gone from what the node has; the hall answers and takes presses as before.
-    assert_eq!(node.overview(&Caller::local()).surfaces, [key("hall")]);
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().surfaces,
+        [key("hall")]
+    );
     assert!(
         node.screen(
             &Caller::local(),
@@ -331,7 +334,7 @@ fn a_surface_that_panics_is_let_go_and_the_other_surface_still_answers() {
         "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') was made anew";
     assert_eq!(node.take_log(), [made]);
     assert_eq!(
-        node.overview(&Caller::local()).surfaces,
+        node.overview(&Caller::local()).unwrap().surfaces,
         [key("deck"), key("hall")]
     );
     assert_eq!(text(&node, "deck", 1), "Radio, starting");
@@ -350,7 +353,10 @@ fn a_surface_that_failed_is_made_anew_when_the_configuration_changes_it() {
         .faults("deck")
         .arm("surface.set-key-image", Fault::Panic);
     press(&mut node, "hall", 0);
-    assert_eq!(node.overview(&Caller::local()).surfaces, [key("hall")]);
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().surfaces,
+        [key("hall")]
+    );
 
     let changed = HOUSE.replacen(
         "settings: { rows: 2, columns: 3, size: 72 } }",
@@ -360,7 +366,7 @@ fn a_surface_that_failed_is_made_anew_when_the_configuration_changes_it() {
     let config = parse(&changed, "home.yaml").expect("the document is valid");
     assert_eq!(node.apply(&config, &plugins), Ok(true));
     assert_eq!(
-        node.overview(&Caller::local()).surfaces,
+        node.overview(&Caller::local()).unwrap().surfaces,
         [key("deck"), key("hall")]
     );
     assert_eq!(text(&node, "deck", 1), "Radio");
@@ -384,7 +390,7 @@ fn an_output_that_panics_detaches_and_presses_on_it_are_refused() {
     // Said once: the play it refused is not said again as a refusal.
     assert_eq!(node.take_log(), [OUTPUT_FAILED]);
     assert!(browser.dropped(), "the instance that panicked is dropped");
-    assert!(node.overview(&Caller::local()).outputs.is_empty());
+    assert!(node.overview(&Caller::local()).unwrap().outputs.is_empty());
 
     // A press that would play on it is refused as one on an output that is gone; the surfaces go on answering.
     let events = press(&mut node, "deck", 1);
@@ -441,7 +447,7 @@ fn an_output_that_fails_while_it_plays_is_made_anew_and_stops_its_device() {
         .map(|request| request.title.clone());
     assert_eq!(playing.as_deref(), Some("Trójka"));
     assert_eq!(
-        node.overview(&Caller::local()).failed,
+        node.overview(&Caller::local()).unwrap().failed,
         [FailedInstance {
             kind: InstanceKind::Output,
             name: "browser".into(),
@@ -456,7 +462,7 @@ fn an_output_that_fails_while_it_plays_is_made_anew_and_stops_its_device() {
 
     // Not before its wait is over.
     wait(&mut node, &plugins, Duration::from_millis(999));
-    assert!(node.overview(&Caller::local()).outputs.is_empty());
+    assert!(node.overview(&Caller::local()).unwrap().outputs.is_empty());
     assert_eq!(node.take_log(), Vec::<String>::new());
 
     wait(&mut node, &plugins, Duration::from_millis(1));
@@ -468,7 +474,7 @@ fn an_output_that_fails_while_it_plays_is_made_anew_and_stops_its_device() {
         ]
     );
     assert_eq!(stops(&browser), stopped + 1);
-    let overview = node.overview(&Caller::local());
+    let overview = node.overview(&Caller::local()).unwrap();
     assert_eq!(overview.outputs, [key("browser/tab")]);
     assert_eq!(overview.failed, []);
 
@@ -526,13 +532,13 @@ fn an_instance_that_keeps_failing_waits_longer_each_time_and_is_given_up() {
         failures: 5,
         again_in_s: None,
     };
-    assert_eq!(node.overview(&Caller::local()).failed, [failed]);
+    assert_eq!(node.overview(&Caller::local()).unwrap().failed, [failed]);
 
     // Given up, it is not made anew as time goes by, also once it would be made.
     plugins.breaking.borrow_mut().clear();
     wait(&mut node, &plugins, Duration::from_secs(15 * 60));
     assert_eq!(node.take_log(), Vec::<String>::new());
-    assert!(node.overview(&Caller::local()).outputs.is_empty());
+    assert!(node.overview(&Caller::local()).unwrap().outputs.is_empty());
 
     // A change of the configuration makes it anew, and its failures count from none.
     let changed = HOUSE.replacen(
@@ -542,7 +548,7 @@ fn an_instance_that_keeps_failing_waits_longer_each_time_and_is_given_up() {
     );
     let config = parse(&changed, "home.yaml").expect("the document is valid");
     assert_eq!(node.apply(&config, &plugins), Ok(true));
-    let overview = node.overview(&Caller::local());
+    let overview = node.overview(&Caller::local()).unwrap();
     assert_eq!(overview.outputs, [key("browser/tab")]);
     assert_eq!(overview.failed, []);
     plugins.faults("browser").arm("output.play", Fault::Panic);
@@ -592,7 +598,7 @@ fn what_an_output_left_playing_is_not_stopped_ten_minutes_after_it_failed() {
         node.take_log();
         assert_eq!(node.apply(&browser_changed(), &plugins), Ok(true));
         assert_eq!(
-            node.overview(&Caller::local()).outputs,
+            node.overview(&Caller::local()).unwrap().outputs,
             [key("browser/tab")]
         );
         let log = node.take_log();
@@ -638,7 +644,7 @@ fn an_output_given_up_does_not_stop_its_devices_when_the_configuration_brings_it
         wait(&mut node, &plugins, Duration::from_secs(60));
         assert_eq!(node.apply(&browser_changed(), &plugins), Ok(true));
         assert_eq!(
-            node.overview(&Caller::local()).outputs,
+            node.overview(&Caller::local()).unwrap().outputs,
             [key("browser/tab")]
         );
         let log = node.take_log();
@@ -666,7 +672,7 @@ fn a_node_that_shuts_down_makes_no_instance_anew() {
         !(log.iter()).any(|line| line.contains("was made anew")),
         "{log:#?}"
     );
-    assert!(node.overview(&Caller::local()).outputs.is_empty());
+    assert!(node.overview(&Caller::local()).unwrap().outputs.is_empty());
     assert_eq!(stops(&browser), before);
 }
 
@@ -710,7 +716,10 @@ fn a_panic_in_a_call_of_the_program_is_contained_as_one_of_the_node() {
                 panic in poll. It is made anew in 1 s; until then its devices count as gone";
     assert_eq!(node.take_log(), [line]);
     assert!(hall.dropped(), "the instance that panicked is dropped");
-    assert_eq!(node.overview(&Caller::local()).surfaces, [key("deck")]);
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().surfaces,
+        [key("deck")]
+    );
     let events = press(&mut node, "deck", 1);
     assert!(
         (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
@@ -799,7 +808,7 @@ fn a_source_made_anew_has_its_items_available_again() {
     node.pump();
     assert_eq!(said(&node.take_log(), SOURCE_FAILED), 1);
     assert_eq!(text(&node, "deck", 0), "Sam, unavailable");
-    let failed = node.overview(&Caller::local()).failed;
+    let failed = node.overview(&Caller::local()).unwrap().failed;
     assert_eq!(
         (failed.iter())
             .map(|failed| (failed.kind, failed.name.as_str(), failed.again_in_s))
@@ -816,7 +825,7 @@ fn a_source_made_anew_has_its_items_available_again() {
         assert_eq!(text(&node, surface, 0), "Sam");
         assert_eq!(text(&node, surface, 2), "Album");
     }
-    assert_eq!(node.overview(&Caller::local()).failed, []);
+    assert_eq!(node.overview(&Caller::local()).unwrap().failed, []);
     let events = press(&mut node, "deck", 0);
     assert!(
         (events.iter()).any(|event| matches!(event, Event::PlayRequested { .. })),
@@ -987,13 +996,16 @@ fn a_plugin_that_panics_while_it_is_made_fails_and_the_node_runs_without_it() {
                 deck made to panic while it is made. It is made anew in 1 s; until then its devices count as gone";
     let log = node.take_log();
     assert_eq!(said(&log, line), 1, "{log:#?}");
-    assert_eq!(node.overview(&Caller::local()).surfaces, [key("hall")]);
+    assert_eq!(
+        node.overview(&Caller::local()).unwrap().surfaces,
+        [key("hall")]
+    );
     assert_eq!(text(&node, "hall", 1), "Radio");
 
     plugins.breaking.borrow_mut().clear();
     wait(&mut node, &plugins, Duration::from_secs(1));
     assert_eq!(
-        node.overview(&Caller::local()).surfaces,
+        node.overview(&Caller::local()).unwrap().surfaces,
         [key("deck"), key("hall")]
     );
     assert_eq!(text(&node, "deck", 1), "Radio");
@@ -1013,7 +1025,7 @@ fn a_plugin_that_panics_while_it_is_made_fails_and_the_node_runs_without_it() {
                 while it is made. It is made anew in 1 s; until then its devices count as gone";
     let log = node.take_log();
     assert_eq!(said(&log, line), 1, "{log:#?}");
-    assert!(node.overview(&Caller::local()).outputs.is_empty());
+    assert!(node.overview(&Caller::local()).unwrap().outputs.is_empty());
 
     // A plugin the program does not have stops the start.
     plugins.breaking.borrow_mut().clear();
@@ -1050,7 +1062,7 @@ fn an_instance_that_panics_as_it_is_let_go_is_said() {
                 panic in drop";
     assert_eq!(said(&log, line), 1, "{log:#?}");
     assert_eq!(
-        node.overview(&Caller::local()).outputs,
+        node.overview(&Caller::local()).unwrap().outputs,
         [key("browser/tab")]
     );
 }
@@ -1083,7 +1095,7 @@ fn what_the_program_keeps_of_sign_ins_is_read_behind_the_boundary() {
                 uses: it panicked: the store is broken";
     assert_eq!(node.take_log(), [line]);
     // The notices are still answered, without what is kept of sign-ins.
-    assert_eq!(node.account_notices(&Caller::local()).notices, []);
+    assert_eq!(node.account_notices(&Caller::local()).unwrap().notices, []);
     let out = SignOut {
         source: key("gone"),
         account: "home".into(),

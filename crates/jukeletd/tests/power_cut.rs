@@ -154,7 +154,7 @@ impl Disk {
 /// Starts `jukeletd run` on a free port with its state there, and returns it with its address.
 fn start(file: &Path, state: &Path) -> (Running, String) {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0", "--state"])
+        .args(["run", "--loopback", "--port", "0", "--state"])
         .arg(state)
         .arg(file)
         .stdout(Stdio::piped())

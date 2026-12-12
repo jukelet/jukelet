@@ -60,7 +60,7 @@ fn start(folder: &Path) -> Running {
 /// Starts `jukeletd run` on a folder with more arguments.
 fn start_with(folder: &Path, arguments: &[&std::ffi::OsStr]) -> Running {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
-        .args(["run", "--port", "0"])
+        .args(["run", "--loopback", "--port", "0"])
         .arg(folder)
         .args(arguments)
         .stdout(Stdio::piped())

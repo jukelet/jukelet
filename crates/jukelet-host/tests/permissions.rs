@@ -1,0 +1,859 @@
+//! Who may call each operation of the API (ADR 0013, ADR 0023, ADR 0036): the table of permissions, over every
+//! operation and every kind of caller, and the parts that depend on what a call names, as a profile or a user.
+//!
+//! The table here is written out by hand, operation by operation, so that an operation added to the API without a
+//! rule fails these tests until it is given one here and in the table of the API's reference.
+
+mod common;
+
+use common::*;
+use jukelet_api::Permission;
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_host::caller::{Caller, Role};
+use jukelet_host::node::Node;
+use jukelet_host::permissions;
+use jukelet_host::users::Users;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+/// Who asks, as the columns of the table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Who {
+    /// A program of the node's own machine that did not sign in.
+    Local,
+    Administrator,
+    Member,
+    Guest,
+    /// Someone of the local network who did not sign in.
+    Nobody,
+}
+
+const WHO: [Who; 5] = [
+    Who::Local,
+    Who::Administrator,
+    Who::Member,
+    Who::Guest,
+    Who::Nobody,
+];
+
+fn profiles(keys: &[&str]) -> BTreeSet<jukelet_domain::id::ConfigKey> {
+    keys.iter().map(|key| key.parse().unwrap()).collect()
+}
+
+/// The caller of each column: the member is permitted the household's profile, `family`.
+fn caller(who: Who) -> Caller {
+    let user = |name: &str, role, permitted: &[&str]| {
+        Caller::user(name, role, None, BTreeSet::new(), profiles(permitted)).unwrap()
+    };
+    match who {
+        Who::Local => Caller::local(),
+        Who::Administrator => user("ada", Role::Administrator, &[]),
+        Who::Member => user("bob", Role::Member, &["family"]),
+        Who::Guest => user("cat", Role::Guest, &[]),
+        Who::Nobody => Caller::anonymous(),
+    }
+}
+
+/// What the table says of an operation on a node that has its users, before the call is read, for each column in
+/// the order of [`WHO`]: `y` may call it, `p` is refused as not permitted, `a` as not signed in.
+///
+/// Reading what the node and its devices show, which anyone in the room sees, is open to every signed-in user, a
+/// guest too; what a profile did follows the permission to view its history; changing anything follows the grant
+/// that ADR 0013 names for it; administration needs the administrator.
+fn table(name: &str) -> &'static str {
+    match name {
+        "session.sign-in" | "session.sign-out" | "session.status" => "yyyyy",
+        // Open to anyone only while the node waits for its first administrator.
+        "setup.finish" | "setup.show-code" | "setup.status" => "yyyya",
+        "node.overview"
+        | "node.compatibility"
+        | "playback.now-playing"
+        | "surface.screen"
+        | "screen.users"
+        | "station.profile"
+        | "station.mode"
+        | "behaviour.explain"
+        | "source.search"
+        // The program's own schema of the configuration, which names nothing of the household.
+        | "config.schema" => "yyyya",
+        // The profile the call names is checked once it is read.
+        "series.entries" | "profile.favourites" | "rules.explain" | "history.list" => "yyyya",
+        "surface.press" | "playback.stop" | "station.switch-profile" | "favourite.set" => "yyypa",
+        "series.refresh" => "yyypa",
+        "progress.finish" | "series.restart" | "series.step-back" | "counters.reset" => "yyypa",
+        "station.start-mode" | "station.stop-mode" => "yyypa",
+        // Each edit is checked by its section once the change is read.
+        "config.change" | "config.overrides" => "yyypa",
+        "rules.log" | "station.blocked" => "yyppa",
+        "audit.log"
+        | "account.notices"
+        | "account.sign-in.begin"
+        | "account.sign-in.finish"
+        | "account.sign-out"
+        | "user.list"
+        | "user.create"
+        | "user.remove"
+        | "user.set-role" => "yyppa",
+        // The user the call names is checked once it is read: a user may change its own password.
+        "user.set-password" => "yyyya",
+        other => panic!(
+            "the operation '{other}' has no rule in this table: give it one here, and in the table of the API's \
+             reference"
+        ),
+    }
+}
+
+/// What the table says for one column.
+fn expected(name: &str, who: Who) -> char {
+    let column = WHO.iter().position(|&each| each == who).unwrap();
+    table(name).chars().nth(column).unwrap()
+}
+
+/// The kind of refusal of an answer: `y` for none, `p` for not permitted, `a` for not signed in.
+fn refusal<T>(answer: &Result<T, Error>) -> char {
+    match answer {
+        Err(Error {
+            kind: ErrorKind::Authentication,
+            reason,
+            ..
+        }) => {
+            assert_eq!(reason.as_deref(), Some("not-signed-in"));
+            'a'
+        }
+        Err(Error {
+            kind: ErrorKind::Permission,
+            reason,
+            ..
+        }) if reason
+            .as_deref()
+            .is_some_and(|reason| reason.ends_with("-needed")) =>
+        {
+            'p'
+        }
+        _ => 'y',
+    }
+}
+
+#[test]
+fn every_operation_has_a_rule_for_every_caller() {
+    let operations = jukelet_api::document::permissions();
+    assert!(operations.len() >= 43, "{}", operations.len());
+    for (name, _, permission) in operations {
+        for who in WHO {
+            let answer = permissions::permit(&caller(who), name, permission, Some(false));
+            assert_eq!(
+                refusal(&answer),
+                expected(name, who),
+                "{name} called by {who:?}: {answer:?}"
+            );
+        }
+        // While the node waits for its first administrator, its setup is open to anyone and nothing else is.
+        let nobody = permissions::permit(&Caller::anonymous(), name, permission, Some(true));
+        let open = matches!(permission, Permission::Anyone | Permission::Setup);
+        assert_eq!(nobody.is_ok(), open, "{name}");
+    }
+}
+
+#[test]
+fn an_integration_with_a_narrower_caller_gets_no_more_than_its_grants() {
+    // A caller whose grants were taken down to controlling playback, as a token's or an integration's, is held to
+    // them by the same table.
+    let narrow = Caller::local().within(&jukelet_host::caller::Grants {
+        control_playback: true,
+        ..jukelet_host::caller::Grants::none()
+    });
+    for (name, _, permission) in jukelet_api::document::permissions() {
+        let answer = permissions::permit(&narrow, name, permission, Some(false));
+        let may = matches!(
+            permission,
+            Permission::Anyone
+                | Permission::Setup
+                | Permission::SignedIn
+                | Permission::ViewProfile
+                | Permission::AdministerOrSelf
+                | Permission::ControlPlayback
+                | Permission::ControlProfile
+        );
+        assert_eq!(answer.is_ok(), may, "{name}: {answer:?}");
+    }
+}
+
+#[test]
+fn the_reference_of_the_api_gives_every_operation_its_permission() {
+    let page = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/api.md");
+    let page = std::fs::read_to_string(page).unwrap();
+    let listed: Vec<(String, String)> = (page.lines())
+        .filter_map(|line| line.strip_prefix("| `"))
+        .filter_map(|row| {
+            let (name, rest) = row.split_once("` | ")?;
+            let word = rest.strip_suffix(" |")?;
+            (!word.contains('|')).then(|| (name.to_owned(), word.to_owned()))
+        })
+        .collect();
+    let mut operations: Vec<(String, String)> = (jukelet_api::document::permissions().into_iter())
+        .map(|(name, _, permission)| (name.to_owned(), permission.word().to_owned()))
+        .collect();
+    operations.sort();
+    assert_eq!(listed, operations);
+}
+
+fn input<T: DeserializeOwned>(value: Value) -> T {
+    serde_json::from_value(value).expect("the test's input is one the API takes")
+}
+
+/// Calls the operation `name` on the node as `caller`, with an input the API takes; what it answers, without its
+/// value. An operation that the server answers itself is answered as allowed.
+fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
+    fn done<T>(answer: Result<T, Error>) -> Result<(), Error> {
+        answer.map(drop)
+    }
+    let source = json!({ "source": "catalogue", "account": "main" });
+    match name {
+        "session.sign-in" | "session.sign-out" | "session.status" => Ok(()),
+        "account.notices" => done(node.account_notices(caller)),
+        "account.sign-in.begin" => done(node.begin_sign_in(caller, &input(source))),
+        "account.sign-in.finish" => done(node.finish_sign_in(
+            caller,
+            &input(json!({ "source": "catalogue", "account": "main", "answer": "made-up" })),
+        )),
+        "account.sign-out" => done(node.sign_out(caller, &input(source))),
+        "audit.log" => done(node.audit_log(caller, &input(json!({})))),
+        "behaviour.explain" => done(node.explain(caller, &input(json!({ "behaviour": "volume" })))),
+        "config.change" => done(node.change_configuration(
+            caller,
+            &input(json!({ "edits": [{ "set": { "path": ["screens", "stories", "name"], "value": "Tales" } }] })),
+        )),
+        "config.overrides" => done(node.overrides(caller)),
+        "config.schema" => done(node.config_schema(caller, &input(json!({})))),
+        "counters.reset" => done(node.reset_counter(
+            caller,
+            &input(json!({ "profile": "family", "counter": "daily" })),
+        )),
+        "favourite.set" => done(node.set_favourite(
+            caller,
+            &input(json!({ "profile": "family", "item": "itm_01hq3v8k2m9x7c4t6b5n0d1f2g", "favourite": true })),
+        )),
+        "node.compatibility" => done(node.compatibility(caller)),
+        "node.overview" => done(node.overview(caller)),
+        "playback.now-playing" => done(node.now_playing(caller, &input(json!({ "output": "browser/tab" })))),
+        "playback.stop" => done(node.stop(caller, &input(json!({ "output": "browser/tab" })))),
+        "profile.favourites" => done(node.favourites(caller, &input(json!({ "profile": "family" })))),
+        "history.list" => done(node.history_list(caller, &input(json!({ "profile": "family" })))),
+        "progress.finish" => done(node.finish_progress(
+            caller,
+            &input(json!({ "profile": "family", "item": "itm_01hq3v8k2m9x7c4t6b5n0d1f2g" })),
+        )),
+        "rules.explain" => done(node.explain_rules(caller, &input(json!({})))),
+        "rules.log" => done(node.rules_log(caller, &input(json!({})))),
+        "screen.users" => done(node.screen_users(caller, &input(json!({ "screen": "stories" })))),
+        "series.entries" => done(node.series_entries(
+            caller,
+            &input(json!({ "series": "sam", "profile": "family" })),
+        )),
+        "series.refresh" => done(node.refresh_series(caller, &input(json!({ "series": "sam" })))),
+        "series.restart" => done(node.restart_series(
+            caller,
+            &input(json!({ "series": "sam", "profile": "family" })),
+        )),
+        "series.step-back" => done(node.step_back_series(
+            caller,
+            &input(json!({ "series": "sam", "profile": "family" })),
+        )),
+        "setup.finish" => done(node.finish_setup(
+            caller,
+            &input(json!({ "code": "0000-0000", "name": "eve", "password": "made-up password" })),
+        )),
+        "setup.show-code" => done(node.show_setup_code(caller)),
+        "setup.status" => done(node.setup_status(caller)),
+        "source.search" => done(node.search(
+            caller,
+            &input(json!({ "source": "catalogue", "query": "sam" })),
+        )),
+        "station.blocked" => done(node.station_blocked(caller, &input(json!({ "station": "demo" })))),
+        "station.mode" => done(node.station_mode(caller, &input(json!({ "station": "demo" })))),
+        "station.profile" => done(node.station_profile(caller, &input(json!({ "station": "demo" })))),
+        "station.start-mode" => done(node.start_mode(
+            caller,
+            &input(json!({ "station": "demo", "mode": "quiet" })),
+        )),
+        "station.stop-mode" => done(node.stop_mode(caller, &input(json!({ "station": "demo" })))),
+        "station.switch-profile" => done(node.switch_profile(
+            caller,
+            &input(json!({ "station": "demo", "profile": "family" })),
+        )),
+        "surface.press" => done(node.press(caller, &input(json!({ "surface": "deck", "key": 1 })))),
+        "surface.screen" => done(node.screen(caller, &input(json!({ "surface": "deck" })))),
+        "user.create" => done(node.create_user(
+            caller,
+            &input(json!({ "name": "dan", "role": "guest", "password": "made-up password" })),
+        )),
+        "user.list" => done(node.list_users(caller)),
+        "user.remove" => done(node.remove_user(caller, &input(json!({ "name": "nobody-here" })))),
+        "user.set-password" => done(node.set_user_password(
+            caller,
+            &input(json!({ "name": "nobody-here", "password": "made-up password" })),
+        )),
+        "user.set-role" => done(node.set_user_role(
+            caller,
+            &input(json!({ "name": "nobody-here", "role": "guest" })),
+        )),
+        other => panic!("the operation '{other}' is not called by this test: add it here"),
+    }
+}
+
+/// A node of the small household with its first administrator, so that its setup is done.
+fn set_up() -> Household {
+    let mut home = household(HOUSEHOLD);
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    home.node.use_users(users);
+    home.node.take_log();
+    home
+}
+
+#[test]
+fn every_operation_of_the_node_checks_its_caller_first() {
+    // Whoever carries a call to the node, the server or a program that calls it directly, the node refuses what
+    // the table refuses before it does anything.
+    let mut home = set_up();
+    for (name, _, _) in jukelet_api::document::permissions() {
+        for who in [Who::Nobody, Who::Guest, Who::Member] {
+            let answer = call(&mut home.node, &caller(who), name);
+            let table = expected(name, who);
+            if table != 'y' {
+                assert_eq!(
+                    refusal(&answer),
+                    table,
+                    "{name} called by {who:?}: {answer:?}"
+                );
+            } else {
+                assert_ne!(
+                    refusal(&answer),
+                    'a',
+                    "{name} called by {who:?}: {answer:?}"
+                );
+            }
+        }
+    }
+}
+
+fn refused<T: std::fmt::Debug>(answer: Result<T, Error>) -> (ErrorKind, String) {
+    let error = answer.unwrap_err();
+    (error.kind, error.reason.unwrap_or_default())
+}
+
+#[test]
+fn what_a_profile_did_is_seen_only_by_those_who_may_view_its_history() {
+    let mut home = set_up();
+    let node = &mut home.node;
+    let member = caller(Who::Member);
+    let stranger =
+        Caller::user("dan", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let guest = caller(Who::Guest);
+    let family = json!({ "profile": "family" });
+
+    // The member permitted the household's profile sees its favourites, its progress and its counters. Favourites are
+    // read, as they are marked, by those who may act as the profile.
+    assert!(node.favourites(&member, &input(family.clone())).is_ok());
+    assert!(node.explain_rules(&member, &input(json!({}))).is_ok());
+    for other in [&stranger, &guest] {
+        assert_eq!(
+            refused(node.favourites(other, &input(family.clone()))),
+            (ErrorKind::Permission, "profile-not-permitted".into())
+        );
+        // The rules on a station explain the counters of its active profile, the household's here.
+        assert_eq!(
+            refused(node.explain_rules(other, &input(json!({})))),
+            (ErrorKind::Permission, "history-needed".into())
+        );
+    }
+    // The list of a series is what a screen shows; how far a profile got is that profile's.
+    let entries = |caller: &Caller, query: Value| {
+        node.series_entries(caller, &input(query))
+            .map_err(|error| error.reason.unwrap_or_default())
+            .err()
+    };
+    assert_ne!(
+        entries(&guest, json!({ "series": "sam" })),
+        Some("history-needed".into())
+    );
+    assert_eq!(
+        entries(&guest, json!({ "series": "sam", "profile": "family" })),
+        Some("history-needed".into())
+    );
+    // A member marks a favourite only for a profile it may act as.
+    let mark =
+        json!({ "profile": "family", "item": "itm_01hq3v8k2m9x7c4t6b5n0d1f2g", "favourite": true });
+    assert_ne!(
+        refused(node.set_favourite(&member, &input(mark.clone()))).1,
+        "profile-not-permitted"
+    );
+    assert_eq!(
+        refused(node.set_favourite(&stranger, &input(mark))),
+        (ErrorKind::Permission, "profile-not-permitted".into())
+    );
+}
+
+/// The hash of a password, as the identity data keep one: any will do for a user that never signs in here.
+const SOME_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$8cdEdZ4+FVnFHXUAwevpSQ$9VayXJ2Gx/rku+aBQ/4thLsK9f04XFtT8M4z5EqHrCs";
+
+#[test]
+fn a_change_of_the_configuration_needs_the_grant_of_each_section_it_edits() {
+    // `eve` keeps the private profile `eves`: only an administrator manages it.
+    let folder = std::env::temp_dir().join(format!("jukelet-permissions-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let identity = json!({
+        "schema": 1,
+        "users": {
+            "ada": { "role": "administrator", "password": SOME_HASH },
+            "eve": { "role": "member", "password": SOME_HASH, "own_profiles": ["eves"] },
+        },
+    });
+    std::fs::write(folder.join("identity.json"), identity.to_string()).unwrap();
+    let mut home = household(HOUSEHOLD);
+    home.node.use_users(Users::in_folder(&folder));
+    let node = &mut home.node;
+    let change = |path: &[&str]| -> jukelet_api::config::Change {
+        input(json!({ "edits": [{ "set": { "path": path, "value": { "name": "Made up" } } }] }))
+    };
+    let member = caller(Who::Member);
+    let ada = caller(Who::Administrator);
+    // Not refused for its caller: this node keeps no changes, which is what it answers.
+    let made = |answer: Result<(), Error>| {
+        assert_eq!(
+            refused(answer),
+            (ErrorKind::Unavailable, "no-managed-layer".into())
+        );
+    };
+    made(node.change_configuration(&member, &change(&["screens", "stories"])));
+    made(node.change_configuration(&member, &change(&["rules", "bedtime"])));
+    made(node.change_configuration(&member, &change(&["profiles", "kids"])));
+    for path in [&["profiles", "eves"][..], &["profiles"][..]] {
+        assert_eq!(
+            refused(node.change_configuration(&member, &change(path))),
+            (ErrorKind::Permission, "profile-management-needed".into()),
+            "{path:?}"
+        );
+        made(node.change_configuration(&ada, &change(path)));
+    }
+    for path in [&["sources", "catalogue"][..], &["household"][..], &[][..]] {
+        assert_eq!(
+            refused(node.change_configuration(&member, &change(path))),
+            (ErrorKind::Permission, "administration-needed".into()),
+            "{path:?}"
+        );
+    }
+    // One edit the member may not make refuses the whole change.
+    let mixed: jukelet_api::config::Change = input(json!({ "edits": [
+        { "set": { "path": ["screens", "stories", "name"], "value": "Tales" } },
+        { "drop": { "path": ["outputs", "browser"] } },
+    ] }));
+    assert_eq!(
+        refused(node.change_configuration(&member, &mixed)),
+        (ErrorKind::Permission, "administration-needed".into())
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
+fn a_user_changes_its_own_password_and_only_an_administrator_changes_another_s() {
+    let mut home = set_up();
+    let node = &mut home.node;
+    let ada = caller(Who::Local);
+    node.create_user(
+        &ada,
+        &input(json!({ "name": "bob", "role": "member", "password": "made-up password" })),
+    )
+    .unwrap();
+    let bob = caller(Who::Member);
+    let own = json!({ "name": "bob", "password": "another made-up one" });
+    node.set_user_password(&bob, &input(own)).unwrap();
+    assert_eq!(
+        refused(node.set_user_password(
+            &bob,
+            &input(json!({ "name": "ada", "password": "another made-up one" }))
+        )),
+        (ErrorKind::Permission, "administration-needed".into())
+    );
+    // The guest may not even list the users.
+    assert_eq!(
+        refused(node.list_users(&caller(Who::Guest))),
+        (ErrorKind::Permission, "administration-needed".into())
+    );
+}
+
+// --- Over HTTP, from a browser that signs in ----------------------------------------------------------------------
+
+use jukelet_host::server::{Listen, Local, Server, Tick};
+use std::net::SocketAddr;
+use std::time::Duration;
+
+/// A server of the household on this machine that has every caller sign in, as one of the local network must; the
+/// node keeps `users`, and says what it says on its console through the receiver.
+fn serve_signing_in(users: Users) -> (Server, std::sync::mpsc::Receiver<String>) {
+    let (said, console) = std::sync::mpsc::channel();
+    let listen = Listen {
+        local: Local::SignsIn,
+        ..Listen::at("127.0.0.1:0".parse().unwrap())
+    };
+    let server = Server::start_with(listen, move |_media| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let mut node = Node::start(&config, &Simulators::default(), None)?;
+        node.use_users(users);
+        Ok((
+            node,
+            Box::new(move |node: &mut Node| {
+                for line in node.take_console() {
+                    let _ = said.send(line);
+                }
+            }) as Tick,
+        ))
+    })
+    .expect("the server starts");
+    (server, console)
+}
+
+/// A signed-in browser: its session's cookie and anti-forgery token.
+struct Browser {
+    cookie: String,
+    anti_forgery: String,
+}
+
+/// The value of the session's cookie that `reply` sets, with what the header says of it.
+fn set_cookie(reply: &Reply) -> Option<(String, String)> {
+    let line =
+        (reply.head.lines()).find_map(|line| line.strip_prefix("set-cookie: jukelet-session="))?;
+    let (value, attributes) = line.split_once(';').unwrap_or((line, ""));
+    Some((value.to_owned(), attributes.trim().to_owned()))
+}
+
+fn sign_in(at: SocketAddr, name: &str, password: &str) -> Reply {
+    let body = json!({ "name": name, "password": password }).to_string();
+    request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-in",
+        &["Content-Type: application/json"],
+        &body,
+    )
+}
+
+fn signed_in(at: SocketAddr, name: &str) -> Browser {
+    let reply = sign_in(at, name, "made-up password");
+    assert_eq!(
+        reply.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&reply.body)
+    );
+    let (cookie, _) = set_cookie(&reply).expect("a session's cookie");
+    let session = reply.json();
+    assert_eq!(
+        (&session["caller"], &session["user"]),
+        (&json!("user"), &json!(name))
+    );
+    Browser {
+        cookie,
+        anti_forgery: session["anti-forgery"].as_str().unwrap().to_owned(),
+    }
+}
+
+/// Asks for the operation `name`, as `browser` or as nobody, with no input: what the node answers before it reads one.
+fn ask(at: SocketAddr, browser: Option<&Browser>, name: &str, kind: jukelet_api::Kind) -> Reply {
+    let origin = format!("Origin: http://{at}");
+    let (cookie, anti_forgery) = match browser {
+        Some(browser) => (
+            format!("Cookie: jukelet-session={}", browser.cookie),
+            format!("jukelet-anti-forgery: {}", browser.anti_forgery),
+        ),
+        None => (String::new(), String::new()),
+    };
+    let mut headers: Vec<&str> = Vec::new();
+    if browser.is_some() {
+        headers.push(&cookie);
+    }
+    match kind {
+        jukelet_api::Kind::Query => {
+            request(at, "GET", &format!("/api/v1/queries/{name}"), &headers, "")
+        }
+        jukelet_api::Kind::Command => {
+            headers.extend([origin.as_str(), "Content-Type: application/json"]);
+            if browser.is_some() {
+                headers.push(&anti_forgery);
+            }
+            request(
+                at,
+                "POST",
+                &format!("/api/v1/commands/{name}"),
+                &headers,
+                "{}",
+            )
+        }
+    }
+}
+
+/// A node whose administrator, member and guest are `ada`, `bob` and `cat`, all with the same password.
+fn users_of_the_household() -> Users {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", Role::Member, "made-up password")
+        .unwrap();
+    users
+        .create("cat", Role::Guest, "made-up password")
+        .unwrap();
+    users
+}
+
+/// The operations whose input is checked for its caller too, once it is read: a profile it names, or the user.
+const READ_FIRST: [&str; 7] = [
+    "series.entries",
+    "history.list",
+    "profile.favourites",
+    "rules.explain",
+    "favourite.set",
+    "config.change",
+    "user.set-password",
+];
+
+#[test]
+fn every_operation_is_refused_over_http_as_the_table_says() {
+    let (server, _) = serve_signing_in(users_of_the_household());
+    let at = server.address();
+    let browsers = [
+        (Who::Administrator, Some(signed_in(at, "ada"))),
+        (Who::Member, Some(signed_in(at, "bob"))),
+        (Who::Guest, Some(signed_in(at, "cat"))),
+        (Who::Nobody, None),
+    ];
+    for (name, kind) in jukelet_api::document::names() {
+        // Signing out would end the session the other operations are asked in.
+        if name == "session.sign-out" {
+            continue;
+        }
+        for (who, browser) in &browsers {
+            let reply = ask(at, browser.as_ref(), name, kind);
+            let reason = (reply.body.is_empty())
+                .then(String::new)
+                .or_else(|| reply.json()["reason"].as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let what = format!("{name} asked by {who:?}: {} {reason}", reply.status);
+            match expected(name, *who) {
+                'a' => assert_eq!(
+                    (reply.status, reason.as_str()),
+                    (401, "not-signed-in"),
+                    "{what}"
+                ),
+                'p' => assert!(reply.status == 403 && reason.ends_with("-needed"), "{what}"),
+                // What the operation names, as a profile, may still be refused once it is read.
+                _ => assert!(
+                    reply.status != 401
+                        && !(reply.status == 403
+                            && reason.ends_with("-needed")
+                            && !READ_FIRST.contains(&name)),
+                    "{what}"
+                ),
+            }
+        }
+    }
+}
+
+#[test]
+fn a_browser_signs_in_and_out_and_its_session_is_its_cookie() {
+    let (server, _) = serve_signing_in(users_of_the_household());
+    let at = server.address();
+
+    // Nobody is signed in: a browser learns that, and that the node has its users.
+    let status = get(at, "/api/v1/queries/session.status");
+    assert_eq!(
+        (status.status, status.json()),
+        (200, json!({ "caller": "nobody", "setup-needed": false }))
+    );
+
+    // A wrong password and an unknown name are refused alike, and set no cookie.
+    for (name, password) in [
+        ("ada", "not the password"),
+        ("nobody-here", "made-up password"),
+    ] {
+        let wrong = sign_in(at, name, password);
+        assert_eq!(
+            (wrong.status, wrong.json()["reason"].clone()),
+            (401, json!("sign-in-failed")),
+            "{name}"
+        );
+        assert!(set_cookie(&wrong).is_none(), "{}", wrong.head);
+    }
+
+    // The session's cookie is out of reach of the page's scripts and of other sites, for the whole node.
+    let reply = sign_in(at, "bob", "made-up password");
+    let (token, attributes) = set_cookie(&reply).unwrap();
+    assert_eq!(token.len(), 64, "{token}");
+    assert_eq!(
+        attributes,
+        "httponly; samesite=strict; path=/; max-age=2592000"
+    );
+    let session = reply.json();
+    assert_eq!(
+        (
+            &session["role"],
+            session["anti-forgery"].as_str().map(str::len)
+        ),
+        (&json!("member"), Some(64))
+    );
+    let bob = Browser {
+        cookie: token,
+        anti_forgery: session["anti-forgery"].as_str().unwrap().to_owned(),
+    };
+    let cookie = format!("Cookie: jukelet-session={}", bob.cookie);
+    let status = request(at, "GET", "/api/v1/queries/session.status", &[&cookie], "");
+    assert_eq!(status.json(), session);
+
+    // A command of the session needs its anti-forgery token and the node's own origin.
+    let origin = format!("Origin: http://{at}");
+    let anti_forgery = format!("jukelet-anti-forgery: {}", bob.anti_forgery);
+    let press = |headers: &[&str]| {
+        let body = json!({ "surface": "deck", "key": 1 }).to_string();
+        request(at, "POST", "/api/v1/commands/surface.press", headers, &body)
+    };
+    for headers in [
+        &[cookie.as_str(), origin.as_str()][..],
+        &[cookie.as_str(), anti_forgery.as_str()][..],
+        &[
+            cookie.as_str(),
+            origin.as_str(),
+            "jukelet-anti-forgery: 0000",
+        ][..],
+        &[
+            cookie.as_str(),
+            "Origin: http://evil.example",
+            anti_forgery.as_str(),
+        ][..],
+    ] {
+        let refused = press(headers);
+        assert_eq!(refused.status, 403, "{headers:?}");
+        assert!(
+            ["anti-forgery", "foreign-origin"]
+                .contains(&refused.json()["reason"].as_str().unwrap()),
+            "{headers:?}: {}",
+            refused.json()
+        );
+    }
+    let pressed = press(&[cookie.as_str(), origin.as_str(), anti_forgery.as_str()]);
+    assert_eq!(pressed.status, 200, "{}", pressed.json());
+
+    // Signing out ends the session: its cookie is taken back and no longer signs anyone in.
+    let out = request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-out",
+        &[cookie.as_str(), origin.as_str(), anti_forgery.as_str()],
+        "{}",
+    );
+    assert_eq!(
+        (out.status, out.json()),
+        (200, json!({ "caller": "nobody", "setup-needed": false }))
+    );
+    assert_eq!(
+        set_cookie(&out).map(|(value, _)| value),
+        Some(String::new())
+    );
+    let after = request(at, "GET", "/api/v1/queries/node.overview", &[&cookie], "");
+    assert_eq!(
+        (after.status, after.json()["reason"].clone()),
+        (401, json!("not-signed-in"))
+    );
+    assert_eq!(
+        set_cookie(&after).map(|(value, _)| value),
+        Some(String::new())
+    );
+}
+
+#[test]
+fn a_name_that_fails_to_sign_in_again_and_again_waits_longer_each_time() {
+    let (server, _) = serve_signing_in(users_of_the_household());
+    let at = server.address();
+    for _ in 0..6 {
+        assert_eq!(sign_in(at, "ada", "not the password").status, 401);
+    }
+    // The next try waits, and is not even checked: the right password waits too.
+    let throttled = sign_in(at, "ada", "made-up password");
+    assert_eq!(
+        (throttled.status, throttled.json()["reason"].clone()),
+        (429, json!("too-many-attempts"))
+    );
+    assert!(
+        throttled.head.contains("\r\nretry-after: 1"),
+        "{}",
+        throttled.head
+    );
+    // The sender's failures are counted too: another name from it waits as long.
+    assert_eq!(sign_in(at, "bob", "made-up password").status, 429);
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(sign_in(at, "ada", "made-up password").status, 200);
+    assert_eq!(sign_in(at, "bob", "made-up password").status, 200);
+}
+
+#[test]
+fn tries_made_at_once_wait_as_tries_made_one_after_another() {
+    let (server, _) = serve_signing_in(users_of_the_household());
+    let at = server.address();
+    let tries: Vec<_> = (0..12)
+        .map(|_| std::thread::spawn(move || sign_in(at, "ada", "not the password").status))
+        .collect();
+    let answers: Vec<u16> = tries.into_iter().map(|done| done.join().unwrap()).collect();
+    // One try of a name is checked at a time, and after six failures the next waits: the others wait, unchecked.
+    let checked = answers.iter().filter(|&&status| status == 401).count();
+    assert!((1..=6).contains(&checked), "{answers:?}");
+    assert!(
+        answers.iter().all(|&status| matches!(status, 401 | 429)),
+        "{answers:?}"
+    );
+}
+
+#[test]
+fn the_first_administrator_is_set_up_from_a_browser_and_signed_in() {
+    let users = Users::in_memory();
+    let (server, console) = serve_signing_in(users.clone());
+    let at = server.address();
+    let status = get(at, "/api/v1/queries/session.status");
+    assert_eq!(
+        (status.status, status.json()),
+        (200, json!({ "caller": "nobody", "setup-needed": true }))
+    );
+    let line = console.recv_timeout(Duration::from_secs(5)).unwrap();
+    let code = (line.rsplit(' ').next())
+        .and_then(|code| code.strip_suffix('.'))
+        .unwrap()
+        .to_owned();
+    // While the node has no user, its setup is all that nobody may do.
+    assert_eq!(get(at, "/api/v1/queries/setup.status").status, 200);
+    assert_eq!(get(at, "/api/v1/queries/node.overview").status, 401);
+
+    let finish = json!({ "code": code, "name": "ada", "password": "made-up password" }).to_string();
+    let finished = request(
+        at,
+        "POST",
+        "/api/v1/commands/setup.finish",
+        &["Content-Type: application/json"],
+        &finish,
+    );
+    assert_eq!(
+        (finished.status, finished.json()["role"].clone()),
+        (200, json!("administrator"))
+    );
+    let (token, _) = set_cookie(&finished).expect("the administrator is signed in");
+    let cookie = format!("Cookie: jukelet-session={token}");
+    let session = request(at, "GET", "/api/v1/queries/session.status", &[&cookie], "").json();
+    assert_eq!(
+        (&session["user"], &session["role"], &session["setup-needed"]),
+        (&json!("ada"), &json!("administrator"), &json!(false))
+    );
+    let overview = request(at, "GET", "/api/v1/queries/node.overview", &[&cookie], "");
+    assert_eq!(overview.status, 200);
+    // Once it has its administrator, its setup is closed to nobody.
+    assert_eq!(get(at, "/api/v1/queries/setup.status").status, 401);
+    assert_eq!(users.list().unwrap().len(), 1);
+}

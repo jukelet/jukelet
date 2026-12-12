@@ -9,7 +9,7 @@ use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Live, Press, Screen, Shown};
 use jukelet_domain::id::ConfigKey;
-use jukelet_host::caller::{Access, Caller, Grants, NotPermittedToAct, Role};
+use jukelet_host::caller::{Access, Caller, Grants, NotPermittedToAct, ProfileScope, Role};
 use std::collections::BTreeSet;
 
 fn key(text: &str) -> ConfigKey {
@@ -333,7 +333,7 @@ fn a_client_can_stop_what_plays() {
 fn a_client_learns_what_the_node_has() {
     let home = household(HOUSEHOLD);
     assert_eq!(
-        home.node.overview(&Caller::local()),
+        home.node.overview(&Caller::local()).unwrap(),
         Described {
             surfaces: vec![key("deck")],
             stations: vec![key("demo")],
@@ -366,18 +366,26 @@ fn a_client_learns_what_the_node_has() {
     };
     replaced.node.say_state_replaced(state.clone());
     assert_eq!(
-        replaced.node.overview(&Caller::local()).state_replaced,
+        replaced
+            .node
+            .overview(&Caller::local())
+            .unwrap()
+            .state_replaced,
         Some(state)
     );
 
     // The default output is named also when its device is not there.
     let other = household(&HOUSEHOLD.replacen("output: browser/tab", "output: browser/kitchen", 1));
     assert_eq!(
-        other.node.overview(&Caller::local()).default_output,
+        other
+            .node
+            .overview(&Caller::local())
+            .unwrap()
+            .default_output,
         key("browser/kitchen")
     );
     assert_eq!(
-        other.node.overview(&Caller::local()).outputs,
+        other.node.overview(&Caller::local()).unwrap().outputs,
         [key("browser/tab")]
     );
 }
@@ -414,10 +422,13 @@ fn a_role_grants_what_the_table_of_adr_0013_says() {
         Grants::of(Role::Administrator, &own, &permitted),
         Grants {
             control_playback: true,
+            edit_screens: true,
+            edit_rules: true,
             // Its own private profiles and those it is permitted.
             activate_private: Access::Only(profiles(&["own-private", "mia", "leo"])),
             override_restrictions: true,
             see_profiles: Access::Every,
+            manage_profiles: ProfileScope::Every,
             // Manages users, tokens, plugins, sources, secrets and updates, and reads the audit trail.
             administer: true,
         }
@@ -427,11 +438,15 @@ fn a_role_grants_what_the_table_of_adr_0013_says() {
         member,
         Grants {
             control_playback: true,
+            edit_screens: true,
+            edit_rules: true,
             // Its own private profiles only.
             activate_private: Access::Only(profiles(&["own-private"])),
             override_restrictions: true,
             // The profiles permitted to it, as ADR 0013 says; its own private profiles only if they are permitted.
             see_profiles: Access::Only(profiles(&["mia", "leo"])),
+            // The public profiles: those that are no user's own.
+            manage_profiles: ProfileScope::Public,
             administer: false,
         }
     );
@@ -543,10 +558,13 @@ fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
         token.grants(),
         &Grants {
             control_playback: true,
+            edit_screens: false,
+            edit_rules: false,
             activate_private: Access::none(),
             override_restrictions: false,
             // Dad's profile was never the member's to see.
             see_profiles: Access::Only(profiles(&["mia"])),
+            manage_profiles: ProfileScope::None,
             administer: false,
         }
     );

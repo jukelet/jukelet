@@ -2,7 +2,7 @@
 //! shown on a device.
 
 use crate::rules::Confidence;
-use crate::{Kind, Operation};
+use crate::{Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -37,6 +37,7 @@ pub struct List {
 impl Operation for List {
     const NAME: &'static str = "history.list";
     const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::ViewProfile;
     type Output = Listened;
 }
 

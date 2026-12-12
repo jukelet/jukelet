@@ -718,7 +718,7 @@ fn a_wait_kept_beyond_the_longest_is_cut_to_it() {
     let plugins = Simulators::default();
     let mut node = started(&folder, Box::new(store), &plugins);
     assert_eq!(held(&node.take_log()), 1);
-    let left = node.overview(&Caller::local()).requests[0]
+    let left = node.overview(&Caller::local()).unwrap().requests[0]
         .wait_s
         .expect("the source waits");
     assert!(left <= 24 * 60 * 60, "{left} s");
@@ -732,9 +732,9 @@ fn api_reads_ask_no_source() {
     let asked = household.plugins.throttle.asked();
     let gotten = household.plugins.gotten.borrow().len();
     let node = &household.node;
-    let _ = node.overview(&Caller::local());
-    let _ = node.compatibility(&Caller::local());
-    let _ = node.account_notices(&Caller::local());
+    let _ = node.overview(&Caller::local()).unwrap();
+    let _ = node.compatibility(&Caller::local()).unwrap();
+    let _ = node.account_notices(&Caller::local()).unwrap();
     let _ = node.screen(
         &Caller::local(),
         &Screen {

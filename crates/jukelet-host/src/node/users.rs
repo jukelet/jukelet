@@ -12,7 +12,9 @@
 //! `setup-code-replaced` in place of one entered wrong too often. One the trail cannot record is not made, and the node
 //! tries again at the next call that asks; the log says the failure once, until the trail takes an entry again.
 //!
-//! Who may do what with users is not decided here yet: every caller may do everything, as with every operation so far.
+//! The operations of the setup are open to anyone while the node waits for its first administrator, and to a signed-in
+//! caller after; those on users need the permission to administer the node, but a user's own password, which the user
+//! may change too. A change of a user's password ends the user's other sessions, as [`Users::set_password`] says.
 //!
 //! What changes the users is written to the audit trail with who asked: the user's name, and its role where it got one,
 //! never a password or the setup code. The entry is written once the change is found possible and before the users are
@@ -26,8 +28,8 @@ use crate::setup::{SetupCode, WRONG_ENTRIES};
 use crate::users::{Refused, Trace, User, Users};
 use jukelet_api::audit::Audited;
 use jukelet_api::error::{Error, ErrorKind};
-use jukelet_api::setup::{FinishSetup, SetupNeeded};
-use jukelet_api::user::{CreateUser, RemoveUser, SetPassword, SetRole, UserList};
+use jukelet_api::setup::{FinishSetup, SetupNeeded, SetupStatus, ShowSetupCode};
+use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole, UserList};
 use jukelet_core::{Input, Notice};
 
 /// How long the control surfaces show the setup code when the page of the setup asks.
@@ -63,6 +65,11 @@ impl Node {
         }
     }
 
+    /// Where the node keeps its users and their sessions, for the server that signs them in.
+    pub fn users(&self) -> Users {
+        self.users.clone()
+    }
+
     /// The lines for the console of the program that runs the node since the last call: the setup code, each time
     /// one is made. A program prints them where whoever started it reads, as on standard output.
     pub fn take_console(&mut self) -> Vec<String> {
@@ -71,7 +78,7 @@ impl Node {
 
     /// Whether the node waits for its first administrator: it has no user now. A node that waits has its setup code,
     /// made and said if it had none; a node that has a user has none, and its surfaces no longer show one.
-    fn needs_setup(&mut self) -> Result<bool, Error> {
+    pub(crate) fn needs_setup(&mut self) -> Result<bool, Error> {
         if self.users.any().map_err(not_kept)? {
             self.setup.wrong = 0;
             if self.setup.code.take().is_some() {
@@ -127,16 +134,18 @@ impl Node {
     }
 
     /// `setup.status`: whether the node waits for its first administrator.
-    pub fn setup_status(&mut self, _caller: &Caller) -> Result<SetupNeeded, Error> {
-        Ok(SetupNeeded {
-            needed: self.needs_setup()?,
-        })
+    pub fn setup_status(&mut self, caller: &Caller) -> Result<SetupNeeded, Error> {
+        let needed = self.needs_setup()?;
+        crate::permissions::check::<SetupStatus>(caller, Some(needed))?;
+        Ok(SetupNeeded { needed })
     }
 
     /// `setup.show-code`: shows the setup code on every control surface attached now, for two minutes or until a key of
     /// it is pressed.
-    pub fn show_setup_code(&mut self, _caller: &Caller) -> Result<(), Error> {
-        if !self.needs_setup()? {
+    pub fn show_setup_code(&mut self, caller: &Caller) -> Result<(), Error> {
+        let needed = self.needs_setup()?;
+        crate::permissions::check::<ShowSetupCode>(caller, Some(needed))?;
+        if !needed {
             return Err(setup_done());
         }
         let code = self.setup_code()?;
@@ -155,7 +164,9 @@ impl Node {
         caller: &Caller,
         finish: &FinishSetup,
     ) -> Result<jukelet_api::user::User, Error> {
-        if !self.needs_setup()? {
+        let needed = self.needs_setup()?;
+        crate::permissions::check::<FinishSetup>(caller, Some(needed))?;
+        if !needed {
             return Err(setup_done());
         }
         crate::users::valid_name(&finish.name).map_err(|why| refused(Refused::Name(why)))?;
@@ -221,7 +232,8 @@ impl Node {
     }
 
     /// `user.list`: every user, without a password.
-    pub fn list_users(&mut self, _caller: &Caller) -> Result<UserList, Error> {
+    pub fn list_users(&mut self, caller: &Caller) -> Result<UserList, Error> {
+        crate::permissions::check::<ListUsers>(caller, None)?;
         let users = self.users.list().map_err(refused)?;
         Ok(UserList {
             users: users.into_iter().map(api_user).collect(),
@@ -235,6 +247,7 @@ impl Node {
         caller: &Caller,
         create: &CreateUser,
     ) -> Result<jukelet_api::user::User, Error> {
+        crate::permissions::check::<CreateUser>(caller, None)?;
         if self.needs_setup()? {
             return Err(refused(Refused::NoUsers));
         }
@@ -253,8 +266,9 @@ impl Node {
         Ok(api_user(user))
     }
 
-    /// `user.remove`: takes a user away, unless it is the last administrator.
+    /// `user.remove`: takes a user away, unless it is the last administrator, and ends its sessions.
     pub fn remove_user(&mut self, caller: &Caller, remove: &RemoveUser) -> Result<(), Error> {
+        crate::permissions::check::<RemoveUser>(caller, None)?;
         let removed = Audited::UserRemoved {
             user: remove.name.clone(),
         };
@@ -266,9 +280,10 @@ impl Node {
         Ok(())
     }
 
-    /// `user.set-role`: gives a user another role, unless it is the last administrator. The role it has already
-    /// changes nothing and is not written to the audit trail.
+    /// `user.set-role`: gives a user another role, unless it is the last administrator, and ends its sessions. The
+    /// role it has already changes nothing, ends no session and is not written to the audit trail.
     pub fn set_user_role(&mut self, caller: &Caller, set: &SetRole) -> Result<(), Error> {
+        crate::permissions::check::<SetRole>(caller, None)?;
         let role = set.role.into();
         let given = Audited::UserRoleSet {
             user: set.name.clone(),
@@ -285,13 +300,17 @@ impl Node {
         Ok(())
     }
 
-    /// `user.set-password`: gives a user a new password. The password is not said in the log, nor in the audit trail.
+    /// `user.set-password`: gives a user a new password, and ends the user's sessions but the one the change is made
+    /// in. The password is not said in the log, nor in the audit trail.
     pub fn set_user_password(&mut self, caller: &Caller, set: &SetPassword) -> Result<(), Error> {
+        crate::permissions::check::<SetPassword>(caller, None)?;
+        crate::permissions::may_change_user(caller, &set.name)?;
         let given = Audited::UserPasswordSet {
             user: set.name.clone(),
         };
+        let keep = caller.session();
         self.traced(caller, given, |users, trace| {
-            users.set_password_traced(&set.name, &set.password, trace)
+            users.set_password_traced(&set.name, &set.password, keep, trace)
         })?;
         self.log
             .push(format!("the user '{}' has a new password", set.name));
