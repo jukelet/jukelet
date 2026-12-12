@@ -7,6 +7,7 @@
 mod backup;
 mod demo;
 mod export;
+mod history;
 mod log;
 #[cfg(feature = "spotify")]
 mod made_up;
@@ -32,6 +33,7 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--mad
        jukeletd backup --state <folder> [--to <file>] [--identity <file>]
        jukeletd restore --state <folder> [--from <file>] [--identity <file>]
        jukeletd export --state <folder> --to <file>
+       jukeletd history rebuild --state <folder>
        jukeletd query <name> [<key>=<value> ...] [--node <address>:<port>]
        jukeletd --version
        Every command also takes --log-time <on|off> and --detailed-log.
@@ -127,6 +129,12 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--mad
                  moment, with the versions of its schema and of the format, readable only by the user
                  who runs it. It holds what the household did, as progress, favourites and the rule
                  log, and no identity data and no secret.
+  history rebuild
+                 Make the totals of each profile's history again from the plays the history holds, with
+                 its index by day: those of the days from the first day it holds on. The totals of
+                 earlier days, whose plays the household's retention erased, stay as they were. A node
+                 makes them as it runs; this is for totals it cannot read. Refused while a node runs on
+                 the folder, as restore is. Run it as the user the node runs as.
   query          Ask a running node's API one of its queries, with its parameters as key=value, and
                  print the answer as JSON: `jukeletd query station.blocked station=living-room`.
                  The queries are those of schemas/openapi.json.
@@ -234,6 +242,10 @@ enum Command {
     Export {
         state: PathBuf,
         to: PathBuf,
+    },
+    /// The totals of the histories made again from them (ADR 0017).
+    HistoryRebuild {
+        state: PathBuf,
     },
 }
 
@@ -414,6 +426,35 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             Ok(Command::Export {
                 state: state.ok_or("export needs --state: the node's state folder")?,
                 to: to.ok_or("export needs --to <file>: the new file it writes")?,
+            })
+        }
+        Some("history") => {
+            match arguments.next() {
+                Some("rebuild") => {}
+                Some(other) => {
+                    return Err(format!("history has no command '{other}'; it has rebuild"));
+                }
+                None => return Err("history needs a command: rebuild".into()),
+            }
+            let mut state = None;
+            while let Some(option) = arguments.next() {
+                match option {
+                    "--state" => {
+                        let folder = arguments.next().ok_or("--state needs a value")?;
+                        state = Some(PathBuf::from(folder));
+                    }
+                    other if other.starts_with('-') => {
+                        return Err(format!("history rebuild has no option '{other}'"));
+                    }
+                    other => {
+                        return Err(format!(
+                            "history rebuild names its folder with --state <folder>; '{other}' follows no option"
+                        ));
+                    }
+                }
+            }
+            Ok(Command::HistoryRebuild {
+                state: state.ok_or("history rebuild needs --state: the node's state folder")?,
             })
         }
         Some("query") => {
@@ -691,6 +732,11 @@ fn main() -> ExitCode {
         }
         Ok(Command::Export { state, to }) => {
             if !told(export::export(&state, &to)) {
+                return ExitCode::FAILURE;
+            }
+        }
+        Ok(Command::HistoryRebuild { state }) => {
+            if !told(history::rebuild(&state)) {
                 return ExitCode::FAILURE;
             }
         }
@@ -1223,6 +1269,37 @@ mod tests {
             command("export s --to state.json"),
             Err(
                 "export names its folder and file with options, as --state <folder>; 's' follows none"
+                    .into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_rebuild_of_the_totals_names_the_state_folder() {
+        assert_eq!(
+            command("history rebuild --state s"),
+            Ok(Command::HistoryRebuild { state: "s".into() })
+        );
+        assert_eq!(
+            command("history rebuild"),
+            Err("history rebuild needs --state: the node's state folder".into())
+        );
+        assert_eq!(
+            command("history"),
+            Err("history needs a command: rebuild".into())
+        );
+        assert_eq!(
+            command("history trim --state s"),
+            Err("history has no command 'trim'; it has rebuild".into())
+        );
+        assert_eq!(
+            command("history rebuild --state s --profile mia"),
+            Err("history rebuild has no option '--profile'".into())
+        );
+        assert_eq!(
+            command("history rebuild s"),
+            Err(
+                "history rebuild names its folder with --state <folder>; 's' follows no option"
                     .into()
             )
         );
