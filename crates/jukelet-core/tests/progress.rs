@@ -235,6 +235,7 @@ fn an_item_starts_where_its_owner_left_it_and_another_profile_from_the_start() {
     // Stopped by someone: left at three minutes.
     let outputs = core.step(Input::StopRequested {
         output: key("speaker"),
+        user: jukelet_core::User::default(),
     });
     assert!(outputs.contains(&Output::Effect(Effect::Stop {
         output: key("speaker")
@@ -622,6 +623,7 @@ fn play_and_pause_goes_on_with_what_the_speaker_let_go_of_while_paused() {
     at(&mut core, again, 4 * MINUTE, None);
     core.step(Input::StopRequested {
         output: key("speaker"),
+        user: jukelet_core::User::default(),
     });
     report(&mut core, again, Transport::Stopped);
     assert_eq!(play(&mut core, 2).1, 0);

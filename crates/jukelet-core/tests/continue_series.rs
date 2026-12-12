@@ -294,6 +294,7 @@ fn resume_plays_the_entry_played_last_where_it_was_left() {
     });
     core.step(Input::StopRequested {
         output: key("speaker"),
+        user: jukelet_core::User::default(),
     });
     let stopped = report(&mut core, play, Transport::Stopped);
     let written: Vec<Progress> = (stopped.iter())
@@ -866,6 +867,7 @@ fn a_parent_marks_an_entry_finished_steps_back_and_restarts_a_series() {
     );
     core.step(Input::StopRequested {
         output: key("speaker"),
+        user: jukelet_core::User::default(),
     });
     let (_, item, from) = asked(&press(&mut core)).expect("an episode plays");
     assert_eq!((item, from), (episode(1), 0));
@@ -918,6 +920,7 @@ fn s_01_continue_a_series() {
     });
     core.step(Input::StopRequested {
         output: key("speaker"),
+        user: jukelet_core::User::default(),
     });
     report(&mut core, play, Transport::Stopped);
     let (play, item, from) = asked(&press(&mut core)).expect("an episode plays");

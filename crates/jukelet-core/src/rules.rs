@@ -16,7 +16,8 @@
 //!
 //! Who is bound (ADR 0009): a rule of a profile binds the commands of a station while the profile is the one acting
 //! there; a rule of a station binds the commands of its surfaces; a rule of an output binds every command that
-//! targets the output, whoever issues it; a rule of the household binds all.
+//! targets the output, whoever issues it; a rule of the household binds all. A user of the remote is bound only by
+//! the rules of the output and of the household (ADR 0013, F-SES-2): see [`Acting`].
 //!
 //! Time of day comes from the time service, also when the time is uncertain (ADR 0018): the uncertain time is the
 //! last known one moved on by running time, so a restriction that held at the last known time holds until running
@@ -158,9 +159,14 @@ pub enum Action {
     VolumeSet(u8),
     /// `volume.step`: the volume up or down by this many points, within the station's ceiling.
     VolumeStep(i8),
-    /// `play`: the item plays on the station's output, for the station's active profile, from where `core.resume` says
-    /// (D234), or on from where it is when it already plays.
-    Play(ItemId),
+    /// `play`: the item plays on the station's output, checked as the station's active profile's command, and
+    /// belongs to `profile`, or without one to the profile the rule is written for, and else to the household's
+    /// profile (F-SES-9, ADR 0014). It starts where `core.resume` says for that profile, or goes on from where it
+    /// is when the output already plays it for that profile.
+    Play {
+        item: ItemId,
+        profile: Option<ConfigKey>,
+    },
     /// `profile.switch`: the profile becomes the station's active profile, if the station can have it.
     SwitchProfile(ConfigKey),
     /// `playback.stop`, `timer.start`, `timer.cancel` and `http.request`, which a press does too (D126).
@@ -194,7 +200,7 @@ impl Action {
         match self {
             Action::VolumeSet(_) => "volume.set",
             Action::VolumeStep(_) => "volume.step",
-            Action::Play(_) => "play",
+            Action::Play { .. } => "play",
             Action::SwitchProfile(_) => "profile.switch",
             Action::Command(command) => command.name(),
             Action::Scene { .. } => "scene.run",
@@ -280,7 +286,7 @@ impl Rule {
         fn walk(actions: &[Action], found: &mut Vec<ItemId>) {
             for action in actions {
                 match action {
-                    Action::Play(item) => found.push(*item),
+                    Action::Play { item, .. } => found.push(*item),
                     Action::Scene { steps, .. } => walk(steps, found),
                     _ => {}
                 }
@@ -532,10 +538,8 @@ impl Feedback {
 /// The context of a command, which rules are checked against.
 #[derive(Debug, Clone, Copy)]
 pub struct Facts<'a> {
-    /// The profile that acts.
-    pub profile: &'a ConfigKey,
-    /// The station the command comes from.
-    pub station: &'a ConfigKey,
+    /// Who acts.
+    pub acting: Acting<'a>,
     /// The output it targets.
     pub output: &'a ConfigKey,
     /// The household's time of day in minutes after midnight, as the time service reports it; nothing before the node
@@ -545,6 +549,31 @@ pub struct Facts<'a> {
     pub counts: Today<'a>,
     /// The mode active on the station, if one is (D157).
     pub mode: Option<&'a ConfigKey>,
+}
+
+/// Who acts in a command, as the rules see it (F-SES-2): whose rules bind it, and whose counts their conditions compare.
+#[derive(Debug, Clone, Copy)]
+pub enum Acting<'a> {
+    /// The station: a press on one of its surfaces, or a rule's action on it, for `profile`, the profile active
+    /// there; or a queue that goes on by itself, for its owner. The rules of the profile, of the station, of its output
+    /// and of the household bind it, and their conditions compare the profile's counts.
+    Station {
+        station: &'a ConfigKey,
+        profile: &'a ConfigKey,
+    },
+    /// A user of the remote (ADR 0013): only the rules of the output and of the household bind it, and their conditions
+    /// compare the counts of `owner`, the profile that what the user plays belongs to, as its counts do (F-SES-1).
+    User { owner: &'a ConfigKey },
+}
+
+impl<'a> Acting<'a> {
+    /// The profile whose counts the conditions compare.
+    pub fn counted(&self) -> &'a ConfigKey {
+        match self {
+            Acting::Station { profile, .. } => profile,
+            Acting::User { owner } => owner,
+        }
+    }
 }
 
 /// An item a command would play.
@@ -578,8 +607,12 @@ impl Scope {
     pub fn binds(&self, facts: &Facts<'_>) -> bool {
         match self {
             Scope::Household => true,
-            Scope::Profile(profile) => profile == facts.profile,
-            Scope::Station(station) => station == facts.station,
+            Scope::Profile(bound) => {
+                matches!(facts.acting, Acting::Station { profile, .. } if profile == bound)
+            }
+            Scope::Station(bound) => {
+                matches!(facts.acting, Acting::Station { station, .. } if station == bound)
+            }
             Scope::Output(output) => output == facts.output,
         }
     }
@@ -599,7 +632,7 @@ impl Condition {
                 })
             }
             Condition::CounterAtLeast { counter, at_least } => {
-                facts.counts.count(facts.profile, counter) >= *at_least
+                facts.counts.count(facts.acting.counted(), counter) >= *at_least
             }
             Condition::Mode(mode) => facts.mode == Some(mode),
         }
@@ -960,8 +993,7 @@ mod tests {
         minute: Option<u16>,
     ) -> Facts<'a> {
         Facts {
-            profile,
-            station,
+            acting: Acting::Station { station, profile },
             output,
             minute,
             counts: crate::counter::Today::NONE,

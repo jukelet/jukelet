@@ -416,6 +416,7 @@ fn a_stop_and_an_end_let_the_account_go() {
     home.plays(KIDS, SONG_KEY);
     home.core.step(Input::StopRequested {
         output: kids.clone(),
+        user: jukelet_core::User::default(),
     });
     let album = home.plays(LIVING, ALBUM_KEY);
     home.report(&living, album, Transport::Stopped);

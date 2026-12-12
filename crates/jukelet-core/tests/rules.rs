@@ -744,7 +744,10 @@ fn the_containers_of_an_items_folder_and_of_any_copy_of_it_count() {
     });
     // Before the stories are listed, nothing says that the folder of the song is inside them.
     assert!(played(&press(&mut core, SONG_KEY)).is_some());
-    core.step(Input::StopRequested { output: output() });
+    core.step(Input::StopRequested {
+        output: output(),
+        user: jukelet_core::User::default(),
+    });
     // Listed through the stories, the folder takes the song in with it.
     enter_stories(&mut core);
     press(&mut core, 0);
