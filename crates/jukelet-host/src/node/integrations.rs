@@ -47,7 +47,10 @@ pub(super) const PERFORMED_A_STEP: usize = 16;
 struct Asked {
     last: u64,
     waiting: VecDeque<Request>,
-    refused: Vec<u64>,
+    /// The numbers refused, as runs from the first to the last. Between two steps the requests waiting only grow, so
+    /// that once as many wait as are kept every later request is refused: the numbers refused between two steps make
+    /// a run or two, however many an instance asks, and are kept in as little room.
+    refused: Vec<(u64, u64)>,
 }
 
 /// A request of an integration.
@@ -73,7 +76,10 @@ impl Requests {
                 name,
                 input,
             }),
-            false => asked.refused.push(number),
+            false => match asked.refused.last_mut() {
+                Some((_, last)) if *last + 1 == number => *last = number,
+                _ => asked.refused.push((number, number)),
+            },
         }
         number
     }
@@ -292,8 +298,8 @@ impl Node {
                 .collect::<Vec<_>>()
                 .into_iter()
                 .chain(
-                    refused
-                        .into_iter()
+                    (refused.into_iter())
+                        .flat_map(|(first, last)| first..=last)
                         .map(|number| (number, Err(too_many.clone()))),
                 );
             for (number, answer) in answers {
@@ -313,5 +319,33 @@ impl Node {
         let unhanded = self.changes[self.handed..].to_vec();
         self.unhanded.extend(unhanded);
         self.handed = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The requests refused while too many wait take as little room however many there are, and each is still
+    /// answered once.
+    #[test]
+    fn requests_refused_are_kept_as_runs() {
+        let asked = Rc::new(RefCell::new(Asked::default()));
+        let mut host = Requests(asked.clone());
+        for _ in 0..WAITING_AT_MOST + 100_000 {
+            host.query("station.mode".into(), "{}".into());
+        }
+        assert_eq!(asked.borrow().waiting.len(), WAITING_AT_MOST);
+        let first = WAITING_AT_MOST as u64 + 1;
+        assert_eq!(asked.borrow().refused, [(first, first + 99_999)]);
+        // A step performs some of those that wait, and those asked then wait until as many wait again.
+        asked.borrow_mut().waiting.pop_front();
+        asked.borrow_mut().refused.clear();
+        let accepted = host.query("station.mode".into(), "{}".into());
+        let refused = (0..3)
+            .map(|_| host.query("station.mode".into(), "{}".into()))
+            .collect::<Vec<_>>();
+        assert_eq!(asked.borrow().waiting.back().unwrap().number, accepted);
+        assert_eq!(asked.borrow().refused, [(refused[0], refused[2])]);
     }
 }
