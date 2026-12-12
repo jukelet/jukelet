@@ -115,6 +115,15 @@ Notes:
   benchmark therefore goes through the cascade too, but over a configuration that sets no value, where every lookup
   misses at once; its 95th percentiles stayed where they were on 2026-12-01 (press feedback 0.005 to 0.029 ms warm, warm
   transitions 0.006 to 0.031 ms). What values cost is what the cascade's own benchmark measures.
+- Since milestone 0.5 `crates/jukelet-host/benches/history.rs` measures **an answer of `history.list`** (F-STAT-4),
+  which runs on the node's thread, so that a press coming meanwhile waits for it. It reads a year of a profile's
+  history in a database file, 365 days of 20 plays or 14,600 entries. It measures the first page, a page in the middle,
+  the year's last day asked for from the start, and the most an answer reads: 1,000 entries for starts and 500 more
+  for ends. The answer has no budget of its own; the run fails if its 95th percentile exceeds that of press feedback.
+  On an Apple M3 Pro on 2026-12-12, over three runs, the 95th percentiles were 0.21 to 0.45 ms for the first page,
+  0.20 to 0.21 ms in the middle, 0.77 to 1.7 ms for the last day from the start and 1.7 to 3.4 ms for the most an
+  answer reads. Reading the whole year took 74 answers and 17 to 18 ms in all, and reaching its last day from the
+  start 15 answers and 11 to 18 ms; the node takes presses between answers. Nothing was measured on a Raspberry Pi.
 - It takes its own timestamps where the image and the play request are handed to the simulated devices. Spans
   per effect (NF-OBS-1) do not exist yet.
 - It runs on every pull request on a hosted x86_64 runner and fails if a 95th percentile exceeds the Full budget.
