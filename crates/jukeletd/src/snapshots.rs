@@ -171,14 +171,23 @@ fn newest_first(listed: &[(Named, PathBuf)]) -> impl Iterator<Item = &Path> {
 }
 
 /// The number of the next snapshot or damaged database kept of the state folder `state`: one past the highest of
-/// those in its folder of snapshots and of those kept in it.
-fn next_number(state: &Path) -> std::io::Result<u64> {
-    let snapshots = taken(&state.join(FOLDER))?;
-    let damaged = listed(state, DAMAGED)?;
-    let highest = (snapshots.iter().chain(&damaged))
-        .map(|(named, _)| named.number)
-        .max();
-    Ok(highest.map_or(1, |highest| highest + 1))
+/// those in its folder of snapshots and of those kept in it. A file that has the highest number there can be leaves
+/// none for the next, which is refused: a number that went round to 0 would make every new snapshot the oldest, and
+/// each would delete the one before it.
+fn next_number(state: &Path) -> Result<u64, String> {
+    let snapshots = taken(&state.join(FOLDER)).map_err(|error| error.to_string())?;
+    let damaged = listed(state, DAMAGED).map_err(|error| error.to_string())?;
+    let highest = (snapshots.iter().chain(&damaged)).max_by_key(|(named, _)| named.number);
+    let Some((highest, path)) = highest else {
+        return Ok(1);
+    };
+    highest.number.checked_add(1).ok_or_else(|| {
+        format!(
+            "'{}' has the highest number that a snapshot can have, and leaves none for a new one; rename it without \
+             its number, or delete it",
+            path.display()
+        )
+    })
 }
 
 /// Whether there is a file, a folder or a link at `path`.
@@ -240,7 +249,7 @@ pub fn take(state: &Path, at: SystemTime, why: Option<&str>) -> Result<PathBuf, 
             folder.display()
         ));
     }
-    let number = next_number(state).map_err(|error| cannot(error.to_string()))?;
+    let number = next_number(state).map_err(cannot)?;
     let path = folder.join(name(number, at, why));
     backup::write_new(&path, |partial| {
         storage::copy(&database, partial).map_err(|error| error.to_string())
@@ -500,7 +509,7 @@ fn replace_damaged(
         )
     };
     let snapshot = passing(&state.join(FOLDER)).map_err(cannot)?;
-    let number = next_number(state).map_err(|error| cannot(error.to_string()))?;
+    let number = next_number(state).map_err(cannot)?;
     let kept = state.join(name(number, now, None).replacen(NAMED, DAMAGED, 1));
     let copy = backup::beside(&database, ".restored");
     let replacing = state.join(REPLACING);
@@ -1028,6 +1037,26 @@ mod tests {
         std::fs::write(state.join(damaged), "").unwrap();
         assert_eq!(next_number(&state).unwrap(), 10);
         assert_eq!(next_number(&folder("order-none")).unwrap(), 1);
+    }
+
+    /// A file with the highest number there can be leaves no number for a new snapshot: none is taken, it is said
+    /// why, and nothing is deleted.
+    #[test]
+    fn no_snapshot_is_taken_past_the_highest_number() {
+        let state = folder("highest-number");
+        database(&state.join(STATE_DATABASE), b"one");
+        let last = snapshot(&state, u64::MAX, day(1), b"the last");
+        let older = snapshot(&state, 1, day(0), b"older");
+        let refused = take(&state, day(2), None).unwrap_err();
+        assert!(refused.contains("has the highest number"), "{refused}");
+        assert!(refused.contains(&last.display().to_string()), "{refused}");
+        assert_eq!(names(&state.join(FOLDER)).len(), 2);
+        assert!(last.exists() && older.exists());
+
+        let damaged = name(u64::MAX, day(1), None).replacen(NAMED, DAMAGED, 1);
+        std::fs::remove_file(&last).unwrap();
+        std::fs::write(state.join(damaged), "damaged").unwrap();
+        assert!(next_number(&state).is_err());
     }
 
     /// A state database with the record `marker`.
