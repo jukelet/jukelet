@@ -790,6 +790,10 @@ impl Plugins for Linked {
     /// `spotify-connect`, with the setting `source`, the key of a source `spotify`: the Spotify Connect devices that
     /// the source's signed-in accounts see, each named by its name as a word, which play the service's items with
     /// the account of whoever listens (row D3 of `plan-0.4.md`).
+    ///
+    /// Made as [`fused_output`](Self::fused_output) makes it, on a thread of its own, but with a fuse that nobody
+    /// watches: the node calls only `fused_output`, and the tests call this. An instance made here that panics or
+    /// does not answer in time is refused every later call, and nothing says why.
     fn output(
         &self,
         plugin: &Slug,
@@ -899,6 +903,10 @@ impl Plugins for Linked {
     /// `virtual-surface` with `settings: { rows, columns, size, id }`: one device with that key grid and square keys
     /// of `size` pixels, named `id`, or `deck` without it, so that two of a node can be told apart. `streamdeck`,
     /// without settings: every Stream Deck attached to this machine, each named by its serial number in lower case.
+    ///
+    /// Made as [`fused_surface`](Self::fused_surface) makes it, on a thread of its own, but with a fuse that nobody
+    /// watches: the node calls only `fused_surface`, and the tests call this. An instance made here that panics or
+    /// does not answer in time is refused every later call, and nothing says why.
     fn surface(
         &self,
         plugin: &Slug,
@@ -984,6 +992,10 @@ impl Plugins for Linked {
 
     /// The integrations `mqtt`, whose service is a broker of the household's, and `simulated-integration`, whose
     /// service is a test: it has no settings.
+    ///
+    /// Made as [`fused_integration`](Self::fused_integration) makes it, on a thread of its own, but with a fuse that
+    /// nobody watches: the node calls only `fused_integration`, and the tests call this. An instance made here that
+    /// panics or does not answer in time is refused every later call, and nothing says why.
     fn integration(
         &self,
         plugin: &Slug,
