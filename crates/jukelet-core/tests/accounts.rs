@@ -431,6 +431,11 @@ fn the_tiles_of_an_account_that_is_not_signed_in_show_the_badge_and_refuse_a_pre
     let needs = Some(BadgeKind::AuthorisationNeeded);
     let config = config(document());
     let mut core = start(&config);
+    // The service said it does not have one of them.
+    core.step(Input::ItemsDescribed {
+        items: Vec::new(),
+        gone: vec![id(GONE)],
+    });
 
     let out = core.step(signed_out(&["kids"]));
     // The item the node does not know is the service's too: what it needs is the sign-in, not a file put back.

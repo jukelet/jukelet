@@ -89,6 +89,9 @@ pub(crate) struct Playback {
     sign_ins: Vec<SignIns>,
     /// The sources of the items that the node's own state keeps, which the host may not know after a restart.
     kept_at: BTreeMap<ItemId, ConfigKey>,
+    /// The items whose sources said they do not have them, until a source describes them again. An item the node does
+    /// not know and that is not among them has not been described yet: its source has not answered.
+    gone: BTreeSet<ItemId>,
 }
 
 /// A source whose service asks for a sign-in, as the host last described it: its accounts that are not signed in,
@@ -570,6 +573,7 @@ impl Playback {
             unreached: BTreeSet::new(),
             sign_ins: Vec::new(),
             kept_at: BTreeMap::new(),
+            gone: BTreeSet::new(),
         }
     }
 
@@ -727,6 +731,12 @@ impl Playback {
         self.outputs.get(output).map(|attached| &attached.accepts)
     }
 
+    /// Whether a source said it does not have the item, and none has described it since. An item the node does not
+    /// know for another reason has not been described yet.
+    pub(crate) fn gone(&self, item: ItemId) -> bool {
+        self.gone.contains(&item) && self.item(item).is_none()
+    }
+
     /// Whether a press on the item on `output` can only be refused because the output, which is attached, takes none
     /// of the forms the item is offered in (F-OUT-5): its tile says so before the press. An item without forms is not
     /// judged, and neither is one with entries, whatever forms it has itself: a press on a container that the output
@@ -749,6 +759,9 @@ impl Playback {
         transformers: Vec<Transformer>,
     ) {
         self.items = items.into_iter().map(|item| (item.id, item)).collect();
+        // What the host knows of an item it once said was gone, it has been told since.
+        let items = &self.items;
+        self.gone.retain(|id| !items.contains_key(id));
         // What was asked for on an output that no station presses play on any more is not played again. The placement
         // that asked is kept: the widget takes its look only while it still stands for the item.
         self.last.retain(|output, _| stations.contains(output));
@@ -770,8 +783,12 @@ impl Playback {
     pub(crate) fn describe(&mut self, items: Vec<Item>, gone: &[ItemId]) {
         for id in gone {
             self.items.remove(id);
+            self.gone.insert(*id);
         }
         let described: Vec<ItemId> = items.iter().map(|item| item.id).collect();
+        for id in &described {
+            self.gone.remove(id);
+        }
         self.items
             .extend(items.into_iter().map(|item| (item.id, item)));
         let outputs: Vec<ConfigKey> = self.outputs.keys().cloned().collect();
@@ -1935,6 +1952,11 @@ impl<'a> OnOutput<'a> {
         mode: Option<&ConfigKey>,
     ) -> bool {
         (self.playback.unauthorised(item, behaviours, profile, mode)).is_some()
+    }
+
+    /// Whether a source said it does not have the item.
+    pub(crate) fn gone(&self, item: ItemId) -> bool {
+        self.playback.gone(item)
     }
 
     /// Whether the output plays none of the forms the item is offered in (F-OUT-5).

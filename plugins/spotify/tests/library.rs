@@ -237,7 +237,16 @@ fn service() -> Host {
             // One the account may not play, and one that is restricted.
             with(track(12), "is_playable", false.into()),
             with(track(13), "restrictions", object!({"reason": "market"})),
-            with(track(14), "disc_number", 2.into()),
+            // One of other artists, as a recital of several composers has: the same artist twice is named once.
+            with(
+                with(track(14), "disc_number", 2.into()),
+                "artists",
+                object!([
+                    {"id": "madeUpArtist3", "name": "Made-up Artist 3", "type": "artist"},
+                    {"id": "madeUpArtist2", "name": "Made-up Artist 2", "type": "artist"},
+                    {"id": "madeUpArtist3", "name": "Made-up Artist 3", "type": "artist"},
+                ]),
+            ),
         ]),
     );
     api.at("/v1/albums/madeUpAlbum2/tracks", paged(vec![track(21)]));
@@ -601,7 +610,7 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             title: "Made-up Track 11".into(),
             subtitle: Some("Made-up Artist 1".into()),
             duration_ms: Some(180_011),
-            // A track has its album's picture and is inside its album and the album's artist.
+            // A track has its album's picture and is inside its album and its own artists.
             artwork: cover("album1"),
             playable: true,
             has_children: false,
@@ -633,6 +642,15 @@ fn an_album_and_its_tracks_are_described_with_what_plays_and_what_does_not() {
             disc: Some(2),
             track: 4
         })
+    );
+    // A track of other artists than the album's is inside those artists, not the album's.
+    assert_eq!(
+        tracks[3].ancestors,
+        [
+            "spotify:album:madeUpAlbum1",
+            "spotify:artist:madeUpArtist3",
+            "spotify:artist:madeUpArtist2",
+        ]
     );
     // A track is played by the service's URI, whatever the service says the account that asks may play; what is
     // not a track or an episode has no form.

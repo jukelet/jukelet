@@ -442,6 +442,10 @@ fn an_unavailable_item_keeps_its_progress_badge() {
     let mut setup = setup(FinishedRule::default());
     setup.items.retain(|item| item.id != id(STORY));
     let mut core = Core::new(setup);
+    core.step(Input::ItemsDescribed {
+        items: Vec::new(),
+        gone: vec![id(STORY)],
+    });
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(2, 2).unwrap(),

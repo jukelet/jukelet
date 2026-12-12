@@ -29,7 +29,7 @@ stateDiagram-v2
 |---|---|
 | a frame around the key | it plays; a fainter frame: paused |
 | a frame in the warning colour | the press was refused, or it did not play |
-| ⚠ | it cannot be played now |
+| ⚠ | its music service or folder does not have it, or the speaker cannot play it |
 | 🔌 | it needs the internet or a service that is away |
 | 🔑 | it needs a sign-in to its service: ask whoever set up the jukebox |
 | ✔ / 🔖 | finished / started and not finished |
@@ -38,6 +38,8 @@ stateDiagram-v2
 | max | the volume is as high as it may go |
 | 🔒 | not allowed now |
 | 🌙 | the limit for today is reached, or it is quiet time |
+
+A key whose picture has not come yet shows its name without a mark, and plays when it is pressed.
 
 ## Holding and double presses
 

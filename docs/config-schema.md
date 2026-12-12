@@ -522,8 +522,9 @@ genre of which nothing plays; the report names them.
 What the PoC's file says and the PoC never does is not carried over, and the report says so for each place: an
 `image` beside an `icon` on an entry, `continue: artist` or `album` on a file or an episode, a key that the PoC does
 not read for an entry of its kind, an entry with neither an identifier nor a name. An artist among a rule's `items`
-covers the albums and tracks the source keeps under it, those whose first artist it is, and a show its episodes (row
-C2), where the PoC counts every tile of such a genre; the pending file and the report say so where it matters.
+covers the albums and tracks the source keeps under it, the albums whose first artist it is and the tracks that name
+it, and a show its episodes (row C2), where the PoC counts every tile of such a genre; the pending file and the
+report say so where it matters.
 
 The PoC's file is read as YAML 1.2, and the PoC reads it as YAML 1.1. A text is taken as it is written: an unquoted
 `no`, `012`, `1:30` or a date in a name or a label stays that text, where the PoC would have made a truth value, a
@@ -871,9 +872,12 @@ read at these places:
     or when none of them plays on it, so that it leads somewhere. `play-and-list` plays as `play` does and then shows
     the entries as `list` does, so that a listener hears the container at once and may still choose from it; where
     the press was refused nothing is shown. An artist's entries are its albums, so an artist that plays is asked for
-    tracks, not for all its albums. The press is answered by its first tracks: the albums its source lists for it
-    are listed in order until they hold 10 tracks, and the first of them plays, or one drawn at the press where
-    `core.next` says `shuffle` for the artist; the key is busy for as long as 30 seconds while the source answers.
+    tracks, not for all its albums. Of an album only the tracks its source keeps inside the artist are taken: a
+    service lists under an artist albums the artist shares, as a recital of several composers, whose other tracks are
+    not the artist's; an album none of whose tracks its source keeps inside the artist has all of them taken. The
+    press is answered by its first tracks: the albums its source lists for it are listed in order until they hold 10
+    tracks, and the first of them plays, or one drawn at the press where `core.next` says `shuffle` for the artist;
+    the key is busy for as long as 30 seconds while the source answers.
     Where `core.next` says `container`, `shuffle` or `artist` for the artist, the tracks of its first 10 albums are
     asked for once a track plays, as `core.next: artist` asks, and follow what played when they come, in that order
     or in one drawn then; a source that does not list them within 30 seconds leaves the queue at the first tracks.
@@ -1771,7 +1775,8 @@ rules:
     them, and `types`, item types (`track`, `album`, `folder`, `episode`, …). An item named selects itself and every
     item inside it, at any depth; a type selects every item of that type; without either the restriction selects
     every item. An item is inside a container that its source says it is in (D99: the folders above a file, the feed
-    of an episode, the radio directory for its stations), however the node reaches it: from a list, a key or a
+    of an episode, the radio directory for its stations, a service's album and the artists the track names, not
+    the artist of an album it is on with other artists), however the node reaches it: from a list, a key or a
     favourite of its own, a tree, or kept from before a restart. It is also inside what the node listed it through,
     as the episodes of a series are through their season and the series' container, also when they are restored;
   - `volume.max`, from 0 to 100 per cent;

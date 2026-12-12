@@ -284,3 +284,73 @@ fn items_described_change_only_themselves() {
     assert_eq!(core.title(id(3)), None);
     assert_eq!(core.title(id(4)), Some("Item 4"));
 }
+
+/// The badge of key 1 of the kitchen's deck among the tiles of `outputs`, if they were sent.
+fn badge_of_item_one(outputs: &[Output]) -> Option<Vec<jukelet_domain::tile::BadgeKind>> {
+    outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::ShowTiles {
+            surface: KITCHEN_DECK,
+            tiles,
+            ..
+        }) => Some(
+            tiles[1]
+                .badges
+                .iter()
+                .map(|badge| badge.kind.clone())
+                .collect(),
+        ),
+        _ => None,
+    })
+}
+
+/// An item whose source has not answered yet is not marked unavailable: a press on it asks its source. It is marked
+/// once its source says it does not have it, and no longer once a source describes it.
+#[test]
+fn an_item_not_described_yet_is_not_marked_unavailable() {
+    use jukelet_domain::tile::BadgeKind;
+    let mut core = Core::new(Setup {
+        stations: vec![station("kitchen", "family")],
+        items: (2..=4).chain(10..20).map(item).collect(),
+        ..setup()
+    });
+    let attached = core.step(Input::SurfaceAttached {
+        surface: KITCHEN_DECK,
+        grid: Grid::new(2, 2).unwrap(),
+        name: "kitchen".into(),
+        station: key("kitchen"),
+    });
+    assert_eq!(
+        badge_of_item_one(&attached),
+        Some(Vec::new()),
+        "{attached:?}"
+    );
+
+    let gone = core.step(Input::ItemsDescribed {
+        items: Vec::new(),
+        gone: vec![id(1)],
+    });
+    assert_eq!(
+        badge_of_item_one(&gone),
+        Some(vec![BadgeKind::Unavailable]),
+        "{gone:?}"
+    );
+    // A new configuration that still does not describe it keeps what the source said.
+    let replaced = core.step(Input::SetupChanged {
+        setup: Box::new(Setup {
+            stations: vec![station("kitchen", "family")],
+            items: (2..=4).chain(10..20).map(item).collect(),
+            ..setup()
+        }),
+    });
+    assert_eq!(
+        badge_of_item_one(&replaced),
+        None,
+        "the tiles are as they were"
+    );
+
+    let back = core.step(Input::ItemsDescribed {
+        items: vec![item(1)],
+        gone: Vec::new(),
+    });
+    assert_eq!(badge_of_item_one(&back), Some(Vec::new()), "{back:?}");
+}

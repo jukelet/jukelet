@@ -418,6 +418,9 @@ pub struct Node {
     /// Whether the source's tree lists the entry as an entry of the node it is in, though it can only be opened
     /// ([`Node::listed`]).
     pub listed: bool,
+    /// The containers the source says it keeps the entry in, the nearest first, in place of the entries it is inside
+    /// in the catalogue ([`Node::kept_in`]).
+    pub kept_in: Option<Vec<ExternalId>>,
 }
 
 impl Node {
@@ -435,6 +438,7 @@ impl Node {
             cache_for: None,
             only: None,
             listed: false,
+            kept_in: None,
         }
     }
 
@@ -452,6 +456,7 @@ impl Node {
             cache_for: None,
             only: None,
             listed: false,
+            kept_in: None,
         }
     }
 
@@ -516,6 +521,15 @@ impl Node {
         }
     }
 
+    /// The same entry, as one its source keeps inside `ancestors`, the nearest first, wherever the catalogue has it: a
+    /// service's track of a recital is inside its album and its own artists, not the artist the album is listed under.
+    pub fn kept_in(self, ancestors: &[&str]) -> Self {
+        Self {
+            kept_in: Some(ancestors.iter().map(|&ancestor| ancestor.into()).collect()),
+            ..self
+        }
+    }
+
     /// The same entry, with this picture as its artwork.
     pub fn with_picture(self, picture: Picture) -> Self {
         Self {
@@ -548,7 +562,7 @@ impl Node {
             released: None,
             policy: self.policy,
             cache_for: self.cache_for,
-            ancestors,
+            ancestors: self.kept_in.clone().unwrap_or(ancestors),
         }
     }
 
