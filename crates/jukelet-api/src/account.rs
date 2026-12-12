@@ -63,12 +63,14 @@ pub enum BringBack {
 
 /// `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.
 ///
-/// A source that asks its service answers `pending` first: the same command is sent again, a moment later, until
-/// the answer is another. Refused with `validation` when what was brought back is not what the sign-in waits for
-/// (`not-the-answer`; the sign-in still waits) or the source or the account is not there; with `conflict` when no
-/// sign-in was begun or the one begun is over (`not-begun`); with `permission` when the service refuses the sign-in
-/// or the account (`refused-by-service`; it is begun again); and with `unavailable` when the service cannot be asked
-/// now (`unreachable`, `rate-limited`; the same answer is sent again later).
+/// What was brought back carries the sign-in's state, and the first answer taken with it counts, whether it came
+/// here or to `account.sign-in.complete`. A source that asks its service answers `pending` first: the same command is
+/// sent again, a moment later, until the answer is another. Refused with `validation` when what was brought back is
+/// not what the sign-in waits for (`not-the-answer`, as a code without its state; the sign-in still waits) or the
+/// source or the account is not there; with `conflict` when no sign-in was begun or the one begun is over
+/// (`not-begun`), or when the sign-in took another answer first (`answered`); with `permission` when the service
+/// refuses the sign-in or the account (`refused-by-service`; it is begun again); and with `unavailable` when the
+/// service cannot be asked now (`unreachable`, `rate-limited`; the same answer, or another, is sent again later).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FinishSignIn {

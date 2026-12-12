@@ -1753,6 +1753,10 @@ impl Node {
     /// while the sign-in lasts and is not written to the log. Whatever the sign-in came to, the node asks its
     /// sources at its next step: the tiles recover at once, and an account that an earlier try signed in, whose
     /// answer was lost, is found signed in.
+    ///
+    /// What was brought is the address the service sent the browser back to, or its query: the node takes the
+    /// state and the answer out of it as `account.sign-in.complete` is given them, so that the first answer taken
+    /// for a sign-in is the one handed on, whichever way it came. One without a state is no answer.
     pub fn finish_sign_in(
         &mut self,
         caller: &Caller,
@@ -1766,6 +1770,21 @@ impl Node {
             return Err(not_begun(format!(
                 "no sign-in of the account '{account}' of the source '{source}' waits for an answer: begin one"
             )));
+        }
+        let not_the_answer = |why: &str| Error {
+            kind: ErrorKind::Validation,
+            message: format!("that is not what the sign-in waits for: {why}"),
+            reason: Some("not-the-answer".into()),
+        };
+        let (state, answer) = answer_in(&finish.answer).map_err(not_the_answer)?;
+        match (self.sign_ins).answered(&state, &answer, now, Some((source, account))) {
+            Ok(_) => {}
+            Err(sign_ins::NotTaken::NotBegun) => {
+                return Err(not_the_answer(
+                    "its state is not that of the sign-in begun last for the account",
+                ));
+            }
+            Err(sign_ins::NotTaken::Answered) => return Err(answered()),
         }
         self.continue_sign_in(caller, (source, account), finish.answer.clone())
     }
@@ -1797,7 +1816,7 @@ impl Node {
         }
         let answer = format!("{field}={}", form_value(value));
         let now = self.running;
-        let waiting = match self.sign_ins.answered(&complete.state, &answer, now) {
+        let waiting = match self.sign_ins.answered(&complete.state, &answer, now, None) {
             Ok(waiting) => waiting,
             Err(sign_ins::NotTaken::NotBegun) => {
                 return Err(not_begun(
@@ -1806,15 +1825,7 @@ impl Node {
                         .into(),
                 ));
             }
-            Err(sign_ins::NotTaken::Answered) => {
-                return Err(Error {
-                    kind: ErrorKind::Conflict,
-                    message:
-                        "this sign-in was answered already, with another answer: that one counts"
-                            .into(),
-                    reason: Some("answered".into()),
-                });
-            }
+            Err(sign_ins::NotTaken::Answered) => return Err(answered()),
         };
         let (source, account) = (waiting.source.clone(), waiting.account.clone());
         // The source takes the answer's fields alone, as a query, with the state it was begun with.
@@ -2740,6 +2751,77 @@ fn not_begun(message: String) -> Error {
         message,
         reason: Some("not-begun".into()),
     }
+}
+
+/// The refusal of an answer for a sign-in that took another first.
+fn answered() -> Error {
+    Error {
+        kind: ErrorKind::Conflict,
+        message: "this sign-in was answered already, with another answer: that one counts".into(),
+        reason: Some("answered".into()),
+    }
+}
+
+/// The state and the answer in what a person brought back for a sign-in: the address a service sent the browser
+/// back to, or its query from the `?` on. The answer is the code or the service's refusal, written as `code=<value>`
+/// or `error=<value>` as [`form_value`] writes it, the form in which `account.sign-in.complete` takes it. Why it is
+/// not an answer, when it is not: it has no state, or names a field of these twice, or has a code and a refusal or
+/// neither.
+fn answer_in(brought: &str) -> Result<(String, String), &'static str> {
+    const NO_STATE: &str = "it has no state of a sign-in. Copy the whole address the browser ended at: a code \
+                            alone is not the answer";
+    let Some((_, query)) = brought.trim().split_once('?') else {
+        return Err(NO_STATE);
+    };
+    let query = query.split('#').next().unwrap_or_default();
+    let (mut state, mut code, mut error) = (Vec::new(), Vec::new(), Vec::new());
+    for field in query.split('&').filter(|field| !field.is_empty()) {
+        let (name, value) = field.split_once('=').unwrap_or((field, ""));
+        match name {
+            "state" => state.push(value),
+            "code" => code.push(value),
+            "error" => error.push(value),
+            _ => {}
+        }
+    }
+    if state.len() > 1 || code.len() > 1 || error.len() > 1 {
+        return Err("it names its state, its code or the service's refusal more than once");
+    }
+    let decoded = |value: &str| {
+        form_decoded(value).filter(|value| !value.is_empty() && value.len() <= ANSWER_MOST)
+    };
+    let not_an_answer = "it is not an answer a service gives";
+    let state = match state.first() {
+        Some(state) => decoded(state).ok_or(not_an_answer)?,
+        None => return Err(NO_STATE),
+    };
+    let (field, value) = match (code.first(), error.first()) {
+        (Some(code), None) => ("code", code),
+        (None, Some(error)) => ("error", error),
+        _ => return Err("it has a code and the service's refusal, or neither"),
+    };
+    let value = decoded(value).ok_or(not_an_answer)?;
+    Ok((state, format!("{field}={}", form_value(&value))))
+}
+
+/// A field's value of a query as it was before it was written into the query: `%XX` as its byte and `+` as a space;
+/// none when that is not text.
+fn form_decoded(value: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value.bytes();
+    while let Some(byte) = rest.next() {
+        bytes.push(match byte {
+            b'+' => b' ',
+            b'%' => {
+                let digit = |byte: Option<u8>| char::from(byte?).to_digit(16);
+                let high = digit(rest.next())?;
+                let low = digit(rest.next())?;
+                u8::try_from(high * 16 + low).ok()?
+            }
+            byte => byte,
+        });
+    }
+    String::from_utf8(bytes).ok()
 }
 
 /// A value as a field of a query has it: every byte but the letters, the digits, `-`, `.`, `_` and `~` as `%XX`.

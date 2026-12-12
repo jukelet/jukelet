@@ -1576,7 +1576,7 @@
       },
       "FinishSignIn": {
         "additionalProperties": false,
-        "description": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.\n\nA source that asks its service answers `pending` first: the same command is sent again, a moment later, until\nthe answer is another. Refused with `validation` when what was brought back is not what the sign-in waits for\n(`not-the-answer`; the sign-in still waits) or the source or the account is not there; with `conflict` when no\nsign-in was begun or the one begun is over (`not-begun`); with `permission` when the service refuses the sign-in\nor the account (`refused-by-service`; it is begun again); and with `unavailable` when the service cannot be asked\nnow (`unreachable`, `rate-limited`; the same answer is sent again later).",
+        "description": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.\n\nWhat was brought back carries the sign-in's state, and the first answer taken with it counts, whether it came\nhere or to `account.sign-in.complete`. A source that asks its service answers `pending` first: the same command is\nsent again, a moment later, until the answer is another. Refused with `validation` when what was brought back is\nnot what the sign-in waits for (`not-the-answer`, as a code without its state; the sign-in still waits) or the\nsource or the account is not there; with `conflict` when no sign-in was begun or the one begun is over\n(`not-begun`), or when the sign-in took another answer first (`answered`); with `permission` when the service\nrefuses the sign-in or the account (`refused-by-service`; it is begun again); and with `unavailable` when the\nservice cannot be asked now (`unreachable`, `rate-limited`; the same answer, or another, is sent again later).",
         "properties": {
           "account": {
             "type": "string"
@@ -4865,7 +4865,7 @@
             "session": []
           }
         ],
-        "summary": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another",
+        "summary": "`account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  What was brought back carries the sign-in's state, and the first answer taken with it counts, whether it came here or to `account.sign-in.complete`",
         "x-permission": "administer"
       }
     },

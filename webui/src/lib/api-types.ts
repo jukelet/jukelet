@@ -54,7 +54,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  A source that asks its service answers `pending` first: the same command is sent again, a moment later, until the answer is another
+         * `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.  What was brought back carries the sign-in's state, and the first answer taken with it counts, whether it came here or to `account.sign-in.complete`
          * @description Who may call it: A caller that may administer the node: an administrator.
          */
         post: operations["account.sign-in.finish"];
@@ -1607,12 +1607,14 @@ export interface components {
         /**
          * @description `account.sign-in.finish`: finishes the sign-in begun for an account with what the person brought back.
          *
-         *     A source that asks its service answers `pending` first: the same command is sent again, a moment later, until
-         *     the answer is another. Refused with `validation` when what was brought back is not what the sign-in waits for
-         *     (`not-the-answer`; the sign-in still waits) or the source or the account is not there; with `conflict` when no
-         *     sign-in was begun or the one begun is over (`not-begun`); with `permission` when the service refuses the sign-in
-         *     or the account (`refused-by-service`; it is begun again); and with `unavailable` when the service cannot be asked
-         *     now (`unreachable`, `rate-limited`; the same answer is sent again later).
+         *     What was brought back carries the sign-in's state, and the first answer taken with it counts, whether it came
+         *     here or to `account.sign-in.complete`. A source that asks its service answers `pending` first: the same command is
+         *     sent again, a moment later, until the answer is another. Refused with `validation` when what was brought back is
+         *     not what the sign-in waits for (`not-the-answer`, as a code without its state; the sign-in still waits) or the
+         *     source or the account is not there; with `conflict` when no sign-in was begun or the one begun is over
+         *     (`not-begun`), or when the sign-in took another answer first (`answered`); with `permission` when the service
+         *     refuses the sign-in or the account (`refused-by-service`; it is begun again); and with `unavailable` when the
+         *     service cannot be asked now (`unreachable`, `rate-limited`; the same answer, or another, is sent again later).
          */
         FinishSignIn: {
             account: string;
@@ -2589,15 +2591,15 @@ export interface components {
              */
             plugin: string;
             /**
-             * @description Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is
-             *     signed out, the tiles of all its items show "authorisation needed", whoever listens: the source has no
-            /**
              * @description The address its service sends a browser back to once a person agreed to a sign-in, as the household registers
              *     it with its app at the service (OAuth's redirect URI), if the source says. Where it is the project's relay
              *     page, `https://auth.jukelet.org/callback`, the relay page sends the browser on to the node's page that began
              *     the sign-in; anywhere else, the person copies the address the browser ended at for `account.sign-in.finish`.
              */
             redirect?: string | null;
+            /**
+             * @description Whether the source last answered a call that it needs a sign-in. While it does and none of `accounts` is
+             *     signed out, the tiles of all its items show "authorisation needed", whoever listens: the source has no
              *     accounts in the configuration, or reports as signed in an account that its service refuses.
              */
             refuses: boolean;
