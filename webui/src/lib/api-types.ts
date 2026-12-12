@@ -194,7 +194,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling
+         * `playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling
          * @description Who may call it: A caller that may control playback: an administrator or a member.
          */
         post: operations["playback.set-volume"];
@@ -494,7 +494,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `surface.press`: a key of a surface was pressed
+         * `surface.press`: a key of a surface was pressed, by someone who sees its screen elsewhere
          * @description Who may call it: A caller that may control playback: an administrator or a member.
          */
         post: operations["surface.press"];
@@ -2126,7 +2126,11 @@ export interface components {
             /** @description The station of a surface; none for a source, an output or an integration. */
             station?: string | null;
         };
-        /** @description `surface.press`: a key of a surface was pressed. */
+        /**
+         * @description `surface.press`: a key of a surface was pressed, by someone who sees its screen elsewhere. The key does what it does
+         *     on the device, but a sleep timer is treated as `playback.set-volume` treats it, since whoever pressed is not at the
+         *     station's devices.
+         */
         Press: {
             /** @default press */
             gesture: components["schemas"]["Gesture"];
@@ -2368,7 +2372,7 @@ export interface components {
          *     key runs is refused with `not-for-a-key` before any step: one that starts or stops a mode, switches the profile
          *     before its last step, switches to a profile that asks for its PIN, or switches while the station's active profile
          *     keeps its devices from switching. A station or a scene the configuration does not have is refused with
-         *     `no-such-station` or `no-such-scene`.
+         *     `no-such-station` or `no-such-scene`. A fade and a sleep timer are treated as `playback.set-volume` treats them.
          */
         RunScene: {
             scene: string;
@@ -2539,12 +2543,13 @@ export interface components {
         };
         /**
          * @description `playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it
-         *     does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and
-         *     a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that
-         *     ceiling. The answer is the volume the output was asked for, below the one asked where a ceiling held it; what the
-         *     output reports it took is told in `playback.now-playing` and in the stream. An output that is not attached is
-         *     refused with `no-such-output`, one on which no station plays with `no-station`, and a volume above 100 with
-         *     `malformed`.
+         *     does with `volume.set`: a volume above the ceiling of the station's active profile, or of a rule that binds the
+         *     station, is set to that ceiling. A fade that a press would end ends. A sleep timer counts the time since someone was
+         *     at the station's devices, so a call does not put it off; one whose fade the call ended counts again from the call,
+         *     and stops what plays after its time. The answer is the volume the output was asked for, below the one asked where a
+         *     ceiling held it; what the output reports it took is told in `playback.now-playing` and in the stream. An output that
+         *     is not attached is refused with `no-such-output`, one on which no station plays with `no-station`, and a volume
+         *     above 100 with `malformed`.
          */
         SetVolume: {
             output: string;

@@ -18,7 +18,7 @@ fields. A tool that reads asks a query of the node; one that changes something s
 | `node_compatibility` | reads | Which of the items the node knows of its sources each attached output plays. | – |
 | `node_overview` | reads | The surfaces and outputs of the node, for a client that does not know their names yet. | – |
 | `playback_now-playing` | reads | What Jukelet is playing on an output. | `output` |
-| `playback_set-volume` | changes | Set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling. | `output`, `percent` |
+| `playback_set-volume` | changes | Set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling. | `output`, `percent` |
 | `playback_stop` | changes | Stop what Jukelet plays on an output. | `output` |
 | `profile_favourites` | reads | The favourites of a profile, the one it marked last first. | `profile` |
 | `rules_explain` | reads | What the household's rules say now on a station for a profile: every restriction that applies, the ceiling of the volume keys and the rule it comes from, and, for an item, whether a press on it would be refused and by which rule. | optional: `item`, `profile`, `station` |
@@ -30,7 +30,7 @@ fields. A tool that reads asks a query of the node; one that changes something s
 | `station_blocked` | reads | The interactions a station blocked: wrong PINs, the locks they set and the presses refused while switching was locked, oldest first, as the node journals them with the time service's time and its confidence. | `station`; optional: `after` |
 | `station_mode` | reads | The mode active on a station, if one is, and the modes of the configuration, which can be started there. | `station` |
 | `station_profile` | reads | Which profile is active on a station, and which can be chosen there. | `station` |
-| `surface_press` | changes | A key of a surface was pressed. | `key`, `surface`; optional: `gesture` |
+| `surface_press` | changes | A key of a surface was pressed, by someone who sees its screen elsewhere. | `key`, `surface`; optional: `gesture` |
 | `surface_screen` | reads | What a surface shows now. | `surface` |
 
 ## Resources

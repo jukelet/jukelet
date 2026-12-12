@@ -2839,7 +2839,7 @@
       },
       "Press": {
         "additionalProperties": false,
-        "description": "`surface.press`: a key of a surface was pressed.",
+        "description": "`surface.press`: a key of a surface was pressed, by someone who sees its screen elsewhere. The key does what it does\non the device, but a sleep timer is treated as `playback.set-volume` treats it, since whoever pressed is not at the\nstation's devices.",
         "properties": {
           "gesture": {
             "$ref": "#/components/schemas/Gesture",
@@ -3620,7 +3620,7 @@
       },
       "RunScene": {
         "additionalProperties": false,
-        "description": "`scene.run`: run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it\ndoes (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one\nwould be refused, none runs and the call is refused with `step-refused`, saying which step and why. A scene that no\nkey runs is refused with `not-for-a-key` before any step: one that starts or stops a mode, switches the profile\nbefore its last step, switches to a profile that asks for its PIN, or switches while the station's active profile\nkeeps its devices from switching. A station or a scene the configuration does not have is refused with\n`no-such-station` or `no-such-scene`.",
+        "description": "`scene.run`: run a scene of the configuration, a pack's too, on a station, as a key of the station that runs it\ndoes (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one\nwould be refused, none runs and the call is refused with `step-refused`, saying which step and why. A scene that no\nkey runs is refused with `not-for-a-key` before any step: one that starts or stops a mode, switches the profile\nbefore its last step, switches to a profile that asks for its PIN, or switches while the station's active profile\nkeeps its devices from switching. A station or a scene the configuration does not have is refused with\n`no-such-station` or `no-such-scene`. A fade and a sleep timer are treated as `playback.set-volume` treats them.",
         "properties": {
           "scene": {
             "type": "string"
@@ -3990,7 +3990,7 @@
       },
       "SetVolume": {
         "additionalProperties": false,
-        "description": "`playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it\ndoes with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and\na volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that\nceiling. The answer is the volume the output was asked for, below the one asked where a ceiling held it; what the\noutput reports it took is told in `playback.now-playing` and in the stream. An output that is not attached is\nrefused with `no-such-output`, one on which no station plays with `no-station`, and a volume above 100 with\n`malformed`.",
+        "description": "`playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it\ndoes with `volume.set`: a volume above the ceiling of the station's active profile, or of a rule that binds the\nstation, is set to that ceiling. A fade that a press would end ends. A sleep timer counts the time since someone was\nat the station's devices, so a call does not put it off; one whose fade the call ended counts again from the call,\nand stops what plays after its time. The answer is the volume the output was asked for, below the one asked where a\nceiling held it; what the output reports it took is told in `playback.now-playing` and in the stream. An output that\nis not attached is refused with `no-such-output`, one on which no station plays with `no-station`, and a volume\nabove 100 with `malformed`.",
         "properties": {
           "output": {
             "type": "string"
@@ -5426,7 +5426,7 @@
             "session": []
           }
         ],
-        "summary": "`playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling",
+        "summary": "`playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it does with `volume.set`: a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that ceiling",
         "x-permission": "control-playback"
       }
     },
@@ -6438,7 +6438,7 @@
             "session": []
           }
         ],
-        "summary": "`surface.press`: a key of a surface was pressed",
+        "summary": "`surface.press`: a key of a surface was pressed, by someone who sees its screen elsewhere",
         "x-permission": "control-playback"
       }
     },

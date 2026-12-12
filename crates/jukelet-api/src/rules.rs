@@ -109,7 +109,7 @@ impl Operation for Reset {
 /// key runs is refused with `not-for-a-key` before any step: one that starts or stops a mode, switches the profile
 /// before its last step, switches to a profile that asks for its PIN, or switches while the station's active profile
 /// keeps its devices from switching. A station or a scene the configuration does not have is refused with
-/// `no-such-station` or `no-such-scene`.
+/// `no-such-station` or `no-such-scene`. A fade and a sleep timer are treated as `playback.set-volume` treats them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct RunScene {
