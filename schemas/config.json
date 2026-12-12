@@ -1890,7 +1890,7 @@
               "type": "null"
             }
           ],
-          "description": "The profile `profile.switch` makes active."
+          "description": "The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9)."
         },
         "request": {
           "anyOf": [

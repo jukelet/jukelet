@@ -179,9 +179,7 @@ fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
     };
     let owner = |home: &Household, caller: &Caller| {
         let playing = home.node.now_playing(caller, &output).unwrap();
-        let now = playing.now.expect("the radio plays");
-        assert_eq!(now.title, "Trójka");
-        now.owner
+        playing.now.expect("a rule plays").owner
     };
 
     for caller in [member(&[]), member(&["mia"])] {
@@ -301,4 +299,65 @@ fn the_owner_of_a_session_whose_profile_is_gone_is_not_named() {
         asked.map_err(reason),
         Err((ErrorKind::Permission, "not-shown".into()))
     );
+}
+
+/// The document of [`home`] with two rules that play when the station switches: Dad's own, which plays the radio for
+/// Dad's private profile, and one of the household's, which plays a story for the household's profile.
+fn with_rules() -> String {
+    document(true)
+        + r#"rules:
+  dads-radio:
+    scope: { profile: dad }
+    when: { profile: switched, to: dad }
+    then:
+      - { do: play, with: { item: { source: catalogue, path: trojka } } }
+  story-for-mia:
+    scope: household
+    when: { profile: switched, to: mia }
+    then:
+      - { do: play, with: { item: { source: catalogue, path: sam/1 } } }
+"#
+}
+
+/// What a rule plays belongs to the profile it is written for, else to the household's profile (F-SES-9). Of a private
+/// profile, the API and an integration say what they say of its station's session: `private` to a caller that may not
+/// see it, and nothing to an integration (C-04). The household's profile is nobody's and is named.
+#[test]
+fn a_rule_s_play_for_a_private_profile_is_told_as_its_station_s_play_is() {
+    let mut home = household(&with_rules());
+    let switch = |home: &mut Household, profile: &str| {
+        let switch = SwitchProfile {
+            station: key("demo"),
+            profile: key(profile),
+        };
+        home.node.switch_profile(&Caller::local(), &switch).unwrap();
+    };
+    let output = NowPlaying {
+        output: key("browser/tab"),
+    };
+    let owner = |home: &Household, caller: &Caller| {
+        let playing = home.node.now_playing(caller, &output).unwrap();
+        playing.now.expect("a rule plays").owner
+    };
+    let integration = |home: &mut Household| {
+        home.node.operate_for_integration(
+            &key("bridge"),
+            Kind::Query,
+            "playback.now-playing",
+            r#"{"output":"browser/tab"}"#,
+        )
+    };
+    switch(&mut home, "dad");
+    switch(&mut home, "family");
+    assert_eq!(owner(&home, &member(&[])), Some(key("private")));
+    assert_eq!(owner(&home, &member(&["dad"])), Some(key("dad")));
+    assert_eq!(owner(&home, &Caller::local()), Some(key("dad")));
+    assert_eq!(
+        integration(&mut home).map_err(reason),
+        Err((ErrorKind::Permission, "not-shown".into()))
+    );
+    switch(&mut home, "mia");
+    assert_eq!(owner(&home, &member(&[])), Some(key("household")));
+    let shown = integration(&mut home).expect("an integration is shown the household's session");
+    assert_eq!(shown["now"]["owner"], "household", "{shown}");
 }

@@ -307,7 +307,10 @@ fn a_press_elsewhere_takes_the_mark_of_a_timeout_away() {
 fn a_stop_asked_for_while_starting_ends_the_start_without_a_mark() {
     let mut core = node();
     core.step(press(0));
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(
         events(&outputs),
         [Event::StartCancelled {
@@ -328,7 +331,10 @@ fn a_stop_asked_for_while_starting_ends_the_start_without_a_mark() {
     // A stop of an item that plays still waits for the output to say it stopped.
     core.step(press(1));
     core.step(report(2, Transport::Playing));
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(events(&outputs), []);
     assert_eq!(lives(&outputs), None);
     let outputs = core.step(report(2, Transport::Stopped));
@@ -412,19 +418,28 @@ fn a_late_start_of_an_ended_request_is_stopped_again_a_few_times() {
         assert_eq!(core.step(report(1, state)), Vec::new());
     }
     // A person's stop reaches it, however often it was told.
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert_eq!(stops(&outputs), 1);
     // Once it reports that it stopped, the request is forgotten, and nothing is left to stop.
     assert_eq!(core.step(report(1, Transport::Stopped)), Vec::new());
     assert_eq!(core.step(report(1, Transport::Playing)), Vec::new());
     assert_eq!(
-        core.step(Input::StopRequested { output: speaker() }),
+        core.step(Input::StopRequested {
+            output: speaker(),
+            user: jukelet_core::User::default(),
+        }),
         Vec::new()
     );
 
     // The same after a stop asked for while it started; another request ends what is kept.
     core.step(press(1));
-    core.step(Input::StopRequested { output: speaker() });
+    core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     let outputs = core.step(report(2, Transport::Playing));
     assert_eq!(stops(&outputs), 1);
     core.step(press(0));
@@ -447,7 +462,10 @@ fn an_ended_request_is_forgotten_when_its_output_leaves() {
         },
     });
     assert_eq!(core.step(report(1, Transport::Playing)), Vec::new());
-    let outputs = core.step(Input::StopRequested { output: speaker() });
+    let outputs = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert!(
         !outputs
             .iter()

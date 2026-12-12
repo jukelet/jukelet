@@ -325,7 +325,10 @@ fn an_item_that_ended_or_was_stopped_is_played_again() {
         play: PlayId(2),
         state: Transport::Playing,
     });
-    let stopped = core.step(Input::StopRequested { output: speaker() });
+    let stopped = core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     assert!(stopped.contains(&Output::Effect(Effect::Stop { output: speaker() })));
     core.step(Input::TransportChanged {
         output: speaker(),
@@ -405,7 +408,10 @@ fn what_a_key_plays_again_is_set_by_its_replay() {
         let mut core = node_with(replay);
         core.step(press(RADIO));
         core.step(reported(Transport::Playing));
-        core.step(Input::StopRequested { output: speaker() });
+        core.step(Input::StopRequested {
+            output: speaker(),
+            user: jukelet_core::User::default(),
+        });
         core.step(reported(Transport::Stopped));
         core.step(press(PLAY_PAUSE))
     };
@@ -443,7 +449,10 @@ fn a_stale_report_keeps_the_stop_jukelet_s_and_a_leave_is_an_end() {
     let mut core = node_with(Replay::AfterStop);
     core.step(press(RADIO));
     core.step(reported(Transport::Playing));
-    core.step(Input::StopRequested { output: speaker() });
+    core.step(Input::StopRequested {
+        output: speaker(),
+        user: jukelet_core::User::default(),
+    });
     core.step(reported(Transport::Playing));
     core.step(reported(Transport::Stopped));
     assert!(plays(core.step(press(PLAY_PAUSE))));
