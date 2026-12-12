@@ -12,6 +12,7 @@
 mod api;
 mod contain;
 mod integrations;
+mod keeping;
 mod marks;
 mod operate;
 mod trace;
@@ -981,6 +982,8 @@ pub struct Node {
     /// The entries of history that `history.list` found it cannot read and the log has said, by profile and position,
     /// so that each is said once however often it is read.
     unreadable_history: BTreeSet<(ConfigKey, u64)>,
+    /// What keeping history only as long as the household says has under way.
+    keeping: crate::history::trim::Keeping,
     /// The recordings that cannot be played, by language and text, with why, as last said in the log.
     unplayable: BTreeMap<(Language, String), String>,
     /// The number of the last sound asked for, by the output and the kind of its announcement: a newer one of a kind
@@ -1434,6 +1437,7 @@ impl Node {
             ahead_wanted: Arc::default(),
             ahead_failed: BTreeSet::new(),
             unreadable_history: BTreeSet::new(),
+            keeping: Default::default(),
             unplayable: BTreeMap::new(),
             speaking: BTreeMap::new(),
             asked: 0,
@@ -1551,6 +1555,8 @@ impl Node {
         // Who the node is, before the core makes an identifier, and what the core kept before, before anything shows or
         // plays.
         node.identify();
+        // A history recorded before profiles were named is named before the core reads the names.
+        node.name_histories();
         node.restore(jukelet_core::RESTORED);
         // And the waits services asked for, before any source is asked.
         node.restore_waits();
@@ -2673,6 +2679,7 @@ impl Node {
             source.plugin.elapse(elapsed);
         }
         self.heed_sources();
+        self.keep_history();
         match self.accounts_in.checked_sub(elapsed) {
             Some(left) if !left.is_zero() && !self.accounts_now => self.accounts_in = left,
             _ => self.read_accounts(),
