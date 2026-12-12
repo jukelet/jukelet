@@ -74,10 +74,14 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         if let Err(not) = user.caller() {
             return Ok(Signed::CannotAct(not.to_string()));
         }
-        let opened = users.open_session(&user.name, clock.unix(), brought.as_deref(), secure)?;
-        if let Some(ending) = ending {
-            users.end_session(&ending)?;
-        }
+        // The session the browser held ends as the new one is opened, so that a failure keeps neither or both.
+        let opened = users.open_session_in_place_of(
+            ending.as_deref(),
+            &user.name,
+            clock.unix(),
+            brought.as_deref(),
+            secure,
+        )?;
         Ok(Signed::In(user, opened))
     })
     .await;

@@ -679,6 +679,20 @@ impl Users {
         device: Option<&str>,
         secure: bool,
     ) -> Result<Opened, Refused> {
+        self.open_session_in_place_of(None, name, now, device, secure)
+    }
+
+    /// [`open_session`](Self::open_session), in place of the session of the token `ending`, if there is one: the browser
+    /// signed in again. That session ends in the same change as the new one is opened, so that neither is kept without
+    /// the other, and it leaves room for the new one before the user's oldest session would.
+    pub fn open_session_in_place_of(
+        &self,
+        ending: Option<&str>,
+        name: &str,
+        now: u64,
+        device: Option<&str>,
+        secure: bool,
+    ) -> Result<Opened, Refused> {
         let token = new_token()?;
         let hash = session_hash(&token);
         let brought = device.filter(|device| token_form(device));
@@ -686,6 +700,9 @@ impl Users {
         let device = self.change_sessions(&mut untraced, |users, sessions| {
             if !users.contains_key(name) {
                 return Err(Refused::NoSuchUser);
+            }
+            if let Some(ending) = ending.filter(|ending| token_form(ending)) {
+                sessions.open.remove(&session_hash(ending));
             }
             prune(users, sessions, now);
             let mut own: Vec<(u64, String)> = (sessions.open.iter())
@@ -1210,6 +1227,21 @@ mod tests {
         assert_eq!(users.end_session(&token), Ok(false));
         assert_eq!(users.session(&token, now), Ok(None));
 
+        // Signing in again ends the session it replaces in the same change; one that cannot be opened ends nothing.
+        let old = users.open_session("ada", now, None, false).unwrap().token;
+        let new = (users.open_session_in_place_of(Some(&old), "ada", now, None, false))
+            .unwrap()
+            .token;
+        assert_eq!(users.session(&old, now), Ok(None));
+        assert!(users.session(&new, now).unwrap().is_some());
+        assert_eq!(
+            users
+                .open_session_in_place_of(Some(&new), "eve", now, None, false)
+                .map(|opened| opened.token),
+            Err(Refused::NoSuchUser)
+        );
+        assert!(users.session(&new, now).unwrap().is_some());
+
         // A new password ends the user's sessions but the one it was changed in; another role, and taking the user
         // away, end them all.
         let kept = users.open_session("bob", now, None, false).unwrap().token;
@@ -1258,6 +1290,14 @@ mod tests {
         assert_eq!(users.session(&tokens[0], now + 100), Ok(None));
         assert!(users.session(&tokens[1], now + 100).unwrap().is_some());
         assert!(users.session(&newest, now + 100).unwrap().is_some());
+        // One opened in place of another of the user's takes that one's room, and ends no other.
+        let again = users
+            .open_session_in_place_of(Some(&newest), "cat", now + 101, None, false)
+            .unwrap()
+            .token;
+        assert_eq!(users.session(&newest, now + 101), Ok(None));
+        assert!(users.session(&tokens[1], now + 101).unwrap().is_some());
+        assert!(users.session(&again, now + 101).unwrap().is_some());
     }
 
     #[test]
