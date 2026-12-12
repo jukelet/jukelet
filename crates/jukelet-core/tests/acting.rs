@@ -1124,6 +1124,14 @@ fn what_a_rule_plays_for_is_a_public_profile_and_a_press_names_none() {
             "{profile}"
         );
     }
+    // The household's own profile may be private, and is named by its key as `household` names it.
+    for profile in ["secret", "household"] {
+        let mut theirs = document(json!({
+            "r": on_up(json!("household"), SONG, json!({ "profile": profile }))
+        }));
+        theirs["household"] = json!({ "profile": "secret" });
+        assert_eq!(problems(theirs), [], "{profile}");
+    }
     for profile in ["dad", "active", "household"] {
         let mut pressed = document(json!({}));
         pressed["screens"]["home"]["placements"]["song"] = json!({ "order": 1, "label": "Song", "gestures": {

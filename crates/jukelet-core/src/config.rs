@@ -5724,8 +5724,11 @@ fn rule_action(
         // With `profile`, what plays belongs to that profile rather than to the rule's (F-SES-9). A private profile is
         // not named: a rule plays for one only while it is active on the station, as the profile the rule is written
         // for or as the active one, and a name would make the rule act as it elsewhere, which is a grant of a user's
-        // that a rule has no way to hold (ADR 0013).
+        // that a rule has no way to hold (ADR 0013). The household's own profile, which `household.profile` may name
+        // and make private, is named as `household` says it: what a rule plays for it is masked where it is private.
         "play" => {
+            let household =
+                (document.household.as_ref()).and_then(|household| household.profile.as_ref());
             // `active` and `household` are words for the station's active profile and the household's profile, not
             // keys: a profile keyed `active` is not named here (ADR 0043).
             let profile = match &with.profile {
@@ -5740,7 +5743,10 @@ fn rule_action(
                         );
                         None
                     }
-                    Some(written) if written.visibility == Visibility::Private => {
+                    Some(written)
+                        if written.visibility == Visibility::Private
+                            && household != Some(profile) =>
+                    {
                         problem(
                             format!("{at}.with.profile"),
                             format!(
