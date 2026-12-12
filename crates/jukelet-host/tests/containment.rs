@@ -6,8 +6,12 @@ mod common;
 
 use common::*;
 use jukelet_api::account::SignOut;
+use jukelet_api::audit::{Audited, Log, Who};
 use jukelet_api::node::{FailedInstance, InstanceKind, RestartPlugin};
 use jukelet_api::surface::{Gesture, Press, Screen};
+use jukelet_core::storage::{
+    Entry as StoreEntry, MemoryStore, Purge, Record, Store, StoreError, Write,
+};
 use jukelet_core::{Event, Refusal};
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::caller::Caller;
@@ -615,6 +619,23 @@ fn an_instance_given_up_is_made_anew_when_asked() {
         node.take_log(),
         ["output 'browser' is made anew, as asked through the API"]
     );
+    let trail = node
+        .audit_log(&Caller::local(), &Log::default())
+        .expect("whoever uses this machine reads the trail");
+    let written: Vec<(Who, Audited)> = (trail.entries.into_iter())
+        .map(|entry| (entry.who, entry.what))
+        .collect();
+    assert_eq!(
+        written,
+        [(
+            Who::Local,
+            Audited::PluginRestarted {
+                instance: InstanceKind::Output,
+                name: "browser".into(),
+                station: None,
+            }
+        )]
+    );
     // Until the node's next step it says what happened to it last, and that it is made anew now.
     assert_eq!(
         node.overview(&Caller::local()).unwrap().failed,
@@ -693,6 +714,74 @@ fn an_instance_that_waits_is_made_anew_without_its_wait_when_asked() {
     assert_eq!(
         node.overview(&Caller::local()).unwrap().surfaces,
         [key("deck"), key("hall")]
+    );
+}
+
+/// A store that refuses to append to the audit trail, and keeps everything else.
+#[derive(Default)]
+struct NoTrail(MemoryStore);
+
+impl Store for NoTrail {
+    fn get(&self, collection: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.0.get(collection, key)
+    }
+    fn scan(&self, collection: &str, from: &str, limit: usize) -> Result<Vec<Record>, StoreError> {
+        self.0.scan(collection, from, limit)
+    }
+    fn read(&self, journal: &str, from: u64, limit: usize) -> Result<Vec<StoreEntry>, StoreError> {
+        self.0.read(journal, from, limit)
+    }
+    fn last(&self, journal: &str) -> Result<u64, StoreError> {
+        self.0.last(journal)
+    }
+    fn purge(&mut self) -> Result<Purge, StoreError> {
+        self.0.purge()
+    }
+    fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
+        let audited =
+            |write: &Write| matches!(write, Write::Append { journal, .. } if journal == "audit");
+        if batch.iter().any(audited) {
+            return Err(StoreError::Failed("the made-up disk is full".into()));
+        }
+        self.0.apply(batch)
+    }
+}
+
+/// A restart the audit trail cannot record is not made: the instance waits as before, and the answer says why.
+#[test]
+fn a_restart_the_trail_cannot_record_is_not_made() {
+    let plugins = Faulted::default();
+    let config = parse(HOUSE, "home.yaml").expect("the document is valid");
+    let folder = folder("restart-untraced");
+    let mut node = Node::start_keeping(
+        &folder,
+        Box::new(NoTrail::default()),
+        &config,
+        &plugins,
+        None,
+    )
+    .expect("the node starts");
+    node.take_events();
+    plugins.faults("browser").arm("output.play", Fault::Panic);
+    press(&mut node, "deck", 0);
+    let before = node.overview(&Caller::local()).unwrap().failed;
+    assert_eq!(before.len(), 1);
+    node.take_log();
+
+    let refused = restart(&mut node, InstanceKind::Output, "browser", None).unwrap_err();
+    assert_eq!(
+        (refused.kind, refused.reason.as_deref()),
+        (
+            jukelet_api::error::ErrorKind::Unavailable,
+            Some("not-audited")
+        )
+    );
+    assert_eq!(node.overview(&Caller::local()).unwrap().failed, before);
+    let log = node.take_log();
+    assert!(
+        !log.iter()
+            .any(|line| line.contains("as asked through the API")),
+        "{log:#?}"
     );
 }
 

@@ -1,6 +1,7 @@
 //! The audit trail (ADR 0017, ADR 0023): what callers of the API did on the node that an administrator would want
 //! traced, who did it and to what, never with the content.
 
+use crate::node::InstanceKind;
 use crate::rules::Confidence;
 use crate::user::Role;
 use crate::{Kind, Operation, Permission};
@@ -11,7 +12,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// `audit.log`: the audit trail, oldest first: who changed the configuration, who signed accounts of sources in and
-/// out, and who set up the node and made, changed and took away its users. Each entry says what was done and to what,
+/// out, who set up the node and made, changed and took away its users, who cleared what the node said of a damaged
+/// state database it replaced, and who had a plugin instance that failed made anew. Each entry says what was done and to what,
 /// never the content: no value of the configuration, nothing a person brought back from a sign-in, not who the service
 /// knows an account as, no password and no setup code. The node journals each entry with the time
 /// service's time and its confidence. A node keeps every entry of the last 90 days and older ones only while
@@ -131,6 +133,16 @@ pub enum Audited {
     /// The clearing that the entry at the position `entry` says was not made after all: the file could not be deleted,
     /// and `node.overview` still says the replacement.
     StateReplacedNotCleared { entry: u64 },
+    /// A plugin instance that failed was asked to be made anew (`plugin.restart`), named as `failed` of
+    /// `node.overview` names it: what it is, its name, and the station of a surface. Written before the node makes it
+    /// anew; a restart the trail cannot record is not made.
+    PluginRestarted {
+        instance: InstanceKind,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<String>")]
+        station: Option<ConfigKey>,
+    },
 }
 
 /// One edit of a change of the managed layer, by its path alone.
