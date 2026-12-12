@@ -573,7 +573,8 @@ fn a_rule_sends_each_request_its_scene_asks_for() {
 }
 
 /// The API runs a scene on a station as a key of the station would, for its active profile: in the steps' order, with
-/// the request no rule's and nothing in the rule log. What it plays is the user's session, asked from the remote.
+/// the request no rule's and nothing in the rule log. What it plays is a session of the scene, which names the user who
+/// ran it, and the station's active profile owns it.
 #[test]
 fn the_api_runs_a_scene_as_a_key_does() {
     let config = config(good_night(), run("good-night"), json!({}));
@@ -602,7 +603,9 @@ fn the_api_runs_a_scene_as_a_key_does() {
     assert_eq!(session.owner, key("mia"));
     assert_eq!(
         session.origin,
-        SessionOrigin::User {
+        SessionOrigin::Scene {
+            station: key("hall"),
+            scene: key("good-night"),
             user: Some("ada".into())
         }
     );
@@ -639,7 +642,8 @@ fn the_api_is_refused_a_scene_as_a_whole() {
 }
 
 /// A scene that a key would not run is refused before any step: one that starts or stops a mode, switches the profile
-/// before its last step, switches to a profile with a PIN, or switches while the active profile keeps the devices.
+/// before its last step, switches to a profile with a PIN, switches while the active profile keeps the devices, or
+/// plays for a profile it names.
 #[test]
 fn the_api_does_not_run_a_scene_that_no_key_runs() {
     let scenes = json!({
@@ -655,7 +659,11 @@ fn the_api_does_not_run_a_scene_that_no_key_runs() {
             { "do": "volume.set", "with": { "percent": 20 } },
             { "do": "profile.switch", "with": { "profile": "dad" } }
         ] },
-        "both": { "steps": [ { "do": "scene.run", "with": { "scene": "to-dad" } } ] }
+        "both": { "steps": [ { "do": "scene.run", "with": { "scene": "to-dad" } } ] },
+        "for-dad": { "steps": [
+            { "do": "volume.set", "with": { "percent": 20 } },
+            { "do": "play", "with": { "item": SONG, "profile": "dad" } }
+        ] }
     });
     let mut document = document(
         scenes,
@@ -679,6 +687,11 @@ fn the_api_does_not_run_a_scene_that_no_key_runs() {
     assert_eq!(core.not_for_a_key(&hall, &steps("to-dad")), None);
     // The steps of a scene it runs count in their places.
     assert_eq!(core.not_for_a_key(&hall, &steps("both")), None);
+    // A key plays for the station's active profile, and so does a scene the API runs.
+    assert_eq!(
+        core.not_for_a_key(&hall, &steps("for-dad")),
+        Some((1, NotForAKey::PlaysFor))
+    );
     let outputs = core.step(Input::RunScene {
         station: hall.clone(),
         scene: key("quiet"),

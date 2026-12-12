@@ -208,6 +208,14 @@ pub enum SessionOrigin {
     /// A user of the remote, by the name the node knows the user by; none for whoever uses the API on the machine the
     /// node runs on.
     User { user: Option<String> },
+    /// A scene that a user of the remote, named as in `User`, ran on the station (`scene.run`). The station acts, as at
+    /// a press of one of its keys (ADR 0013): its active profile owns what the scene plays, and that profile's rules
+    /// hold the session.
+    Scene {
+        station: ConfigKey,
+        scene: ConfigKey,
+        user: Option<String>,
+    },
     /// The action of a rule.
     Rule { rule: ConfigKey },
 }
@@ -440,8 +448,8 @@ pub enum Input {
     /// A user of the remote asked for a scene to run on `station` (`scene.run`): its steps run as a key of the station
     /// that runs the scene runs them, refused as a whole if one would be ([`Event::SceneRefused`]), after what
     /// [`Input::SetVolume`] does first to a fade and a sleep timer. What it plays belongs to the station's active
-    /// profile and starts a session of the user's, by the name the node knows the user by; none for whoever asks
-    /// without one.
+    /// profile, whose rules hold it as they hold what a key plays, in a session that names the scene and the user
+    /// ([`SessionOrigin::Scene`]): by the name the node knows the user by, none for whoever asks without one.
     RunScene {
         station: ConfigKey,
         scene: ConfigKey,
@@ -8691,7 +8699,7 @@ impl Core {
             .collect();
         // What a limit denies that plays goes on for its overrun, then fades out and stops (D132); a fade whose output
         // no longer plays is over. A user's session is held only to the rules that bind the user (F-SES-2), the others
-        // to those that bind the station's active profile, as a rule's action is.
+        // to those that bind the station's active profile, as a rule's action and a scene the API runs are.
         let overrunning: Vec<rules::PlayDenials> = (denials.iter().enumerate())
             .map(|(s, denials)| {
                 let session = self.playback.session(&self.stations[s].output);
@@ -8981,7 +8989,8 @@ impl Core {
         let seen: Vec<history::Seen<'_>> = (self.playback.sessions())
             .map(|(output, session)| {
                 let station = match &session.whose.origin {
-                    SessionOrigin::Station { station, .. } => Some(station),
+                    SessionOrigin::Station { station, .. }
+                    | SessionOrigin::Scene { station, .. } => Some(station),
                     _ => (self.stations.iter())
                         .find(|known| known.output == *output)
                         .map(|known| &known.key),
@@ -8989,7 +8998,9 @@ impl Core {
                 let origin = match &session.whose.origin {
                     _ if session.by_itself => history::Origin::Queue,
                     SessionOrigin::Station { .. } => history::Origin::Device,
-                    SessionOrigin::User { .. } => history::Origin::Remote,
+                    SessionOrigin::User { .. } | SessionOrigin::Scene { .. } => {
+                        history::Origin::Remote
+                    }
                     SessionOrigin::Rule { rule } => history::Origin::Rule(rule.clone()),
                 };
                 history::Seen {
@@ -10027,6 +10038,9 @@ pub enum NotForAKey {
     /// The step switches the profile, and the station's active profile keeps its devices from switching away from it
     /// (F-PRF-3).
     Held,
+    /// The step plays for a profile that its `play` names, and a press plays for the station's active profile
+    /// (ADR 0043).
+    PlaysFor,
 }
 
 /// What the API asks of playback and scenes on its own (F-ACT-5, F-ACT-12): the volume of an output and a scene run on
@@ -10064,6 +10078,9 @@ impl Core {
         steps.iter().enumerate().find_map(|(index, step)| {
             let why = match step {
                 rules::Action::StartMode { .. } | rules::Action::StopMode(_) => NotForAKey::Mode,
+                rules::Action::Play {
+                    profile: Some(_), ..
+                } => NotForAKey::PlaysFor,
                 rules::Action::SwitchProfile(_) if index < last => NotForAKey::SwitchBeforeLast,
                 rules::Action::SwitchProfile(_) if station.holds_devices() => NotForAKey::Held,
                 rules::Action::SwitchProfile(profile)
@@ -10126,7 +10143,7 @@ impl Core {
         let mut trial = self.clone();
         let mut outputs = trial.called(s);
         for (index, step) in steps.iter().enumerate() {
-            let done = trial.scene_step(s, step, &user);
+            let done = trial.scene_step(s, &scene, step, &user);
             if done.iter().any(refuses) {
                 let mut refusals: Vec<Output> = done.into_iter().filter(refuses).collect();
                 refusals.push(refused(index));
@@ -10138,9 +10155,16 @@ impl Core {
         outputs
     }
 
-    /// One step of a scene the API runs on the station `s`, as a key of the station does it: for its active profile,
-    /// within its ceiling. `run_scene` has the scenes it runs in their places and refuses the steps no key runs.
-    fn scene_step(&mut self, s: usize, step: &rules::Action, user: &Option<String>) -> Vec<Output> {
+    /// One step of the scene `scene` that the API runs on the station `s`, as a key of the station does it: for its
+    /// active profile, within its ceiling. `run_scene` has the scenes it runs in their places and refuses the steps no
+    /// key runs.
+    fn scene_step(
+        &mut self,
+        s: usize,
+        scene: &ConfigKey,
+        step: &rules::Action,
+        user: &Option<String>,
+    ) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         match step {
             rules::Action::VolumeSet(percent) => self.volumes.set(None, &output, *percent),
@@ -10152,7 +10176,13 @@ impl Core {
                 let start_ms = (self.playback.here(&output, *item, &active))
                     .or_else(|| self.playback.left(&output, *item, &active))
                     .unwrap_or_else(|| self.start_of(s, &active, *item, None, None));
-                let origin = SessionOrigin::User { user: user.clone() };
+                // The station acts, as at a press: the session is held by its active profile's rules, not only by those
+                // that bind a user of the remote (ADR 0013).
+                let origin = SessionOrigin::Scene {
+                    station: self.stations[s].key.clone(),
+                    scene: scene.clone(),
+                    user: user.clone(),
+                };
                 let whose = Whose::new(active.clone(), origin);
                 self.play(s, None, *item, None, &active, whose, start_ms, None)
             }
