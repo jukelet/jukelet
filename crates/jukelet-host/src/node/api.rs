@@ -136,6 +136,14 @@ impl Node {
                 reason: Some("no-such-key".into()),
             });
         }
+        // What a press plays goes into the history of the profile active on the surface's station.
+        let station = self.core.station_of_surface(surface).cloned();
+        if let Some(station) = station {
+            let active = (self.core.active_profile(&station)).map(|profile| profile.key.clone());
+            if active.is_some_and(|active| !crate::permissions::may_play_as(caller, &active)) {
+                return Err(crate::permissions::token_cannot_press(&station));
+            }
+        }
         // A client of the API sees the surface's screen, also while the device is dimmed: what it asks for
         // happens, and the device wakes.
         self.step(Input::KeyChosen {
@@ -1466,6 +1474,9 @@ impl Node {
         }
         if !offered && !activates {
             return Err(not_selectable(switch));
+        }
+        if !crate::permissions::may_play_as(caller, &switch.profile) {
+            return Err(crate::permissions::token_cannot_switch(&switch.profile));
         }
         self.step(Input::SwitchProfile {
             station: switch.station.clone(),

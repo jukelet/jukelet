@@ -145,6 +145,33 @@ pub fn may_act_as(caller: &Caller, profile: &ConfigKey) -> bool {
     caller.grants().may_act_as(profile)
 }
 
+/// Whether `caller` may play, through a station, into the history of the profile `profile`: any caller without a
+/// token, and a caller with one only as a profile it may act as (ADR 0023: a token never acts for more than it may). A
+/// press plays into the history of the profile active on its station, and a switch makes a profile the one presses play
+/// into.
+pub fn may_play_as(caller: &Caller, profile: &ConfigKey) -> bool {
+    caller.token().is_none() || may_act_as(caller, profile)
+}
+
+/// The refusal of a press with a token on the station `station`, whose active profile the token may not act as: it does
+/// not name the profile, which may be one the token may not know of.
+pub fn token_cannot_press(station: &ConfigKey) -> Error {
+    not_permitted(
+        "token-cannot-act",
+        format!(
+            "the token may not act as the profile active on the station '{station}', into whose history a press plays"
+        ),
+    )
+}
+
+/// The refusal of a switch with a token to the profile `profile`, which the token may not act as.
+pub fn token_cannot_switch(profile: &ConfigKey) -> Error {
+    not_permitted(
+        "token-cannot-act",
+        format!("the token may not act as the profile '{profile}', so it does not make it active"),
+    )
+}
+
 /// The refusal of a call that names no profile and would show its station's active one, which the caller may not view:
 /// it does not name the profile.
 pub fn active_profile_not_viewable(station: &ConfigKey) -> Error {

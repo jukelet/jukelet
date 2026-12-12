@@ -148,6 +148,87 @@ fn a_token_that_could_not_act_as_its_user_s_profile_is_refused_and_not_moved() {
 }
 
 #[test]
+fn a_token_presses_and_switches_only_as_the_profiles_it_may_act_as() {
+    use jukelet_api::station::SwitchProfile;
+    use jukelet_api::surface::{Gesture, Press};
+    let document = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+    selectable-profiles: [mia, leo]
+profiles:
+  mia: { name: Mia, home: stories }
+  leo: { name: Leo, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 } }
+"#;
+    let plugins = Simulators::default();
+    let config = jukelet_host::config::parse(document, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    // A member who may view both profiles makes a token of `read` and `control` for Mia's alone.
+    let token = with_token(
+        Role::Member,
+        None,
+        &[],
+        &["mia", "leo"],
+        &[Scope::Read, Scope::Control],
+        Some(&["mia"]),
+    )
+    .unwrap();
+    let press = Press {
+        surface: "deck".parse().unwrap(),
+        key: 0,
+        gesture: Gesture::Press,
+    };
+    let switch = |profile: &str| SwitchProfile {
+        station: "demo".parse().unwrap(),
+        profile: profile.parse().unwrap(),
+    };
+    let reason = |answer: Result<(), jukelet_api::error::Error>| answer.unwrap_err().reason;
+    // Mia is active: the token presses, as Mia.
+    assert_eq!(node.press(&token, &press), Ok(()));
+    // It does not make Leo active, though the station offers Leo.
+    let refused = node.switch_profile(&token, &switch("leo"));
+    assert_eq!(reason(refused).as_deref(), Some("token-cannot-act"));
+    let station = jukelet_api::station::Profile {
+        station: "demo".parse().unwrap(),
+    };
+    let active = node
+        .station_profile(&Caller::local(), &station)
+        .unwrap()
+        .active;
+    assert_eq!(active.key, "mia".parse().unwrap());
+    // Once someone else makes Leo active, its presses would go into Leo's history: they are refused.
+    node.switch_profile(&Caller::local(), &switch("leo"))
+        .unwrap();
+    let refused = node.press(&token, &press);
+    assert_eq!(reason(refused).as_deref(), Some("token-cannot-act"));
+    // The user, signed in, presses as Leo, and the token makes Mia active again.
+    let user = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        profiles(&["mia", "leo"]),
+    )
+    .unwrap();
+    assert_eq!(node.press(&user, &press), Ok(()));
+    assert_eq!(node.switch_profile(&token, &switch("mia")), Ok(()));
+    assert_eq!(node.press(&token, &press), Ok(()));
+}
+
+#[test]
 fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
     let every = [Scope::Read, Scope::Control, Scope::Administration];
     let token = with_token(Role::Administrator, None, &[], &[], &every, None).unwrap();
