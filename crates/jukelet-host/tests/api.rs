@@ -364,6 +364,7 @@ fn a_client_learns_what_the_node_has() {
         damage: "database disk image is malformed".into(),
         kept_as: "state-damaged-2026-12-01T03-00-00Z.db".into(),
         snapshot: None,
+        undone: None,
     };
     replaced
         .node

@@ -2200,6 +2200,7 @@ fn an_integration_may_not_restart_a_plugin_nor_clear_a_replacement() {
             damage: "made-up damage".into(),
             kept_as: "state-damaged-000001-2026-12-04T03-00-00Z.db".into(),
             snapshot: None,
+            undone: None,
         },
         Box::new(move || {
             clearing.set(clearing.get() + 1);
@@ -2493,7 +2494,7 @@ fn an_integration_cannot_press_its_way_to_a_profile() {
 
 /// Every field of `node.overview`, as its OpenAPI schema has it, and whether an integration is told it as it is or is
 /// told `not shown to an integration` in place of a text of the host's.
-const OVERVIEW: [(&str, Told); 32] = [
+const OVERVIEW: [(&str, Told); 33] = [
     ("default-output", Told::AsItIs),
     ("failed[].again-in-s", Told::AsItIs),
     ("failed[].failure", Told::NotShown),
@@ -2521,6 +2522,7 @@ const OVERVIEW: [(&str, Told); 32] = [
     ("state-replaced.damage", Told::NotShown),
     ("state-replaced.kept-as", Told::NotShown),
     ("state-replaced.snapshot", Told::NotShown),
+    ("state-replaced.undone", Told::NotShown),
     ("station-details[].output", Told::AsItIs),
     ("station-details[].station", Told::AsItIs),
     ("station-details[].surfaces[]", Told::AsItIs),
@@ -2606,8 +2608,8 @@ fn values<'a>(
 }
 
 /// `node.overview` tells an integration no text of the host's: of an instance that failed, not what happened to it; of a
-/// damaged state database it replaced, that it did and whether from a snapshot; of a snapshot it could not take, its
-/// kind and since when; of a purge of deleted history that is owed, that it is. Every field of the overview has its rule here, so that one the API adds fails this test until
+/// damaged state database it replaced, that it did, whether from a snapshot and whether that undid something; of a
+/// snapshot it could not take, its kind and since when; of a purge of deleted history that is owed, that it is. Every field of the overview has its rule here, so that one the API adds fails this test until
 /// it has one.
 #[test]
 fn an_integration_is_told_no_text_of_the_host() {
@@ -2633,6 +2635,9 @@ fn an_integration_is_told_no_text_of_the_host() {
                 .into(),
             kept_as: "state.sqlite.damaged-2026-12-12".into(),
             snapshot: Some("state-2026-12-11.sqlite".into()),
+            undone: Some(
+                "What was done after 2026-12-11T03:00:00Z, when it was taken, is undone".into(),
+            ),
         },
         Box::new(|| Ok(())),
     );
@@ -2686,7 +2691,8 @@ fn an_integration_is_told_no_text_of_the_host() {
             "snapshots-failed[].reason",
             "state-replaced.damage",
             "state-replaced.kept-as",
-            "state-replaced.snapshot"
+            "state-replaced.snapshot",
+            "state-replaced.undone"
         ]
     );
 }

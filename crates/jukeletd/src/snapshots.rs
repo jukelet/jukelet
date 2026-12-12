@@ -688,6 +688,9 @@ fn replace_damaged(
         damage: damage.clone(),
         kept_as: name_of(&kept),
         snapshot: snapshot.as_deref().map(name_of),
+        undone: snapshot
+            .as_deref()
+            .map(|snapshot| undone(&name_of(snapshot))),
     };
     let decided = backup::write_new(&replacing, |partial| {
         let text = serde_json::to_vec_pretty(&replaced).expect("a replacement is written as JSON");
@@ -706,14 +709,30 @@ fn replace_damaged(
     Ok(replaced)
 }
 
+/// What starting from the snapshot named `snapshot` undoes, as `node.overview` says it: everything done since the
+/// moment in its name, which is the node's clock when it was taken. A deletion of history is undone too, as the
+/// snapshots taken before it are replaced only once one is taken after it, and the record of what a deletion owes
+/// was in the database that is replaced.
+fn undone(snapshot: &str) -> String {
+    let since = (named(snapshot, NAMED)).map_or_else(
+        || "it was taken".to_owned(),
+        |named| format!("{}, when it was taken", utc(named.at)),
+    );
+    format!(
+        "What was done after {since}, is undone: the plays recorded, the progress, favourites and settings changed \
+         since, and the deletions of history made since, whose plays are back. Delete those histories again"
+    )
+}
+
 /// What the node did with a damaged state database of the state folder `state`, as `replaced` says it, for its log.
 fn told(state: &Path, replaced: &StateReplaced) -> String {
     let kept = state.join(&replaced.kept_as);
     match &replaced.snapshot {
         Some(snapshot) => format!(
-            "The node starts from the snapshot '{}' and keeps the damaged database as '{}'",
+            "The node starts from the snapshot '{}' and keeps the damaged database as '{}'. {}",
             state.join(FOLDER).join(snapshot).display(),
-            kept.display()
+            kept.display(),
+            replaced.undone.clone().unwrap_or_else(|| undone(snapshot))
         ),
         None => format!(
             "No snapshot in '{}' passes the check: the node starts from a new state and keeps the damaged database as \
@@ -1282,6 +1301,14 @@ mod tests {
         assert_eq!(
             replaced.snapshot.as_deref(),
             trusted.file_name().and_then(|name| name.to_str())
+        );
+        assert_eq!(
+            replaced.undone.as_deref(),
+            Some(
+                "What was done after 2026-12-02T00:00:00Z, when it was taken, is undone: the plays recorded, the \
+                 progress, favourites and settings changed since, and the deletions of history made since, whose \
+                 plays are back. Delete those histories again"
+            )
         );
         assert_eq!(
             marker(&state.join(STATE_DATABASE)).as_deref(),

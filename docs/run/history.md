@@ -77,7 +77,10 @@ history of a profile taken out of the configuration can be deleted the same way.
 
 - A play of the profile that is playing then, and is among what is deleted, is noted no further, not even its end.
 - The audit trail notes who deleted which history, and of which days.
-- The node's own snapshots in `backups/` are replaced within seconds with one taken after the deletion.
+- The node's own snapshots in `backups/` are replaced within seconds with one taken after the deletion, once the disk
+  has room for that copy; until then, `jukeletd query node.overview` names it under `snapshots-failed`. Should the node
+  find `state.db` damaged and start from an older snapshot, what was deleted after that snapshot is back, and
+  `state-replaced` in `node.overview` says so: delete it again.
 - The node wipes the deleted plays from `state.db` once nothing plays and nobody has pressed a key for half a minute.
   Until then they may still be read from the file. A node that plays without a pause, or a `state.db` larger than
   256 MiB, waits for the next start. The wipe needs free space on the disk of the state folder for twice the data in

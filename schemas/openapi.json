@@ -4269,6 +4269,13 @@
               "string",
               "null"
             ]
+          },
+          "undone": {
+            "description": "What starting from the snapshot undid, said in words: everything done after the moment the snapshot was taken,\ndeletions of history among it, whose plays are back until the history is deleted again. None when the node\nstarted from a new state, or for a replacement made before the node said it.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [

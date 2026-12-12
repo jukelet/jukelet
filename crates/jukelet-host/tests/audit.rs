@@ -953,6 +953,9 @@ fn replaced() -> jukelet_api::node::StateReplaced {
         damage: "database disk image is malformed".into(),
         kept_as: "state-damaged-000002-2026-12-01T03-00-00Z.db".into(),
         snapshot: Some("state-000001-2026-11-30T03-00-00Z.db".into()),
+        undone: Some(
+            "What was done after 2026-11-30T03:00:00Z, when it was taken, is undone".into(),
+        ),
     }
 }
 

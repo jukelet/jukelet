@@ -840,9 +840,9 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   that asks for its PIN; an input that is not the operation's is refused with `validation` and `malformed`. ADR 0023's
   principal of a plugin, with the commands granted to it, replaces this list. `node.overview` tells it no text of the
   host's: of an instance that failed, its kind, name and failures but not what happened to it; of a damaged state
-  database the node replaced, that it did and whether from a snapshot; of a snapshot it could not take, its kind and
-  since when; of a purge of deleted history that is owed, that it is, and not what it waits for; with `not shown to an
-  integration` in place of each text. The audit trail names an integration by its
+  database the node replaced, that it did, whether from a snapshot and whether that undid something; of a snapshot it
+  could not take, its kind and since when; of a purge of deleted history that is owed, that it is, and not what it
+  waits for; with `not shown to an integration` in place of each text. The audit trail names an integration by its
   key. No other press makes a private profile active: no key, gesture or scene of the configuration switches to one,
   and no station offers one among its profiles.
 - **What it is not shown.** A private profile (`visibility: private`; a user who owns a profile does not make it
