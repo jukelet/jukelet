@@ -5,6 +5,7 @@
   import { onMount } from "svelte";
   import * as api from "./lib/api";
   import type { Session } from "./lib/api";
+  import Health from "./lib/Health.svelte";
   import Home from "./lib/Home.svelte";
   import Setup from "./lib/Setup.svelte";
   import SignIn from "./lib/SignIn.svelte";
@@ -60,6 +61,7 @@
     {#if problem}
       <p class="muted small" role="alert">{problem}</p>
     {/if}
+    <Health />
     <Home />
   {/if}
 </main>

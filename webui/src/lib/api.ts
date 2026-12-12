@@ -22,6 +22,9 @@ export type Override = Schemas["Override"];
 export type Edit = Schemas["Edit"];
 export type Session = Schemas["Session"];
 export type User = Schemas["User"];
+export type FailedInstance = Schemas["FailedInstance"];
+export type StateReplaced = Schemas["StateReplaced"];
+export type SnapshotFailed = Schemas["SnapshotFailed"];
 
 /** An error the node answered with: its kind decides what to do, the message is for a person. */
 export class ApiError extends Error {
@@ -190,6 +193,18 @@ export const overrides = (): Promise<Override[]> =>
 /** Changes the managed layer: all edits together, applied as a whole or not at all. */
 export const change = (edits: Edit[]): Promise<void> =>
   command("config.change", { edits });
+
+/** Makes a plugin instance that failed anew at once, named as `failed` of the overview names it (F-PLG-4). */
+export const restartPlugin = (instance: FailedInstance): Promise<void> =>
+  command(
+    "plugin.restart",
+    instance.station == null
+      ? { kind: instance.kind, name: instance.name }
+      : { kind: instance.kind, name: instance.name, station: instance.station },
+  );
+/** Clears what the overview says of a damaged state database that the node replaced as it started. */
+export const clearStateReplaced = (): Promise<void> =>
+  command("node.clear-state-replaced", {});
 
 /** Where the image of a tile is. The hash names the pixels, so the address never changes. */
 export const tileUrl = (hash: string): string => `${BASE}/tiles/${hash}`;
