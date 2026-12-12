@@ -44,7 +44,8 @@ pub enum Edit {
     Drop { path: Vec<String> },
 }
 
-/// `config.overrides`: what the managed layer overrides in the layers below it, value by value.
+/// `config.overrides`: what the managed layer overrides in the layers below it, value by value. A caller is shown the
+/// overrides of the sections it may edit, as `config.change` lets it, and none of a profile it may not be told of.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Overrides {}

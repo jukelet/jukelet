@@ -510,24 +510,7 @@ impl Node {
     /// after all gets a second entry that says so.
     pub fn change_configuration(&mut self, caller: &Caller, change: &Change) -> Result<(), Error> {
         crate::permissions::check::<Change>(caller, None)?;
-        // A profile is private when the configuration says so, as the core and every other operation take it, or when
-        // it is one user's own; a member manages the others only. When the users cannot be read, every profile counts
-        // as private, so that a member is refused rather than let through.
-        let owned: Option<BTreeSet<String>> = match caller.grants().manage_profiles {
-            ProfileScope::Public => (self.users.list().ok()).map(|users| {
-                (users.into_iter())
-                    .flat_map(|user| user.own_profiles)
-                    .map(|profile| profile.to_string())
-                    .collect()
-            }),
-            ProfileScope::None | ProfileScope::Every => Some(BTreeSet::new()),
-        };
-        crate::permissions::may_edit(caller, &change.edits, |profile| {
-            let configured = (profile.parse::<ConfigKey>().ok())
-                .and_then(|profile| self.core.profile(&profile))
-                .is_some_and(|profile| profile.private);
-            configured || owned.as_ref().is_none_or(|owned| owned.contains(profile))
-        })?;
+        crate::permissions::may_edit(caller, &change.edits, self.private_for(caller))?;
         // A change of no edits changes nothing.
         if change.edits.is_empty() {
             return self.change_managed_layer(change);
@@ -575,7 +558,10 @@ impl Node {
         changed
     }
 
-    /// `config.overrides`: what the managed layer overrides in the layers below it.
+    /// `config.overrides`: what the managed layer overrides in the layers below it, as far as the caller may edit it,
+    /// section by section as `config.change` lets it: an override of a section it may not edit, or of a profile it may
+    /// not be told of, is left out with its values and where they are written. An administrator, and this machine, are
+    /// shown every one.
     pub fn overrides(&mut self, caller: &Caller) -> Result<Overridden, Error> {
         crate::permissions::check::<jukelet_api::config::Overrides>(caller, None)?;
         let Some(mut configuration) = self.configuration.take() else {
@@ -583,7 +569,39 @@ impl Node {
         };
         let overridden = configuration.overrides(self);
         self.configuration = Some(configuration);
-        overridden
+        let mut overridden = overridden?;
+        let private = self.private_for(caller);
+        overridden.overrides.retain(|each| {
+            let hidden = match each.path.as_slice() {
+                [section, profile, ..] if section == "profiles" => {
+                    (profile.parse().ok()).is_none_or(|profile| self.hidden_from(caller, &profile))
+                }
+                _ => false,
+            };
+            !hidden && crate::permissions::may_edit_at(caller, &each.path, &private)
+        });
+        Ok(overridden)
+    }
+
+    /// Which profiles count as private for what `caller` may edit: those the configuration makes private, as the core
+    /// and every other operation take them, and those that are one user's own; a member manages the others only. When
+    /// the users cannot be read, every profile counts as private, so that a member is refused rather than let through.
+    fn private_for(&self, caller: &Caller) -> impl Fn(&str) -> bool + '_ {
+        let owned: Option<BTreeSet<String>> = match caller.grants().manage_profiles {
+            ProfileScope::Public => (self.users.list().ok()).map(|users| {
+                (users.into_iter())
+                    .flat_map(|user| user.own_profiles)
+                    .map(|profile| profile.to_string())
+                    .collect()
+            }),
+            ProfileScope::None | ProfileScope::Every => Some(BTreeSet::new()),
+        };
+        move |profile| {
+            let configured = (profile.parse::<ConfigKey>().ok())
+                .and_then(|profile| self.core.profile(&profile))
+                .is_some_and(|profile| profile.private);
+            configured || owned.as_ref().is_none_or(|owned| owned.contains(profile))
+        }
     }
 
     /// `config.schema`: the JSON Schema of the configuration as this program reads it, whole or one section, with the
