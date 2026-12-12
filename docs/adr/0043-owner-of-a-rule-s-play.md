@@ -1,7 +1,6 @@
 # 0043. A rule that a person sets off plays for the station's active profile
 
-- Status: proposed (the owner chose this option on 2026-12-12; acceptance of this ADR is the owner's, by changing this
-  line himself)
+- Status: accepted (2026-12-12, by the project owner)
 - Date: 2026-12-12
 - Requirements: F-SES-1, F-SES-9, F-RULE-1, F-OUT-6; changes ADR 0014
 
