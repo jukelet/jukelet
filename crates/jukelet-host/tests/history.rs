@@ -41,6 +41,10 @@ screens:
       sam: { order: 10, item: { source: catalogue, path: sam/1 }, icon: { emoji: "🚒" } }
 "#;
 
+/// How many entries one answer reads at most for the starts of its plays, and past them for their ends.
+const ENTRIES_AT_ONCE: u64 = 1_000;
+const ENDS_AHEAD: u64 = 500;
+
 fn session(number: u64) -> String {
     format!("ses_{number:0>26}")
 }
@@ -278,6 +282,88 @@ fn a_period_gives_the_plays_that_started_on_its_dates() {
         (refused.kind, refused.reason.as_deref()),
         (ErrorKind::Validation, Some("not-a-date"))
     );
+}
+
+/// An answer reads at most a bounded number of entries for the starts of its plays and says where to read on, so that
+/// a period late in a long history is reached in short answers, none of which holds the node for long: the first gives
+/// no play from before the period, and the next gives the period's plays.
+#[test]
+fn an_answer_reads_a_bounded_part_of_the_history() {
+    // Two entries a play, before the period: more than one answer reads, fewer than two.
+    let before = ENTRIES_AT_ONCE * 3 / 4;
+    let mut entries = Vec::new();
+    for number in 1..=before {
+        entries.push(started(number, "tab", Some("2026-12-01")));
+        entries.push(ended(number, 1_000));
+    }
+    for number in before + 1..=before + 3 {
+        entries.push(started(number, "tab", Some("2026-12-03")));
+        entries.push(ended(number, 1_000));
+    }
+    let mut node = node_with("bounded", "mia", &entries);
+    let query = List {
+        from: Some("2026-12-03".into()),
+        ..list("mia")
+    };
+    let first = read(&mut node, &query);
+    assert_eq!(
+        (first.plays.len(), first.more_after),
+        (0, Some(ENTRIES_AT_ONCE))
+    );
+    let next = read(
+        &mut node,
+        &List {
+            after: first.more_after,
+            ..query
+        },
+    );
+    let titles: Vec<String> = (before + 1..=before + 3)
+        .map(|number| format!("Song {number}"))
+        .collect();
+    assert_eq!(
+        plays(&next),
+        titles
+            .into_iter()
+            .map(|title| (title, Some(1_000)))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(next.more_after, None, "the history is read to its end");
+}
+
+/// A full answer reads on for the ends of its plays only so far: a play whose end was lost on a speaker the profile
+/// does not play on again, or whose end comes later than that, is given without an end, and the next answer goes on
+/// after the answer's last play.
+#[test]
+fn an_answer_looks_for_the_ends_of_its_plays_only_so_far() {
+    // The kitchen's play ends only after 600 entries of plays on the hall's tab, which close nothing there.
+    let mut entries = vec![started(1, "kitchen", Some("2026-12-03"))];
+    for number in 2..=400 {
+        entries.push(started(number, "tab", Some("2026-12-03")));
+        entries.push(ended(number, 1_000));
+    }
+    entries.push(ended(1, 5_000));
+    let mut node = node_with("ends", "mia", &entries);
+    let first = read(&mut node, &list("mia"));
+    assert_eq!(first.plays.len(), 100);
+    assert_eq!(first.plays[0].title, "Song 1");
+    assert_eq!(first.plays[0].end, None, "its end is too far on");
+    assert!(
+        first.plays[1..].iter().all(|play| play.end.is_some()),
+        "{first:?}"
+    );
+    assert_eq!(first.more_after, Some(first.plays[99].position));
+    assert!(
+        entries.len() as u64 - first.plays[99].position > ENDS_AHEAD,
+        "the end comes past what an answer reads for ends"
+    );
+    let next = read(
+        &mut node,
+        &List {
+            after: first.more_after,
+            ..list("mia")
+        },
+    );
+    assert_eq!(next.plays[0].title, "Song 101");
 }
 
 /// Only a caller who may view a profile reads its history (F-STAT-7): a member permitted Mia and Leo reads theirs, and
