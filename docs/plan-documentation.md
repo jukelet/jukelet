@@ -130,8 +130,9 @@ Each generator writes Markdown under `docs/reference/` and CI fails when the com
 writes, as for `webui/src/api-types.ts`.
 
 - **C1** The command line, from the argument definitions of `jukelet` and `jukeletd`.
-- **C2** The configuration, from the JSON Schema of configuration schema 1, which does not exist yet (item 2 of the
-  open work in `docs/README.md`). It replaces section 10 of `config-schema.md`.
+- **C2** The configuration, from the JSON Schema of configuration schema 1, `schemas/config.json`, which the core
+  generates from the types it reads a document into; its descriptions are written for people who write
+  configuration. It replaces section 10 of `config-schema.md`.
 - **C3** The application API, from `schemas/openapi.json` and `schemas/asyncapi.json`.
 - **C4** The MCP tools, with the MCP adapter of 0.6.
 - **C5** The compatibility list and the generated part of each device page, from the plugins' manifests and

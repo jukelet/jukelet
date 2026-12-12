@@ -25,6 +25,16 @@ use serde_json::{Map, Value};
 /// The title of the schema.
 const TITLE: &str = "Jukelet configuration document";
 
+/// What the schema says of itself: what it describes, and what the node checks that it does not. An editor or a
+/// program that reads only the schema learns it here.
+const DESCRIPTION: &str = "A configuration document of a Jukelet node: the merge of the household's layers, as the \
+    node reads it. A file of one layer that overrides part of an entity, or removes one with `$remove`, need not \
+    follow it.\n\nThe node checks more than this schema says: ranges, durations and times of day written as text, \
+    references between entities (a screen, a profile or a source named elsewhere), a rule made from a template \
+    against the template, and that what must say exactly one of several fields, such as a trigger, a condition or a \
+    restriction, says one. A whole number written with a fraction, as `50.0`, is refused too. The settings of plugins \
+    and the values of behaviours are free-form here: the plugins and the behaviours say what they take.";
+
 /// The JSON Schema, draft 2020-12, of a configuration document of the schema version this program reads
 /// ([`super::SCHEMA`]).
 #[must_use]
@@ -32,6 +42,7 @@ pub fn schema() -> Value {
     let generator = SchemaSettings::draft2020_12().into_generator();
     let mut schema = generator.into_root_schema_for::<Document>();
     schema.insert("title".into(), TITLE.into());
+    schema.insert("description".into(), DESCRIPTION.into());
     let mut schema = schema.to_value();
     without_null_defaults(&mut schema);
     schema

@@ -19,7 +19,8 @@ JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test sch
 `config.json` describes the merge of a configuration's layers. It does not yet allow `$remove`, and it asks for the
 fields an entity needs even in a document that only overrides some of them, so an editor pointed at it may flag a
 document of a layer that the node reads. The ranges, the times written as text and the references between entities
-are checked by the node, not by the schema.
+are checked by the node, not by the schema, and the settings of plugins and the values of behaviours are free-form
+in it. The schema's own `description` says so too, for a tool that reads only the schema.
 
 A test fails when a file is not what the code generates. The WebUI's types of the API are generated from
 `openapi.json` in turn (`npm run api` in `webui/`), and CI checks that they are up to date. The API is not

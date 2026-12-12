@@ -89,23 +89,26 @@ pub struct Document {
     /// counts as finished, the times of gestures and of "oops", and whether and how long history is kept.
     #[serde(default)]
     pub household: Option<HouseholdDocument>,
-    /// Layout templates, whose slots screens inherit (ADR 0011).
+    /// Layout templates, whose slots screens inherit.
     #[serde(default)]
     pub templates: BTreeMap<ConfigKey, TemplateDocument>,
-    /// Behaviour values for the whole household, and by item type (ADR 0010, rungs 2 and 3).
+    /// Behaviour values for the whole household, and by item type (F-BEH-1). Values set for a profile, on a screen,
+    /// an item or a placement, or by an active mode come before them.
+    // The order is that of the rungs of ADR 0010, `behaviour::Rung`.
     #[serde(default)]
     pub behaviours: BehavioursDocument,
-    /// Behaviour values for single items, wherever they appear (ADR 0010, rungs 8 and 9).
+    /// Behaviour values for single items, wherever they appear, for everyone and by profile. A placement's values for
+    /// the same audience, and an active mode's, come before them.
     #[serde(default)]
     pub items: BTreeMap<ItemId, BehavioursDocument>,
-    /// Series made from a source's structure (ADR 0012, F-PRG-2, F-PRG-8).
+    /// Series made from a source's structure (F-PRG-2, F-PRG-8).
     #[serde(default)]
     pub series: BTreeMap<ConfigKey, SeriesDocument>,
     /// Lists of items the household makes, static or by a rule (F-COL-1).
     #[serde(default)]
     pub collections: BTreeMap<ConfigKey, CollectionDocument>,
-    /// The household's rules (ADR 0009): standing restrictions, counters and rules with a trigger. A rule may be made
-    /// from a template of `rule-templates`, with `template` and `with`.
+    /// The household's rules: standing restrictions, counters and rules with a trigger. A rule may be made from a
+    /// template of `rule-templates`, with `template` and `with`.
     // The model reads a rule made from a template as `templates::expand` made it.
     #[serde(default)]
     #[cfg_attr(
@@ -224,8 +227,8 @@ impl TreeDocument {
     }
 }
 
-/// A rule as written (ADR 0009): whom it binds, when it holds, what it sets, and the counter it keeps, or with a
-/// trigger what it does when the trigger fires.
+/// A rule as written: whom it binds, when it holds, what it sets, and the counter it keeps, or with a trigger what it
+/// does when the trigger fires.
 // A rule written with `template` is made into one of these before it is read (`templates`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -526,8 +529,8 @@ pub struct CollectionDocument {
     pub listed: Option<Vec<ItemReference>>,
     #[serde(default)]
     pub smart: Option<SmartDocument>,
-    /// Behaviour values for the collection wherever it is placed, for everyone and by profile, as an item's are
-    /// (ADR 0010, rungs 8 and 9): `core.on-enter`, `core.sort`, `core.next`.
+    /// Behaviour values for the collection wherever it is placed, for everyone and by profile, as an item's are:
+    /// `core.on-enter`, `core.sort`, `core.next`.
     #[serde(default)]
     pub behaviours: BehavioursDocument,
 }
@@ -630,8 +633,8 @@ pub type BehavioursDocument = serde_json::Map<String, serde_json::Value>;
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct HouseholdDocument {
-    /// The template of every screen that does not choose its own. Profiles, which come between the household and
-    /// the screen (ADR 0011), choose one with ADR 0013.
+    /// The layout template of every screen that does not choose its own, while the active profile chooses none
+    /// (F-SCR-3).
     #[serde(default)]
     pub layout_template: Option<ConfigKey>,
     /// When an item counts as finished (F-PRG-4): exactly one of `listened-share` and `remaining`.
@@ -644,9 +647,9 @@ pub struct HouseholdDocument {
     #[serde(default)]
     pub oops_within: Option<String>,
     /// The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and
-    /// times of day are those of this zone (ADR 0018); without it, the zone of the system the node runs on. The core
-    /// has no time zone database: the host checks the name and gives the core the zone's offset with each reading
-    /// of its clock.
+    /// times of day are those of this zone; without it, the zone of the system the node runs on.
+    // The core has no time zone database: the host checks the name and gives the core the zone's offset with each
+    // reading of its clock.
     #[serde(default)]
     pub timezone: Option<String>,
     /// The household's language, as a language tag (`pl`, `en-GB`): the language of a profile that names none.
@@ -1452,7 +1455,8 @@ pub struct ProfileDocument {
     /// The ceiling of the volume keys of a station that has this profile (F-RULE-3). Without it, they go up to 100.
     #[serde(default)]
     pub volume: Option<VolumeDocument>,
-    /// Behaviour values for this profile, and by item type for it (ADR 0010, rungs 4 and 5).
+    /// Behaviour values for this profile, and by item type for it. They come before the household's; values set on a
+    /// screen, an item or a placement, or by an active mode, come before them.
     #[serde(default)]
     pub behaviours: BehavioursDocument,
     /// Whether the profile is offered on stations or private (F-PRF-3). Without it, public.
@@ -1476,7 +1480,7 @@ pub struct ProfileDocument {
     #[serde(default)]
     pub screens: Option<Vec<AttachedScreenDocument>>,
     /// The profile's layout template, which the screens without one of their own and the screens the node makes have
-    /// while the profile is active: between the household's and a screen's own (F-SCR-3, ADR 0011). `false` is none,
+    /// while the profile is active: between the household's and a screen's own (F-SCR-3). `false` is none,
     /// also not the household's.
     #[serde(default)]
     pub layout_template: Option<TemplateChoice>,
@@ -1552,7 +1556,7 @@ pub struct OverriddenScreenDocument {
     pub hidden_placements: Vec<Slug>,
 }
 
-/// Whether a profile is offered on stations, as written (F-PRF-3, ADR 0013).
+/// Whether a profile is offered on stations, as written (F-PRF-3).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
@@ -1613,7 +1617,8 @@ pub struct ScreenDocument {
     /// no entry does.
     #[serde(default)]
     pub slots: BTreeMap<Slug, bool>,
-    /// Behaviour values on this screen, for everyone and by profile (ADR 0010, rungs 6 and 7).
+    /// Behaviour values on this screen, for everyone and by profile. They come before the household's and a
+    /// profile's; values set on an item or a placement, or by an active mode, come before them.
     #[serde(default)]
     pub behaviours: BehavioursDocument,
 }
@@ -1709,7 +1714,8 @@ pub struct PlacementDocument {
     pub label: Option<String>,
     #[serde(default)]
     pub icon: Option<IconDocument>,
-    /// Behaviour values on this placement, for everyone and by profile (ADR 0010, rungs 8 and 9).
+    /// Behaviour values on this placement, for everyone and by profile. They come before the item's own for the same
+    /// audience, a screen's, a profile's and the household's; an active mode's come before them.
     #[serde(default)]
     pub behaviours: BehavioursDocument,
     /// What a long and a double press on the placement do (F-ACT-7).
@@ -1821,7 +1827,7 @@ pub struct SourceReference {
 
 /// A placement's icon as written: an emoji, a picture file, or a picture file with an emoji that stands in for it
 /// while the picture cannot be had (F-TILE-1). Both are fields of one map, so that a higher layer turns an emoji
-/// into a picture with one value, and dropping that value brings the emoji back (ADR 0005).
+/// into a picture with one value, and dropping that value brings the emoji back.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
