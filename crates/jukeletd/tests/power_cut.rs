@@ -13,9 +13,9 @@
 //!
 //! The kills fall at random moments, from a seed that the test prints and that `JUKELET_POWER_CUT_SEED` sets again.
 //!
-//! A second test cuts the power between a deletion of history and the purge it owes (NF-PRIV-1): the deletion must be
-//! kept, the next start must purge, and the deleted plays must then be in no file of the state folder. The two tests
-//! take turns, as they share the folder on LazyFS.
+//! A second test cuts the power between a deletion of history and the purge it owes (NF-PRIV-1): the deleted plays must
+//! still be in the files after the cut, the deletion must be kept, the next start must purge, and the deleted plays
+//! must then be in no file of the state folder. The two tests take turns, as they share the folder on LazyFS.
 #![cfg(unix)]
 
 use jukelet_core::progress::{COLLECTION, Progress, WRITE_EVERY};
@@ -384,9 +384,79 @@ fn within(seconds: u64, mut done: impl FnMut() -> bool) -> bool {
     done()
 }
 
-/// A history deleted, and the power cut before the half minute of quiet after which the node purges: the deletion is
-/// kept with the purge it owes, the next start purges before the node takes presses, and the node replaces the
-/// snapshots taken before, so that the deleted plays are in no file of the state folder.
+/// What a state folder holds of what SQLite writes, read as bytes, without opening the database: a connection that
+/// closes copies the log into the database, which would make the test's own reading clean the files.
+fn raw(state: &Path) -> Vec<PathBuf> {
+    ["state.db", "state.db-wal"]
+        .map(|name| state.join(name))
+        .into_iter()
+        .filter(|path| path.exists())
+        .collect()
+}
+
+/// Whether one of `files` holds `marker`.
+fn hold(files: &[PathBuf], marker: &[u8]) -> bool {
+    files.iter().any(|path| {
+        let bytes = std::fs::read(path).unwrap_or_default();
+        bytes.windows(marker.len()).any(|window| window == marker)
+    })
+}
+
+/// A connection that only reads, and so never copies the log into the database.
+fn reading(state: &Path) -> rusqlite::Connection {
+    rusqlite::Connection::open_with_flags(
+        state.join("state.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .expect("the state database opens to be read")
+}
+
+/// The plays of two profiles, written a few at a time, side by side, over six days, as a household's are: the entries
+/// of the two journals take turns in the same pages, which SQLite splits as they grow. Those of `everyone` on 5 and 6
+/// December hold `marker` in their titles, the others do not. Each title is long, so that the pages fill and split.
+fn histories(marker: &[u8]) -> Vec<Vec<Written>> {
+    let padding = "-".repeat(400);
+    (1..=144u64)
+        .map(|hour| {
+            // 3 December 2026, 0:00 UTC, and an hour later for each play.
+            let at = 1_796_256_000_000_u64 + hour * 3_600_000;
+            let day = 3 + hour / 24;
+            ["everyone", "gran"]
+                .into_iter()
+                .flat_map(|profile| {
+                    let words = match (profile, day) {
+                        ("everyone", 5 | 6) => String::from_utf8_lossy(marker).into_owned(),
+                        _ => "A song anyone may hear".into(),
+                    };
+                    let session = format!("ses_{:0>22}{hour:0>4}", profile.len());
+                    let started = serde_json::json!({
+                        "version": 1, "session": session, "at": at, "confidence": "trusted",
+                        "date": format!("2026-12-{day:0>2}"), "entry": "started",
+                        "item": "itm_00000000000000000000000002", "title": format!("{words} {hour} {padding}"),
+                        "owner": profile, "output": "browser", "station": "study", "origin": "device",
+                    });
+                    let ended = serde_json::json!({
+                        "version": 1, "session": session, "at": at + 500, "confidence": "trusted",
+                        "entry": "ended", "heard-ms": 500, "finished": true,
+                    });
+                    [started, ended].map(|entry| Written::Append {
+                        journal: format!("history/{profile}"),
+                        entry: serde_json::to_vec(&entry).unwrap(),
+                    })
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Two days of a history deleted, and the power cut before the half minute of quiet after which the node purges. The
+/// histories of two profiles grew side by side, as a household's do, and the deletion takes plays from pages that stay
+/// in use. After the cut the deleted plays are still in the files: in the pages of the database as they were before
+/// the deletion, which only a copy of the log into the database writes over. The deletion is kept with the purge it
+/// owes; the next start purges before the node takes presses, so that the files hold the plays no more when that node
+/// is killed in turn, and the node replaces the snapshots taken before. The test reads the files as bytes, and the
+/// database only with connections that read, until the end: a connection of its own that closes would copy the log
+/// into the database and clean the files without a purge.
 #[test]
 fn a_deletion_cut_off_before_its_purge_is_purged_at_the_next_start() {
     let _turn = ONE_AT_A_TIME
@@ -399,7 +469,14 @@ fn a_deletion_cut_off_before_its_purge_is_purged_at_the_next_start() {
     let media = folder.join("media").display().to_string();
     let file = folder.join("home.yaml");
     let configuration = CONFIGURATION
-        .replace("schema: 1\n", "schema: 1\nhousehold: { history: true }\n")
+        .replace(
+            "schema: 1\n",
+            "schema: 1\nhousehold: { history: true, timezone: UTC }\n",
+        )
+        .replace(
+            "profiles:\n",
+            "profiles:\n  gran:\n    name: Gran\n    home: stories\n",
+        )
         .replace("{media}", &media.replace('\\', "\\\\").replace('"', "\\\""))
         .replace("{speed}", &SPEED.to_string());
     std::fs::write(&file, configuration).unwrap();
@@ -410,24 +487,9 @@ fn a_deletion_cut_off_before_its_purge_is_purged_at_the_next_start() {
     {
         let mut store =
             SqliteStore::open(state.join("state.db")).expect("the state database opens");
-        let plays = (1..=200u64).flat_map(|number| {
-            let session = format!("ses_{number:0>26}");
-            let started = serde_json::json!({
-                "version": 1, "session": session, "at": 1_796_299_200_000_u64 + number * 1_000,
-                "confidence": "trusted", "entry": "started", "item": "itm_00000000000000000000000002",
-                "title": format!("{} {number}", String::from_utf8_lossy(marker)), "owner": "everyone",
-                "output": "browser", "station": "study", "origin": "device",
-            });
-            let ended = serde_json::json!({
-                "version": 1, "session": session, "at": 1_796_299_200_000_u64 + number * 1_000 + 500,
-                "confidence": "trusted", "entry": "ended", "heard-ms": 500, "finished": true,
-            });
-            [started, ended].map(|entry| Written::Append {
-                journal: "history/everyone".into(),
-                entry: serde_json::to_vec(&entry).unwrap(),
-            })
-        });
-        store.apply(plays.collect()).expect("the history is kept");
+        for batch in histories(marker) {
+            store.apply(batch).expect("the histories are kept");
+        }
     }
 
     let (mut program, address) = start(&file, &state);
@@ -436,47 +498,84 @@ fn a_deletion_cut_off_before_its_purge_is_purged_at_the_next_start() {
         within(20, || !holding(&state.join("backups"), marker).is_empty()),
         "a snapshot is taken"
     );
-    let deleted = command(&address, "history.delete", r#"{"profile":"everyone"}"#);
-    assert_eq!(deleted, r#"{"entries":400}"#);
+    let deleted = command(
+        &address,
+        "history.delete",
+        r#"{"profile":"everyone","from":"2026-12-05","to":"2026-12-06"}"#,
+    );
+    assert_eq!(deleted, r#"{"entries":96}"#);
     program.0.kill().expect("the program is killed");
     program.0.wait().unwrap();
     disk.cut();
+    assert!(
+        hold(&raw(&state), marker),
+        "the deleted plays are still in the database or its log before a purge"
+    );
     {
-        let store = SqliteStore::open(state.join("state.db")).expect("the state database opens");
+        let reader = reading(&state);
+        let count = |sql: &str| -> i64 { reader.query_row(sql, [], |row| row.get(0)).unwrap() };
         assert_eq!(
-            store.last("history/everyone").unwrap(),
-            400,
+            count("SELECT last FROM journals WHERE journal = 'history/everyone'"),
+            288,
             "the positions stay taken"
         );
-        assert!(store.read("history/everyone", 0, 10).unwrap().is_empty());
-        assert!(
-            store.get("purge-owed", "history").unwrap().is_some(),
+        assert_eq!(
+            count("SELECT count(*) FROM entries WHERE journal = 'history/everyone'"),
+            288 - 96
+        );
+        assert_eq!(
+            count("SELECT count(*) FROM entries WHERE journal = 'history/gran'"),
+            288
+        );
+        assert_eq!(
+            count(
+                "SELECT count(*) FROM records WHERE collection = 'purge-owed' AND key = CAST('history' AS BLOB)"
+            ),
+            1,
             "the purge is owed"
         );
-        assert!(
-            !store
-                .scan(storage::SNAPSHOTS_OWED, "", 10)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            count(&format!(
+                "SELECT count(*) FROM records WHERE collection = '{}'",
+                storage::SNAPSHOTS_OWED
+            )),
+            1,
+            "the snapshots are owed"
         );
     }
+    assert!(
+        hold(&raw(&state), marker),
+        "reading the database left the deleted plays where they were"
+    );
 
     let (mut program, _) = start(&file, &state);
     let replaced = within(30, || {
-        let store = SqliteStore::open(state.join("state.db")).expect("the state database opens");
-        store
-            .scan(storage::SNAPSHOTS_OWED, "", 10)
-            .unwrap()
-            .is_empty()
+        reading(&state)
+            .query_row(
+                &format!(
+                    "SELECT count(*) FROM records WHERE collection = '{}'",
+                    storage::SNAPSHOTS_OWED
+                ),
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .is_ok_and(|owed| owed == 0)
     });
     assert!(replaced, "the snapshots taken before are replaced");
     program.0.kill().expect("the program is killed");
     program.0.wait().unwrap();
+    // Before any connection of the test's own closes, and copies the log into the database: without the purge, the
+    // database still holds the pages as they were before the deletion.
+    assert!(
+        !hold(&raw(&state), marker),
+        "the purge took the deleted plays out of the database and its log"
+    );
     let store = SqliteStore::open(state.join("state.db")).expect("the state database opens");
     assert!(
         store.get("purge-owed", "history").unwrap().is_none(),
         "the start purged"
     );
+    assert_eq!(store.read("history/gran", 0, 1_000).unwrap().len(), 288);
     drop(store);
     assert_eq!(holding(&state, marker), Vec::<PathBuf>::new());
     assert_eq!(
