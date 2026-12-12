@@ -199,6 +199,7 @@ fn an_integration_is_shown_that_someone_listens_and_not_who() {
     let public = handed(&home);
     let screen = last(&public, "surface-changed").expect("the state of the surface");
     assert_eq!(screen["screen"]["name"], "Stories");
+    let public_screen = screen.clone();
     assert_eq!(
         last(&public, "profile-changed").unwrap()["profiles"]["active"]["key"],
         "family"
@@ -302,8 +303,18 @@ fn an_integration_is_shown_that_someone_listens_and_not_who() {
     let after = handed(&home);
     let playback = last(&after, "playback-changed").expect("the end is handed");
     assert_eq!(playback["playing"]["now"], Value::Null);
-    let screen = last(&after, "surface-changed").expect("the surface is shown again");
-    assert_eq!(screen["screen"]["name"], "Stories");
+    // The public screen places the story the private session played, and shows it as it did before the switch; no
+    // other event names the session.
+    assert!(
+        last(&after, "surface-changed").is_some(),
+        "the surface is shown again"
+    );
+    for event in &after {
+        match event["event"] == "surface-changed" {
+            true => assert_eq!(*event, public_screen, "the public screen"),
+            false => assert_eq!(names_the_private_session(event, &item), None, "{event}"),
+        }
+    }
 }
 
 /// What changes in a private profile's session and is not shown hands an integration nothing: it learns no more from
