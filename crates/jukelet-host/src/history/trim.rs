@@ -21,12 +21,17 @@
 //! weekends only, confirms the date over some days. The first trim of a store, which has no date kept, is not held
 //! back.
 //!
+//! A trim takes the totals of the history with its plays (ADR 0017): it erases no play the fold has not read, so that
+//! each counts in the totals before its detail goes, and erases the totals of the days before those the household
+//! keeps.
+//!
 //! Both run on the node's thread, where a press waits for them, so each reads and erases a bounded part of a journal
 //! at a time: trimming goes on at the next step, a deletion at the next call.
 
+use super::fold::{self, NotFolded};
 use super::read::{ENDS_AHEAD, ENTRIES_AT_ONCE, Period};
 use jukelet_core::history::{self as recorded, Entry, What};
-use jukelet_core::storage::{Store, StoreError, Write};
+use jukelet_core::storage::{Entry as Stored, Record, Store, StoreError, Write};
 use jukelet_core::time::Date;
 use jukelet_domain::id::{ConfigKey, RecordId};
 use std::collections::BTreeSet;
@@ -97,11 +102,12 @@ pub(crate) struct Keeping {
     /// Whether the last reading of the clock was synchronised and more than [`DATE_DRIFT_MS`] behind the node's
     /// trusted time, which the node then holds: the date it counted towards was wrong.
     pub(crate) held_back: bool,
-    /// The trim under way: its present date, the first household date it keeps so far, and the profiles whose
-    /// histories it has yet to trim, the one in hand last.
-    pub(crate) trimming: Option<(Date, Date, Vec<ConfigKey>)>,
-    /// What the trim under way erased so far, in entries.
+    /// The trim under way: what it keeps so far, and the profiles whose histories it has yet to trim, the one in hand
+    /// last.
+    pub(crate) trimming: Option<(Keeps, Vec<ConfigKey>)>,
+    /// What the trim under way erased so far: entries, and days' totals.
     pub(crate) trimmed: u64,
+    pub(crate) trimmed_days: u64,
     /// The purge owed, if one is.
     pub(crate) owed: Option<Owed>,
     /// The time the node had run when a key last moved.
@@ -211,43 +217,185 @@ pub(crate) fn profiles(store: &dyn Store) -> Result<Vec<ConfigKey>, StoreError> 
 /// One step of trimming a profile's history.
 #[derive(Debug, Default)]
 pub(crate) struct Trimmed {
-    /// What to write: the erasure, and the record naming the profile taken away where the journal is left empty and
-    /// the configuration has the profile no more.
+    /// What to write: the erasure, what it takes of the totals and the day index, and the records naming the profile
+    /// and its fold taken away where nothing of its history is left and the configuration has the profile no more.
     pub(crate) writes: Vec<Write>,
     /// How many entries the erasure takes away.
     pub(crate) entries: u64,
-    /// Whether the journal is trimmed: a further step would erase nothing.
+    /// How many days' totals it takes away.
+    pub(crate) days: u64,
+    /// Whether the history is trimmed: a further step would erase nothing.
     pub(crate) done: bool,
     /// Whether the record naming the profile is among the writes.
     pub(crate) gone: bool,
 }
 
-/// One step of trimming the history of `profile` to the plays that started on `first_kept` or later, on the household
-/// date `today`: it reads at most [`ENTRIES_AT_ONCE`] entries from the journal's beginning and erases those before the
-/// first play it keeps.
+/// What the household keeps of a history on the household date `today`: the plays that started on `detail` or later,
+/// and the totals of `totals` and later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Keeps {
+    pub(crate) today: Date,
+    pub(crate) detail: Date,
+    pub(crate) totals: Date,
+}
+
+/// One step of trimming the history of `profile` to what the household `keeps`: it reads at most [`ENTRIES_AT_ONCE`]
+/// entries from the journal's beginning and erases those before the first play it keeps, and erases the totals of the
+/// days before those it keeps, at most [`TOTALS_AT_ONCE`](fold::TOTALS_AT_ONCE) of them.
 ///
 /// A play without a date, noted before the node read its clock, goes with the next play that has one: it is kept where
-/// that play is, and where no play with a date follows it in the journal. So does a play dated after `today`, noted
+/// that play is, and where no play with a date follows it in the journal. So does a play dated after today, noted
 /// while the clock was ahead. Where the entries read end in such plays and the journal goes on, the step erases up to
 /// them, and the next step, which reads from them, decides. Where all it reads is such plays, with the journal going
 /// on, those without a date go as old, so that the trim goes on; a node reads its clock as it starts, so that a
 /// thousand entries without a date do not come one after another. A play dated ahead never goes as old: the trim stops
 /// at the first one, which it keeps, and the plays after it, until its date is past and it is judged by it.
 ///
-/// `configured` says whether the configuration has the profile; a journal left empty of a profile it does not have
-/// takes the record naming it away too.
+/// No entry after the last one the fold read goes (ADR 0017): a play counts in the totals before its detail is erased.
+/// Where the fold cannot go on until the totals are made again, as its record or a day's totals cannot be read
+/// (`fold_stopped`), the history is trimmed as the household says all the same, as its retention is a promise to the
+/// household. The step erases also the records of the day index of the starts without a date it erases, the fold's
+/// open plays of the days before the totals kept, and the index of those days, once no play of them is left before the
+/// first play the journal keeps: until then the index still bounds where their plays begin.
+///
+/// `configured` says whether the configuration has the profile; a profile it does not have whose journal, totals and
+/// index the trim leaves empty has the record naming it and the record of its fold taken away too.
 pub(crate) fn trim(
     store: &dyn Store,
     profile: &ConfigKey,
-    first_kept: Date,
-    today: Date,
+    keeps: Keeps,
     configured: bool,
+    fold_stopped: bool,
 ) -> Result<Trimmed, StoreError> {
     let journal = recorded::journal(profile);
-    let entries = store.read(&journal, 0, ENTRIES_AT_ONCE as usize)?;
-    let Some(first) = entries.first() else {
-        return Ok(gone(profile, configured));
+    let record = match fold::folded(store, profile) {
+        Ok(record) => Some(record),
+        Err(NotFolded::Unreadable(_)) => None,
+        Err(NotFolded::Store(error)) => return Err(error),
     };
+    // The first position the fold has not read, which the erasure stops at; none where the fold cannot go on.
+    let unfolded = match (&record, fold_stopped) {
+        (Some(record), false) => Some(record.as_ref().map_or(0, |folded| folded.position) + 1),
+        _ => None,
+    };
+    let entries = store.read(&journal, 0, ENTRIES_AT_ONCE as usize)?;
+    let mut trimmed = Trimmed::default();
+    let cut = cut(&entries, keeps, unfolded);
+    if let Some(first) = entries.first()
+        && cut.before > first.position
+    {
+        trimmed.writes.push(Write::Erase {
+            journal,
+            from: first.position,
+            before: cut.before,
+        });
+        trimmed.entries = (entries.iter())
+            .filter(|entry| entry.position < cut.before)
+            .count() as u64;
+    }
+    trimmed.done = cut.done;
+
+    // What the erasure took of the day index: the starts without a date before where it cut.
+    let undated = fold::index_within(store, profile, &fold::undated(0), |key| {
+        (key.strip_prefix(fold::UNDATED))
+            .and_then(|position| position.parse::<u64>().ok())
+            .is_some_and(|position| position < cut.before)
+    })?;
+    // The totals of the days the household no longer keeps, and, once no play of them is left before the first play
+    // kept, their index.
+    let old = |key: &str| key.parse::<Date>().is_ok_and(|date| date < keeps.totals);
+    let (totals, more) = fold::totals_within(store, profile, "", old)?;
+    let dates = match cut.clean {
+        true => fold::index_within(store, profile, "", old)?,
+        false => Vec::new(),
+    };
+    trimmed.days = totals.len() as u64;
+    trimmed.done &= !more;
+    for key in totals {
+        trimmed.writes.push(Write::Delete {
+            collection: fold::totals(profile),
+            key,
+        });
+    }
+    for indexed in undated.into_iter().chain(dates) {
+        trimmed.writes.push(Write::Delete {
+            collection: fold::days(profile),
+            key: indexed.key,
+        });
+    }
+    // The fold's plays whose ends it waits for, of those days: an end that comes after counts no time.
+    if let Some(Some(mut folded)) = record {
+        let open = folded.open.len();
+        (folded.open).retain(|opened| opened.date().is_none_or(|date| date >= keeps.totals));
+        if folded.open.len() < open {
+            trimmed.writes.push(Write::Put {
+                collection: fold::FOLDED.into(),
+                key: profile.to_string(),
+                value: serde_json::to_vec(&folded)
+                    .expect("the record of a fold is written as JSON"),
+            });
+        }
+    }
+    // Only a history the trim leaves empty, of its plays, its totals and its index, takes the records naming the
+    // profile and its fold away: a profile no longer named is trimmed no more.
+    if cut.emptied && !more && !configured && !left(store, profile, keeps.totals, cut.before)? {
+        trimmed.writes.extend([
+            Write::Delete {
+                collection: fold::FOLDED.into(),
+                key: profile.to_string(),
+            },
+            Write::Delete {
+                collection: recorded::PROFILES.into(),
+                key: profile.to_string(),
+            },
+        ]);
+        trimmed.gone = true;
+    }
+    Ok(trimmed)
+}
+
+/// Whether `profile` has totals or a record of its day index left once those of the days before `first_totals`, and
+/// those of the starts without a date before `before`, are erased.
+fn left(
+    store: &dyn Store,
+    profile: &ConfigKey,
+    first_totals: Date,
+    before: u64,
+) -> Result<bool, StoreError> {
+    let from = first_totals.to_string();
+    let totals = store.scan(&fold::totals(profile), &from, 1)?;
+    let dates = store.scan(&fold::days(profile), &from, 1)?;
+    let undated = store.scan(&fold::days(profile), &fold::undated(before), 1)?;
+    let dated = |record: &Record| !record.key.starts_with(fold::UNDATED);
+    Ok(!totals.is_empty() || dates.iter().any(dated) || !undated.is_empty())
+}
+
+/// Where a step of trimming cuts a journal.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    /// The position before which it erases.
+    before: u64,
+    /// Whether the journal is trimmed: a further step would erase nothing of it.
+    done: bool,
+    /// Whether the erasure leaves no play dated before those kept before the first play kept, nor at the journal's end.
+    clean: bool,
+    /// Whether the erasure leaves the journal empty.
+    emptied: bool,
+}
+
+/// Where a step of trimming that read `entries` from the journal's beginning cuts it, as [`trim`] says, stopping at the
+/// first position the fold has not read, `unfolded`, where it has one.
+fn cut(entries: &[Stored], keeps: Keeps, unfolded: Option<u64>) -> Cut {
+    // An empty journal: every start the index names is gone.
+    let Some(first) = entries.first() else {
+        return Cut {
+            before: u64::MAX,
+            done: true,
+            clean: true,
+            emptied: true,
+        };
+    };
+    let today = keeps.today;
     // The position and the day of each start read; an end, or an entry that cannot be read, is none.
     let days: Vec<(u64, Day)> = (entries.iter())
         .filter_map(
@@ -282,7 +430,7 @@ pub(crate) fn trim(
         None => None,
     };
     let kept =
-        match (starts.iter()).position(|(_, date)| date.is_some_and(|date| date >= first_kept)) {
+        match (starts.iter()).position(|(_, date)| date.is_some_and(|date| date >= keeps.detail)) {
             // The plays without a date just before the first play kept go with it.
             Some(at) => {
                 let run = (starts[..at].iter())
@@ -299,38 +447,24 @@ pub(crate) fn trim(
         .find(|(_, day)| *day == Day::Ahead)
         .map(|(position, _)| *position)
         .filter(|_| !dated);
-    let before = match (kept, undecided) {
+    let wanted = match (kept, undecided) {
         (Some(kept), _) => kept,
         (None, Some((undecided, _))) => *undecided,
         (None, None) => ahead
             .unwrap_or_else(|| (entries.last()).map_or(first.position, |last| last.position + 1)),
     };
-    let mut trimmed = match before > first.position {
-        true => Trimmed {
-            writes: vec![Write::Erase {
-                journal,
-                from: first.position,
-                before,
-            }],
-            entries: (entries.iter())
-                .filter(|entry| entry.position < before)
-                .count() as u64,
-            ..Trimmed::default()
-        },
-        false => Trimmed::default(),
-    };
+    // Nothing the fold has not read goes: the rest waits for the next trim.
+    let before = unfolded.map_or(wanted, |unfolded| wanted.min(unfolded));
+    let held = before < wanted;
     // A trim that stops at a play dated ahead waits for its date to be past.
     let stopped = kept.is_none() && undecided.is_none() && ahead.is_some();
-    trimmed.done = kept.is_some() || to_end || stopped;
-    // Only a journal the erasure leaves empty takes the record naming the profile away: a profile no longer named is
-    // trimmed no more.
     let emptied = to_end && (entries.last()).is_some_and(|last| before > last.position);
-    if emptied {
-        let left = gone(profile, configured);
-        trimmed.writes.extend(left.writes);
-        trimmed.gone = left.gone;
+    Cut {
+        before,
+        done: held || kept.is_some() || to_end || stopped,
+        clean: !held && (kept.is_some() || to_end),
+        emptied,
     }
-    Ok(trimmed)
 }
 
 /// The day a play started on, as a trim judges it.
@@ -341,22 +475,6 @@ enum Day {
     /// After the present date: noted while the clock was ahead.
     Ahead,
     On(Date),
-}
-
-/// A step of trimming an empty journal: the record naming the profile goes where the configuration has it no more.
-fn gone(profile: &ConfigKey, configured: bool) -> Trimmed {
-    Trimmed {
-        writes: match configured {
-            true => Vec::new(),
-            false => vec![Write::Delete {
-                collection: recorded::PROFILES.into(),
-                key: profile.to_string(),
-            }],
-        },
-        entries: 0,
-        done: true,
-        gone: !configured,
-    }
 }
 
 /// One part of a deletion of a profile's history.
@@ -486,11 +604,226 @@ fn ranges(positions: &BTreeSet<u64>) -> Vec<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jukelet_core::storage::MemoryStore;
+    use serde_json::{Value as Json, json};
 
     #[test]
     fn positions_that_follow_each_other_are_one_range() {
         let positions = BTreeSet::from([3, 4, 5, 9, 11, 12]);
         assert_eq!(ranges(&positions), [(3, 6), (9, 10), (11, 13)]);
         assert!(ranges(&BTreeSet::new()).is_empty());
+    }
+
+    fn mia() -> ConfigKey {
+        "mia".parse().unwrap()
+    }
+
+    fn date(text: &str) -> Date {
+        text.parse().unwrap()
+    }
+
+    fn started(number: u64, output: &str, date: Option<&str>) -> Json {
+        let mut entry = json!({
+            "version": 1,
+            "session": format!("ses_{number:0>26}"),
+            "at": 1_796_299_200_000_u64 + number * 1_000,
+            "confidence": "trusted",
+            "entry": "started",
+            "item": "itm_00000000000000000000000002",
+            "title": format!("Song {number}"),
+            "owner": "mia",
+            "output": output,
+            "station": "hall",
+            "origin": "device",
+        });
+        if let Some(date) = date {
+            entry["date"] = json!(date);
+        }
+        entry
+    }
+
+    fn ended(number: u64) -> Json {
+        json!({
+            "version": 1,
+            "session": format!("ses_{number:0>26}"),
+            "entry": "ended",
+            "heard-ms": 1_000,
+            "finished": false,
+        })
+    }
+
+    /// The plays `from` to `to` on `date`, each its start and its end.
+    fn plays(from: u64, to: u64, date: &str) -> Vec<Json> {
+        (from..=to)
+            .flat_map(|number| [started(number, "tab", Some(date)), ended(number)])
+            .collect()
+    }
+
+    fn append(store: &mut MemoryStore, entries: &[Json]) {
+        let batch = (entries.iter())
+            .map(|entry| Write::Append {
+                journal: recorded::journal(&mia()),
+                entry: serde_json::to_vec(entry).unwrap(),
+            })
+            .collect();
+        store.apply(batch).unwrap();
+    }
+
+    fn name(store: &mut MemoryStore) {
+        let put = Write::Put {
+            collection: recorded::PROFILES.into(),
+            key: "mia".into(),
+            value: Vec::new(),
+        };
+        store.apply(vec![put]).unwrap();
+    }
+
+    /// The fold of Mia's history, in steps of at most `limit` entries, until it is up to date or has taken `steps`.
+    fn fold(store: &mut MemoryStore, limit: u64, steps: usize) {
+        for _ in 0..steps {
+            let step = fold::step(store, &mia(), limit).unwrap();
+            store.apply(step.writes).unwrap();
+            if step.caught_up {
+                return;
+            }
+        }
+    }
+
+    fn positions(store: &MemoryStore) -> Vec<u64> {
+        let read = store.read(&recorded::journal(&mia()), 0, 100_000).unwrap();
+        read.iter().map(|entry| entry.position).collect()
+    }
+
+    fn keys(store: &MemoryStore, collection: &str) -> Vec<String> {
+        let records = store.scan(collection, "", 100_000).unwrap();
+        records.into_iter().map(|record| record.key).collect()
+    }
+
+    fn open(store: &MemoryStore) -> Vec<String> {
+        let folded = fold::folded(store, &mia()).unwrap().unwrap();
+        folded.open.into_iter().map(|opened| opened.date).collect()
+    }
+
+    /// 2026-12-03, keeping detail from 2026-12-01 and totals from 2026-11-01.
+    fn keeps() -> Keeps {
+        Keeps {
+            today: date("2026-12-03"),
+            detail: date("2026-12-01"),
+            totals: date("2026-11-01"),
+        }
+    }
+
+    fn trimmed(store: &mut MemoryStore, stopped: bool) -> Trimmed {
+        let step = trim(store, &mia(), keeps(), true, stopped).unwrap();
+        store.apply(step.writes.clone()).unwrap();
+        step
+    }
+
+    /// The trim erases no entry the fold has not read, so that every play counts in the totals before it goes; where
+    /// the fold waits for a rebuild, or its record cannot be read, it trims as the household says.
+    #[test]
+    fn a_trim_erases_nothing_the_fold_has_not_read() {
+        let mut store = MemoryStore::default();
+        append(&mut store, &plays(1, 4, "2026-10-20"));
+        append(&mut store, &plays(5, 5, "2026-12-02"));
+        fold(&mut store, 3, 1);
+
+        let step = trimmed(&mut store, false);
+        assert_eq!((step.entries, step.done), (3, true));
+        assert_eq!(positions(&store), (4..=10).collect::<Vec<_>>());
+        assert_eq!(
+            keys(&store, &fold::days(&mia())),
+            ["2026-10-20"],
+            "the index bounds the plays of the day left"
+        );
+
+        let step = trimmed(&mut store, true);
+        assert_eq!((step.entries, step.done), (5, true));
+        assert_eq!(positions(&store), [9, 10]);
+
+        let mut store = MemoryStore::default();
+        append(&mut store, &plays(1, 4, "2026-10-20"));
+        append(&mut store, &plays(5, 5, "2026-12-02"));
+        store
+            .apply(vec![Write::Put {
+                collection: fold::FOLDED.into(),
+                key: "mia".into(),
+                value: b"not a record".to_vec(),
+            }])
+            .unwrap();
+        trimmed(&mut store, false);
+        assert_eq!(positions(&store), [9, 10]);
+    }
+
+    /// The trim takes away the totals, the day index and the fold's open plays of the days before the totals kept,
+    /// and the index of the starts without a date it erases; the totals of later days stay after their detail goes.
+    #[test]
+    fn a_trim_erases_the_totals_older_than_those_kept() {
+        let mut store = MemoryStore::default();
+        append(&mut store, &plays(1, 2, "2026-10-01"));
+        append(&mut store, &[started(3, "kitchen", Some("2026-10-01"))]);
+        append(&mut store, &[started(4, "tab", None), ended(4)]);
+        append(&mut store, &plays(5, 6, "2026-11-20"));
+        append(&mut store, &[started(7, "hall", Some("2026-11-20"))]);
+        append(&mut store, &plays(8, 8, "2026-12-02"));
+        fold(&mut store, 1_000, 1);
+        assert_eq!(open(&store), ["2026-10-01", "2026-11-20"]);
+
+        let step = trimmed(&mut store, false);
+        assert_eq!((step.entries, step.days, step.done), (12, 1, true));
+        assert_eq!(
+            keys(&store, &fold::totals(&mia())),
+            ["2026-11-20", "2026-12-02"]
+        );
+        assert_eq!(
+            keys(&store, &fold::days(&mia())),
+            ["2026-11-20", "2026-12-02"]
+        );
+        assert_eq!(open(&store), ["2026-11-20"]);
+    }
+
+    /// A step erases at most a thousand days' totals; the trim of the history goes on until none older is left.
+    #[test]
+    fn a_trim_erases_a_bounded_number_of_days_a_step() {
+        let mut store = MemoryStore::default();
+        let first = date("2020-01-01").days();
+        let old: Vec<Write> = (0..1_500)
+            .map(|day| Write::Put {
+                collection: fold::totals(&mia()),
+                key: Date::from_days(first + day).to_string(),
+                value: b"{}".to_vec(),
+            })
+            .collect();
+        store.apply(old).unwrap();
+        let step = trimmed(&mut store, false);
+        assert_eq!((step.days, step.done), (1_000, false));
+        let step = trimmed(&mut store, false);
+        assert_eq!((step.days, step.done), (500, true));
+        assert!(keys(&store, &fold::totals(&mia())).is_empty());
+    }
+
+    /// A profile the configuration no longer has keeps its name while its history has totals, and loses it with the
+    /// record of its fold once the trim leaves nothing of it.
+    #[test]
+    fn a_trim_takes_the_name_away_with_the_last_totals() {
+        let mut store = MemoryStore::default();
+        name(&mut store);
+        append(&mut store, &plays(1, 1, "2026-11-10"));
+        fold(&mut store, 1_000, 1);
+        let step = trim(&store, &mia(), keeps(), false, false).unwrap();
+        store.apply(step.writes).unwrap();
+        assert!(!step.gone);
+        assert_eq!(keys(&store, recorded::PROFILES), ["mia"]);
+
+        let later = Keeps {
+            totals: date("2026-11-11"),
+            ..keeps()
+        };
+        let step = trim(&store, &mia(), later, false, false).unwrap();
+        store.apply(step.writes).unwrap();
+        assert!(step.gone);
+        assert!(keys(&store, recorded::PROFILES).is_empty());
+        assert!(keys(&store, fold::FOLDED).is_empty());
+        assert!(keys(&store, &fold::days(&mia())).is_empty());
     }
 }

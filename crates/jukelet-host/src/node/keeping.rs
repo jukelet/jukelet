@@ -1,12 +1,15 @@
 //! Keeping history only as long as the household says, and purging what a person deleted of it (ADR 0017, ADR 0040,
 //! F-STAT-5, NF-PRIV-1).
 //!
-//! At the start the node names, among the profiles with a history, each of the household's whose journal holds
-//! entries that the store does not name yet, as one recorded before profiles were named; then, while a purge is owed,
-//! it purges before it takes presses. Once it knows the household date, and each time the date changes after that,
-//! it trims each named history to what `household.retention.detail` keeps, in bounded steps, one at each tick; a date
-//! that jumped ahead waits until the clock has kept to it (see `history::trim`). A history of a profile the
-//! configuration no longer has is trimmed too, and its name goes once it is empty.
+//! At the start the node names, among the profiles with a history, each of the household's whose journal holds entries
+//! that the store does not name yet, as one recorded before profiles were named; then, while a purge is owed, it purges
+//! before it takes presses. It folds each named history into its totals at the start and every minute, in bounded
+//! steps, one at each tick (see `history::fold`). Once it knows the household date, and each time the date changes
+//! after that, it trims each named history to what `household.retention` keeps of plays and of totals, in bounded
+//! steps, one at each tick, once no fold is under way, and no fold begins while a trim is: a tick makes one step of
+//! either, and a trim erases no play the fold has not read; a date that jumped ahead waits until the clock has kept to
+//! it (see `history::trim`). A history of a profile the configuration no longer has is folded and trimmed too, and its
+//! name goes once nothing of it is left, of its plays or of their totals.
 //!
 //! A deletion that a person asked for owes a purge. The node purges on its own connection, which holds its thread for
 //! a time that grows with the database, so it waits until nothing sounds and no key moved for [`QUIET_BEFORE_PURGE`];
@@ -19,8 +22,9 @@
 //! [`PURGE_AGAIN`] and is idle, and the start after that tries again. `node.overview` says what a purge owed waits for.
 
 use super::Node;
+use crate::history::fold::STEPS_AT_SHUTDOWN;
 use crate::history::trim::{
-    self, DATE_CONFIRMED_AFTER, DATE_DRIFT_MS, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED,
+    self, DATE_CONFIRMED_AFTER, DATE_DRIFT_MS, Keeps, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED,
     PURGE_UNFINISHED, PURGE_WHILE_RUNNING, QUIET_BEFORE_PURGE, TRIMMED, TRIMMED_KEY,
     WAITING_KEPT_EVERY, WAITING_KEY, WAITING_LOOKS_EVERY, Waiting,
 };
@@ -110,11 +114,38 @@ impl Node {
         }
     }
 
-    /// What keeping history does at a tick: a step of the trim under way or due, and the purge owed once the node is
-    /// idle.
+    /// What keeping history does at a tick: a step of the trim under way or due, or else of the fold of the totals
+    /// under way or due, so that a press waits for one bounded step at most; and the purge owed once the node is idle.
     pub(super) fn keep_history(&mut self) {
-        self.trim_history();
+        if !self.trim_history() {
+            self.fold_histories();
+        }
         self.purge_when_idle();
+    }
+
+    /// Brings the totals of the histories named in [`recorded::PROFILES`] up to date (ADR 0017): every minute of
+    /// running ([`FOLD_EVERY`](crate::history::fold::FOLD_EVERY)), from the start, a step of at most
+    /// [`FOLD_AT_ONCE`](crate::history::fold::FOLD_AT_ONCE) entries of one history at each tick until each is up to
+    /// date.
+    pub(super) fn fold_histories(&mut self) {
+        if self.folding.due(self.running) {
+            let histories = trim::profiles(&*self.store);
+            for line in self.folding.begin(histories, self.running) {
+                self.log.push(line);
+            }
+        }
+        for line in self.folding.step(&mut *self.store) {
+            self.log.push(line);
+        }
+    }
+
+    /// Brings the totals up to date as the node stops, in at most [`STEPS_AT_SHUTDOWN`] steps; the rest is folded at
+    /// the next start.
+    pub(super) fn fold_at_stop(&mut self) {
+        let histories = trim::profiles(&*self.store);
+        for line in (self.folding).finish(&mut *self.store, histories, STEPS_AT_SHUTDOWN) {
+            self.log.push(line);
+        }
     }
 
     /// A key moved now: the node is not idle.
@@ -170,10 +201,16 @@ impl Node {
         }
     }
 
-    /// The first date the household keeps detail of, on the household date `today`. Without a period, detail is kept
-    /// only until totals are made of it; until the node makes totals, that is the present date's.
-    fn first_kept(&self, today: Date) -> Date {
-        (self.config.history.detail).map_or(today, |period| period.first_kept(today))
+    /// What the household keeps on the household date `today`: the first date of detail and of totals. Without a
+    /// period, detail is kept only until totals are made of it, which the node does every minute; it keeps the present
+    /// date's until the next trim.
+    fn keeps(&self, today: Date) -> Keeps {
+        let history = &self.config.history;
+        Keeps {
+            today,
+            detail: (history.detail).map_or(today, |period| period.first_kept(today)),
+            totals: history.totals.first_kept(today),
+        }
     }
 
     /// Whether a trim may use the household date of `now`: one not more than a day past the last trim's, beyond the days
@@ -363,17 +400,19 @@ impl Node {
     }
 
     /// One step of trimming: the trim begins at the first tick at which the node knows the household date, and again at
-    /// each tick whose date is another, and goes through the named histories a step a tick.
-    fn trim_history(&mut self) {
+    /// each tick whose date is another, once no fold of the totals is under way, and goes through the named histories a
+    /// step a tick. Whether a trim is under way: a fold waits for it.
+    fn trim_history(&mut self) -> bool {
         if self.keeping.trimming.is_none() {
             let Some(now) = self.core.now() else {
-                return;
+                return false;
             };
             let today = now.date;
             let due = !self.keeping.trimmed_in_this_run
                 || (self.keeping.trimmed_on).is_none_or(|(date, _)| date != today);
-            if !due || !self.date_holds(now) {
-                return;
+            // The trim begins once the fold has read what the histories hold, so that it erases all it may.
+            if !due || self.folding.under_way() || !self.date_holds(now) {
+                return false;
             }
             self.keeping.trimmed_on = Some((today, self.running));
             self.keeping.trimmed_in_this_run = true;
@@ -395,43 +434,53 @@ impl Node {
             }
             match trim::profiles(&*self.store) {
                 Ok(profiles) => {
-                    self.keeping.trimming = Some((today, self.first_kept(today), profiles));
+                    self.keeping.trimming = Some((self.keeps(today), profiles));
                     self.keeping.trimmed = 0;
+                    self.keeping.trimmed_days = 0;
                 }
                 Err(error) => {
                     self.log.push(format!(
                         "the histories cannot be trimmed now: {error}; the node tries again on the next date"
                     ));
-                    return;
+                    return false;
                 }
             }
         }
-        let Some(today) = (self.keeping.trimming.as_ref()).map(|(today, _, _)| *today) else {
-            return;
+        let Some(today) = (self.keeping.trimming.as_ref()).map(|(keeps, _)| keeps.today) else {
+            return false;
         };
         // A period lengthened while the trim is under way keeps what it keeps from the next step on.
-        let current = self.first_kept(today);
-        let Some((_, first_kept, profiles)) = &mut self.keeping.trimming else {
-            return;
+        let current = self.keeps(today);
+        let Some((keeps, profiles)) = &mut self.keeping.trimming else {
+            return false;
         };
-        *first_kept = (*first_kept).min(current);
-        let first_kept = *first_kept;
+        keeps.detail = keeps.detail.min(current.detail);
+        keeps.totals = keeps.totals.min(current.totals);
+        let keeps = *keeps;
         let Some(profile) = profiles.last().cloned() else {
-            let trimmed = self.keeping.trimmed;
+            let (trimmed, days) = (self.keeping.trimmed, self.keeping.trimmed_days);
             self.keeping.trimming = None;
-            if trimmed > 0 {
+            if trimmed > 0 || days > 0 {
+                let totals = match days {
+                    0 => String::new(),
+                    1 => format!(", and the totals of 1 day before {}", keeps.totals),
+                    days => format!(", and the totals of {days} days before {}", keeps.totals),
+                };
                 self.log.push(format!(
-                    "history that started before {first_kept} was erased, as the household keeps it: {trimmed} entries"
+                    "history that started before {} was erased, as the household keeps it: {trimmed} entries{totals}",
+                    keeps.detail
                 ));
             }
-            return;
+            return true;
         };
         let configured = self.core.profile(&profile).is_some();
-        let trimmed = trim::trim(&*self.store, &profile, first_kept, today, configured)
+        let stopped = self.folding.stopped(&profile);
+        let trimmed = trim::trim(&*self.store, &profile, keeps, configured, stopped)
             .and_then(|step| self.store.apply(step.writes.clone()).map(|_| step));
         match trimmed {
             Ok(step) => {
                 self.keeping.trimmed += step.entries;
+                self.keeping.trimmed_days += step.days;
                 if step.gone {
                     self.step(Input::HistoryErased {
                         profile,
@@ -441,7 +490,7 @@ impl Node {
                     });
                 }
                 if step.done
-                    && let Some((_, _, profiles)) = &mut self.keeping.trimming
+                    && let Some((_, profiles)) = &mut self.keeping.trimming
                 {
                     profiles.pop();
                 }
@@ -453,6 +502,7 @@ impl Node {
                 ));
             }
         }
+        true
     }
 
     /// Purges when a purge is owed and due, and the node is idle: nothing sounds and no key moved for

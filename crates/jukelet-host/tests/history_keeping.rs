@@ -195,6 +195,25 @@ impl Shared {
             .map(|record| record.key)
             .collect()
     }
+
+    /// Whether the totals of every named history hold all of its entries.
+    fn folded(&self) -> bool {
+        self.keys("history-profiles").iter().all(|profile| {
+            let last = self.positions(profile).last().copied();
+            last.is_none() || folded_to(self, profile) == last
+        })
+    }
+}
+
+/// The node folds the histories into their totals a step a tick until they are up to date, which a trim waits for.
+fn fold(home: &mut Household, store: &Shared) {
+    for _ in 0..100 {
+        if store.folded() {
+            return;
+        }
+        home.node.advance(TICK);
+    }
+    panic!("the totals do not catch up with the histories");
 }
 
 /// A clock the test sets.
@@ -781,6 +800,7 @@ fn a_period_lengthened_during_a_trim_stops_it() {
         .collect();
     store.append("mia", &old);
     let (mut home, _) = started_at("lengthened", HOME, &store, NOON);
+    fold(&mut home, &store);
     home.node.advance(TICK);
     assert_eq!(store.positions("mia").first(), Some(&(AT_ONCE + 1)));
     let longer = parse(&HOME.replace("detail: 2d", "detail: 100d"), "home.yaml").unwrap();
@@ -825,7 +845,7 @@ fn plays_without_a_date_are_kept_until_the_next_play_with_one_goes() {
     );
 }
 
-/// Without a period of detail, until the node makes totals, only the plays of the present date are kept.
+/// Without a period of detail, only the totals are kept, and the plays of the present date until the next trim.
 #[test]
 fn without_a_period_only_the_present_dates_plays_are_kept() {
     let store = Shared::default();
@@ -837,6 +857,42 @@ fn without_a_period_only_the_present_dates_plays_are_kept() {
     let (mut home, _) = started_at("none", &none, &store, NOON);
     home.node.advance(TICK);
     assert_eq!(titles(&mut home.node, "mia"), ["Song 4"]);
+    assert_eq!(
+        store.keys("history-totals/mia"),
+        ["2026-12-02", "2026-12-03"]
+    );
+}
+
+/// A trim waits until the fold has read the histories, so that each play counts in the totals before it goes, and then
+/// begins; a fold that begins while a trim is under way waits for it, so that a tick makes one step of either.
+#[test]
+fn a_trim_begins_once_the_totals_hold_the_history() {
+    let store = Shared::default();
+    let old: Vec<Json> = (1..=1_250)
+        .flat_map(|number| play(number, Some("2026-11-01")))
+        .collect();
+    store.append("mia", &old);
+    let (mut home, _) = started_at("fold-first", HOME, &store, NOON);
+    assert_eq!(
+        folded_to(&store, "mia"),
+        Some(AT_ONCE),
+        "the start folds a step"
+    );
+    home.node.advance(TICK);
+    assert_eq!(folded_to(&store, "mia"), Some(2 * AT_ONCE));
+    assert_eq!(store.positions("mia").first(), Some(&1), "no trim yet");
+    home.node.advance(TICK);
+    assert_eq!(folded_to(&store, "mia"), Some(2_500));
+    assert_eq!(store.positions("mia").first(), Some(&1));
+    home.node.advance(TICK);
+    assert_eq!(store.positions("mia").first(), Some(&(AT_ONCE + 1)));
+    assert_eq!(store.keys("history-totals/mia"), ["2026-11-01"]);
+}
+
+/// The position of the last entry of `profile`'s history the totals hold.
+fn folded_to(store: &Shared, profile: &str) -> Option<u64> {
+    let record = store.get("history-folded", profile).unwrap()?;
+    serde_json::from_slice::<Json>(&record).unwrap()["position"].as_u64()
 }
 
 /// A step reads and erases at most a thousand entries, so a long history goes a step a tick.
@@ -849,6 +905,7 @@ fn a_trim_erases_a_bounded_part_at_each_tick() {
     store.append("mia", &old);
     store.append("mia", &play(5_000, Some("2026-12-03")));
     let (mut home, _) = started_at("steps", HOME, &store, NOON);
+    fold(&mut home, &store);
 
     home.node.advance(TICK);
     assert_eq!(store.positions("mia").first(), Some(&(AT_ONCE + 1)));
@@ -858,8 +915,9 @@ fn a_trim_erases_a_bounded_part_at_each_tick() {
     assert_eq!(store.positions("mia"), [2_501, 2_502]);
 }
 
-/// The history of a profile the configuration no longer has is trimmed too, and its name goes once it is empty; a
-/// profile the configuration has keeps its name with an empty history, a private one that no station offers as well.
+/// The history of a profile the configuration no longer has is trimmed too, and its name goes once it is empty, of
+/// its plays and of their totals; a profile the configuration has keeps its name with an empty history, a private one
+/// that no station offers as well.
 #[test]
 fn the_name_of_a_history_goes_once_it_is_empty_and_its_profile_is_gone() {
     let store = Shared::default();
@@ -867,20 +925,26 @@ fn the_name_of_a_history_goes_once_it_is_empty_and_its_profile_is_gone() {
     store.put("history-profiles", "ghost");
     store.append("leo", &play(2, Some("2026-11-01")));
     store.append("nana", &play(3, Some("2026-11-01")));
-    let (mut home, _) = started_at("ghost", HOME, &store, NOON);
+    let month = HOME.replace("detail: 2d", "detail: 2d, totals: 30d");
+    let (mut home, _) = started_at("ghost", &month, &store, NOON);
     for _ in 0..6 {
         home.node.advance(TICK);
     }
     assert!(store.positions("ghost").is_empty());
     assert!(store.positions("leo").is_empty());
     assert!(store.positions("nana").is_empty());
+    for profile in ["ghost", "leo", "nana"] {
+        assert!(store.keys(&format!("history-totals/{profile}")).is_empty());
+        assert!(store.keys(&format!("history-days/{profile}")).is_empty());
+    }
     assert_eq!(store.keys("history-profiles"), ["leo", "nana"]);
+    assert_eq!(store.keys("history-folded"), ["leo", "nana"]);
 }
 
-/// The name of a history whose profile is gone goes with its last play, not before: a play dated ahead that an old play
-/// follows goes with it, and then the name.
+/// The name of a history whose profile is gone stays while totals of it are kept: a play dated ahead that an old play
+/// follows goes with it, and the totals of both days stay, as the household keeps them.
 #[test]
-fn the_name_of_a_history_goes_with_a_play_dated_ahead_that_old_plays_follow() {
+fn the_name_of_a_history_stays_while_its_totals_are_kept() {
     let store = Shared::default();
     store.append(
         "ghost",
@@ -892,8 +956,17 @@ fn the_name_of_a_history_goes_with_a_play_dated_ahead_that_old_plays_follow() {
         home.node.advance(TICK);
     }
     assert!(store.positions("ghost").is_empty());
+    assert_eq!(
+        store.keys("history-totals/ghost"),
+        ["2026-11-01", "2027-06-01"]
+    );
+    assert_eq!(
+        store.keys("history-days/ghost"),
+        ["2026-11-01", "2027-06-01"],
+        "the day index of a date goes with its totals"
+    );
     assert!(
-        !store
+        store
             .keys("history-profiles")
             .contains(&"ghost".to_string())
     );

@@ -1283,8 +1283,8 @@ Since milestone 0.2, row D2 (2026-12-01), a node keeps how far each profile got 
 ### History as built
 
 Since milestone 0.5 the configuration says whether the node keeps history and statistics, and for how long (F-STAT-1,
-F-STAT-5, F-STAT-6, ADR 0017). The node records what each profile listens to, as the end of this section says;
-reading it, the records of interactions and trimming come later in 0.5.
+F-STAT-5, F-STAT-6, ADR 0017). The node records what each profile listens to, as the end of this section says, makes
+totals of it and trims both; the records of interactions come later in 0.5.
 
 ```yaml
 household:
@@ -1317,15 +1317,18 @@ profiles:
 - The node trims each profile's history to `retention.detail` once it knows the household date, and then each time
   that date changes, a bounded step at each tick: it erases the plays that started before the period, and a play
   without a date, or dated after the present date, with the next play that has one. A date more than a day past that
-  of the last trim, beyond the days the node ran since, is used only once the clock has kept to it for an hour. A
-  profile the configuration no longer has is trimmed the same way until its history is empty. `totals` is read and
-  checked; it applies once the node makes totals.
+  of the last trim, beyond the days the node ran since, is used only once the node has run for a day with a trusted
+  clock after it. A profile the configuration no longer has is trimmed the same way until its history is empty.
+- The node folds each profile's history into totals of each day every minute (ADR 0017), and a trim erases no play
+  before the totals hold it: it waits for the fold, which goes first. It erases the totals of the days before
+  `retention.totals`, with their day index. A profile the configuration no longer has keeps its name while totals
+  of it are kept.
 - `retention.detail` and `retention.totals` are periods: a whole number above 0 and `d` for days or `y` for years, up
   to 100 years. A period of days keeps that many household dates, today among them; a period of years keeps the dates
   since the same date that many years before (the 1st of March for the 29th of February of a year without one).
-- `retention.detail: none` keeps the records only until the totals are made of them; while the node makes no totals,
-  it keeps those of the present household date. Totals are kept at least as long as detail; a year counts as 365¼
-  days where one period is in days and the other in years.
+- `retention.detail: none` keeps the records only until the totals are made of them: the node keeps those of the
+  present household date until the next trim, a date later. Totals are kept at least as long as detail; a year counts
+  as 365¼ days where one period is in days and the other in years.
 - Without `retention.detail`, detail is kept for 90 days on every device: the node does not know whether it runs as
   a full, a lite or an embedded node, for which ADR 0017 gives 90 days, 30 days and none.
 - The household's profile that the node makes, where `household.profile` names none, keeps what the household keeps,
