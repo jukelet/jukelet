@@ -120,8 +120,7 @@ pub fn delete(asked: &Asked) -> Said {
         entries += part.entries;
         days += part.days.unwrap_or(0);
         match part.more_after {
-            // A node that answers a position it was already asked after would be asked the same for ever.
-            Some(more) if after.is_some_and(|after| more <= after) => {
+            Some(more) if !reads_on(after, &part) => {
                 let after = after.unwrap_or_default();
                 return failed(&format!(
                     "the node answered history.delete after {after} with more after {more}, which does not read on"
@@ -157,6 +156,16 @@ pub fn delete(asked: &Asked) -> Said {
         out,
         notes: NOT_DELETED.into(),
         ..Said::default()
+    }
+}
+
+/// Whether a part of a deletion that answers a position to go on after, asked after `after`, goes on: a node that
+/// answers a position it was already asked after would be asked the same for ever, unless the part deleted totals, of
+/// which a node deletes a bounded number a part, and which a part that read no entry deletes alone.
+fn reads_on(after: Option<u64>, part: &Deleted) -> bool {
+    match (after, part.more_after) {
+        (Some(after), Some(more)) => more > after || (more == after && part.days.is_some()),
+        _ => true,
     }
 }
 
@@ -388,6 +397,23 @@ mod tests {
                 finished: true,
             }),
         }
+    }
+
+    /// A part of a deletion reads on when its position grows, or stays where a part deleted totals alone; one that
+    /// stays without having deleted totals, or goes back, would be asked the same for ever.
+    #[test]
+    fn a_deletion_reads_on_while_its_position_grows_or_it_deletes_totals() {
+        let part = |days, more_after| Deleted {
+            entries: 0,
+            days,
+            more_after,
+        };
+        assert!(reads_on(None, &part(None, Some(0))));
+        assert!(reads_on(Some(7), &part(None, Some(8))));
+        assert!(reads_on(Some(7), &part(Some(1_000), Some(7))));
+        assert!(reads_on(Some(7), &part(None, None)));
+        assert!(!reads_on(Some(7), &part(None, Some(7))));
+        assert!(!reads_on(Some(7), &part(Some(1_000), Some(6))));
     }
 
     #[test]

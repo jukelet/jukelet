@@ -95,7 +95,8 @@ pub struct Deleted {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub days: Option<u64>,
     /// The position to ask `after` to go on from, when the history may hold more of what is deleted. Missing when the
-    /// deletion is done.
+    /// deletion is done. It grows from part to part, but for a part that deleted totals alone and read no entry, which
+    /// answers the position it was asked after.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub more_after: Option<u64>,
 }
