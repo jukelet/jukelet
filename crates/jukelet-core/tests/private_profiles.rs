@@ -442,6 +442,20 @@ fn a_forgotten_private_profile_returns_and_its_session_stays_its_own() {
     );
     let session = core.session(&key("speaker")).expect("the song plays on");
     assert_eq!((session.owner, session.item), (key("dad"), song()));
+    // The deck shows the family's home: its own profile, and the song with the badge of another profile, never Dad's
+    // name, as for a session of the private profile that the API switched away from.
+    let (screen, tiles) = sent(&outputs).expect("the deck shows the family's home");
+    assert_eq!(screen, ScreenId::Library(key("stories")));
+    assert_eq!(tiles[5].label, "Family");
+    assert_eq!(tiles[4].label, "So What");
+    assert_eq!(
+        owner(&outputs),
+        badge("another profile", OwnerMark::Emoji("👤".into()))
+    );
+    assert!(
+        !format!("{tiles:?}").contains("Dad"),
+        "no tile names the private profile: {tiles:?}"
+    );
 
     // A private profile with a time of its own returns after it.
     let mut core = start(dad().returning_after(600));
