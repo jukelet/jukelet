@@ -31,9 +31,10 @@ use crate::run::STATE_DATABASE;
 use jukelet_api::node::{SnapshotFailed, SnapshotKind, StateReplaced};
 use jukelet_host::node::SnapshotsFailed;
 use jukelet_host::storage::{self, SqliteStore, Store, Write};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::PoisonError;
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -80,6 +81,11 @@ const ENDS: &str = ".db";
 
 /// How the name of a damaged state database that the node keeps begins.
 const DAMAGED: &str = "state-damaged-";
+
+/// The highest number that a node gives a snapshot or a damaged database it keeps, and that it trusts in a name. A node
+/// that took one every second would reach it in thirty thousand years: a file with a higher number was not numbered by
+/// a node, and its number leaves too little room above it for the numbers of those that come after it.
+const HIGHEST: u64 = 999_999_999_999;
 
 /// How many digits the number in a name has at least, with zeros before it, so that a list of the names sorts by their
 /// numbers as long as none has more.
@@ -139,7 +145,8 @@ fn named(name: &str, begins: &str) -> Option<Named> {
 
 /// The files in the folder `folder` whose names begin with `begins` and are those of snapshots or of damaged databases
 /// kept, oldest first: in the order of their numbers, and of their names where they have none. A folder that is not
-/// there has none.
+/// there has none. A file numbered past [`HIGHEST`] is not one of them: it is left as it is, never chosen, and said
+/// once.
 fn listed(folder: &Path, begins: &str) -> std::io::Result<Vec<(Named, PathBuf)>> {
     let entries = match std::fs::read_dir(folder) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -152,14 +159,27 @@ fn listed(folder: &Path, begins: &str) -> std::io::Result<Vec<(Named, PathBuf)>>
             .file_name()
             .to_str()
             .and_then(|name| named(name, begins));
-        if let Some(found) = found {
-            listed.push((found, entry.path()));
+        match found {
+            Some(found) if found.number > HIGHEST => passed_over(&entry.path()),
+            Some(found) => listed.push((found, entry.path())),
+            None => {}
         }
     }
     listed.sort_by(|(one, first), (other, second)| {
         one.number.cmp(&other.number).then(first.cmp(second))
     });
     Ok(listed)
+}
+
+/// Says once of the file at `path`, whose number is past [`HIGHEST`], that it is passed over and left as it is.
+fn passed_over(path: &Path) {
+    static SAID: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    if (SAID.lock().unwrap_or_else(PoisonError::into_inner)).insert(path.to_owned()) {
+        crate::say(&format!(
+            "'{}' has a number higher than a node gives, and is not trusted: it is passed over and left as it is",
+            path.display()
+        ));
+    }
 }
 
 /// The snapshots in the folder `folder`, oldest first.
@@ -173,22 +193,15 @@ fn newest_first(listed: &[(Named, PathBuf)]) -> impl Iterator<Item = &Path> {
 }
 
 /// The number of the next snapshot or damaged database kept of the state folder `state`: one past the highest of
-/// those in its folder of snapshots and of those kept in it. A file that has the highest number there can be leaves
-/// none for the next, which is refused: a number that went round to 0 would make every new snapshot the oldest, and
-/// each would delete the one before it.
-fn next_number(state: &Path) -> Result<u64, String> {
-    let snapshots = taken(&state.join(FOLDER)).map_err(|error| error.to_string())?;
-    let damaged = listed(state, DAMAGED).map_err(|error| error.to_string())?;
+/// those in its folder of snapshots and of those kept in it, or, when that is [`HIGHEST`], the file that has it.
+fn next_number(state: &Path) -> std::io::Result<Result<u64, PathBuf>> {
+    let snapshots = taken(&state.join(FOLDER))?;
+    let damaged = listed(state, DAMAGED)?;
     let highest = (snapshots.iter().chain(&damaged)).max_by_key(|(named, _)| named.number);
-    let Some((highest, path)) = highest else {
-        return Ok(1);
-    };
-    highest.number.checked_add(1).ok_or_else(|| {
-        format!(
-            "'{}' has the highest number that a snapshot can have, and leaves none for a new one; rename it without \
-             its number, or delete it",
-            path.display()
-        )
+    Ok(match highest {
+        None => Ok(1),
+        Some((highest, path)) if highest.number >= HIGHEST => Err(path.clone()),
+        Some((highest, _)) => Ok(highest.number + 1),
     })
 }
 
@@ -251,7 +264,13 @@ pub fn take(state: &Path, at: SystemTime, why: Option<&str>) -> Result<PathBuf, 
             folder.display()
         )
     })?;
-    let number = next_number(state).map_err(cannot)?;
+    let number = (next_number(state).map_err(|error| cannot(error.to_string()))?).map_err(|highest| {
+        cannot(format!(
+            "'{}' has the highest number that a node gives, and leaves none for a new one; rename it without its \
+             number, or delete it",
+            highest.display()
+        ))
+    })?;
     let path = folder.join(name(number, at, why));
     backup::write_new(&path, |partial| {
         storage::copy(&database, partial).map_err(|error| error.to_string())
@@ -525,7 +544,10 @@ fn replace_damaged(
         )
     };
     let snapshot = passing(&state.join(FOLDER)).map_err(cannot)?;
-    let number = next_number(state).map_err(cannot)?;
+    // A damaged database is kept also when no number is left above the highest, under that one: its moment tells it
+    // from the others.
+    let number =
+        (next_number(state).map_err(|error| cannot(error.to_string()))?).unwrap_or(HIGHEST);
     let kept = state.join(name(number, now, None).replacen(NAMED, DAMAGED, 1));
     let copy = backup::beside(&database, ".restored");
     let replacing = state.join(REPLACING);
@@ -1106,31 +1128,81 @@ mod tests {
                 "state-2027-01-01T00-00-00Z.db",
             ]
         );
-        assert_eq!(next_number(&state).unwrap(), 4);
+        assert_eq!(next_number(&state).unwrap(), Ok(4));
         let damaged = name(9, day(0), None).replacen(NAMED, DAMAGED, 1);
         std::fs::write(state.join(damaged), "").unwrap();
-        assert_eq!(next_number(&state).unwrap(), 10);
-        assert_eq!(next_number(&folder("order-none")).unwrap(), 1);
+        assert_eq!(next_number(&state).unwrap(), Ok(10));
+        assert_eq!(next_number(&folder("order-none")).unwrap(), Ok(1));
     }
 
-    /// A file with the highest number there can be leaves no number for a new snapshot: none is taken, it is said
-    /// why, and nothing is deleted.
+    /// A file numbered past the highest number that a node gives is not trusted: it is passed over and left as it is,
+    /// never chosen and never deleted, and the numbers go on from the highest of the others.
     #[test]
-    fn no_snapshot_is_taken_past_the_highest_number() {
-        let state = folder("highest-number");
-        database(&state.join(STATE_DATABASE), b"one");
-        let last = snapshot(&state, u64::MAX, day(1), b"the last");
-        let older = snapshot(&state, 1, day(0), b"older");
+    fn a_number_past_the_highest_is_passed_over() {
+        let state = folder("past-the-highest");
+        damaged_with_log(&state);
+        let trusted = snapshot(&state, 2, day(1), b"trusted");
+        let planted = snapshot(&state, u64::MAX, day(2), b"planted");
+        let planted_damaged =
+            state.join(name(HIGHEST + 1, day(2), None).replacen(NAMED, DAMAGED, 1));
+        std::fs::write(&planted_damaged, "made up").unwrap();
+        assert_eq!(next_number(&state).unwrap(), Ok(3));
+
+        let replaced = at_start(&state, day(3)).unwrap().unwrap();
+        assert_eq!(
+            replaced.snapshot.as_deref(),
+            trusted.file_name().and_then(|name| name.to_str())
+        );
+        assert_eq!(
+            marker(&state.join(STATE_DATABASE)).as_deref(),
+            Some(&b"trusted"[..])
+        );
+        assert_eq!(
+            replaced.kept_as,
+            "state-damaged-000003-2026-12-04T00-00-00Z.db"
+        );
+        for days in 4..14 {
+            take(&state, day(days), None).unwrap();
+        }
+        assert_eq!(taken(&state.join(FOLDER)).unwrap().len(), KEPT);
+        assert!(
+            (taken(&state.join(FOLDER)).unwrap().last())
+                .is_some_and(|(named, _)| named.number == 13)
+        );
+        assert!(planted.exists() && planted_damaged.exists());
+    }
+
+    /// A file numbered with the highest number that a node gives leaves no number for a new snapshot, which is refused
+    /// and said; a damaged database is still replaced, and kept under that number.
+    #[test]
+    fn a_damaged_database_is_kept_when_no_number_is_left() {
+        let state = folder("no-number-left");
+        let (damaged, _) = damaged_with_log(&state);
+        let snapshot = snapshot(&state, 1, day(1), b"the snapshot");
+        let highest = state.join(name(HIGHEST, day(0), None).replacen(NAMED, DAMAGED, 1));
+        std::fs::write(&highest, "made up").unwrap();
         let refused = take(&state, day(2), None).unwrap_err();
         assert!(refused.contains("has the highest number"), "{refused}");
-        assert!(refused.contains(&last.display().to_string()), "{refused}");
-        assert_eq!(names(&state.join(FOLDER)).len(), 2);
-        assert!(last.exists() && older.exists());
+        assert!(
+            refused.contains(&highest.display().to_string()),
+            "{refused}"
+        );
+        assert_eq!(taken(&state.join(FOLDER)).unwrap().len(), 1);
 
-        let damaged = name(u64::MAX, day(1), None).replacen(NAMED, DAMAGED, 1);
-        std::fs::remove_file(&last).unwrap();
-        std::fs::write(state.join(damaged), "damaged").unwrap();
-        assert!(next_number(&state).is_err());
+        let replaced = at_start(&state, day(3)).unwrap().unwrap();
+        assert_eq!(
+            replaced.snapshot.as_deref(),
+            snapshot.file_name().and_then(|name| name.to_str())
+        );
+        assert_eq!(
+            replaced.kept_as,
+            "state-damaged-999999999999-2026-12-04T00-00-00Z.db"
+        );
+        assert_eq!(
+            std::fs::read(state.join(&replaced.kept_as)).unwrap(),
+            damaged
+        );
+        assert!(highest.exists());
     }
 
     /// A state database with the record `marker`.
