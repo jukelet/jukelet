@@ -96,7 +96,9 @@ Each scope gives, as far as the user may:
 A token that names profiles views and acts as those alone, and manages none. What a token may do is worked out at each
 call from its user as the user is then: a user who loses a permission loses it in its tokens too. A token acts as its
 user's acting profile, and is refused (`token-cannot-act`) while it may not act as it, rather than acting as another;
-`token.make` refuses such a token at once (`acting-profile-left-out`).
+`token.make` refuses such a token at once (`acting-profile-left-out`). A press plays into the history of the profile
+active on its station, so a token's press is refused (`token-cannot-act`) while a profile it may not act as is active
+there, and so is its switch to such a profile.
 
 A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
@@ -116,7 +118,7 @@ and once its user's role or acting profile changes: the program opens it again, 
 
 | Status | Reason | Why |
 |---|---|---|
-| 400 | `too-large` | The body is too long: 4 KiB at most for `session.*`, `setup.*`, `user.*` and `token.*`, 2 MiB for others. |
+| 400 | `too-large` | The body is too long: 4 KiB at most for `session.*`, `setup.*`, `user.*`, `token.*`; else 2 MiB. |
 | 401 | `not-signed-in` | The operation needs a signed-in caller. |
 | 400 | `current-password-needed` | A user sets its own password without the one it has. |
 | 401 | `sign-in-failed` | The name or the password is wrong; the answer does not say which. |
@@ -128,7 +130,7 @@ and once its user's role or acting profile changes: the program opens it again, 
 | 403 | `anti-forgery` | A command or a stream of a session without the token or the node's origin. |
 | 403 | `…-needed` | The caller's role does not grant what the operation needs, as `administration-needed`. |
 | 403 | `confirmation-needed` | A call with a token of what a person confirms first. |
-| 403 | `token-cannot-act` | The token may not act as the profile its user acts as. |
+| 403 | `token-cannot-act` | The token may not act as the acting, the station's active or the asked-for profile. |
 | 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
 
 ## Permissions
