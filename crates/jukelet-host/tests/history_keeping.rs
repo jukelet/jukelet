@@ -333,6 +333,158 @@ fn history_older_than_the_household_keeps_goes_at_the_first_tick_and_a_day_later
     );
 }
 
+/// A play dated after the present date, noted while the clock was ahead, counts as one without a date: it does not keep
+/// the plays after it, and goes with the next play with a date.
+#[test]
+fn a_play_dated_ahead_does_not_keep_the_plays_after_it() {
+    let store = Shared::default();
+    store.append(
+        "mia",
+        &[
+            play(1, Some("2027-06-01")),
+            play(2, Some("2026-11-01")),
+            play(3, Some("2026-12-03")),
+        ]
+        .concat(),
+    );
+    let (mut home, _) = started_at("ahead", HOME, &store, NOON);
+    home.node.advance(TICK);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 3"]);
+}
+
+/// The node trims again as soon as the household date changes, not a day of running later, so that `none` keeps the
+/// present date's plays only.
+#[test]
+fn a_trim_begins_when_the_date_changes() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    let none = HOME.replace("detail: 2d", "detail: none");
+    let (mut home, clock) = started_at("next-date", &none, &store, NOON);
+    home.node.advance(TICK);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1"]);
+    // Midnight in Warsaw, eleven hours later.
+    runs(&mut home, &clock, NOON + 11 * 60 * 60 * 1_000, READ);
+    assert!(titles(&mut home.node, "mia").is_empty());
+}
+
+/// How often the node reads its clock.
+const READ: Duration = Duration::from_secs(5);
+
+/// The node runs for `run`, and its clock says `then` at the end; then a tick, in which a trim that began before ends.
+fn runs(home: &mut Household, clock: &Set, then: u64, run: Duration) {
+    clock.move_to(then);
+    home.node.advance(run);
+    home.node.advance(TICK);
+}
+
+/// A household date more than a day past the last trim's, beyond the days the node ran since, is used only once the
+/// clock has kept to it for an hour, moving as the node runs: a clock that stays ahead trims by its date an hour later.
+/// The date of the last trim is kept in the store, so that a start holds back a trim too.
+#[test]
+fn a_date_that_jumps_ahead_is_used_only_once_the_clock_keeps_to_it() {
+    let store = Shared::default();
+    store.append(
+        "mia",
+        &[play(1, Some("2026-12-02")), play(2, Some("2026-12-03"))].concat(),
+    );
+    let (mut home, clock) = started_at("jump", HOME, &store, NOON);
+    home.node.advance(TICK);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    assert_eq!(
+        store.get("history-trimmed", "date").unwrap().as_deref(),
+        Some(&b"2026-12-03"[..])
+    );
+
+    let later = NOON + 10 * DAY_MS;
+    runs(&mut home, &clock, later, READ);
+    assert_eq!(said(&mut home.node, "more than a day past 2026-12-03"), 1);
+    runs(
+        &mut home,
+        &clock,
+        later + 30 * 60 * 1_000,
+        Duration::from_secs(30 * 60),
+    );
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    runs(
+        &mut home,
+        &clock,
+        later + 61 * 60 * 1_000,
+        Duration::from_secs(31 * 60),
+    );
+    assert!(titles(&mut home.node, "mia").is_empty());
+    assert_eq!(
+        store.get("history-trimmed", "date").unwrap().as_deref(),
+        Some(&b"2026-12-13"[..])
+    );
+
+    // A start five days after the last trim's date holds back its trim for an hour, as the node did not run between.
+    drop(home);
+    store.append("mia", &play(3, Some("2026-12-12")));
+    let restart = later + 5 * DAY_MS;
+    let (mut home, clock) = started_at("jump-start", HOME, &store, restart);
+    home.node.advance(TICK);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 3"]);
+    runs(
+        &mut home,
+        &clock,
+        restart + 61 * 60 * 1_000,
+        Duration::from_secs(61 * 60),
+    );
+    assert!(titles(&mut home.node, "mia").is_empty());
+}
+
+/// A trusted clock that jumps ten years ahead and back erases nothing. The node's time never goes back: it holds the
+/// time ahead until the clock catches up, and a time that does not move as the node runs confirms no date.
+#[test]
+fn a_clock_that_jumps_ahead_and_back_erases_nothing() {
+    let store = Shared::default();
+    store.append(
+        "mia",
+        &[play(1, Some("2026-12-02")), play(2, Some("2026-12-03"))].concat(),
+    );
+    let (mut home, clock) = started_at("jump-back", HOME, &store, NOON);
+    home.node.advance(TICK);
+    let ahead = NOON + 3_650 * DAY_MS;
+    runs(&mut home, &clock, ahead, READ);
+    runs(
+        &mut home,
+        &clock,
+        ahead + 30 * 60 * 1_000,
+        Duration::from_secs(30 * 60),
+    );
+    runs(&mut home, &clock, NOON + 31 * 60 * 1_000, READ);
+    for hour in 1..=3 {
+        runs(
+            &mut home,
+            &clock,
+            NOON + (31 + hour * 60) * 60 * 1_000,
+            Duration::from_secs(60 * 60),
+        );
+    }
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    assert_eq!(said(&mut home.node, "more than a day past 2026-12-03"), 1);
+}
+
+/// A period of detail lengthened while a trim is under way keeps what it keeps from the next step on.
+#[test]
+fn a_period_lengthened_during_a_trim_stops_it() {
+    let store = Shared::default();
+    let old: Vec<Json> = (1..=1_250)
+        .flat_map(|number| play(number, Some("2026-11-01")))
+        .collect();
+    store.append("mia", &old);
+    let (mut home, _) = started_at("lengthened", HOME, &store, NOON);
+    home.node.advance(TICK);
+    assert_eq!(store.positions("mia").first(), Some(&(AT_ONCE + 1)));
+    let longer = parse(&HOME.replace("detail: 2d", "detail: 100d"), "home.yaml").unwrap();
+    home.node
+        .apply(&longer, &home.plugins)
+        .expect("the configuration is taken");
+    home.node.advance(TICK);
+    home.node.advance(TICK);
+    assert_eq!(store.positions("mia").first(), Some(&(AT_ONCE + 1)));
+}
+
 /// Plays without a date after the last play with one are kept, the next play with a date not being known; where the
 /// entries a step reads end in such plays, the next step, which reads from them, keeps them with the play after them.
 #[test]
