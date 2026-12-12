@@ -67,9 +67,10 @@ To be merged into the next revision of `requirements.md`.
 2. The WIT in `plugin-api.md` is a draft; the part that is built, contract 0.17, is valid WIT in
    `crates/jukelet-plugin-api/wit/`. The schema in `config-schema.md` is a draft; the part that is read is listed
    in its section 10. Its JSON Schema, `schemas/config.json`, is generated from the types the core reads a document
-   into; it describes the merge of the layers, not yet a document that overrides or removes part of an entity, and
-   not the ranges, times and references the node checks, nor the settings of plugins and the values of behaviours,
-   which are free-form in it. The OpenAPI and AsyncAPI documents in `schemas/` are
+   into; it describes the merge of the layers, not yet a document that overrides or removes part of an entity, with
+   the patterns of times and the ranges of numbers the node reads, but not how long a time may be or the references
+   between entities the node checks, nor the settings of plugins and the values of behaviours, which are free-form in
+   it. The OpenAPI and AsyncAPI documents in `schemas/` are
    generated from the API's types. `openapi.json` is read by the generator of the
    WebUI's types. CI validates both whenever they change (`.github/workflows/schemas.yml`): `@asyncapi/cli`
    finds `asyncapi.json` valid, and `@redocly/cli` finds `openapi.json` valid under its recommended rules less

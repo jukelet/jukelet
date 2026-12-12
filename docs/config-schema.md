@@ -2740,7 +2740,8 @@ if private, `allow-switch-back-on-device` (F-PRF-3, F-PRF-8, F-PRF-12, ADR 0013)
 ## 11. Open points
 
 1. Whether durations and times are strings (`20m`, `"20:00"`) or structured values; strings are friendlier to
-   write and need a strict grammar.
+   write and need a strict grammar. Strings, decided by the owner on 2026-12-12: `config.json` gives each field the
+   pattern of the grammar the node reads it with.
 2. The binary encoding of documents for the Embedded variant.
 3. The exact anchor grammar for layout templates. Built in milestone 0.1 as section 10 says, and decided by the
    owner on 2026-12-01 (`plan-0.1.md`, section 1, D10).
