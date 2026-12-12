@@ -91,8 +91,10 @@ profiles need the permission to manage them; everything else needs administer.
 
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell
-which keys are profiles the caller may not see. `rules.explain` without a profile explains the station's active one; if
-the caller may not view it, it is refused with `history-needed`, which does not name it.
+which keys are profiles the caller may not see. So is a private profile that the caller may neither view nor activate,
+by every operation that names a profile; `station.switch-profile` answers it with `not-selectable`, as it answers a key
+that is no profile. `rules.explain` without a profile explains the station's active one; if the caller may not view it,
+it is refused with `history-needed`, which does not name it.
 
 | Operation | Permission |
 |---|---|
