@@ -9,7 +9,7 @@
 use super::access::{self, Access, Asked, Busy, Local, Tried};
 use super::{Api, Ask, Call, UserCall, answer, ask, failure, respond};
 use crate::caller::Caller;
-use crate::users::{Refused, User};
+use crate::users::{Refused, User, valid_name};
 use axum::body::Bytes;
 use axum::http::HeaderValue;
 use axum::http::header::SET_COOKIE;
@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 ///
 /// A browser that brings the token of one the user signed in on before is counted apart, by that token alone: what
 /// others try for the name keeps no one from signing in where it signed in before. Any other try is counted for the
-/// name and for the sender, so that guessing at a name from many addresses stays as slow as from one.
+/// name and for the sender, so that guessing at a name from many addresses stays as slow as from one. A name that no
+/// user can have fails at once, counted for the sender only, so that what is kept of failures stays small.
 pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response {
     // What a body that cannot be read says is not passed on: it may hold the password.
     let Ok(SessionSignIn { name, password }) = serde_json::from_slice::<SessionSignIn>(body) else {
@@ -38,20 +39,22 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         );
     };
     let device = match &asked.device {
-        Some(device) => match known_device(api, device, &name).await {
+        Some(device) if valid_name(&name).is_ok() => match known_device(api, device, &name).await {
             Ok(device) => device,
             Err(error) => return respond(&error),
         },
-        None => None,
+        _ => None,
     };
-    let tried = match device {
-        Some(device) => vec![Tried::Device(device)],
-        None => vec![Tried::Name(name.clone()), Tried::sender(asked.from)],
-    };
+    let tried = counted(&name, asked.from, device);
     let checking = match begin(api, &tried).await {
         Ok(checking) => checking,
         Err(wait) => return access::throttled(wait),
     };
+    if valid_name(&name).is_err() {
+        checking.failed();
+        drop(checking);
+        return failed(api, asked, &tried);
+    }
     let users = api.access.users.clone();
     let ending = asked.token.clone();
     let brought = asked.device.clone();
@@ -87,23 +90,7 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
                 &access::device_cookie(&opened.device, asked.secure),
             )
         }
-        Ok(Ok(Signed::Failed)) => {
-            let wait = throttle(api).wait(&tried, Instant::now());
-            // The name is not said: it may be a password typed into the wrong field.
-            let _ = api.node.send(Ask::Note(match wait {
-                Some(wait) => format!(
-                    "a sign-in from {} failed; its next try waits {} s",
-                    asked.from,
-                    wait.as_secs().max(1)
-                ),
-                None => format!("a sign-in from {} failed", asked.from),
-            }));
-            failure(
-                ErrorKind::Authentication,
-                "sign-in-failed",
-                "the name or the password is wrong",
-            )
-        }
+        Ok(Ok(Signed::Failed)) => failed(api, asked, &tried),
         Ok(Ok(Signed::CannotAct(why))) => {
             failure(ErrorKind::Permission, "acting-profile-not-permitted", &why)
         }
@@ -114,6 +101,36 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
             "the sign-in could not be checked",
         ),
     }
+}
+
+/// What the failures of a sign-in for `name` from `from` are counted by: the browser alone, where it brings the token of
+/// one the user signed in on (`device`, the hash it is kept under); the sender alone for a name no user can have, so
+/// that such a name is kept nowhere; else the name and the sender.
+fn counted(name: &str, from: std::net::IpAddr, device: Option<String>) -> Vec<Tried> {
+    match device {
+        Some(device) => vec![Tried::Device(device)],
+        None if valid_name(name).is_err() => vec![Tried::sender(from)],
+        None => vec![Tried::Name(name.to_owned()), Tried::sender(from)],
+    }
+}
+
+/// The answer to a failed sign-in, which the log says with its sender and how long its next try waits. The name is
+/// not said: it may be a password typed into the wrong field.
+fn failed(api: &Api, asked: &Asked, tried: &[Tried]) -> Response {
+    let wait = throttle(api).wait(tried, Instant::now());
+    let _ = api.node.send(Ask::Note(match wait {
+        Some(wait) => format!(
+            "a sign-in from {} failed; its next try waits {} s",
+            asked.from,
+            wait.as_secs().max(1)
+        ),
+        None => format!("a sign-in from {} failed", asked.from),
+    }));
+    failure(
+        ErrorKind::Authentication,
+        "sign-in-failed",
+        "the name or the password is wrong",
+    )
 }
 
 /// A try being checked. While it is, another for its name or its sender waits, so that tries made at once wait as
@@ -369,5 +386,30 @@ fn not_kept(refused: &Refused) -> Error {
         kind: ErrorKind::Unavailable,
         message: format!("the users cannot be read or kept: {refused}"),
         reason: Some("users-not-kept".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_try_is_counted_by_its_browser_or_by_its_name_and_its_sender() {
+        let from: std::net::IpAddr = "192.0.2.4".parse().unwrap();
+        let sender = Tried::sender(from);
+        assert_eq!(
+            counted("ada", from, Some("a".repeat(64))),
+            [Tried::Device("a".repeat(64))]
+        );
+        assert_eq!(
+            counted("ada", from, None),
+            [Tried::Name("ada".into()), sender.clone()]
+        );
+        // A name no user can have is kept nowhere: neither a long one nor one of characters a name does not have.
+        assert_eq!(
+            counted(&"a".repeat(1000), from, None),
+            counted("Ada!", from, None)
+        );
+        assert_eq!(counted("Ada Lovelace!", from, None), [sender]);
     }
 }

@@ -48,6 +48,7 @@ Failed sign-ins are counted so that a stranger keeps no one from signing in wher
 - A browser that brings the cookie `jukelet-device` of the user it tries is counted by that cookie alone.
 - Any other try is counted for the name and for the sender, by its whole address. Guessing at one name from many
   addresses is as slow as from one.
+- A name no user can have fails at once and is counted for the sender only.
 
 After five failures, each next try waits a second, then twice as long after each further failure, up to 15 minutes.
 One try is checked at a time for each of these counts, and another waits until it is, for a minute at most. A try that
@@ -57,6 +58,7 @@ must wait is answered 429 with the seconds in `Retry-After`. `setup.finish` is c
 
 | Status | Reason | Why |
 |---|---|---|
+| 400 | `too-large` | The body is too long: 4 KiB at most for `session.*`, `setup.*` and `user.*`, 2 MiB for others. |
 | 401 | `not-signed-in` | The operation needs a signed-in caller. |
 | 401 | `sign-in-failed` | The name or the password is wrong; the answer does not say which. |
 | 403 | `not-local` | The sender is not on the local network. |
