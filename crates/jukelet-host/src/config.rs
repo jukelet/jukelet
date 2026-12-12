@@ -666,9 +666,11 @@ impl Layers {
     }
 
     /// The documents as data, in their order, a pack's in its namespace, and the packs left out because they fail
-    /// their checks: a pack that cannot be read, one with a document that is not valid YAML, and one that `jukelet pack
-    /// check` would refuse. A pack is left out whole: its documents stand as documents that say nothing. A document of
-    /// the household's that is not valid YAML gives one diagnostic, and nothing further is looked at.
+    /// their checks: a pack that cannot be read, one with a document that is not valid YAML, one that `jukelet pack
+    /// check` would refuse, and one whose namespace is also the key of a source or a tree of the household's, as
+    /// `explore: <namespace>/…` would name a node of both. A pack is left out whole: its documents stand as documents
+    /// that say nothing. A document of the household's that is not valid YAML gives one diagnostic, and nothing
+    /// further is looked at.
     fn contents(&self) -> Result<Contents, Vec<Diagnostic>> {
         let mut diagnostics = Vec::new();
         let mut contents = Vec::new();
@@ -689,6 +691,10 @@ impl Layers {
         let namespaces: std::collections::BTreeSet<&Slug> = (self.documents.iter())
             .filter_map(|document| document.namespace.as_ref())
             .collect();
+        let household = match namespaces.is_empty() {
+            true => BTreeMap::new(),
+            false => self.explored(&contents),
+        };
         let mut left_out = self.left_out.clone();
         for namespace in namespaces {
             let numbers: Vec<usize> = (self.documents.iter().enumerate())
@@ -701,10 +707,21 @@ impl Layers {
                     || PathBuf::from(namespace.as_str()),
                     |(_, folder)| folder.clone(),
                 );
-            let checked = match unreadable.remove(namespace) {
+            let mut checked = match unreadable.remove(namespace) {
                 Some(problems) => Err(problems),
                 None => self.pack(&numbers, &contents),
             };
+            if let Some(what) = household.get(namespace.as_str()) {
+                let message = format!(
+                    "the namespace of the pack, '{namespace}', is also the key of a {what} of the household's, and \
+                     `explore: {namespace}/…` would name a node of both"
+                );
+                let clash = LeftOut::because(&folder, message).problems;
+                checked = match checked {
+                    Ok(_) => Err(clash),
+                    Err(problems) => Err(problems.into_iter().chain(clash).collect()),
+                };
+            }
             match checked {
                 Ok(namespacing) => {
                     for &number in &numbers {
@@ -724,6 +741,28 @@ impl Layers {
         }
         left_out.sort_by(|one, other| one.path.cmp(&other.path));
         Ok((contents, left_out))
+    }
+
+    /// The keys of the household's own sources and trees, which `explore` names the nodes of, with the word for each.
+    fn explored(&self, contents: &[Map<String, Value>]) -> BTreeMap<String, &'static str> {
+        let sheets: Vec<Sheet<'_>> = (self.documents.iter().zip(contents))
+            .filter(|(document, _)| document.namespace.is_none())
+            .map(|(document, content)| Sheet {
+                layer: document.layer,
+                name: &document.name,
+                content,
+            })
+            .collect();
+        let merged = merge(&sheets).document;
+        let mut keys = BTreeMap::new();
+        for (section, what) in [("trees", "tree"), ("sources", "source")] {
+            for key in
+                (merged.get(section).and_then(Value::as_object).into_iter()).flat_map(Map::keys)
+            {
+                keys.insert(key.clone(), what);
+            }
+        }
+        keys
     }
 
     /// The pack whose documents have the numbers `numbers`, checked as `jukelet pack check` checks one: what a pack may
