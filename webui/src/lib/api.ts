@@ -25,6 +25,12 @@ export type User = Schemas["User"];
 export type FailedInstance = Schemas["FailedInstance"];
 export type StateReplaced = Schemas["StateReplaced"];
 export type SnapshotFailed = Schemas["SnapshotFailed"];
+export type Source = Schemas["SourceDetails"];
+export type Account = Schemas["AccountDetails"];
+export type Notice = Schemas["Notice"];
+export type SignInBegun = Schemas["SignInBegun"];
+export type SignInCompleted = Schemas["SignInCompleted"];
+export type CompleteSignIn = Schemas["CompleteSignIn"];
 
 /** An error the node answered with: its kind decides what to do, the message is for a person. */
 export class ApiError extends Error {
@@ -208,3 +214,16 @@ export const clearStateReplaced = (): Promise<void> =>
 
 /** Where the image of a tile is. The hash names the pixels, so the address never changes. */
 export const tileUrl = (hash: string): string => `${BASE}/tiles/${hash}`;
+
+/** What the node has to say about the accounts of its sources. */
+export const notices = (): Promise<Notice[]> =>
+  query<Schemas["Noticed"]>("account.notices").then((answer) => answer.notices);
+/**
+ * Begins signing an account in at its service, for the service's answer to come back to this page's `origin`: the
+ * address to open at the service comes back.
+ */
+export const beginSignIn = (source: string, account: string, origin: string): Promise<SignInBegun> =>
+  command<SignInBegun>("account.sign-in.begin", { source, account, origin });
+/** Completes a sign-in with what the service sent back to `/accounts/finish`. */
+export const completeSignIn = (answer: CompleteSignIn): Promise<SignInCompleted> =>
+  command<SignInCompleted>("account.sign-in.complete", answer);

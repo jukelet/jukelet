@@ -1,17 +1,32 @@
 <script lang="ts">
   // The page of the node: whom the node takes the browser for decides what it shows. A node without users is set up
   // first; on the local network a person signs in; a signed-in person, or a browser of the node's own machine where
-  // nobody needs to sign in, sees the jukebox.
+  // nobody needs to sign in, sees the jukebox, and an administrator also the accounts at music services. What needs
+  // someone's attention on the node is shown above each view. A service's sign-in comes back to `/accounts/finish`,
+  // which completes it once an administrator is signed in: the address is kept until then.
   import { onMount } from "svelte";
+  import Accounts from "./lib/Accounts.svelte";
   import * as api from "./lib/api";
   import type { Session } from "./lib/api";
+  import { answerAt } from "./lib/finish";
   import Health from "./lib/Health.svelte";
   import Home from "./lib/Home.svelte";
   import Setup from "./lib/Setup.svelte";
   import SignIn from "./lib/SignIn.svelte";
 
+  type View = "jukebox" | "accounts";
+
+  const viewOf = (hash: string): View => (hash === "#accounts" ? "accounts" : "jukebox");
+
   let session: Session | undefined = $state();
   let problem: string | undefined = $state();
+  // What a service sent back to `/accounts/finish`, until the page completes the sign-in with it.
+  let answer = $state(answerAt(window.location));
+  let view: View = $state(answerAt(window.location) ? "accounts" : viewOf(window.location.hash));
+
+  const administrator = $derived(
+    session?.caller === "local" || (session?.caller === "user" && session.role === "administrator"),
+  );
 
   const say = (error: unknown): void => {
     problem = error instanceof Error ? error.message : String(error);
@@ -26,7 +41,23 @@
     api.sessionStatus().then((found) => {
       session = found;
     }, say);
-    return () => api.onSessionChanged(undefined);
+    const moved = (): void => {
+      answer = undefined;
+      view = viewOf(window.location.hash);
+    };
+    window.addEventListener("hashchange", moved);
+    return () => {
+      api.onSessionChanged(undefined);
+      window.removeEventListener("hashchange", moved);
+    };
+  });
+
+  // Once an administrator completes the sign-in, the address no longer holds the service's answer: a reload or the
+  // browser's history does not bring it back.
+  $effect(() => {
+    if (answer && administrator) {
+      window.history.replaceState(null, "", "/#accounts");
+    }
   });
 
   function signedIn(next: Session): void {
@@ -38,6 +69,13 @@
     problem = undefined;
     api.signOut().then(signedIn, say);
   }
+
+  const views = $derived(
+    [
+      { view: "jukebox", name: "Jukebox", shown: true },
+      { view: "accounts", name: "Accounts", shown: administrator },
+    ].filter((each) => each.shown),
+  );
 </script>
 
 <main>
@@ -57,13 +95,33 @@
   {:else if session.caller === "nobody" && session["setup-needed"]}
     <Setup onsetup={signedIn} />
   {:else if session.caller === "nobody"}
+    {#if answer}
+      <p class="notice" role="status">Sign in as an administrator to finish signing the account in.</p>
+    {/if}
     <SignIn onsignedin={signedIn} />
+  {:else if answer && !administrator}
+    <p class="notice" role="alert">
+      Only an administrator finishes signing an account in. Sign out, and sign in as an administrator.
+    </p>
   {:else}
+    {#if views.length > 1}
+      <nav aria-label="Views">
+        {#each views as each (each.view)}
+          <a href={each.view === "jukebox" ? "#" : `#${each.view}`} aria-current={view === each.view ? "page" : undefined}>
+            {each.name}
+          </a>
+        {/each}
+      </nav>
+    {/if}
     {#if problem}
       <p class="muted small" role="alert">{problem}</p>
     {/if}
-    <Health administers={session.caller === "local" || session.role === "administrator"} />
-    <Home />
+    <Health administers={administrator} />
+    {#if view === "accounts" && administrator}
+      <Accounts {answer} />
+    {:else}
+      <Home />
+    {/if}
   {/if}
 </main>
 
@@ -88,12 +146,34 @@
     font-size: 1.5rem;
   }
 
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1.25rem;
+    margin: 0 0 1rem;
+  }
+
+  nav a {
+    text-decoration: none;
+    padding-bottom: 0.1rem;
+    border-bottom: 0.15rem solid transparent;
+  }
+
+  nav a[aria-current="page"] {
+    color: var(--text);
+    border-color: var(--accent);
+  }
+
   .who {
     display: flex;
     align-items: baseline;
     gap: 0.75rem;
     margin: 0;
     color: var(--muted);
+  }
+
+  .notice {
+    font-weight: 600;
   }
 
   .muted {
