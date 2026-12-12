@@ -10,6 +10,7 @@
 //! ever paused too), for Jukelet's own announcements, which play no session, or for what an output plays that Jukelet
 //! did not start. Where the owner's history is switched off while its session plays, the session ends in the history
 //! at that step, with the time heard until then, and nothing after it is recorded; what was recorded before stays.
+//! Where it is switched on while a session plays, that session is not recorded: recording starts with the next one.
 //! Progress and the counters of limits are kept apart, also where history is off (C-06).
 
 use alloc::collections::BTreeMap;
@@ -131,6 +132,9 @@ pub(crate) struct Recorder {
     finished: Vec<(ConfigKey, ItemId)>,
     /// The node shut down: what played is ended in the history, and nothing more is recorded.
     shut: bool,
+    /// The sessions that played while their owner's history was off, by their outputs: they are not recorded, also
+    /// once the history is switched on.
+    passed_over: BTreeMap<ConfigKey, u64>,
 }
 
 impl Recorder {
@@ -190,12 +194,19 @@ impl Recorder {
         if self.shut {
             return writes;
         }
+        (self.passed_over).retain(|output, session| {
+            (seen.iter()).any(|seen| seen.output == output && seen.session == *session)
+        });
         for seen in seen {
             if let Some(open) = self.open.get_mut(seen.output) {
                 open.heard = seen.heard;
                 continue;
             }
-            if !(seen.recorded && seen.heard) {
+            if !seen.recorded {
+                self.passed_over.insert(seen.output.clone(), seen.session);
+            }
+            let passed_over = self.passed_over.get(seen.output) == Some(&seen.session);
+            if passed_over || !seen.heard {
                 continue;
             }
             let (session, reserved) = id();
