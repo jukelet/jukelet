@@ -57,6 +57,9 @@ impl Link for Wire {
         if !kept.connected {
             return Err(Refused::NotConnected);
         }
+        if payload.len() > jukelet_plugin_mqtt::client::LARGEST {
+            return Err(Refused::TooLarge);
+        }
         let payload = String::from_utf8(payload.to_vec()).unwrap();
         kept.sent.push(payload.clone());
         match payload.is_empty() {
@@ -207,6 +210,32 @@ fn a_profile_that_is_not_private_is_published_with_what_plays() {
         plugin.wire.retained("jukelet/output/made-up/speaker"),
         Some(serde_json::json!({ "state": "idle" }))
     );
+}
+
+/// What is too large to send takes what the broker kept of the topic away, rather than leaving the state before it.
+#[test]
+fn what_is_too_large_to_send_takes_the_topic_away() {
+    let mut plugin = Plugin::new();
+    let playing = |title: &str| {
+        playback_changed(serde_json::json!({
+            "item": "itm_0000000000000000000000000a",
+            "title": title,
+            "state": "playing",
+        }))
+    };
+    plugin.changed(playing("A made-up story"));
+    assert!(
+        plugin
+            .wire
+            .retained("jukelet/output/made-up/speaker")
+            .is_some()
+    );
+    plugin.changed(playing(&"long ".repeat(60_000)));
+    assert_eq!(plugin.wire.retained("jukelet/output/made-up/speaker"), None);
+    // It is not tried again until it changes.
+    let sent = plugin.wire.sent().len();
+    plugin.changed(profile_changed(("family", "Family"), &[]));
+    assert_eq!(plugin.wire.sent().len(), sent + 1);
 }
 
 /// A change that says the same as the last is not published again, and an event the plugin does not read changes
