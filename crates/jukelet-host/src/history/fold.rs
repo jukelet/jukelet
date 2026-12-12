@@ -241,12 +241,19 @@ pub(crate) fn first_position(
     Ok(Some(first))
 }
 
-/// How many days' totals of a profile a step of trimming or a part of a deletion erases at most: a day's record is up
-/// to some 20 KB, which the store reads and overwrites with zeros as it erases it, while a press waits.
+/// How many days' totals of a profile a step of trimming or a part of a deletion erases at most, and how many bytes of
+/// them: the store reads each record and overwrites it with zeros as it erases it, while a press waits. A day's record
+/// is some 100 bytes for a day of one item and up to some 20 KB for one that names the most a day names; the bytes
+/// bound a step of the largest to a dozen of them, and the number one of the smallest.
 pub(crate) const TOTALS_AT_ONCE: usize = 1_000;
+pub(crate) const TOTALS_BYTES_AT_ONCE: usize = 256 * 1_024;
+
+/// How many records of totals a scan reads at once: a few of the largest are already more than a step erases.
+const TOTALS_SCANNED_AT_ONCE: usize = 16;
 
 /// The keys of `profile`'s totals from the key `from` on, in their order, as long as `within` holds for each, at most
-/// [`TOTALS_AT_ONCE`] of them; and whether more of them may follow.
+/// [`TOTALS_AT_ONCE`] of them, and no more than come to [`TOTALS_BYTES_AT_ONCE`] but at least one; and whether more of
+/// them may follow.
 pub(crate) fn totals_within(
     store: &dyn Store,
     profile: &ConfigKey,
@@ -255,14 +262,19 @@ pub(crate) fn totals_within(
 ) -> Result<(Vec<String>, bool), StoreError> {
     let collection = totals(profile);
     let mut keys: Vec<String> = Vec::new();
+    let mut bytes = 0;
     let mut next = from.to_owned();
     loop {
-        let left = TOTALS_AT_ONCE - keys.len();
-        let piece = store.scan(&collection, &next, left.min(SCAN_AT_ONCE))?;
-        let full = piece.len() == left.min(SCAN_AT_ONCE);
+        let asked = (TOTALS_AT_ONCE - keys.len()).min(TOTALS_SCANNED_AT_ONCE);
+        let piece = store.scan(&collection, &next, asked)?;
+        let full = piece.len() == asked;
         for record in piece {
             if !within(&record.key) {
                 return Ok((keys, false));
+            }
+            bytes += record.key.len() + record.value.len();
+            if bytes > TOTALS_BYTES_AT_ONCE && !keys.is_empty() {
+                return Ok((keys, true));
             }
             next = format!("{}\0", record.key);
             keys.push(record.key);

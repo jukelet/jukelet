@@ -242,7 +242,8 @@ pub(crate) struct Keeps {
 
 /// One step of trimming the history of `profile` to what the household `keeps`: it reads at most [`ENTRIES_AT_ONCE`]
 /// entries from the journal's beginning and erases those before the first play it keeps, and erases the totals of the
-/// days before those it keeps, at most [`TOTALS_AT_ONCE`](fold::TOTALS_AT_ONCE) of them.
+/// days before those it keeps, at most [`TOTALS_AT_ONCE`](fold::TOTALS_AT_ONCE) of them and no more than come to
+/// [`TOTALS_BYTES_AT_ONCE`](fold::TOTALS_BYTES_AT_ONCE).
 ///
 /// A play without a date, noted before the node read its clock, goes with the next play that has one: it is kept where
 /// that play is, and where no play with a date follows it in the journal. So does a play dated after today, noted
@@ -521,15 +522,15 @@ struct Part {
 /// plays it deletes. A play whose end comes later keeps it, which a reader passes over. A play without a date is in no
 /// period: only the deletion of every date takes it.
 ///
-/// Every part erases the totals of the period's days, at most [`TOTALS_AT_ONCE`](fold::TOTALS_AT_ONCE) of them, and the
-/// fold's plays of those days whose ends it waits for, so that the totals never hold more than the history still does,
-/// also where the fold runs between two parts or the deletion stops half-way. A part that leaves totals to erase
-/// answers a position to go on after: the last it read, or the one it was asked to go on after where it read none,
-/// which then does not grow. The day index of the dates whose first plays a part erased goes once the deletion has read
-/// the journal to its end; until then a single record of them, of the latest date, begins where the next part reads, so
-/// that the index bounds where their plays that are left begin and names one date of them alone. The last part of a
-/// whole history takes away every record of its totals and index, then the record of its fold, and the record naming
-/// the profile last.
+/// Every part erases the totals of the period's days, at most [`TOTALS_AT_ONCE`](fold::TOTALS_AT_ONCE) of them and no
+/// more than come to [`TOTALS_BYTES_AT_ONCE`](fold::TOTALS_BYTES_AT_ONCE), and the fold's plays of those days whose
+/// ends it waits for, so that the totals never hold more than the history still does, also where the fold runs between
+/// two parts or the deletion stops half-way. A part that leaves totals to erase answers a position to go on after: the
+/// last it read, or the one it was asked to go on after where it read none, which then does not grow. The day index of
+/// the dates whose first plays a part erased goes once the deletion has read the journal to its end; until then a
+/// single record of them, of the latest date, begins where the next part reads, so that the index bounds where their
+/// plays that are left begin and names one date of them alone. The last part of a whole history takes away every record
+/// of its totals and index, then the record of its fold, and the record naming the profile last.
 pub(crate) fn delete(
     store: &dyn Store,
     profile: &ConfigKey,
@@ -949,6 +950,30 @@ mod tests {
         assert_eq!((step.days, step.done), (1_000, false));
         let step = trimmed(&mut store, false);
         assert_eq!((step.days, step.done), (500, true));
+        assert!(keys(&store, &fold::totals(&mia())).is_empty());
+    }
+
+    /// A step erases no more days' totals than come to its bound of bytes, and at least one, however large: of days
+    /// of 100 kB, two, and of one larger than the bound, that one alone.
+    #[test]
+    fn a_trim_erases_a_bounded_number_of_bytes_of_totals_a_step() {
+        let mut store = MemoryStore::default();
+        let first = date("2020-01-01").days();
+        let mut old: Vec<Write> = (0..5)
+            .map(|day| Write::Put {
+                collection: fold::totals(&mia()),
+                key: Date::from_days(first + day).to_string(),
+                value: vec![b' '; 100_000],
+            })
+            .collect();
+        old.push(Write::Put {
+            collection: fold::totals(&mia()),
+            key: Date::from_days(first + 5).to_string(),
+            value: vec![b' '; fold::TOTALS_BYTES_AT_ONCE * 2],
+        });
+        store.apply(old).unwrap();
+        let days: Vec<u64> = (0..4).map(|_| trimmed(&mut store, false).days).collect();
+        assert_eq!(days, [2, 2, 1, 1]);
         assert!(keys(&store, &fold::totals(&mia())).is_empty());
     }
 
