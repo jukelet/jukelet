@@ -66,7 +66,12 @@ JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test sch
 ```
 
 The descriptions in it are the doc comments of those types and their fields, so these comments are written for a
-person who writes configuration; a note for developers goes into a `//` comment beside them.
+person who writes configuration; a note for developers goes into a `//` comment beside them. A text the core reads
+with a grammar, a number it holds to a range and a value it takes without a field belong in the schema too: the
+pattern as a constant beside its reader, the range and the default from the constants `validate` checks with, given
+to the field with `schemars(regex(pattern = …))`, `schemars(range(…))` or `schemars(extend("default" = …))`. The tests
+in `crates/jukelet-host/tests/config_schema.rs` feed the same values to the node and to the schema; add the field to
+them.
 
 `cargo test -p jukeletd --test power_cut` kills a running node with SIGKILL at random moments during playback and
 checks that its state database opens and lost at most one interval of progress (NF-REL-2); it prints its seed,
