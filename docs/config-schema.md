@@ -1040,11 +1040,13 @@ profiles:
   want of a sign-in (`refuses`); a source without accounts is listed while it refuses.
 - The source `spotify` (row B2 of `plan-0.4.md`, 2026-12-05) is the first with accounts at a service. Its settings
   are `client-id`, the client ID of the app the household registered with the service; `redirect`, the redirect
-  address registered for that app, `http://127.0.0.1:8721/jukelet` without it (D173); and `audiobooks`, `true` where
-  the account's market has audiobooks, `false` without it (D177); it is one setting for every account of the source,
-  so a household whose accounts differ in that sees an empty shelf for some. Any other setting is refused, a client
-  secret among them: the sign-in needs none. The source needs at least one account. Its instance is made again when
-  its plugin, its settings, the keys of its accounts or its default account change, not when a label does.
+  address registered for that app, the project's relay page `https://auth.jukelet.org/callback` without it (D357;
+  before row B6 `http://127.0.0.1:8721/jukelet`, D173, which a household that registered it may name); and
+  `audiobooks`, `true` where the account's market has audiobooks, `false` without it (D177); it is one setting for
+  every account of the source, so a household whose accounts differ in that sees an empty shelf for some. Any other
+  setting is refused, a client secret among them: the sign-in needs none. The source needs at least one account. Its
+  instance is made again when its plugin, its settings, the keys of its accounts or its default account change, not
+  when a label does.
 
   ```yaml
   sources:
@@ -1128,11 +1130,12 @@ profiles:
   in again with a synchronised clock. The time is not read again at a later renewal: the six months count from the
   sign-in, and a day counted from a renewal would be later than the service's (D175).
 - `jukelet accounts spotify-app` walks through the registration of the household's app: the values for the service's
-  dashboard (the redirect address `http://127.0.0.1:8721/jukelet` among them), the client ID, which it checks as it is
-  typed, the list of the app's users and the lines for the configuration. It then offers to sign in the first account
-  that is not signed in. Only when the person agrees does it begin that sign-in, check on its address that the node
-  runs the source with that client ID and redirect address, and carry the sign-in through; it begins none otherwise,
-  since beginning ends a sign-in that is under way. It ends with the commands that sign the other accounts in.
+  dashboard (the redirect address `https://auth.jukelet.org/callback` among them), the client ID, which it checks as it
+  is typed, the list of the app's users and the lines for the configuration. It then offers to sign in the first
+  account that is not signed in. Only when the person agrees does it begin that sign-in, check on its address that the
+  node runs the source with that client ID and redirect address, and carry the sign-in through; it begins none
+  otherwise, since beginning ends a sign-in that is under way. It ends with the commands that sign the other accounts
+  in.
 - A call names the account it is for since contract 0.11 (row C1), and a play request the account whoever listens hears
   the item with since contract 0.14 (row D3, D210), which the Spotify Connect output plays with and an output that plays
   with a sign-in of its own, as a Sonos speaker, ignores.

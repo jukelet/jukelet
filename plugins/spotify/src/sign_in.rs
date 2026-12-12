@@ -4,18 +4,19 @@
 //! an address, the listener opens it in a browser and agrees, and the service sends the browser to the redirect
 //! address the household registered for its app, with a code and the sign-in's state in its query. A node has no
 //! address the service would send a browser to: it takes HTTPS, or plain HTTP to a loopback address written as a
-//! number (`127.0.0.1`, `[::1]`), and nothing else. The household registers a loopback address ([`REDIRECT`]).
-//! Nothing listens there on the listener's phone or computer, so the browser shows that it cannot open the page and
-//! keeps the address, which the listener copies and gives to the node. What comes back is taken only with the state
-//! the host gave the sign-in. The code is worth nothing without the verifier, which never leaves the node.
+//! number (`127.0.0.1`, `[::1]`), and nothing else. So the household registers the project's relay page
+//! ([`REDIRECT`]), which keeps nothing: when the state names the origin of a page on a local network, it sends the
+//! browser on to that page with the answer's fields, and otherwise it shows the whole address for the listener to
+//! copy and give to the node. Either way the answer is taken only with the state the host gave the sign-in. The code
+//! is worth nothing without the verifier, which never leaves the node.
 
 use crate::http::{fields, form, sentence, word};
 use crate::pkce;
 
-/// The redirect address a household registers for its app unless its configuration names another: plain HTTP to
-/// the loopback address as a number, which the service allows, with a port so that no web server of the listener's
-/// own machine is likely to answer there.
-pub const REDIRECT: &str = "http://127.0.0.1:8721/jukelet";
+/// The redirect address a household registers for its app unless its configuration names another: the project's relay
+/// page, the same for every household (ADR 0039). Renewing a sign-in names no redirect address, so an account signed
+/// in through another one stays signed in when the household changes it.
+pub const REDIRECT: &str = "https://auth.jukelet.org/callback";
 
 /// What the plugin asks the listener to allow: to see and control what plays, to read the library and what the
 /// account follows, to save to the library and follow (favourites written back), and to read private playlists.
@@ -461,15 +462,24 @@ mod tests {
         let state = pending.state().to_owned();
         assert_eq!(
             pending.code(&format!(
-                "127.0.0.1:8721/jukelet?code=made-up&state={state}"
+                "auth.jukelet.org/callback?code=made-up&state={state}"
             )),
             Ok("made-up".to_owned())
         );
         assert_eq!(
             pending.code(&format!(
-                "127.0.0.1:8721/Jukelet?code=made-up&state={state}"
+                "auth.jukelet.org/Callback?code=made-up&state={state}"
             )),
             Err(NotACode::NotTheRedirect)
+        );
+        // The loopback address a household registered before the relay page existed, which it may still name.
+        let pending = with("http://127.0.0.1:8721/jukelet");
+        let state = pending.state().to_owned();
+        assert_eq!(
+            pending.code(&format!(
+                "127.0.0.1:8721/jukelet?code=made-up&state={state}"
+            )),
+            Ok("made-up".to_owned())
         );
     }
 
@@ -477,6 +487,7 @@ mod tests {
     fn a_redirect_address_is_one_the_service_takes() {
         for address in [
             REDIRECT,
+            "http://127.0.0.1:8721/jukelet",
             "http://127.0.0.1/jukelet",
             "http://[::1]:8721/jukelet",
             "https://example.org/jukelet/sign-in",

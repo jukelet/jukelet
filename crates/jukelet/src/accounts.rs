@@ -109,8 +109,9 @@ fn bring_back(
         "Signing in the account '{account}' of the source '{source}'.\n\n\
          1. Open this address in a browser, on any device, and sign in to the service as the account meant:\n\n\
          {}\n\n\
-         2. The service then sends the browser to an address that may not open: a page that cannot be reached\n   \
-         is what to expect. Copy the whole address from the browser's address bar.\n\
+         2. The service then sends the browser to a page of Jukelet's that shows the whole address it was sent\n   \
+         to; copy it there. A page that cannot be reached is what to expect of an app whose redirect address\n   \
+         is another: copy the whole address from the browser's address bar then.\n\
          3. Paste it here and press Enter. An empty line gives up.\n\n",
         begun.open
     );
@@ -256,7 +257,7 @@ fn finish(
 /// The redirect address the Spotify plugin takes for a household's app unless the configuration names another.
 /// The plugin is not this program's to link (ADR 0003), so the address is written here as well; a test holds the
 /// two together, and the walk compares it with what the node's source uses.
-const SPOTIFY_REDIRECT: &str = "http://127.0.0.1:8721/jukelet";
+const SPOTIFY_REDIRECT: &str = "https://auth.jukelet.org/callback";
 
 /// The value of a field of an address's query, read as a browser writes it: `%XX` for a byte and `+` for a space.
 /// None when the address has no such field or it is not written so.

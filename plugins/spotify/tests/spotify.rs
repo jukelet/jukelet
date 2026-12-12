@@ -310,6 +310,9 @@ fn an_access_token_is_renewed_before_it_ends() {
     );
     assert_eq!(asked[1].field("client_id").as_deref(), Some(CLIENT_ID));
     assert_eq!(asked[1].header("authorization"), None);
+    // A renewal names no redirect address: an account signed in through another one than the app has now stays
+    // signed in.
+    assert_eq!(asked[1].field("redirect_uri"), None);
     assert_eq!(
         bearer(world.api.seen().last().unwrap()),
         "Bearer made-up-access-2"
