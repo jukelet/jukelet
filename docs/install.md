@@ -189,7 +189,8 @@ No one is set up yet. Open Jukelet's web page and enter the setup code 7KQM-2XRB
 
 `journalctl -u jukelet | grep "setup code"` finds it. Open the WebUI, enter the code, a name and a password: that user
 is the node's administrator, and is signed in. "Show the code on the device" puts the code on the keys of the control
-surface for two minutes instead. Everyone else signs in with the name and the password the administrator gave them.
+surface for two minutes instead. The administrator adds everyone else under **People**, with a role and a first
+password, and they sign in with those.
 A browser stays signed in for 30 days after it was last used, until it signs out, or until its user's password or role
 changes.
 
@@ -235,13 +236,32 @@ password:
 sudo -u jukelet jukeletd user password <name> --state /var/lib/jukelet
 ```
 
-Until the WebUI signs an account in, a Spotify account is signed in with `jukelet accounts spotify-app` and
-`jukelet accounts sign-in spotify <account>` on the machine, over SSH. The browser opens the address the command
-prints, and is sent back to an address that does not load; copy that address from the browser's address bar into
-the terminal ("Accounts as built" in section 10 of [the configuration schema](config-schema.md)).
-
 An AI assistant on the machine, or on a computer with the tunnel open, can use the node too:
 [An AI assistant](run/assistant.md) says how.
+
+### Signing in to Spotify
+
+A household listens to Spotify through an app of its own, which one of its people registers once at Spotify; the
+account that registers it needs Spotify Premium. Sign in to the WebUI as an administrator and open **Accounts**.
+Under "Register the app at Spotify" it shows the steps, and the address to give as the app's Redirect URI, exactly so:
+
+```text
+https://auth.jukelet.org/callback
+```
+
+The app's settings then show its Client ID. Give it on the same page, when the node keeps changes of its configuration,
+or write it into the configuration as the source's setting `client-id` (section 10 of
+[the configuration schema](config-schema.md)).
+
+Then press **Sign in** beside the account. Spotify asks you to sign in and to agree. Afterwards it sends the browser
+to Jukelet's page at `auth.jukelet.org`, which passes it straight on to this node, and the WebUI shows the account
+as signed in. That page keeps nothing and sends nothing of its own; it passes the browser on only to an address of a
+local network. So open the WebUI under the machine's address or a local name, as `http://192.168.1.20:7878` or
+`http://jukebox.local:7878`, and sign in at home, on the network the node is on.
+
+`jukelet accounts spotify-app` and `jukelet accounts sign-in spotify <account>` do the same on the machine, over SSH,
+for those who prefer a terminal. There the page shows the address to copy into the terminal instead ("Accounts as
+built" in section 10 of [the configuration schema](config-schema.md)).
 
 ## Updating
 

@@ -101,6 +101,11 @@ passes requests for the API on to the demo.
 
 `cargo demo` starts a node with simulated devices and generated sound on this machine and prints the address of
 its API; it is the quickest way to see a change at work.
+`cargo demo --made-up-service` adds a Spotify source whose service the program answers for itself, so that
+the page's sign-in of an account can be tried without an account or a network. Nothing serves the made-up service's
+sign-in page, `https://accounts.example/authorize`: `webui/e2e/accounts.spec.ts` answers it in the browser, and so
+does whoever tries it by hand, by opening `/accounts/finish?code=made-up&state=<the state of that address>` on the
+demo.
 
 `cargo run -p jukeletd -- run <file>` starts a node with the configuration in a file and the devices attached to this
 machine. A folder in place of the file is read as every `*.yaml` and `*.yml` file in and below it. `--state <folder>`

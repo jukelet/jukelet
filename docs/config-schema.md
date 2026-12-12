@@ -1104,17 +1104,25 @@ profiles:
   shelves, read with its own sign-in, and a profile whose account is not signed in is told that it needs a sign-in
   and is shown nothing of another account's. What plays an item is another matter: a network speaker plays a
   service's item with the account the speaker itself holds at the service, whatever account listed it.
-- The sign-in of an account goes through the source's plugin (contract 0.10) and is started through the API or the CLI
-  (D87, D180): `account.sign-in.begin` names a source and an account and gives the address to open in a browser and what
-  to bring back from there; `account.sign-in.finish` takes what was brought back, answers `pending` while the source
-  asks its service, and then who signed in or a typed refusal (`not-the-answer`, `not-begun`, `refused-by-service`,
-  `unreachable`). The node keeps nothing of a sign-in and writes nothing that was brought back to its log. `jukelet
-  accounts sign-in <source> <account>` does both steps and reads the pasted address from the terminal, not from the
-  command line, so that it stays out of the shell's history.
+- The sign-in of an account goes through the source's plugin (contract 0.10) and is started through the API, the WebUI
+  or the CLI (D87, D180): `account.sign-in.begin` names a source and an account and gives the address to open in a
+  browser and what to bring back from there. Since row B6 (D354 to D356) the node makes the sign-in's state, which the
+  service sends back with its code: a random check of 16 bytes and, when the WebUI's page that begins the sign-in
+  gives its origin as `origin`, a dot and that origin in base64url. The origin must be the request's own and local, as
+  the relay page takes it (`origin-not-the-page`, `origin-not-local`). The relay page then sends the browser to
+  `<origin>/accounts/finish`, which the node serves as the WebUI, and the page completes the sign-in with
+  `account.sign-in.complete`, which takes the state and the code, or the service's `error`. Without an origin the
+  relay page shows the address to copy, and `account.sign-in.finish` takes it. Both answer `pending` while the source
+  asks its service, and then who signed in or a typed refusal (`not-the-answer`, `not-begun`, `answered`,
+  `refused-by-service`, `unreachable`); a code without its state is not the answer. A begun sign-in waits ten minutes
+  for its answer, longer only while the source asks its service, and the first answer that comes for it is the only
+  one taken. The node keeps begun sign-ins in memory only and writes nothing that was brought back to its log.
+  `jukelet accounts sign-in <source> <account>` does both steps and reads the pasted address from the terminal, not
+  from the command line, so that it stays out of the shell's history.
 - Beginning a sign-in ends the one begun before for the account: what was brought back for the earlier one is refused
   from then on, even if the service was being asked about it, and its tokens are not kept. Once an account is signed
-  in, `account.sign-in.finish` answers `signed-in` for it whatever is sent, while it stays signed in and until a
-  sign-in is begun again, so a client whose answer was lost asks again and is told. When the service cannot be asked,
+  in, the answer that signed it in, sent again within the ten minutes, is answered `signed-in`, so a client whose
+  answer was lost asks again and is told. When the service cannot be asked,
   `jukelet accounts sign-in` sends the same again after ten seconds, six times at most, and does not begin again;
   where it gives up it says that the next run gives a new address.
 - `account.notices`, and `jukelet accounts notices`, list what a household should know about its accounts: an account
