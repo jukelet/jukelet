@@ -187,7 +187,7 @@ fn plays_pair_a_start_with_its_end_and_come_a_hundred_at_a_time() {
 }
 
 /// A start whose end was lost is a play without an end once a later start on the same speaker shows it lost; an end
-/// without its start is passed over, and an entry that cannot be read is said in the log.
+/// without its start is passed over, and an entry that cannot be read is said in the log, once.
 #[test]
 fn entries_without_their_pair_are_taken_as_they_are() {
     let entries = [
@@ -226,11 +226,17 @@ fn entries_without_their_pair_are_taken_as_they_are() {
             finished: false
         })
     );
+    let said = |log: &[String]| {
+        (log.iter())
+            .filter(|line| line.contains("the entry 4 of the history of mia cannot be read"))
+            .count()
+    };
     let log = node.take_log();
-    assert!(
-        (log.iter()).any(|line| line.contains("the entry 4 of the history of mia cannot be read")),
-        "{log:?}"
-    );
+    assert_eq!(said(&log), 1, "{log:?}");
+    // Read again, it is not said again.
+    read(&mut node, &list("mia"));
+    let log = node.take_log();
+    assert_eq!(said(&log), 0, "{log:?}");
 }
 
 /// A period gives the plays that started on its household dates, both ends in it; a play from before the node read a

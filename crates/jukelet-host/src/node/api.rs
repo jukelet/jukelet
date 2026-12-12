@@ -733,7 +733,7 @@ impl Node {
     /// in the period asked for (F-STAT-4), of a bounded part of the history, so that a press does not wait long for it.
     /// A profile the caller may not view is refused as one the household does not have, so that the answer does not
     /// tell whether it exists (F-STAT-7). One whose history is not kept answers `not-recorded`, with what was recorded
-    /// before. An entry the node cannot read is passed over and said in the log.
+    /// before. An entry the node cannot read is passed over and said in the log, once.
     pub fn history_list(
         &mut self,
         caller: &Caller,
@@ -772,10 +772,13 @@ impl Node {
                 reason: None,
             },
         )?;
-        self.log
-            .extend(read.unreadable.into_iter().map(|(position, error)| {
-                format!("the entry {position} of the history of {profile} cannot be read: {error}")
-            }));
+        for (position, error) in read.unreadable {
+            if self.unreadable_history.insert((profile.clone(), position)) {
+                self.log.push(format!(
+                    "the entry {position} of the history of {profile} cannot be read: {error}"
+                ));
+            }
+        }
         let state = match recorded {
             true => Recording::Recorded,
             false => Recording::NotRecorded,
