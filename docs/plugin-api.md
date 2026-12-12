@@ -13,8 +13,8 @@
   only if the manifest's permissions were granted.
 - A plugin is configured through **instances**: the administrator may create several instances of a source or
   output plugin (two Spotify accounts, three speakers found by one Sonos plugin are reported by one instance).
-- Calls into a plugin have a deadline. Long work is reported through events to the host sink. The core never
-  waits for a plugin (ADR 0003).
+- Calls into a plugin have a deadline: 5 s for every call of a linked plugin so far (ADR 0042). Long work is reported
+  through events to the host sink. The core never waits for a plugin (ADR 0003).
 - Errors are values of one shared type, so the core can turn them into feedback.
 
 ## 2. Extension points and services at a glance
@@ -735,7 +735,12 @@ external-programs: []
 - **Template and examples**: a project template per world; example plugins: a folder-of-files source, a
   null output, a "what time is it" action, a clock widget.
 - **Linked plugins** implement Rust traits that a test keeps in step with the same WIT (ADR 0027) and run the
-  same suites.
+  same suites. The native program makes each instance on a thread of its own and calls it there (ADR 0042). The
+  instance need not be `Send`; what the host hands it, its `HostEvents` and an integration's `HostApi`, is, so that
+  it may be called from another thread than the one that made it. A call, or the making of an instance, that is not
+  answered within 5 s fails the instance as a panic does: the node stops waiting, says so once, and makes the instance
+  anew after a wait. Its thread is left to end by itself, and what it answers later is dropped. A host without threads,
+  as the node in a web browser, makes its instances in place and waits as long as a call takes.
 
 ## 14. Contract 0.18 as built
 
@@ -882,10 +887,11 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   blocking and asks what it found. An instance is not given another turn while what it asked is performed.
 - **Its settings** are the instance's under `integrations.<key>` (`config-schema.md`, "Integrations as built"), with
   each `{ secret: <name> }` replaced by the secret before the instance is made.
-- **A panic** in any call, or while the instance is made, is contained as for the other kinds: the log says so once,
-  the instance is let go, and what it asked and was not performed is dropped. It is made anew after a wait as they
-  are, and given up as they are; the instance made anew is handed what it is shown of the node's state first, and
-  `node.overview` lists the instance under `failed` with the kind `integration` meanwhile.
+- **A panic** in any call, or while the instance is made, and a call or a making that does not answer within 5 s
+  (section 13), are contained as for the other kinds: the log says so once, the instance is let go, and what it asked
+  and was not performed is dropped. It is made anew after a wait as they are, and given up as they are; the instance
+  made anew is handed what it is shown of the node's state first, and `node.overview` lists the instance under
+  `failed` with the kind `integration` meanwhile.
 
 The suite `jukelet_sdk::integration::check` hands an integration the events of each kind and one of an unknown
 kind, gives it its turn, checks that everything it asks names an operation of the API with JSON as its input,
