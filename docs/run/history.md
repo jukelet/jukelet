@@ -3,7 +3,12 @@
 Where the household switched history on, the node notes what each profile listens to: what played, when, on which
 speaker, what started it and how long it was heard. [Configuration](configuration.md) says how to switch it on and
 how to leave a profile out. A private profile is left out unless its settings ask for its history; it still goes on
-where it left each story.
+where it left each story, and its limits still count what it plays.
+
+What a rule plays is in the history of the profile it plays for: the profile its `play` names, or the profile the rule
+is written for. A rule that names neither plays for the profile active on the station when someone's press on the
+station set it off, also through what the press played, and otherwise, as at a time of day, for the household's own
+profile. That one keeps no history unless the household's settings name a profile of its own for it.
 
 ## Reading it
 
@@ -34,11 +39,6 @@ started it, and how long it was heard.
 - *The history of dad is not recorded now* says that the profile is left out, or that history is off; the plays
   noted before are listed all the same.
 - `--node <address>:<port>` names the node when it does not answer at `127.0.0.1:7878`.
-
-What a rule plays is in the history of the profile it plays for: the profile its `play` names, or the profile the rule
-is written for. A rule that names neither plays for the profile active on the station when someone's press on the
-station set it off, also through what the press played, and otherwise, as at a time of day, for the household's own
-profile. That one keeps no history unless the household's settings name a profile of its own for it.
 
 ## Taking it elsewhere
 
