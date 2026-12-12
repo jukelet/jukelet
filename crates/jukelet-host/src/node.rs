@@ -4369,6 +4369,19 @@ impl Node {
                                  at a set time (no-alarm)"
                             ))
                         }
+                        // A rule written for a private profile that switched the station away from it before it
+                        // played says so, without naming the profile (F-PRF-3).
+                        Event::PlayRefused {
+                            surface: None,
+                            item,
+                            reason: jukelet_core::Refusal::OwnerNotActive,
+                        } => {
+                            let title = self.titles.get(item).map_or("an item", String::as_str);
+                            self.log.push(format!(
+                                "a rule's action did not play '{title}': it plays for a private profile that is no \
+                                 longer active on the station"
+                            ))
+                        }
                         // A rule's action that did not play says why (D101): the press's own refusals are on its key.
                         Event::PlayRefused {
                             surface: None,
