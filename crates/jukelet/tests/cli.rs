@@ -666,6 +666,18 @@ fn the_config_commands_read_the_packs_imported_in_their_namespaces() {
         problems.ends_with("; a node would leave out the pack 'classic-tales' and run the rest\n"),
         "{problems}"
     );
+
+    // What is no pack is not said to be one.
+    std::fs::write(folder.join(".state/packs/notes.txt"), "not a pack").unwrap();
+    let (code, _, problems) = jukelet(&folder, &arguments);
+    assert_eq!(code, Some(1));
+    assert!(
+        problems.ends_with(
+            "; a node would leave out the pack 'classic-tales', read no pack from '.state/packs/notes.txt' and \
+             run the rest\n"
+        ),
+        "{problems}"
+    );
 }
 
 #[test]

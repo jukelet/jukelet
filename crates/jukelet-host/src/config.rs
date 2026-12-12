@@ -60,36 +60,53 @@ impl fmt::Display for Diagnostic {
 }
 
 /// A pack that a node leaves out of the configuration it runs, whole, because it fails its checks, with what is wrong
-/// with it. `jukelet config check` reports the same as problems.
+/// with it; or what stands in the folder of packs and is no pack, which it passes over. `jukelet config check` reports
+/// the same as problems.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftOut {
-    /// The pack's folder, or what stands in the folder of packs where a pack's folder would.
+    /// The pack's folder, or what stands in the folder of packs where a pack's folder would, or that folder itself.
     pub path: PathBuf,
+    /// Whether it is a pack's folder.
+    pub pack: bool,
     pub problems: Vec<Diagnostic>,
 }
 
 impl LeftOut {
-    /// The namespace the pack would have: the name of its folder.
+    /// The namespace of the pack: the name of its folder. Nothing for what is no pack.
     #[must_use]
-    pub fn namespace(&self) -> String {
-        (self.path.file_name()).map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    pub fn namespace(&self) -> Option<String> {
+        let name = self.path.file_name()?;
+        self.pack.then(|| name.to_string_lossy().into_owned())
     }
 
     /// What a node says of it in its log, line by line.
     #[must_use]
     pub fn lines(&self) -> Vec<String> {
-        let first = format!(
-            "{} is left out of the configuration, as it fails the checks of a pack:",
-            self.path.display()
-        );
+        let first = match self.pack {
+            true => format!(
+                "{} is left out of the configuration, as it fails the checks of a pack:",
+                self.path.display()
+            ),
+            false => format!("No pack is read from {}:", self.path.display()),
+        };
         let problems = self.problems.iter().map(|problem| format!("  {problem}"));
         std::iter::once(first).chain(problems).collect()
     }
 
-    /// A pack left out for one reason, which is not in one of its documents.
+    /// A pack's folder left out for what is wrong with it.
+    fn pack(path: PathBuf, problems: Vec<Diagnostic>) -> Self {
+        LeftOut {
+            path,
+            pack: true,
+            problems,
+        }
+    }
+
+    /// What is no pack, passed over for one reason.
     fn because(path: &Path, message: String) -> Self {
         LeftOut {
             path: path.into(),
+            pack: false,
             problems: vec![Diagnostic {
                 layer: Some(Layer::Packs),
                 file: Some(path.display().to_string()),
@@ -433,15 +450,15 @@ impl Layers {
         for folder in folders {
             match pack::files(&folder) {
                 Ok(files) => found.push((folder, files)),
-                Err(problems) => left_out.push(LeftOut {
-                    path: folder,
-                    problems: (problems.into_iter())
+                Err(problems) => {
+                    let problems = (problems.into_iter())
                         .map(|problem| Diagnostic {
                             layer: Some(Layer::Packs),
                             ..problem
                         })
-                        .collect(),
-                }),
+                        .collect();
+                    left_out.push(LeftOut::pack(folder, problems));
+                }
             }
         }
         (found, left_out)
@@ -483,10 +500,9 @@ impl Layers {
                     }
                     layers.documents.extend(documents);
                 }
-                Err(problems) => layers.left_out.push(LeftOut {
-                    path: folder.clone(),
-                    problems,
-                }),
+                Err(problems) => layers
+                    .left_out
+                    .push(LeftOut::pack(folder.clone(), problems)),
             }
         }
         if let Some(path) = managed {
@@ -596,7 +612,8 @@ impl Layers {
         match self.validated(&merged, &expanded) {
             Ok(config) => Ok(Running { config, left_out }),
             Err(diagnostics) => {
-                let namespaces: Vec<String> = left_out.iter().map(LeftOut::namespace).collect();
+                let namespaces: Vec<String> =
+                    left_out.iter().filter_map(LeftOut::namespace).collect();
                 let named = |mut diagnostic: Diagnostic| {
                     let pack = (namespaces.iter())
                         .find(|namespace| diagnostic.message.contains(&format!("'{namespace}/")));
@@ -732,10 +749,7 @@ impl Layers {
                     for &number in &numbers {
                         contents[number] = Map::from_iter([("schema".into(), SCHEMA.into())]);
                     }
-                    left_out.push(LeftOut {
-                        path: folder,
-                        problems,
-                    });
+                    left_out.push(LeftOut::pack(folder, problems));
                 }
             }
         }
