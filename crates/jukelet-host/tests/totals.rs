@@ -6,11 +6,13 @@
 mod common;
 
 use common::*;
+use jukelet_api::history::List;
 use jukelet_core::history::{self as recorded, Day, Entry, Folded};
 use jukelet_core::storage::{
     Entry as Stored, MemoryStore, Purge, Record, Store, StoreError, Write,
 };
 use jukelet_core::time::Date;
+use jukelet_host::caller::Caller;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use serde_json::{Value as Json, json};
@@ -313,4 +315,106 @@ fn a_fold_the_store_did_not_keep_is_made_again_once() {
         (node.take_log().iter())
             .any(|line| line == "the totals of the history of mia are made again")
     );
+}
+
+/// `history.list` with a period that begins on a date begins where the day index says: a period late in a long
+/// history is reached in one answer. Over a history whose dates go back and forth and that has plays without a date,
+/// every period gives the plays, and counts the plays without a date, that a reading from the first entry gives.
+#[test]
+fn a_period_begins_where_the_day_index_says_with_the_same_plays() {
+    let store = Watched::default();
+    let mut entries = plays(1, 750, "2026-12-01");
+    entries.extend(plays(751, 753, "2026-12-03"));
+    store.record("mia", &entries);
+    let mut node = node_on("index", &store);
+    for _ in 0..3 {
+        node.advance(TICK);
+    }
+    let late = List {
+        profile: "mia".parse().unwrap(),
+        from: Some("2026-12-03".into()),
+        to: None,
+        after: None,
+    };
+    let answer = node.history_list(&Caller::local(), &late).unwrap();
+    let titles: Vec<&str> = answer
+        .plays
+        .iter()
+        .map(|play| play.title.as_str())
+        .collect();
+    assert_eq!(titles, ["Song 751", "Song 752", "Song 753"]);
+    assert_eq!(answer.more_after, None);
+
+    // Dates back and forth, as a clock corrected backwards gives them, and plays without a date.
+    let store = Watched::default();
+    let dates = [
+        Some("2026-12-02"),
+        None,
+        Some("2026-12-04"),
+        Some("2026-12-01"),
+        Some("2026-12-03"),
+        None,
+        Some("2026-12-02"),
+        Some("2026-12-05"),
+    ];
+    let mut entries = Vec::new();
+    let mut played = Vec::new();
+    for (number, date) in (1..).zip(dates.iter().cycle().take(400)) {
+        let output = if number % 3 == 0 { "kitchen" } else { "tab" };
+        entries.push(started(number, output, *date));
+        entries.push(ended(number, 10));
+        played.push((format!("Song {number}"), *date));
+    }
+    store.record("mia", &entries);
+    let mut node = node_on("index-mixed", &store);
+    node.advance(TICK);
+    // And plays after those the fold read, which the index does not know yet.
+    store.record(
+        "mia",
+        &[
+            started(401, "tab", Some("2026-12-02")),
+            started(402, "tab", None),
+        ],
+    );
+    played.push(("Song 401".into(), Some("2026-12-02")));
+    played.push(("Song 402".into(), None));
+    for from in [
+        "2026-11-30",
+        "2026-12-01",
+        "2026-12-02",
+        "2026-12-03",
+        "2026-12-05",
+        "2026-12-06",
+    ] {
+        for to in [None, Some("2026-12-03")] {
+            if to.is_some_and(|to| to < from) {
+                continue;
+            }
+            let mut query = List {
+                profile: "mia".parse().unwrap(),
+                from: Some(from.into()),
+                to: to.map(Into::into),
+                after: None,
+            };
+            let (mut titles, mut undated) = (Vec::new(), 0);
+            loop {
+                let answer = node.history_list(&Caller::local(), &query).unwrap();
+                titles.extend(answer.plays.into_iter().map(|play| play.title));
+                undated += answer.undated.unwrap_or(0);
+                match answer.more_after {
+                    Some(after) => query.after = Some(after),
+                    None => break,
+                }
+            }
+            let expected: Vec<String> = (played.iter())
+                .filter(|(_, date)| {
+                    date.is_some_and(|date| date >= from && to.is_none_or(|to| date <= to))
+                })
+                .map(|(title, _)| title.clone())
+                .collect();
+            assert_eq!(titles, expected, "from {from} to {to:?}");
+            let without = played.iter().filter(|(_, date)| date.is_none()).count() as u64;
+            assert_eq!(undated, without, "from {from} to {to:?}");
+        }
+    }
 }

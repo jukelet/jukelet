@@ -5,7 +5,8 @@
 //! start without its end, as after a power cut, has lost it once the journal has a later start on the same speaker,
 //! where one session plays at a time; the reading looks no further for it then. Since one answer runs on the node's
 //! thread, where a press waits for it, it reads a bounded number of entries for starts and for ends, however long the
-//! history is and wherever the period asked for begins in it.
+//! history is and wherever the period asked for begins in it; a period that begins on a date begins to read where the
+//! day index ([`super::fold`]) says its plays can begin.
 
 use jukelet_api::history::{End, Origin, Play};
 use jukelet_core::history::{self as recorded, Entry, What};
@@ -123,6 +124,13 @@ pub(crate) fn plays(
     // The plays given whose end has not been read yet, by their session.
     let mut open: BTreeMap<RecordId, usize> = BTreeMap::new();
     let mut from = after.map_or(1, |after| after.saturating_add(1));
+    // A period that begins on a date begins where the day index says its plays can begin, which finds what a reading
+    // from the journal's first entry finds, with fewer entries read.
+    if let Some(first) = period.from
+        && let Some(begins) = super::fold::first_position(store, profile, first, after)?
+    {
+        from = from.max(begins);
+    }
     let mut reading = Reading::Starts(0);
     'reading: loop {
         let left = match reading {

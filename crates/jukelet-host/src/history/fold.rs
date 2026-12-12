@@ -7,6 +7,11 @@
 //! the last entry it read. A batch the store does not take changes nothing, and the next fold reads the same entries
 //! again: so an entry counts once in the totals, whatever stops the node, and an entry at or before the record's
 //! position is in them.
+//!
+//! The day index lets `history.list` begin a period where it can begin: at the first position of the starts of a date
+//! within it or after it, of a start without a date, or past what the fold has read. The first position of a date
+//! stays one at or before every play of that date that the journal still holds, whatever is erased after it, so the
+//! index is never wrong for a period, only less useful.
 
 use jukelet_core::history::{self as recorded, Day, Entry, Folded, TOTALS_VERSION};
 use jukelet_core::storage::{Store, StoreError, Write};
@@ -25,6 +30,9 @@ pub(crate) const FOLD_AT_ONCE: u64 = 1_000;
 
 /// The keys of the day index that name a start without a date, before its position.
 const UNDATED: &str = "undated/";
+
+/// How many records of the day index are scanned at once.
+const SCAN_AT_ONCE: usize = 200;
 
 /// The collection of the totals of `profile`'s history: a record a household date, keyed by the date as ISO 8601
 /// writes it.
@@ -179,6 +187,54 @@ pub(crate) fn step(store: &dyn Store, profile: &ConfigKey, limit: u64) -> Result
         value: serde_json::to_vec(&folded).expect("the record of a fold is written as JSON"),
     });
     Ok(step)
+}
+
+/// The position from which a reading of `profile`'s history for a period beginning on `from` finds every play of the
+/// period after `after`, and every start without a date after it, as one from the journal's first entry finds them:
+/// the first position the day index has of a date on or after `from`, or of a start without a date after `after`, or
+/// the first position the fold has not read. None where no fold has read the journal, or its record cannot be read.
+pub(crate) fn first_position(
+    store: &dyn Store,
+    profile: &ConfigKey,
+    from: Date,
+    after: Option<u64>,
+) -> Result<Option<u64>, StoreError> {
+    let folded = match folded(store, profile) {
+        Ok(Some(folded)) => folded,
+        Ok(None) | Err(NotFolded::Unreadable(_)) => return Ok(None),
+        Err(NotFolded::Store(error)) => return Err(error),
+    };
+    let collection = days(profile);
+    let mut first = folded.position.saturating_add(1);
+    let mut key = from.to_string();
+    'dates: loop {
+        let records = store.scan(&collection, &key, SCAN_AT_ONCE)?;
+        for record in &records {
+            if record.key.parse::<Date>().is_err() {
+                break 'dates;
+            }
+            let position = (std::str::from_utf8(&record.value).ok())
+                .and_then(|position| position.parse::<u64>().ok());
+            match position {
+                Some(position) => first = first.min(position),
+                // A first position that cannot be read gives no bound: the reading begins where it would have.
+                None => return Ok(None),
+            }
+        }
+        match records.last() {
+            Some(last) if records.len() == SCAN_AT_ONCE => key = format!("{}\0", last.key),
+            _ => break,
+        }
+    }
+    let after = after.map_or(1, |after| after.saturating_add(1));
+    let next = store.scan(&collection, &undated(after), 1)?;
+    if let Some(position) = (next.first())
+        .and_then(|record| record.key.strip_prefix(UNDATED))
+        .and_then(|position| position.parse::<u64>().ok())
+    {
+        first = first.min(position);
+    }
+    Ok(Some(first))
 }
 
 /// How often the node brings the totals up to date while it runs.
