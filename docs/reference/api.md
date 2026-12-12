@@ -91,7 +91,7 @@ Each scope gives, as far as the user may:
 
 - `read`: views the history and statistics of profiles.
 - `control`: controls playback, and activates the user's own private profiles, never another user's.
-- `administration`: edits screens, series, cards, rules and limits, manages profiles, and administers the node.
+- `administration`: edits screens, series and cards, and administers the node, but for what a person confirms first.
 
 A token that names profiles views and acts as those alone, and manages none. What a token may do is worked out at each
 call from its user as the user is then: a user who loses a permission loses it in its tokens too. A token acts as its
@@ -104,7 +104,9 @@ A call with a token is refused (`confirmation-needed`) for what a person confirm
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
 `counters.reset`, `history.delete`, `station.start-mode`, `station.stop-mode`, `plugin.restart`,
 `node.clear-state-replaced`, `config.history`, `config.revert`, `config.restore`, `config.history-delete`, and an edit
-of the configuration that needs administer. The user makes these signed in.
+of the configuration other than of its `screens`, `templates`, `series`, `collections`, `trees`, `items`, `behaviours`
+and `cards`: rules, limits, modes, scenes and profiles can lift a restriction that binds a listener, and the rest is the
+node's. The user makes these signed in.
 
 `token.list` gives the caller's own tokens, or every user's to one that may administer the node; `token.revoke` ends
 one at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role

@@ -7,8 +7,8 @@
 //! profiles it views and acts as.
 //!
 //! A call made with a token is refused for the operations that a person confirms first (ADR 0023), as each says
-//! ([`crate::Operation::BY_TOKEN`]), and for an edit of the configuration that needs the permission to administer the
-//! node.
+//! ([`crate::Operation::BY_TOKEN`]), and for an edit of the configuration other than of its screens, templates,
+//! series, collections, trees, items, behaviours and cards: rules, limits, modes, profiles and the node's settings.
 //! A token whose user acts as a profile that the token may not act as is refused, rather than acting as another
 //! profile.
 
@@ -39,8 +39,8 @@ pub enum Scope {
     Read,
     /// Control playback, act as profiles and activate the user's own private profiles.
     Control,
-    /// Edit screens, series, cards, rules and limits, manage profiles, and administer the node but for what a person
-    /// confirms first.
+    /// Edit screens, series and cards, and administer the node, but for what a person confirms first: among it an edit of
+    /// rules, limits, modes, profiles or the node's settings.
     Administration,
 }
 

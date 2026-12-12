@@ -5081,7 +5081,7 @@
           },
           {
             "const": "administration",
-            "description": "Edit screens, series, cards, rules and limits, manage profiles, and administer the node but for what a person\nconfirms first.",
+            "description": "Edit screens, series and cards, and administer the node, but for what a person confirms first: among it an edit of\nrules, limits, modes, profiles or the node's settings.",
             "type": "string"
           }
         ]
