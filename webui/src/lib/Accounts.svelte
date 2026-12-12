@@ -16,13 +16,15 @@
 
   let { answer }: Props = $props();
 
+  /** What became of a sign-in: under way or not, or done, for the account it names. */
+  type Outcome = { done: false; text: string } | { done: true; source: string; account: string; who?: string | null };
+
   let sources: api.Source[] = $state([]);
   let notices: api.Notice[] = $state([]);
   let keeps = $state(false);
   let read = $state(false);
   let problem: string | undefined = $state();
-  // What became of the sign-in the page completes: under way, done, or not.
-  let outcome: { text: string; done: boolean } | undefined = $state();
+  let outcome: Outcome | undefined = $state();
   let beginning: string | undefined = $state();
   let left = false;
 
@@ -42,6 +44,17 @@
   const labelOf = (source: string, account: string): string =>
     sources.find((each) => each.source === source)?.accounts.find((each) => each.account === account)?.label ??
     account;
+
+  // The account's label is looked up as the outcome is shown, so that a sign-in completed before the accounts were
+  // read is named by its label once they are.
+  const outcomeText = $derived.by(() => {
+    if (outcome === undefined || !outcome.done) {
+      return outcome?.text;
+    }
+    const who = outcome.who ? ` as ${outcome.who}` : "";
+    const label = labelOf(outcome.source, outcome.account);
+    return `The account “${label}” of the source ${outcome.source} is signed in${who}.`;
+  });
 
   const pause = (milliseconds: number) => new Promise((done) => setTimeout(done, milliseconds));
 
@@ -66,9 +79,7 @@
           return;
         }
         if (completed.state === "signed-in") {
-          const who = completed.who ? ` as ${completed.who}` : "";
-          const label = labelOf(completed.source, completed.account);
-          outcome = { done: true, text: `The account “${label}” of the source ${completed.source} is signed in${who}.` };
+          outcome = { done: true, source: completed.source, account: completed.account, who: completed.who };
           break;
         }
         if (Date.now() - started > 60_000) {
@@ -144,7 +155,7 @@
   </p>
 
   {#if outcome}
-    <p class={["outcome", { done: outcome.done }]} role="status">{outcome.text}</p>
+    <p class={["outcome", { done: outcome.done }]} role="status">{outcomeText}</p>
   {/if}
   {#if problem}
     <p class="problem" role="alert">{problem}</p>
