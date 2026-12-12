@@ -925,6 +925,8 @@ screens:
       folder: { order: 20, explore: simulated-source/sam }
       source: { order: 30, explore: catalogue/sam }
       other: { order: 40, explore: classic-tales/tales }
+series:
+  whole: { name: Whole, recipe: { from: { source: simulated-source, path: \"\" } } }
 trees:
   all:
     roots: [{ key: all, name: All, from: [catalogue/sam] }]
@@ -964,17 +966,19 @@ trees:
     assert_eq!(
         messages,
         [
+            "a pack names a folder or an item of a source, not the whole source: that is the household's library",
             "a pack's tree lists no node of a source's tree: a source's tree is the household's library, and of a source a \
           pack reaches only the items and the containers it names"
         ]
     );
-    // What it explores is said once its trees are put right.
+    // What it explores is said once its trees and its series are put right.
     std::fs::write(
         folder.join("state/packs/nosy/look.yaml"),
         nosy.replace(
             "from: [catalogue/sam]",
             "children: [{ key: a, name: A, items: [itm_00000000000000000000000000] }]",
-        ),
+        )
+        .replace("path: \"\"", "path: sam"),
     )
     .unwrap();
     let running = read(&folder)
