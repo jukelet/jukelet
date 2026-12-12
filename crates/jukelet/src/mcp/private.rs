@@ -58,10 +58,9 @@ pub enum Rule {
     /// profile that no station offers is not asked about, and an answer about one is not given.
     AboutProfile,
     /// As [`Rule::AboutProfile`], and without a profile about the active one of the station its field `station`
-    /// names, or of the node's first station. Such a call is not asked while that profile is private, as the node
-    /// would run it as the private profile (its account, its rules) even if its answer were withheld. The node's
-    /// first station is the configuration's, which no answer names, so without a station the call is not asked while
-    /// any station listens as a private profile.
+    /// names, or of the node's first station, the first that `node.overview` lists. Such a call is not asked while
+    /// that profile is private, as the node would run it as the private profile (its account, its rules) even if its
+    /// answer were withheld.
     AboutActive,
     /// `surface.press`: a press acts as a finger's on the device, for the active profile of the surface's station. It
     /// is not made while that is a private profile, for which it would play with its account, count against its limits
@@ -134,6 +133,9 @@ pub struct Offer {
     pub unnamed: BTreeSet<String>,
     /// Each station by its key: its active profile, its output and its surfaces.
     pub stations: BTreeMap<String, Station>,
+    /// The node's first station, which a call that names none is about: the first that `node.overview` lists, as it
+    /// lists the stations in the order the node keeps them.
+    pub first: Option<String>,
 }
 
 /// A station as the node describes it.
@@ -145,13 +147,11 @@ pub struct Station {
 }
 
 impl Offer {
-    /// Whether a station, or without one any station, listens as a profile that no station offers.
+    /// Whether a station, or without one the node's first, listens as a profile that no station offers.
     fn listens_unnamed(&self, station: Option<&str>) -> bool {
-        let unnamed = |station: &Station| self.unnamed.contains(&station.active);
-        match station {
-            Some(station) => self.stations.get(station).is_some_and(unnamed),
-            None => self.stations.values().any(unnamed),
-        }
+        (station.or(self.first.as_deref()))
+            .and_then(|station| self.stations.get(station))
+            .is_some_and(|station| self.unnamed.contains(&station.active))
     }
 
     /// The station a surface belongs to.
@@ -382,7 +382,9 @@ pub fn refusal(mut problem: Problem, offer: &Offer) -> Problem {
 /// an answer does not say.
 pub fn offered(overview: &Value, mut profiles: impl FnMut(&str) -> Option<Value>) -> Option<Offer> {
     let mut offer = Offer::default();
-    for key in overview["stations"].as_array()? {
+    let stations = overview["stations"].as_array()?;
+    offer.first = stations.first().and_then(Value::as_str).map(str::to_owned);
+    for key in stations {
         let key = key.as_str()?;
         let answer = profiles(key)?;
         for profile in answer["selectable"].as_array()? {
@@ -432,6 +434,7 @@ mod tests {
                 ("kitchen".into(), station("mia", "radio", "shelf")),
             ]
             .into(),
+            first: Some("hall".into()),
         }
     }
 
@@ -605,6 +608,7 @@ mod tests {
                     ),
                 ]
                 .into(),
+                first: Some("hall".into()),
             })
         );
         // A station whose profiles are not said leaves the offer unknown.
@@ -612,8 +616,8 @@ mod tests {
         assert_eq!(super::offered(&json!({}), |_| None), None);
     }
 
-    /// A call without a profile is about the active profile of its station, or of the node's first, which no answer
-    /// names: it is not asked while that may be a private profile, as the node would run it as that profile.
+    /// A call without a profile is about the active profile of its station, or of the node's first: it is not asked
+    /// while that is a private profile, as the node would run it as that profile.
     #[test]
     fn a_call_about_a_private_active_profile_is_not_asked() {
         let asking = |given: Value| before(Rule::AboutActive, &arguments(given), &offered());
@@ -623,6 +627,15 @@ mod tests {
             Some(ACTIVE_NOT_ASKED)
         );
         assert_eq!(asking(json!({})), Some(ACTIVE_NOT_ASKED));
+        // Without a station it is about the first, whatever another station listens as.
+        let mut kitchen_first = offered();
+        kitchen_first.first = Some("kitchen".into());
+        assert_eq!(before(Rule::AboutActive, &Map::new(), &kitchen_first), None);
+        let hall = arguments(json!({ "station": "hall" }));
+        assert_eq!(
+            before(Rule::AboutActive, &hall, &kitchen_first),
+            Some(ACTIVE_NOT_ASKED)
+        );
         assert_eq!(asking(json!({ "station": "kitchen" })), None);
         assert_eq!(asking(json!({ "station": "hall", "profile": "mia" })), None);
         assert_eq!(
