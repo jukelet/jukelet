@@ -834,7 +834,7 @@
           },
           "failed": {
             "default": [],
-            "description": "The plugin instances that failed and do not run now (F-PLG-4): those the node makes anew after a wait and\nthose it gave up on, sources first, then outputs, then surfaces, each in the order of its name. While an\ninstance is here, the items of a source are unavailable and the devices of an output or a surface count as gone.",
+            "description": "The plugin instances that failed and do not run now (F-PLG-4): those the node makes anew after a wait and\nthose it gave up on, sources first, then outputs, then surfaces, then integrations, each in the order of its\nname. While an instance is here, the items of a source are unavailable, the devices of an output or a surface\ncount as gone, and an integration is told nothing.",
             "items": {
               "$ref": "#/components/schemas/FailedInstance"
             },
@@ -1304,7 +1304,7 @@
             "$ref": "#/components/schemas/InstanceKind"
           },
           "name": {
-            "description": "How the configuration names it: a source or an output by its key, a surface by its place among its station's\nsurfaces, as `virtual-surface/1`.",
+            "description": "How the configuration names it: a source, an output or an integration by its key, a surface by its place among\nits station's surfaces, as `virtual-surface/1`.",
             "type": "string"
           },
           "plugin": {
@@ -1312,7 +1312,7 @@
             "type": "string"
           },
           "station": {
-            "description": "The station whose surface it is; none for a source or an output.",
+            "description": "The station whose surface it is; none for a source, an output or an integration.",
             "type": [
               "string",
               "null"

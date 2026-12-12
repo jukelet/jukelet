@@ -53,8 +53,9 @@ pub struct Described {
     #[serde(default)]
     pub requests: Vec<SourceRequests>,
     /// The plugin instances that failed and do not run now (F-PLG-4): those the node makes anew after a wait and
-    /// those it gave up on, sources first, then outputs, then surfaces, each in the order of its name. While an
-    /// instance is here, the items of a source are unavailable and the devices of an output or a surface count as gone.
+    /// those it gave up on, sources first, then outputs, then surfaces, then integrations, each in the order of its
+    /// name. While an instance is here, the items of a source are unavailable, the devices of an output or a surface
+    /// count as gone, and an integration is told nothing.
     #[serde(default)]
     pub failed: Vec<FailedInstance>,
     /// How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as
@@ -111,10 +112,10 @@ pub enum SnapshotKind {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct FailedInstance {
     pub kind: InstanceKind,
-    /// How the configuration names it: a source or an output by its key, a surface by its place among its station's
-    /// surfaces, as `virtual-surface/1`.
+    /// How the configuration names it: a source, an output or an integration by its key, a surface by its place among
+    /// its station's surfaces, as `virtual-surface/1`.
     pub name: String,
-    /// The station whose surface it is; none for a source or an output.
+    /// The station whose surface it is; none for a source, an output or an integration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub station: Option<ConfigKey>,
