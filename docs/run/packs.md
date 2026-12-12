@@ -57,7 +57,8 @@ Should the node give no answer, the pack stays in place, and the node's log says
   `classic-tales/stories`.
 - It does not yet say whether the services have the items, nor whether the node has the capabilities a pack asks for.
 
-When the node's API does not listen on `127.0.0.1:7878`, name it with `--node <host:port>`; when the node is started
-with `--managed <file>`, give the import the same. A node reads no name in
-`packs/` that starts with a dot, so what an import keeps there while it copies, `.import.lock` and `.import-<id>`,
-never stops a node, and a node reads none of it.
+When the node's API does not listen on `127.0.0.1:7878`, name it with `--node <host:port>`, and name only the node that
+runs on the state folder: another node would keep the choices in its own files, which the command notices only
+afterwards. When the node is started with `--managed <file>`, give the import the same. A node reads no name in `packs/`
+that starts with a dot, so what an import keeps there while it copies, `.import.lock` and `.import-<id>`, never stops a
+node, and a node reads none of it.
