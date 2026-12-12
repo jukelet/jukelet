@@ -330,17 +330,19 @@ alongside A4–A6.
   is refused, as the household's rule made from the template would fill it with one of the household's sources, and a
   default would be a plugin that the binding of D368 does not reach. A hole may stand for the whole item, which the
   household gives. Put to the owner, built as recommended in B3.
-- **D472**, **A pack that names folders of the only source** (from the review of B3): a pack's series, collections and
-  items may name any folder of the source they play from, the root excepted, and the household's only source of a
-  plugin is bound without being named, also when the pack names folders of it. An empty `path` or `uri`, the whole
-  source, is refused in a pack. What a pack names at each source is said: by `jukelet pack check`, for each plugin; by
-  the node in its log, when it starts and whenever the files change, with the source the pack plays from; and by
-  `jukelet config check` as notes. The import shows it before it asks (B4). The other choice is that a pack naming
-  folders always needs `packs.<ns>.sources.<plugin>` written by the household, even with one source of the plugin.
-  Reason: a folder a pack names is no more than its author wrote, which the household sees before it puts the pack in
-  place and again in the log, and an explicit binding for every pack with series of a folder would leave out a pack
-  that the household meant to play until it writes what it has only one choice of. Put to the owner, built as
-  recommended in B3.
+- **D472**, **A pack that names folders of the only source** (from the review of B3): decided by the owner on
+  2026-12-12, as built, together with D473. A pack's series, collections and items may name any folder of the source
+  they play from, the root excepted, and the household's only source of a plugin is bound without being named, also
+  when the pack names folders of it; a pack may not name a whole shelf of an account's library, which is refused
+  (D473). An empty `path` or `uri`, the whole source, is refused in a pack. What a pack names at each source is said: by
+  `jukelet pack check`, for each plugin; by the node in its log, when it starts and whenever the files change, with the
+  source the pack plays from; and by `jukelet config check` as notes. The import shows it before it asks (B4). The
+  other choices were that a pack naming folders always needs `packs.<ns>.sources.<plugin>` written by the household,
+  even with one source of the plugin, and, for a shelf, that it is allowed and shown in the node's notes and the
+  import's preview (D473). Reason: a folder a pack names is no more than its author wrote, which the household sees
+  before it puts the pack in place and again in the log, and an explicit binding for every pack with series of a
+  folder would leave out a pack that the household meant to play until it writes what it has only one choice of; a
+  shelf is as much of an account as the whole of a source is of a library.
 - **D473**, **A shelf of an account's library in a pack** (from the re-check of B3): `uri: library/playlists` at the
   household's Spotify source plays every playlist the household's account follows, as much of the account as the whole
   of a source is of a library. Built: the contract with plugins (section 14 of `plugin-api.md`) names a shelf of an
@@ -348,11 +350,11 @@ alongside A4–A6.
   `uri` whose first part is `library`, both fields so that `path:` does not get around it. The core cannot ask a plugin
   which of its roots stand for all of an account, as a pack is checked where no plugin runs, so the words are the
   contract's. Cost: a pack cannot name a folder called `library` at the top of a source without accounts. The other
-  choice: allow a shelf, and show it in the node's notes and the import's preview. Put to the owner, built as
-  recommended. The review of B4 found that refusal to read, for a folder of local files, as if the folder were a shelf:
-  the core still cannot tell which plugins have accounts, as no plugin says so where a pack is checked, so the refusal
-  stays for every source, and its message, the configuration page and the import's page say that the name `library` is
-  the reason.
+  choice: allow a shelf, and show it in the node's notes and the import's preview. Decided by the owner on 2026-12-12
+  with D472, as built. The review of B4 found that refusal to read, for a folder of local files, as if the folder were
+  a shelf: the core still cannot tell which plugins have accounts, as no plugin says so where a pack is checked, so the
+  refusal stays for every source, and its message, the configuration page and the import's page say that the name
+  `library` is the reason.
 - **D474**, **Who writes the managed file during an import**: the import never does. A source chosen with `--source` and
   the profiles attached with `--attach` go to the node that runs on the state folder as one `config.change`, which
   writes them with the audit trail, once the pack is in place, as the node checks a change with the packs on disk; where
