@@ -87,7 +87,7 @@ jukelet: A deletion of history does not reach, and these still say what the prof
 ";
 
 pub fn delete(asked: &Asked) -> Said {
-    let mut entries = 0;
+    let (mut entries, mut days) = (0, 0);
     let mut after: Option<u64> = None;
     loop {
         let mut body = serde_json::json!({ "profile": asked.profile });
@@ -107,15 +107,18 @@ pub fn delete(asked: &Asked) -> Said {
         let part = match part {
             Ok(part) => part,
             // What the parts before deleted stays deleted.
-            Err(problem) if entries > 0 => {
+            Err(problem) if entries > 0 || days > 0 => {
                 return failed(&format!(
-                    "{problem}; {entries} entries of the history of {} were deleted before, the rest was not",
-                    asked.profile
+                    "{problem}; {entries} entries of the history of {} and the totals of {} were deleted before, \
+                     the rest was not",
+                    asked.profile,
+                    count_of_days(days)
                 ));
             }
             Err(problem) => return failed(&problem),
         };
         entries += part.entries;
+        days += part.days.unwrap_or(0);
         match part.more_after {
             // A node that answers a position it was already asked after would be asked the same for ever.
             Some(more) if after.is_some_and(|after| more <= after) => {
@@ -134,20 +137,34 @@ pub fn delete(asked: &Asked) -> Said {
         (None, Some(to)) => format!(" up to {to}"),
         (Some(from), Some(to)) => format!(" from {from} to {to}"),
     };
-    let out = match entries {
-        0 => format!(
-            "The history of {}{period} had nothing to delete.\n",
-            asked.profile
+    let profile = &asked.profile;
+    let out = match (entries, days) {
+        (0, 0) => format!("The history of {profile}{period} had nothing to delete.\n"),
+        (entries, 0) => format!(
+            "The history of {profile}{period} is deleted: {entries} entries, a start and an end of each play.\n"
         ),
-        entries => format!(
-            "The history of {}{period} is deleted: {entries} entries, a start and an end of each play.\n",
-            asked.profile
+        (0, days) => format!(
+            "The history of {profile}{period} is deleted: it had no plays left, and the totals of {} were deleted.\n",
+            count_of_days(days)
+        ),
+        (entries, days) => format!(
+            "The history of {profile}{period} is deleted: {entries} entries, a start and an end of each play, and \
+             the totals of {}.\n",
+            count_of_days(days)
         ),
     };
     Said {
         out,
         notes: NOT_DELETED.into(),
         ..Said::default()
+    }
+}
+
+/// A number of days, in words.
+fn count_of_days(days: u64) -> String {
+    match days {
+        1 => "1 day".into(),
+        days => format!("{days} days"),
     }
 }
 

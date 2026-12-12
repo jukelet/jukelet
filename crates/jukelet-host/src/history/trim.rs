@@ -21,9 +21,10 @@
 //! weekends only, confirms the date over some days. The first trim of a store, which has no date kept, is not held
 //! back.
 //!
-//! A trim takes the totals of the history with its plays (ADR 0017): it erases no play the fold has not read, so that
+//! Both take the totals of the history with its plays (ADR 0017): a trim erases no play the fold has not read, so that
 //! each counts in the totals before its detail goes, and erases the totals of the days before those the household
-//! keeps.
+//! keeps; a deletion erases the totals of the days it deletes, so that the totals never hold more than the history
+//! does.
 //!
 //! Both run on the node's thread, where a press waits for them, so each reads and erases a bounded part of a journal
 //! at a time: trimming goes on at the next step, a deletion at the next call.
@@ -480,21 +481,54 @@ enum Day {
 /// One part of a deletion of a profile's history.
 #[derive(Debug, Default)]
 pub(crate) struct Deletion {
-    /// The erasures, and the record naming the profile taken away where the whole history is gone.
+    /// The erasures, of the plays and of their totals, and the records naming the profile and its fold taken away
+    /// where the whole history is gone.
     pub(crate) writes: Vec<Write>,
     /// How many entries the erasures take away.
     pub(crate) entries: u64,
+    /// How many days' totals they take away.
+    pub(crate) days: u64,
+    /// How many other records they take away or write again: of the day index, and of the fold's plays whose ends it
+    /// waits for.
+    pub(crate) records: u64,
     /// The position to go on after, when the history may hold more of what is deleted.
     pub(crate) more_after: Option<u64>,
     /// Whether the history is gone whole, with the record naming the profile.
     pub(crate) gone: bool,
 }
 
-/// One part of the deletion of `profile`'s history: of the plays that started in `period`, starts and ends, or of
-/// all of it for a period of every date, after the position `after` an earlier part gave. A part reads at most
-/// [`ENTRIES_AT_ONCE`] entries, and for a period at most [`ENDS_AHEAD`] more for the ends of the plays it deletes. A
-/// play whose end comes later keeps it, which a reader passes over. A play without a date is in no period: only the
-/// deletion of every date takes it.
+impl Deletion {
+    /// Whether the part erased anything, which a purge then owes the household (ADR 0040).
+    pub(crate) fn erased(&self) -> bool {
+        self.entries > 0 || self.days > 0 || self.records > 0
+    }
+}
+
+/// What a part of a deletion erases of a journal.
+struct Part {
+    writes: Vec<Write>,
+    entries: u64,
+    /// The position to go on after, when the journal may hold more of what is deleted.
+    more_after: Option<u64>,
+    /// The positions the part went through: the first it may have erased and the last it read.
+    from: u64,
+    through: u64,
+}
+
+/// One part of the deletion of `profile`'s history: of the plays that started in `period`, starts and ends, or of all
+/// of it for a period of every date, after the position `after` an earlier part gave, and of their totals (ADR 0017). A
+/// part reads at most [`ENTRIES_AT_ONCE`] entries, and for a period at most [`ENDS_AHEAD`] more for the ends of the
+/// plays it deletes. A play whose end comes later keeps it, which a reader passes over. A play without a date is in no
+/// period: only the deletion of every date takes it.
+///
+/// Every part erases the totals of the period's days, at most [`TOTALS_AT_ONCE`](fold::TOTALS_AT_ONCE) of them, and the
+/// fold's plays of those days whose ends it waits for, so that the totals never hold more than the history still does,
+/// also where the fold runs between two parts or the deletion stops half-way. A part that leaves totals to erase
+/// answers a position to go on after, past what it read. The day index of the dates whose first plays a part erased
+/// goes once the deletion has read the journal to its end; until then a single record of them, of the latest date,
+/// begins where the next part reads, so that the index bounds where their plays that are left begin and names one date
+/// of them alone. The last part of a whole history takes away every record of its totals and index, then the record of
+/// its fold, and the record naming the profile last.
 pub(crate) fn delete(
     store: &dyn Store,
     profile: &ConfigKey,
@@ -502,35 +536,135 @@ pub(crate) fn delete(
     after: Option<u64>,
 ) -> Result<Deletion, StoreError> {
     let journal = recorded::journal(profile);
-    if period.every() {
-        // What came before an earlier part is gone already: the history is read from its beginning.
-        let entries = store.read(&journal, 0, ENTRIES_AT_ONCE as usize)?;
-        let entries_read = entries.len() as u64;
-        let whole = entries_read < ENTRIES_AT_ONCE;
-        let before = match whole {
-            true => store.last(&journal)? + 1,
-            false => entries.last().map_or(0, |last| last.position + 1),
-        };
-        let mut writes = vec![Write::Erase {
-            journal,
-            from: 0,
-            before,
-        }];
-        if whole {
-            writes.push(Write::Delete {
-                collection: recorded::PROFILES.into(),
-                key: profile.to_string(),
-            });
-        }
-        return Ok(Deletion {
-            writes,
-            entries: entries_read,
-            more_after: (!whole).then(|| before - 1),
-            gone: whole,
+    let every = period.every();
+    let part = match every {
+        true => whole_part(store, &journal)?,
+        false => period_part(store, &journal, period, after)?,
+    };
+    let journal_done = part.more_after.is_none();
+    let mut deletion = Deletion {
+        writes: part.writes,
+        entries: part.entries,
+        ..Deletion::default()
+    };
+
+    // The totals of the period's days.
+    let first = period
+        .from
+        .map_or_else(String::new, |from| from.to_string());
+    let held = |key: &str| {
+        every
+            || key
+                .parse::<Date>()
+                .is_ok_and(|date| period.holds(Some(&date)))
+    };
+    let (totals, more_totals) = fold::totals_within(store, profile, &first, held)?;
+    deletion.days = totals.len() as u64;
+    for key in totals {
+        deletion.writes.push(Write::Delete {
+            collection: fold::totals(profile),
+            key,
         });
     }
+
+    // The day index of the dates and of the starts without a date that the part went through.
+    let mut latest: Option<Date> = None;
+    for indexed in fold::index_within(store, profile, &first, held)? {
+        let through = indexed.position.is_none_or(|position| {
+            position >= part.from && (journal_done || position <= part.through)
+        });
+        if !through {
+            continue;
+        }
+        if !journal_done && let Some(date) = indexed.date {
+            latest = latest.max(Some(date));
+        }
+        deletion.records += 1;
+        deletion.writes.push(Write::Delete {
+            collection: fold::days(profile),
+            key: indexed.key,
+        });
+    }
+    if let (Some(more_after), Some(latest)) = (part.more_after, latest) {
+        deletion.writes.push(Write::Put {
+            collection: fold::days(profile),
+            key: latest.to_string(),
+            value: (more_after + 1).to_string().into_bytes(),
+        });
+    }
+
+    // The fold's plays of the period whose ends it waits for: an end that comes after counts no time.
+    let gone = every && journal_done && !more_totals;
+    match fold::folded(store, profile) {
+        Ok(Some(mut folded)) if !gone => {
+            let open = folded.open.len();
+            (folded.open).retain(|opened| !period.holds(opened.date().as_ref()));
+            if folded.open.len() < open {
+                deletion.records += (open - folded.open.len()) as u64;
+                deletion.writes.push(Write::Put {
+                    collection: fold::FOLDED.into(),
+                    key: profile.to_string(),
+                    value: serde_json::to_vec(&folded)
+                        .expect("the record of a fold is written as JSON"),
+                });
+            }
+        }
+        Ok(_) | Err(NotFolded::Unreadable(_)) => {}
+        Err(NotFolded::Store(error)) => return Err(error),
+    }
+    if gone {
+        deletion.writes.extend([
+            Write::Delete {
+                collection: fold::FOLDED.into(),
+                key: profile.to_string(),
+            },
+            Write::Delete {
+                collection: recorded::PROFILES.into(),
+                key: profile.to_string(),
+            },
+        ]);
+        deletion.gone = true;
+    }
+    // Totals left to erase: the next part goes on after what this one read, and after the position it was asked for.
+    deletion.more_after = part
+        .more_after
+        .or_else(|| more_totals.then(|| part.through.max(after.map_or(0, |after| after + 1))));
+    Ok(deletion)
+}
+
+/// A part of the deletion of a whole history: the first [`ENTRIES_AT_ONCE`] entries left, read from its beginning, as
+/// what came before an earlier part is gone already.
+fn whole_part(store: &dyn Store, journal: &str) -> Result<Part, StoreError> {
+    let entries = store.read(journal, 0, ENTRIES_AT_ONCE as usize)?;
+    let entries_read = entries.len() as u64;
+    let whole = entries_read < ENTRIES_AT_ONCE;
+    let before = match whole {
+        true => store.last(journal)? + 1,
+        false => entries.last().map_or(0, |last| last.position + 1),
+    };
+    Ok(Part {
+        writes: vec![Write::Erase {
+            journal: journal.into(),
+            from: 0,
+            before,
+        }],
+        entries: entries_read,
+        more_after: (!whole).then(|| before - 1),
+        from: 0,
+        through: before - 1,
+    })
+}
+
+/// A part of the deletion of the plays of `period`: the starts in it among [`ENTRIES_AT_ONCE`] entries after `after`,
+/// with their ends among them or among the [`ENDS_AHEAD`] entries after them.
+fn period_part(
+    store: &dyn Store,
+    journal: &str,
+    period: Period,
+    after: Option<u64>,
+) -> Result<Part, StoreError> {
     let from = after.map_or(0, |after| after + 1);
-    let entries = store.read(&journal, from, ENTRIES_AT_ONCE as usize)?;
+    let entries = store.read(journal, from, ENTRIES_AT_ONCE as usize)?;
     let mut erased = BTreeSet::new();
     let mut open: BTreeSet<RecordId> = BTreeSet::new();
     for entry in &entries {
@@ -552,13 +686,13 @@ pub(crate) fn delete(
             }
         }
     }
-    let more_after = match entries.len() as u64 == ENTRIES_AT_ONCE {
-        true => entries.last().map(|last| last.position),
-        false => None,
-    };
+    let through = entries
+        .last()
+        .map_or(after.unwrap_or(0), |last| last.position);
+    let more_after = (entries.len() as u64 == ENTRIES_AT_ONCE).then_some(through);
     // The ends of the plays deleted that come after what was read.
     if let Some(last) = more_after {
-        let ahead = store.read(&journal, last + 1, ENDS_AHEAD as usize)?;
+        let ahead = store.read(journal, last + 1, ENDS_AHEAD as usize)?;
         for entry in ahead {
             if open.is_empty() {
                 break;
@@ -574,18 +708,19 @@ pub(crate) fn delete(
             }
         }
     }
-    Ok(Deletion {
+    Ok(Part {
         entries: erased.len() as u64,
         writes: ranges(&erased)
             .into_iter()
             .map(|(from, before)| Write::Erase {
-                journal: journal.clone(),
+                journal: journal.into(),
                 from,
                 before,
             })
             .collect(),
         more_after,
-        gone: false,
+        from,
+        through,
     })
 }
 
@@ -719,6 +854,19 @@ mod tests {
         step
     }
 
+    fn deleted(store: &mut MemoryStore, period: Period, after: Option<u64>) -> Deletion {
+        let part = delete(store, &mia(), period, after).unwrap();
+        store.apply(part.writes.clone()).unwrap();
+        part
+    }
+
+    fn period(from: &str, to: &str) -> Period {
+        Period {
+            from: Some(date(from)),
+            to: Some(date(to)),
+        }
+    }
+
     /// The trim erases no entry the fold has not read, so that every play counts in the totals before it goes; where
     /// the fold waits for a rebuild, or its record cannot be read, it trims as the household says.
     #[test]
@@ -825,5 +973,135 @@ mod tests {
         assert!(keys(&store, recorded::PROFILES).is_empty());
         assert!(keys(&store, fold::FOLDED).is_empty());
         assert!(keys(&store, &fold::days(&mia())).is_empty());
+    }
+
+    /// A deletion of a period takes its totals, its day index and the fold's open plays of its days with its plays,
+    /// and leaves those of other days.
+    #[test]
+    fn a_deletion_of_a_period_takes_its_totals() {
+        let mut store = MemoryStore::default();
+        append(&mut store, &plays(1, 2, "2026-12-01"));
+        append(&mut store, &plays(3, 4, "2026-12-02"));
+        append(&mut store, &[started(5, "kitchen", Some("2026-12-02"))]);
+        append(&mut store, &plays(6, 6, "2026-12-03"));
+        fold(&mut store, 1_000, 1);
+
+        let part = deleted(&mut store, period("2026-12-02", "2026-12-02"), None);
+        assert_eq!((part.entries, part.days, part.records), (5, 1, 2));
+        assert!(part.erased() && part.more_after.is_none() && !part.gone);
+        assert_eq!(
+            keys(&store, &fold::totals(&mia())),
+            ["2026-12-01", "2026-12-03"]
+        );
+        assert_eq!(
+            keys(&store, &fold::days(&mia())),
+            ["2026-12-01", "2026-12-03"]
+        );
+        assert!(open(&store).is_empty());
+    }
+
+    /// A deletion in parts erases the period's totals in every part, also those the fold makes between them, and keeps
+    /// the day index a bound of where the period's plays that are left begin, until the last part takes it.
+    #[test]
+    fn a_deletion_in_parts_keeps_the_totals_no_more_than_the_history() {
+        let mut store = MemoryStore::default();
+        append(&mut store, &plays(1, 300, "2026-12-01"));
+        append(&mut store, &plays(301, 700, "2026-12-02"));
+        append(&mut store, &plays(701, 800, "2026-12-03"));
+        fold(&mut store, 1_000, 1);
+
+        let part = deleted(&mut store, period("2026-12-01", "2026-12-02"), None);
+        assert_eq!(
+            (part.entries, part.days, part.more_after),
+            (1_000, 2, Some(1_000))
+        );
+        assert!(keys(&store, &fold::totals(&mia())).is_empty());
+        assert_eq!(keys(&store, &fold::days(&mia())), ["2026-12-02"]);
+        let bound = store.get(&fold::days(&mia()), "2026-12-02").unwrap();
+        assert_eq!(bound.as_deref(), Some(&b"1001"[..]));
+
+        // The fold goes on between the parts, and counts the period's plays left again.
+        fold(&mut store, 1_000, 2);
+        assert_eq!(
+            keys(&store, &fold::totals(&mia())),
+            ["2026-12-02", "2026-12-03"]
+        );
+        let part = deleted(
+            &mut store,
+            period("2026-12-01", "2026-12-02"),
+            part.more_after,
+        );
+        assert_eq!((part.entries, part.days, part.more_after), (400, 1, None));
+        assert_eq!(keys(&store, &fold::totals(&mia())), ["2026-12-03"]);
+        assert_eq!(keys(&store, &fold::days(&mia())), ["2026-12-03"]);
+        assert_eq!(positions(&store), (1_401..=1_600).collect::<Vec<_>>());
+    }
+
+    /// A period whose plays the trim erased still has its totals: a part takes at most a thousand days of them, owes a
+    /// purge for them alone, and answers a position to go on after that grows from part to part.
+    #[test]
+    fn a_deletion_of_totals_alone_goes_on_in_parts() {
+        let mut store = MemoryStore::default();
+        append(&mut store, &plays(1, 1, "2026-12-03"));
+        fold(&mut store, 1_000, 1);
+        let first = date("2020-01-01").days();
+        let old: Vec<Write> = (0..1_500)
+            .map(|day| Write::Put {
+                collection: fold::totals(&mia()),
+                key: Date::from_days(first + day).to_string(),
+                value: b"{}".to_vec(),
+            })
+            .collect();
+        store.apply(old).unwrap();
+        let years = Period {
+            from: None,
+            to: Some(date("2024-12-31")),
+        };
+
+        let part = deleted(&mut store, years, None);
+        assert_eq!((part.entries, part.days), (0, 1_000));
+        assert!(part.erased());
+        let after = part.more_after.expect("totals are left");
+        let part = deleted(&mut store, years, Some(after));
+        assert_eq!((part.entries, part.days, part.more_after), (0, 500, None));
+        assert_eq!(keys(&store, &fold::totals(&mia())), ["2026-12-03"]);
+
+        let part = deleted(&mut store, years, None);
+        assert!(!part.erased(), "nothing is left to delete: {part:?}");
+    }
+
+    /// A whole history goes with all its totals and its index, and the records of its fold and its name go with the
+    /// last part, also where the record of the fold cannot be read.
+    #[test]
+    fn a_whole_history_goes_with_its_totals_and_then_its_name() {
+        let mut store = MemoryStore::default();
+        name(&mut store);
+        append(&mut store, &plays(1, 600, "2026-12-01"));
+        append(&mut store, &[started(601, "tab", None), ended(601)]);
+        fold(&mut store, 1_000, 2);
+        store
+            .apply(vec![Write::Put {
+                collection: fold::FOLDED.into(),
+                key: "mia".into(),
+                value: b"not a record".to_vec(),
+            }])
+            .unwrap();
+
+        let part = deleted(&mut store, Period::default(), None);
+        assert_eq!(
+            (part.entries, part.days, part.more_after),
+            (1_000, 1, Some(1_000))
+        );
+        assert!(!part.gone);
+        assert_eq!(keys(&store, recorded::PROFILES), ["mia"]);
+        assert_eq!(keys(&store, fold::FOLDED), ["mia"]);
+        let part = deleted(&mut store, Period::default(), part.more_after);
+        assert_eq!((part.entries, part.more_after), (202, None));
+        assert!(part.gone);
+        for collection in [fold::totals(&mia()), fold::days(&mia())] {
+            assert!(keys(&store, &collection).is_empty(), "{collection}");
+        }
+        assert!(keys(&store, fold::FOLDED).is_empty());
+        assert!(keys(&store, recorded::PROFILES).is_empty());
     }
 }

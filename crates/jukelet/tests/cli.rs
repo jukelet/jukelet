@@ -1401,8 +1401,8 @@ fn history_lists_and_exports_a_profiles_plays_page_by_page() {
     );
 }
 
-/// `history delete` needs --yes before it asks the node; it says how much the node deleted and what still holds it,
-/// stops at a node that does not read on, and says a refusal.
+/// `history delete` needs --yes before it asks the node; it says how much the node deleted, of the plays and of their
+/// totals, and what still holds it, stops at a node that does not read on, and says a refusal.
 #[test]
 fn history_delete_needs_yes_and_says_what_was_deleted_and_what_was_not() {
     let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -1428,7 +1428,7 @@ fn history_delete_needs_yes_and_says_what_was_deleted_and_what_was_not() {
     let node = answering(&[(
         "/api/v1/commands/history.delete",
         "200 OK",
-        r#"{"entries":4}"#,
+        r#"{"entries":4,"days":3}"#,
     )]);
     let asked = [
         "history",
@@ -1447,13 +1447,43 @@ fn history_delete_needs_yes_and_says_what_was_deleted_and_what_was_not() {
     assert_eq!(code, Some(0), "{notes}");
     assert_eq!(
         out,
-        "The history of mia from 2026-12-01 to 2026-12-03 is deleted: 4 entries, a start and an end of each play.\n"
+        "The history of mia from 2026-12-01 to 2026-12-03 is deleted: 4 entries, a start and an end of each play, and \
+         the totals of 3 days.\n"
     );
     assert!(
         notes.contains("- the backups made with jukeletd backup and the exports")
             && notes.contains("the log of the rules")
             && notes.contains("how many entries the history ever had"),
         "{notes}"
+    );
+
+    // A period whose plays the household's retention erased has only its totals left.
+    let totals = answering(&[(
+        "/api/v1/commands/history.delete",
+        "200 OK",
+        r#"{"entries":0,"days":1}"#,
+    )]);
+    let (code, out, notes) = jukelet(
+        here,
+        &[
+            "history",
+            "delete",
+            "--profile",
+            "mia",
+            "--from",
+            "2025-12-01",
+            "--to",
+            "2025-12-01",
+            "--yes",
+            "--node",
+            &totals,
+        ],
+    );
+    assert_eq!(code, Some(0), "{notes}");
+    assert_eq!(
+        out,
+        "The history of mia from 2025-12-01 to 2025-12-01 is deleted: it had no plays left, and the totals of 1 day \
+         were deleted.\n"
     );
 
     let stuck = answering(&[(

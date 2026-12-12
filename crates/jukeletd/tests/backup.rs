@@ -745,9 +745,10 @@ fn plays(profile: &str, days: i64, count: usize, first: usize) -> Vec<Write> {
 }
 
 /// The copies that the tests of deletions put back, and the state the node ended with, made once for them all by a node
-/// that ran on a made-up household: mia and sam each played two songs on each of the three days before the present
-/// one. `before` was taken first; then the plays of mia on the second day before the present one were deleted, `between`
-/// was taken, the whole history of sam was deleted, and `after` was taken, which is the state the node ended with.
+/// that ran on a made-up household: mia and sam each played two songs on each of the three days before the present one.
+/// Once the node had folded their histories into totals, `before` was taken; then the plays of mia on the second day
+/// before the present one were deleted, `between` was taken, the whole history of sam was deleted, and `after` was
+/// taken, which is the state the node ended with.
 struct Deletions {
     /// The state folder of the node, which was killed: one test alone puts a copy back into it.
     state: PathBuf,
@@ -788,6 +789,30 @@ fn deletions() -> &'static Deletions {
         drop(store);
 
         let (node, address) = serving(&file, &state);
+        // The node folds the histories into their totals as it starts, one history at a tick: the copies are taken
+        // once it has folded both, so that each holds the totals of the plays it holds.
+        let totals = || -> i64 {
+            let connection = rusqlite::Connection::open_with_flags(
+                state.join("state.db"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )
+            .unwrap();
+            connection
+                .query_row(
+                    "SELECT count(*) FROM records WHERE collection IN ('history-totals/mia', 'history-totals/sam')",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let started = Instant::now();
+        while totals() < 6 {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "the node folds the histories as it starts"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let back_up = |name: &str| {
             let to = folder.join(name);
             let taken = jukeletd(
@@ -810,10 +835,10 @@ fn deletions() -> &'static Deletions {
             "history.delete",
             &format!(r#"{{"profile":"mia","from":"{deleted_day}","to":"{deleted_day}"}}"#),
         );
-        assert_eq!(deleted, r#"{"entries":4}"#);
+        assert_eq!(deleted, r#"{"days":1,"entries":4}"#);
         let between = back_up("between.db");
         let deleted = command(&address, "history.delete", r#"{"profile":"sam"}"#);
-        assert_eq!(deleted, r#"{"entries":12}"#);
+        assert_eq!(deleted, r#"{"days":3,"entries":12}"#);
         let after = back_up("after.db");
         drop(node);
         Deletions {

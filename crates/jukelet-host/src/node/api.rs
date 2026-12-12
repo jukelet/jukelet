@@ -1123,10 +1123,11 @@ impl Node {
         })
     }
 
-    /// `history.delete`: deletes a part of a profile's history, of a period or whole (F-STAT-5, NF-PRIV-1), in one batch
-    /// with what the deletion owes: its entry in the audit trail, so that a deletion the trail does not take is not
-    /// made, a purge, and the replacement of the automatic snapshots taken before. The core is told, so that a play of
-    /// the profile that plays now is recorded no further.
+    /// `history.delete`: deletes a part of a profile's history, of a period or whole, with the totals of its days
+    /// (F-STAT-5, NF-PRIV-1, ADR 0017), in one batch with what the deletion owes: its entry in the audit trail, so that
+    /// a deletion the trail does not take is not made, a purge, also for a part that erased only totals, and the
+    /// replacement of the automatic snapshots taken before. The core is told, so that a play of the profile that plays
+    /// now is recorded no further.
     ///
     /// Every part has an entry in the trail but one that goes on from the deletion the node made last, in this run:
     /// asked by the same caller, of the same profile and period, after the very position the node answered to an
@@ -1197,8 +1198,9 @@ impl Node {
             batch.push(entry);
             audited = Some(at);
         }
+        let erased = part.erased();
         batch.extend(part.writes);
-        if part.entries > 0 {
+        if erased {
             // Under a key of its own, so that a replacement already under way takes no record of a later part away.
             let (id, reserved) = self.core.record_id(jukelet_domain::id::RecordKind::Event);
             batch.extend(reserved);
@@ -1228,7 +1230,7 @@ impl Node {
             to: period.to,
             gone: part.gone,
         });
-        if part.entries > 0 {
+        if erased {
             self.owe_purge();
         }
         self.keeping.deleting = (part.more_after).map(|after| history_trim::Deleting {
@@ -1241,6 +1243,7 @@ impl Node {
         });
         Ok(Deleted {
             entries: part.entries,
+            days: (part.days > 0).then_some(part.days),
             more_after: part.more_after,
         })
     }

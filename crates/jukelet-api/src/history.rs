@@ -41,21 +41,22 @@ impl Operation for List {
     type Output = Listened;
 }
 
-/// `history.delete`: delete what a profile listened to, of a period or whole (F-STAT-5, NF-PRIV-1). `from` and `to`
-/// are household dates as in `history.list`, and a play goes with the period it started in, its start and its end; an
-/// end that comes more than 500 entries after the last entry a part reads stays, and a reader passes it over. A play
-/// without a date is in no period, and only a deletion without one takes it. A deletion without a period takes the
-/// whole history, and with it the record that the profile has one; a play of the profile that is playing now is
-/// recorded no further. The history of a profile the configuration no longer has may be deleted too.
+/// `history.delete`: delete what a profile listened to, of a period or whole, and the totals of those days (F-STAT-5,
+/// NF-PRIV-1, ADR 0017). `from` and `to` are household dates as in `history.list`, and a play goes with the period it
+/// started in, its start and its end; an end that comes more than 500 entries after the last entry a part reads stays,
+/// and a reader passes it over. A play without a date is in no period, and only a deletion without one takes it. A
+/// deletion without a period takes the whole history and all its totals, and with them the record that the profile has
+/// one; a play of the profile that is playing now is recorded no further. The history of a profile the configuration
+/// no longer has may be deleted too.
 ///
-/// One call deletes a bounded part, so that it holds the node for a short time: a call that leaves more to delete
-/// answers where to go on, and the next call asks with `after`. Each part is written to the store in one batch, with
-/// its entry in the audit trail (the profile and the period, never what was deleted), that a purge is owed, and that
-/// the automatic snapshots taken before it are to be replaced. A part that goes on from the call before it, by the same
-/// caller, after the position that call answered, within a minute, needs no entry of its own; every other call has
-/// one. The node purges once it is idle, or at its next start for a large database; until then what was deleted may be
-/// read back from the database file. Backups and exports made before keep what they hold: whoever deletes a history
-/// deletes those too.
+/// One call deletes a bounded part, so that it holds the node for a short time: a call that leaves more to delete, of
+/// the plays or of their totals, answers where to go on, and the next call asks with `after`. Each part is written to
+/// the store in one batch, with its entry in the audit trail (the profile and the period, never what was deleted), that
+/// a purge is owed, and that the automatic snapshots taken before it are to be replaced. A part that goes on from the
+/// call before it, by the same caller, after the position that call answered, within a minute, needs no entry of its
+/// own; every other call has one. The node purges once it is idle, or at its next start for a large database; until
+/// then what was deleted may be read back from the database file. Backups and exports made before keep what they hold:
+/// whoever deletes a history deletes those too.
 ///
 /// Whoever may correct the profile's progress and counters may delete its history: an administrator, a member, or a
 /// program on the node's machine, of a profile whose history it may view or a private profile of its own. Any other
@@ -90,6 +91,9 @@ impl Operation for Delete {
 pub struct Deleted {
     /// How many entries of the history this part deleted: a play is a start and an end.
     pub entries: u64,
+    /// How many days' totals this part deleted; missing where it deleted none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u64>,
     /// The position to ask `after` to go on from, when the history may hold more of what is deleted. Missing when the
     /// deletion is done.
     #[serde(default, skip_serializing_if = "Option::is_none")]
