@@ -905,11 +905,8 @@ pub fn defined(
                         // A plugin refused already is not said again as a source that is not there, wherever the
                         // templates put it.
                         .filter(|problem| {
-                            !(unrequired.iter()).any(|source| {
-                                problem
-                                    .message
-                                    .starts_with(&format!("there is no source '{source}'"))
-                            })
+                            !(unrequired.iter())
+                                .any(|source| problem.message == in_pack(&super::no_source(source)))
                         })
                         .filter_map(|problem| placed(&sampled, problem)),
                 );
@@ -1119,24 +1116,27 @@ pub fn validate(document: &Document) -> Vec<Problem> {
 
 /// A message of the validation of a pack as it is said of a pack: what names a source otherwise than a pack does.
 fn in_pack(message: &str) -> String {
-    let named = |prefix: &str| {
-        let rest = message.strip_prefix(prefix)?;
-        let (name, after) = rest.split_once('\'')?;
-        after.is_empty().then_some(name)
-    };
-    if let Some(name) = named("there is no source or tree '") {
+    if let Some(name) = name_in(message, |name| super::no_source_or_tree(name)) {
         return format!(
             "there is no tree '{name}' in the pack: a pack explores only its own trees, as a source's tree is the \
              household's library"
         );
     }
-    if let Some(name) = named("there is no source '") {
+    if let Some(name) = name_in(message, |name| super::no_source(name)) {
         return format!(
             "there is no source '{name}': a pack names a source only as the plugin of an item or a container it \
              writes, one it requires"
         );
     }
     String::from(message)
+}
+
+/// The name in `message` if it is what `said` says of a name, and nothing otherwise.
+fn name_in(message: &str, said: fn(&str) -> String) -> Option<&str> {
+    const NAME: char = '\u{0}';
+    let wording = said(&String::from(NAME));
+    let (before, after) = wording.split_once(NAME)?;
+    message.strip_prefix(before)?.strip_suffix(after)
 }
 
 /// What is wrong with the list of what a pack provides: an entity it names that the pack does not define.
