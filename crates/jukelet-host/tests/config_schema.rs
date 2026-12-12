@@ -184,6 +184,11 @@ fn what_the_node_runs_the_schema_allows() {
                 },
             },
         }),
+        // The household's source a pack plays from, by the plugin the pack names.
+        json!({
+            "sources": { "pods": { "plugin": "podcasts" }, "feeds": { "plugin": "podcasts" } },
+            "packs": { "classic-tales": { "sources": { "podcasts": "pods" } } },
+        }),
         // A key's gestures: one action, and a list of steps.
         json!({
             "screens": { "stories": { "placements": { "sam": { "gestures": {

@@ -669,6 +669,478 @@ screens:
     );
 }
 
+/// A pack that plays a story and a series from a source of the plugin it requires, which a mode of it shows.
+const PLAYING: &str = "\
+schema: 1
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: simulated-source, path: sam/1 } }
+      more: { order: 20, series: sam }
+series:
+  sam: { name: Fireman Sam, recipe: { from: { source: simulated-source, path: sam } } }
+modes:
+  quiet:
+    name: Quiet
+    screens: [stories]
+";
+
+/// The manifest of a pack that requires the simulated source.
+const REQUIRING: &str = "\
+schema: 1
+id: classic-tales
+name: { en: Classic fairy tales }
+version: 1.0.0
+requires:
+  plugins:
+    - { id: simulated-source }
+";
+
+/// A household with a deck and a source of the simulated plugin, which goes on where a story was left.
+const WITH_A_SOURCE: &str = "\
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Family, home: music }
+screens:
+  music: { name: Music }
+behaviours:
+  core.resume: true
+";
+
+/// The household's source that the pack's items and series play from, as the node runs it.
+fn played_from(layers: &Layers) -> (String, String) {
+    let effective = layers.effective().unwrap();
+    let document = effective.document();
+    let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+    (
+        text(&document["screens"]["classic-tales/stories"]["placements"]["sam"]["item"]["source"]),
+        text(&document["series"]["classic-tales/sam"]["recipe"]["from"]["source"]),
+    )
+}
+
+/// A pack's rule template that plays a story by default, and its mode's rule made from it with another.
+const WAKE: &str = "\
+schema: 1
+rule-templates:
+  wake:
+    parameters:
+      at: { type: time }
+      story: { type: item, default: { source: simulated-source, path: sam/1 } }
+    rule: { when: { time: $at }, then: [{ do: play, with: { item: $story } }] }
+modes:
+  morning:
+    name: Morning
+    rules:
+      wake:
+        scope: household
+        template: wake
+        with: { at: \"07:00\", story: { source: simulated-source, path: trojka } }
+";
+
+#[test]
+fn a_pack_plays_from_the_household_s_source_of_the_plugin_it_names() {
+    let folder = folder("bound", WITH_A_SOURCE);
+    pack(
+        &folder,
+        "classic-tales",
+        &[
+            ("pack.yaml", REQUIRING),
+            ("stories.yaml", PLAYING),
+            ("wake.yaml", WAKE),
+        ],
+    );
+    // The household's rule made from the pack's template, with its default.
+    std::fs::write(
+        folder.join("home/rules.yaml"),
+        "schema: 1\nrules:\n  up: { scope: household, template: classic-tales/wake, with: { at: \"06:00\" } }\n",
+    )
+    .unwrap();
+    // The household's only source of the plugin.
+    let layers = read(&folder).unwrap();
+    let config = layers.config().map_err(|problems| said(&problems)).unwrap();
+    assert!(
+        config
+            .items
+            .iter()
+            .any(|item| item.source == key("catalogue") && item.external == "sam/1")
+    );
+    assert_eq!(
+        played_from(&layers),
+        ("catalogue".into(), "catalogue".into())
+    );
+    // What the templates play, as the pack's mode and the household make their rules from them.
+    let effective = layers.effective().unwrap();
+    let document = effective.document();
+    let played = |rule: &serde_json::Value| rule["then"][0]["with"]["item"].clone();
+    assert_eq!(
+        played(&document["modes"]["classic-tales/morning"]["rules"]["classic-tales/wake"]),
+        serde_json::json!({ "source": "catalogue", "path": "trojka" })
+    );
+    assert_eq!(
+        played(&document["rules"]["up"]),
+        serde_json::json!({ "source": "catalogue", "path": "sam/1" })
+    );
+
+    // A second source of the plugin: the household says which one the pack plays from, in its files or in the panel,
+    // whose change wins over the files, as everywhere.
+    let second = WITH_A_SOURCE.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source }\n  second: { plugin: simulated-source }\n",
+    );
+    std::fs::write(
+        folder.join("home/home.yaml"),
+        format!("{second}packs:\n  classic-tales: {{ sources: {{ simulated-source: second }} }}\n"),
+    )
+    .unwrap();
+    let layers = read(&folder).unwrap();
+    assert!(layers.running().unwrap().left_out.is_empty());
+    assert_eq!(played_from(&layers), ("second".into(), "second".into()));
+    std::fs::write(
+        folder.join("state/managed.yaml"),
+        "schema: 1\npacks:\n  classic-tales: { sources: { simulated-source: catalogue } }\n",
+    )
+    .unwrap();
+    let layers = read(&folder).unwrap();
+    assert_eq!(
+        played_from(&layers),
+        ("catalogue".into(), "catalogue".into())
+    );
+}
+
+/// The household's source that a pack plays from cannot be told: the pack is left out with a notice that says what to
+/// set, and the rest runs.
+#[test]
+fn a_pack_without_a_source_to_play_from_is_left_out_with_what_to_set() {
+    let folder = folder("unbound", WITH_A_SOURCE);
+    pack(
+        &folder,
+        "classic-tales",
+        &[("pack.yaml", REQUIRING), ("stories.yaml", PLAYING)],
+    );
+    let notice = |household: &str| {
+        std::fs::write(folder.join("home/home.yaml"), household).unwrap();
+        let running = read(&folder)
+            .unwrap()
+            .running()
+            .map_err(|problems| said(&problems))
+            .unwrap();
+        assert!(
+            running
+                .config
+                .screens
+                .keys()
+                .all(|screen| screen.namespace().is_none())
+        );
+        let [left] = running.left_out.as_slice() else {
+            panic!("{:#?}", running.left_out);
+        };
+        assert_eq!(left.namespace().as_deref(), Some("classic-tales"));
+        said(&left.problems)
+    };
+    let pack_folder = folder
+        .join("state/packs/classic-tales")
+        .display()
+        .to_string();
+    let at = |message: &str| vec![format!("{pack_folder}: {message}")];
+
+    let none = WITH_A_SOURCE.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: other }\n",
+    );
+    assert_eq!(
+        notice(&none),
+        at(
+            "the pack plays from a source of the plugin 'simulated-source', and the household has none: add one"
+        )
+    );
+    let two = WITH_A_SOURCE.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source }\n  second: { plugin: simulated-source }\n",
+    );
+    assert_eq!(
+        notice(&two),
+        at(
+            "the pack plays from a source of the plugin 'simulated-source', and the household has several, \
+            'catalogue' and 'second': name the one in `packs.classic-tales.sources.simulated-source`"
+        )
+    );
+    let named = |source: &str| {
+        format!("{two}packs:\n  classic-tales: {{ sources: {{ simulated-source: {source} }} }}\n")
+    };
+    assert_eq!(
+        notice(&named("gone")),
+        at(
+            "`packs.classic-tales.sources.simulated-source` names 'gone', which is no source of the household's: name \
+            the source of the plugin 'simulated-source' that the pack plays from; the household has 'catalogue' and \
+            'second'"
+        )
+    );
+    let other = two.replace(
+        "  second: { plugin: simulated-source }\n",
+        "  second: { plugin: other }\n",
+    );
+    assert_eq!(
+        notice(&format!(
+            "{other}packs:\n  classic-tales: {{ sources: {{ simulated-source: second }} }}\n"
+        )),
+        at(
+            "`packs.classic-tales.sources.simulated-source` names 'second', a source of the plugin 'other': name the \
+            source of the plugin 'simulated-source' that the pack plays from; the household has 'catalogue'"
+        )
+    );
+}
+
+/// Of a source, a pack reaches the items and the series it names: it explores neither the household's source, by its
+/// key or by its plugin, nor another pack's tree, and its trees list no node of a source's. Such a pack is left out,
+/// and the pack beside it runs.
+#[test]
+fn a_pack_reaches_no_more_of_the_source_it_plays_from_than_it_names() {
+    let folder = folder("reach", WITH_A_SOURCE);
+    let own_tree = format!(
+        "{PLAYING}trees:\n  tales:\n    roots: [{{ key: sam, name: Sam, items: [{{ source: simulated-source, path: sam/1 }}] }}]\n"
+    );
+    pack(
+        &folder,
+        "classic-tales",
+        &[("pack.yaml", REQUIRING), ("stories.yaml", &own_tree)],
+    );
+    let nosy = "\
+schema: 1
+screens:
+  look:
+    name: Look
+    placements:
+      plugin: { order: 10, explore: simulated-source }
+      folder: { order: 20, explore: simulated-source/sam }
+      source: { order: 30, explore: catalogue/sam }
+      other: { order: 40, explore: classic-tales/tales }
+trees:
+  all:
+    roots: [{ key: all, name: All, from: [catalogue/sam] }]
+";
+    pack(
+        &folder,
+        "nosy",
+        &[
+            (
+                "pack.yaml",
+                &REQUIRING.replace("id: classic-tales", "id: nosy"),
+            ),
+            ("look.yaml", nosy),
+        ],
+    );
+    let running = read(&folder)
+        .unwrap()
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    assert!(
+        running
+            .config
+            .screens
+            .contains_key(&key("classic-tales/stories"))
+    );
+    assert!(!running.config.screens.contains_key(&key("nosy/look")));
+    let [left] = running.left_out.as_slice() else {
+        panic!("{:#?}", running.left_out);
+    };
+    assert_eq!(left.namespace().as_deref(), Some("nosy"));
+    let messages: Vec<&str> = left
+        .problems
+        .iter()
+        .map(|problem| problem.message.as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "a pack's tree lists no node of a source's tree: a source's tree is the household's library, and of a source a \
+          pack reaches only the items and the containers it names"
+        ]
+    );
+    // What it explores is said once its trees are put right.
+    std::fs::write(
+        folder.join("state/packs/nosy/look.yaml"),
+        nosy.replace(
+            "from: [catalogue/sam]",
+            "children: [{ key: a, name: A, items: [itm_00000000000000000000000000] }]",
+        ),
+    )
+    .unwrap();
+    let running = read(&folder)
+        .unwrap()
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    let [left] = running.left_out.as_slice() else {
+        panic!("{:#?}", running.left_out);
+    };
+    let mut paths: Vec<(String, String)> = (left.problems.iter())
+        .map(|problem| {
+            (
+                problem.path.clone().unwrap_or_default(),
+                problem.message.clone(),
+            )
+        })
+        .collect();
+    paths.sort();
+    let elsewhere = |tree: &str| {
+        format!(
+            "there is no tree '{tree}' in the pack: a pack explores only its own trees, as a source's tree is the \
+             household's library"
+        )
+    };
+    assert_eq!(
+        paths,
+        [
+            (
+                "screens.look.placements.folder.explore".to_owned(),
+                elsewhere("simulated-source")
+            ),
+            (
+                "screens.look.placements.other.explore".to_owned(),
+                elsewhere("classic-tales")
+            ),
+            (
+                "screens.look.placements.plugin.explore".to_owned(),
+                elsewhere("simulated-source")
+            ),
+            (
+                "screens.look.placements.source.explore".to_owned(),
+                elsewhere("catalogue")
+            ),
+        ]
+    );
+}
+
+/// The household's sources change while a pack plays: a second source of its plugin leaves the pack out, as the node
+/// cannot tell which one it plays from, and naming one brings it back, playing from that one. What played goes on to
+/// its end, and where a story was left is kept: an item is the same item from every source of its plugin.
+#[test]
+fn a_pack_is_bound_again_when_the_household_s_sources_change() {
+    let folder = folder("rebound", WITH_A_SOURCE);
+    pack(
+        &folder,
+        "classic-tales",
+        &[("pack.yaml", REQUIRING), ("stories.yaml", PLAYING)],
+    );
+    let running = |folder: &Path| {
+        let running = read(folder).unwrap().running();
+        running.map_err(|problems| said(&problems)).unwrap()
+    };
+    let plugins = Simulators::default();
+    let mut node = Node::start(&running(&folder).config, &plugins, None).expect("the node starts");
+    node.use_clock(Box::new(At(NOON)));
+    node.advance(READ_CLOCK_EVERY);
+    let quiet = key("classic-tales/quiet");
+    let start = StartMode {
+        station: key("demo"),
+        mode: quiet.clone(),
+        until: None,
+        lasting: None,
+    };
+    node.start_mode(&Caller::local(), &start)
+        .expect("the mode starts");
+    node.pump();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let output = plugins.output.borrow().clone().unwrap();
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    output.borrow_mut().tick();
+    node.pump();
+    let sam = common::item("sam/1");
+    let taken = output
+        .borrow()
+        .taken("tab")
+        .cloned()
+        .expect("the story plays");
+    assert_eq!(taken.title, "Wielki pożar");
+    output.borrow_mut().tick();
+    node.pump();
+    output
+        .borrow_mut()
+        .report_position("tab", 40_000, Some(600_000));
+    node.pump();
+    assert_eq!(
+        output.borrow().current("tab").map(|(_, playing)| playing),
+        Some(true)
+    );
+
+    // A second source of the plugin.
+    let two = WITH_A_SOURCE.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source }\n  second: { plugin: simulated-source }\n",
+    );
+    std::fs::write(folder.join("home/home.yaml"), &two).unwrap();
+    let left = running(&folder);
+    assert_eq!(left.left_out.len(), 1);
+    assert_eq!(node.apply(&left.config, &plugins), Ok(true));
+    node.pump();
+    let events = node.take_events();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::ModeEnded { mode, why: ModeEnding::Removed, .. } if *mode == quiet
+        )),
+        "{events:#?}"
+    );
+    // The story goes on, and where it is is kept.
+    assert_eq!(
+        output.borrow().current("tab").map(|(_, playing)| playing),
+        Some(true)
+    );
+    output.borrow_mut().report_position("tab", 52_000, None);
+    node.pump();
+
+    // The household names the second source.
+    std::fs::write(
+        folder.join("home/home.yaml"),
+        format!("{two}packs:\n  classic-tales: {{ sources: {{ simulated-source: second }} }}\n"),
+    )
+    .unwrap();
+    let back = running(&folder);
+    assert!(back.left_out.is_empty());
+    assert!(
+        back.config
+            .items
+            .iter()
+            .any(|item| item.source == key("second") && item.id == sam)
+    );
+    assert!(
+        !back
+            .config
+            .items
+            .iter()
+            .any(|item| item.source == key("catalogue"))
+    );
+    assert_eq!(node.apply(&back.config, &plugins), Ok(true));
+    node.pump();
+    output.borrow_mut().finish("tab").unwrap();
+    node.pump();
+    node.start_mode(&Caller::local(), &start)
+        .expect("the mode starts again");
+    node.pump();
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    let taken = output
+        .borrow()
+        .taken("tab")
+        .cloned()
+        .expect("the story plays again");
+    assert_eq!(taken.title, "Wielki pożar");
+    assert_eq!(taken.start_ms, 52_000);
+}
+
 #[test]
 fn the_folder_of_packs_is_not_among_the_household_s_documents() {
     let folder = folder("among", ALONE);

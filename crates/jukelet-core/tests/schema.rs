@@ -75,6 +75,7 @@ fn the_sections_are_those_the_program_reads_and_no_others() {
             "items",
             "modes",
             "outputs",
+            "packs",
             "profiles",
             "rule-templates",
             "rules",
