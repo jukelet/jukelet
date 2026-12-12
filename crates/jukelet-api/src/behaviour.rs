@@ -11,6 +11,9 @@ use serde_json::Value;
 /// `behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on,
 /// with every place of the cascade that sets one. What is left out is not known, and the places that need it are
 /// passed over: without a placement, no placement's value applies.
+///
+/// Without a profile it is the station's active one. When that is a private profile the caller may not see, the query
+/// is refused with the kind `permission` and the reason `private-profile`, which do not name it (F-PRF-3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Explain {

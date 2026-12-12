@@ -1130,6 +1130,9 @@ export interface components {
          * @description `behaviour.explain`: the value of a behaviour for a profile, an item and the screen and placement it is shown on,
          *     with every place of the cascade that sets one. What is left out is not known, and the places that need it are
          *     passed over: without a placement, no placement's value applies.
+         *
+         *     Without a profile it is the station's active one. When that is a private profile the caller may not see, the query
+         *     is refused with the kind `permission` and the reason `private-profile`, which do not name it (F-PRF-3).
          */
         Explain: {
             /** @description The behaviour's key: `core.next`. */
@@ -1549,7 +1552,10 @@ export interface components {
         Notices: Record<string, never>;
         Now: {
             item: string;
-            /** @description The profile that owns the session: the one that was active on the station when it started (F-SES-1). */
+            /**
+             * @description The profile that owns the session: the one that was active on the station when it started (F-SES-1). A private
+             *     profile reads `private` to a caller that may not see it (F-PRF-3, C-04).
+             */
             owner?: string | null;
             state: components["schemas"]["State"];
             /**
@@ -1649,7 +1655,10 @@ export interface components {
             key: number;
             surface: string;
         };
-        /** @description `station.profile`: which profile is active on a station, and which can be chosen there. */
+        /**
+         * @description `station.profile`: which profile is active on a station, and which can be chosen there. A private profile active on
+         *     the station reads `private`, as key and as name, to a caller that may not see it (F-PRF-3, C-04).
+         */
         Profile: {
             station: string;
         };
@@ -1872,9 +1881,10 @@ export interface components {
         };
         /**
          * @description `source.search`: what the catalogue of a source has for words a person typed, a page at a time, for a profile as
-         *     it acts on a station. The source is asked with the account `core.account.<source>` names for the profile under the
-         *     station's active mode, a value set only for an item or an item type not counting; what it finds comes in its
-         *     order, and the rules that bind the profile there are heeded.
+         *     it acts on a station. The profile is one the station offers, or the private profile active there (F-PRF-3). The
+         *     source is asked with the account `core.account.<source>` names for the profile under the station's active mode, a
+         *     value set only for an item or an item type not counting; what it finds comes in its order, and the rules that bind
+         *     the profile there are heeded.
          *
          *     Words that are empty or only spaces find nothing, and the source is not asked. What a source gives beyond what
          *     was asked, an item of another type or more than `limit`, is left out.
@@ -1886,12 +1896,14 @@ export interface components {
          *     and `path`.
          *
          *     Refused with `validation` for a source, a station or a profile the node does not have (`unknown-source`,
-         *     `no-such-station`, `no-such-profile`), for a word of `types` that is no item type and for a `limit` of 0 or more
-         *     than 50 (`malformed`); with `restriction` when a rule `explore: deny` that binds the profile there selects any
-         *     node of the source's own tree, since a search finds what every branch holds (`explore-denied`, naming the rule);
-         *     and with `unavailable` when the source is not running (`unavailable`), does not search (`not-supported`), needs the
-         *     account to be signed in (`sign-in-needed`), cannot reach its service (`unreachable`), is held back for a wait its
-         *     service asked for (`rate-limited`, with the seconds in the message), or fails otherwise (`failed`).
+         *     `no-such-station`, `no-such-profile`; a private profile the caller may not see counts as one the node does not
+         *     have), for a word of `types` that is no item type and for a `limit` of 0 or more than 50 (`malformed`); with
+         *     `permission` when no profile is named and the station's active one is a private profile the caller may not see
+         *     (`private-profile`, without naming it); with `restriction` when a rule `explore: deny` that binds the profile there
+         *     selects any node of the source's own tree, since a search finds what every branch holds (`explore-denied`, naming
+         *     the rule); and with `unavailable` when the source is not running (`unavailable`), does not search (`not-supported`),
+         *     needs the account to be signed in (`sign-in-needed`), cannot reach its service (`unreachable`), is held back for a
+         *     wait its service asked for (`rate-limited`, with the seconds in the message), or fails otherwise (`failed`).
          */
         Search: {
             /** @description Where to go on, as [`SearchPage::next`] said; without it, the first page. */

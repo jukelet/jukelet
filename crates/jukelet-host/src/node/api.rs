@@ -52,6 +52,10 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+/// What the API says in place of a private profile to a caller that may not be told of it: the neutral value of C-04,
+/// which the station's devices show too.
+const PRIVATE: &str = "private";
+
 impl Node {
     /// `surface.press`: a key of a surface was pressed by a client that sees its screen, with a gesture. What it leads
     /// to shows on the surface and in [`take_changes`](Self::take_changes). A dimmed surface wakes and the key acts at
@@ -95,12 +99,23 @@ impl Node {
     }
 
     /// `playback.now-playing`: what Jukelet plays on an output.
-    pub fn now_playing(&self, _caller: &Caller, query: &NowPlaying) -> Result<Playing, Error> {
+    pub fn now_playing(&self, caller: &Caller, query: &NowPlaying) -> Result<Playing, Error> {
         match self.playing.get(&query.output) {
-            Some(now) => Ok(Playing {
-                output: query.output.clone(),
-                now: now.clone(),
-            }),
+            Some(now) => {
+                let mut now = now.clone();
+                // The owner of a private profile's session reads `private` for a caller that may not see it, as the
+                // badge of the station's devices says "another profile" (C-04). The title stays, as the devices show
+                // it and the room hears it (threat model 4.8).
+                if let Some(now) = &mut now
+                    && (now.owner.as_ref()).is_some_and(|owner| self.hidden_from(caller, owner))
+                {
+                    now.owner = Some(PRIVATE.parse().expect("`private` is a valid key"));
+                }
+                Ok(Playing {
+                    output: query.output.clone(),
+                    now,
+                })
+            }
             None => Err(Error {
                 kind: ErrorKind::Unavailable,
                 message: format!("there is no output '{}'", query.output),
@@ -365,7 +380,7 @@ impl Node {
     /// `behaviour.explain`: the value of a behaviour in a context, and every place of the cascade that sets one
     /// there (ADR 0010, F-BEH-1). Without a profile, the context is the active profile of the station the query names,
     /// or of the node's first station.
-    pub fn explain(&self, _caller: &Caller, query: &Explain) -> Result<Explained, Error> {
+    pub fn explain(&self, caller: &Caller, query: &Explain) -> Result<Explained, Error> {
         let invalid = |reason: &str, message: String| Error {
             kind: ErrorKind::Validation,
             message,
@@ -380,6 +395,9 @@ impl Node {
             })?;
         let station = (query.station.as_ref()).unwrap_or(&self.config.stations[0].key);
         self.station(station)?;
+        if query.profile.is_none() {
+            self.unhidden_active(caller, station)?;
+        }
         let active = (self.core.active_profile(station))
             .map(|active| &active.key)
             .expect("the core has an active profile for each station it runs");
@@ -513,9 +531,18 @@ impl Node {
     }
 
     /// `station.profile`: the active profile of a station, and those that can be chosen there.
-    pub fn station_profile(&self, _caller: &Caller, query: &Profile) -> Result<Profiles, Error> {
+    pub fn station_profile(&self, caller: &Caller, query: &Profile) -> Result<Profiles, Error> {
         self.station(&query.station)?;
-        Ok(self.profiles(&query.station))
+        let mut profiles = self.profiles(&query.station);
+        // A private profile active on the station reads `private` for a caller that may not be told of it, as the
+        // station's devices show it (C-04). No station offers it, so it is never among the selectable ones.
+        if self.hidden_from(caller, &profiles.active.key) {
+            profiles.active = Named {
+                key: PRIVATE.parse().expect("`private` is a valid key"),
+                name: PRIVATE.into(),
+            };
+        }
+        Ok(profiles)
     }
 
     /// `station.mode`: the mode active on the station, and the modes it can start (D157).
@@ -1066,7 +1093,7 @@ impl Node {
     /// with the account it hears the source with and within the rules that bind it there. The source is asked within
     /// its requests a second, as for a page of its tree; what it found is not kept, and is not known to the node until
     /// a surface shows it.
-    pub fn search(&mut self, _caller: &Caller, query: &Search) -> Result<SearchPage, Error> {
+    pub fn search(&mut self, caller: &Caller, query: &Search) -> Result<SearchPage, Error> {
         use jukelet_plugin_api::source::Source as _;
         use jukelet_plugin_api::types::Error as PluginError;
         let invalid = |reason: &str, message: String| Error {
@@ -1082,13 +1109,18 @@ impl Node {
         let station =
             (query.station.clone()).unwrap_or_else(|| self.config.stations[0].key.clone());
         self.station(&station)?;
-        let profile = match &query.profile {
-            Some(profile) => profile.clone(),
-            None => (self.core.active_profile(&station))
-                .map(|active| active.key.clone())
-                .expect("the core has an active profile for each station it runs"),
-        };
-        if (self.core.profiles(&station)).is_none_or(|profiles| profiles.get(&profile).is_none()) {
+        if query.profile.is_none() {
+            self.unhidden_active(caller, &station)?;
+        }
+        let active = (self.core.active_profile(&station))
+            .map(|active| active.key.clone())
+            .expect("the core has an active profile for each station it runs");
+        let profile = (query.profile.clone()).unwrap_or_else(|| active.clone());
+        // A profile acts on a station when the station offers it, or when it is the private profile active there. One
+        // the caller may not be told of is answered as one the station does not offer.
+        let offered =
+            (self.core.profiles(&station)).is_some_and(|profiles| profiles.get(&profile).is_some());
+        if !(offered || profile == active) || self.hidden_from(caller, &profile) {
             return Err(invalid(
                 "no-such-profile",
                 format!("the profile '{profile}' cannot be chosen on the station '{station}'"),
@@ -1703,6 +1735,34 @@ impl Node {
             active: named(active),
             default: profiles.default_profile().key.clone(),
             selectable: profiles.selectable().iter().map(named).collect(),
+        }
+    }
+
+    /// Whether `profile` is a private profile that `caller` may not be told of: one whose history it may not view and
+    /// that it may not activate (F-PRF-3, threat model 4.8).
+    fn hidden_from(&self, caller: &Caller, profile: &ConfigKey) -> bool {
+        let grants = caller.grants();
+        (self.core.profile(profile)).is_some_and(|profile| profile.private)
+            && !grants.see_profiles.allows(profile)
+            && !grants.activate_private.allows(profile)
+    }
+
+    /// That a call which names no profile, and so is about the station's active one, may be answered: not when the
+    /// active profile is a private one the caller may not be told of. The refusal says that the profile is private, as
+    /// the station's devices do (C-04), and not which it is.
+    fn unhidden_active(&self, caller: &Caller, station: &ConfigKey) -> Result<(), Error> {
+        let active = (self.core.active_profile(station))
+            .expect("the core has an active profile for each station it runs");
+        match self.hidden_from(caller, &active.key) {
+            false => Ok(()),
+            true => Err(Error {
+                kind: ErrorKind::Permission,
+                message: format!(
+                    "the profile active on the station '{station}' is private, and the caller may not see it: name a \
+                     profile"
+                ),
+                reason: Some("private-profile".into()),
+            }),
         }
     }
 
