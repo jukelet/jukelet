@@ -935,65 +935,135 @@ fn without(case: &Value) -> Value {
     }
 }
 
-/// The defaults the schema gives the fields that the node gives a value when a document leaves them out: the node
-/// reads a document that writes the schema's default as it reads one that leaves the field out.
+/// The defaults the schema gives the fields that the node gives a value when a document leaves them out: in every
+/// variant of the field's parent, the node reads a document that writes the schema's default as it reads one that
+/// leaves the field out, whether it runs the document or refuses it.
 #[test]
 fn the_defaults_in_the_schema_are_what_the_node_takes_without_them() {
     let generated = schema();
+    let household_with = |extra: Value| json!({ "household": extra });
+    let gestures = |gestures: Value| household_with(json!({ "gestures": gestures }));
+    let retention = |history: bool, retention: Value| {
+        household_with(json!({ "history": history, "retention": retention }))
+    };
+    let station = |station: Value| json!({ "stations": { "demo": station } });
     let cases = [
         (
             "HouseholdDocument",
             "oops-within",
-            json!({ "household": { "oops-within": "$" } }),
+            vec![
+                household_with(json!({ "oops-within": "$" })),
+                household_with(
+                    json!({ "oops-within": "$", "gestures": { "long-press-after": "1s" } }),
+                ),
+            ],
         ),
         (
             "GestureTimesDocument",
             "long-press-after",
-            json!({ "household": { "gestures": { "long-press-after": "$" } } }),
+            vec![
+                gestures(json!({ "long-press-after": "$" })),
+                gestures(json!({ "long-press-after": "$", "double-press-within": "600ms" })),
+                gestures(json!({ "long-press-after": "$", "double-press-within": "1s" })),
+            ],
         ),
         (
             "GestureTimesDocument",
             "double-press-within",
-            json!({ "household": { "gestures": { "double-press-within": "$" } } }),
+            vec![
+                gestures(json!({ "double-press-within": "$" })),
+                gestures(json!({ "double-press-within": "$", "long-press-after": "300ms" })),
+                gestures(json!({ "double-press-within": "$", "long-press-after": "3s" })),
+            ],
         ),
         (
             "RetentionDocument",
             "detail",
-            json!({ "household": { "history": true, "retention": { "detail": "$" } } }),
+            vec![
+                retention(true, json!({ "detail": "$" })),
+                retention(false, json!({ "detail": "$" })),
+                retention(true, json!({ "detail": "$", "totals": "3y" })),
+                retention(true, json!({ "detail": "$", "totals": "90d" })),
+                retention(true, json!({ "detail": "$", "totals": "30d" })),
+            ],
         ),
         (
             "RetentionDocument",
             "totals",
-            json!({ "household": { "history": true, "retention": { "totals": "$" } } }),
+            vec![
+                retention(true, json!({ "totals": "$" })),
+                retention(false, json!({ "totals": "$" })),
+                retention(true, json!({ "totals": "$", "detail": "none" })),
+                retention(true, json!({ "totals": "$", "detail": "1y" })),
+                retention(true, json!({ "totals": "$", "detail": "5y" })),
+            ],
         ),
         (
             "StationDocument",
             "hidden-edge",
-            json!({ "stations": { "demo": { "hidden-edge": "$" } } }),
-        ),
-        (
-            "SmartDocument",
-            "limit",
-            json!({ "collections": { "latest": {
-                "name": "Latest",
-                "smart": { "random-of": { "source": "files", "path": "Stories" }, "limit": "$" },
-            } } }),
+            vec![
+                station(json!({ "hidden-edge": "$" })),
+                station(json!({ "hidden-edge": "$", "shift": { "right": 8, "down": -8 } })),
+                station(
+                    json!({ "hidden-edge": "$", "brightness": 50, "dim": { "after-inactivity": "2m", "to": 10 } }),
+                ),
+            ],
         ),
     ];
-    let config = |document: &Value| {
-        let text = serde_json::to_string(document).unwrap();
-        let layers = Layers::new().with(Layer::Files, "household.yaml", text);
-        layers
-            .config()
-            .unwrap_or_else(|problems| panic!("{document}: {problems:?}"))
-    };
-    for (definition, field, case) in cases {
+    for (definition, field, variants) in cases {
         let default = &generated["$defs"][definition]["properties"][field]["default"];
         assert!(!default.is_null(), "{definition}.{field} has a default");
+        assert!(
+            read(&household(filled(&variants[0], default))).is_some(),
+            "{definition}.{field} alone runs"
+        );
+        for variant in variants {
+            assert_eq!(
+                read(&household(filled(&variant, default))),
+                read(&household(without(&variant))),
+                "{definition}.{field}: {default} in {variant}"
+            );
+        }
+    }
+}
+
+/// A smart collection's `limit` has no default in the schema: the node lists 10 entries of `latest-children-of` and
+/// `random-of` without it, but refuses any limit with `favourites-of`, so an editor that wrote the default there would
+/// write a document the node refuses.
+#[test]
+fn a_limit_only_some_smart_collections_take_has_no_default() {
+    let generated = schema();
+    assert!(
+        generated["$defs"]["SmartDocument"]["properties"]["limit"]
+            .get("default")
+            .is_none()
+    );
+    let smart =
+        |rule: Value| json!({ "collections": { "these": { "name": "These", "smart": rule } } });
+    let limit = json!(jukelet_core::collection::LIMIT);
+    let stories = json!({ "source": "files", "path": "Stories" });
+    for rule in [
+        json!({ "latest-children-of": stories, "limit": "$" }),
+        json!({ "random-of": stories, "limit": "$" }),
+    ] {
+        let case = smart(rule);
+        let without_it = read(&household(without(&case)));
+        assert!(without_it.is_some(), "{case} runs");
         assert_eq!(
-            config(&household(filled(&case, default))),
-            config(&household(without(&case))),
-            "{definition}.{field}: {default}"
+            read(&household(filled(&case, &limit))),
+            without_it,
+            "{case}"
         );
     }
+    let favourites = smart(json!({ "favourites-of": "mia", "limit": "$" }));
+    assert!(read(&household(without(&favourites))).is_some());
+    assert!(read(&household(filled(&favourites, &limit))).is_none());
+}
+
+/// The configuration the node runs from a document, as the only document of the layer `files`, or none if it
+/// refuses it.
+fn read(document: &Value) -> Option<jukelet_core::config::Config> {
+    let text = serde_json::to_string(document).unwrap();
+    let layers = Layers::new().with(Layer::Files, "household.yaml", text);
+    layers.config().ok()
 }
