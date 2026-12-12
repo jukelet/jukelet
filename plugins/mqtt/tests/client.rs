@@ -453,20 +453,32 @@ fn a_subscription_it_could_not_take_is_asked_for_again() {
     // A broker that reads nothing more: what the client sends fills the connection, then the client's own channel.
     broker.stall(true);
     let large = vec![b'x'; 64 * 1024];
-    let full = (0..10_000).find(|_| client.publish("jukelet/large", &large) == Err(Refused::Full));
-    assert!(full.is_some(), "the client took every message");
-    assert_eq!(client.subscribe("jukelet/command/#"), Err(Refused::Full));
+    // Until the connection is full, the client's thread goes on taking requests out of the channel, which is full only
+    // for a moment: a subscription asked for just after a message was refused may still be taken. Each attempt asks for
+    // a filter of its own, so that the one refused was not taken before.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let refused = (0..).find_map(|attempt| {
+        assert!(
+            Instant::now() < deadline,
+            "the client took every subscription"
+        );
+        let full =
+            (0..10_000).find(|_| client.publish("jukelet/large", &large) == Err(Refused::Full));
+        assert!(full.is_some(), "the client took every message");
+        let filter = format!("jukelet/command/{attempt}/#");
+        (client.subscribe(&filter) == Err(Refused::Full)).then_some(filter)
+    });
+    let refused = refused.expect("a subscription was refused");
     broker.stall(false);
     // Taken again once there is room.
     let deadline = Instant::now() + Duration::from_secs(5);
-    while client.subscribe("jukelet/command/#") == Err(Refused::Full) {
+    while client.subscribe(&refused) == Err(Refused::Full) {
         assert!(Instant::now() < deadline, "the client stayed full");
         std::thread::sleep(Duration::from_millis(5));
     }
     broker.wait_for(|seen| {
-        seen.iter().any(
-            |seen| matches!(seen, Seen::Subscribed { filter, .. } if filter == "jukelet/command/#"),
-        )
+        seen.iter()
+            .any(|seen| matches!(seen, Seen::Subscribed { filter, .. } if *filter == refused))
     });
 }
 
