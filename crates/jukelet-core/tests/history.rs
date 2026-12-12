@@ -5,10 +5,10 @@
 use jukelet_core::announce::{Clip, Request, Strategies};
 use jukelet_core::history::{self, Entry, Origin, What};
 use jukelet_core::profile::{Profile, Profiles};
-use jukelet_core::storage::Write;
-use jukelet_core::time::{Confidence, Reading};
+use jukelet_core::storage::{Record, Write};
+use jukelet_core::time::{Confidence, Date, Reading};
 use jukelet_core::{
-    Core, Effect, Foreign, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
+    Core, Effect, Event, Foreign, Input, Output, PlayId, Setup, StationSetup, SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, RecordKind};
 use jukelet_domain::item::{Item, Policy};
@@ -639,4 +639,156 @@ fn switching_history_off_and_on_while_a_story_plays_records_it_once() {
             finished: false
         }
     );
+}
+
+/// The keys of the records that the outputs' batch writes in the collection naming the profiles with a history.
+fn named(outputs: &[Output]) -> Vec<String> {
+    (batch(outputs).into_iter())
+        .filter_map(|write| match write {
+            Write::Put {
+                collection, key, ..
+            } if collection == history::PROFILES => Some(key),
+            _ => None,
+        })
+        .collect()
+}
+
+fn date(text: &str) -> Date {
+    text.parse().unwrap()
+}
+
+/// Mia's first start names her among the profiles with a history, in its batch, and her later starts do not. A record
+/// the store did not take is written again with the start the recorder writes again.
+#[test]
+fn the_first_start_of_a_profile_names_it_among_those_with_a_history() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let first = core.step(reported(play, Transport::Playing));
+    assert_eq!(named(&first), ["mia"]);
+    assert_eq!(recorded(&first).len(), 1);
+
+    let again = core.step(Input::StoreFailed {
+        reason: "disk full".into(),
+        writes: batch(&first),
+    });
+    let again = [again, core.step(pass(1_000))].concat();
+    assert_eq!(named(&again), ["mia"], "written again with the start");
+    assert_eq!(recorded(&again).len(), 1);
+
+    core.step(reported(play, Transport::Stopped));
+    let play = press(&mut core, STORY);
+    let later = core.step(reported(play, Transport::Playing));
+    assert_eq!(recorded(&later).len(), 1);
+    assert!(named(&later).is_empty(), "{later:?}");
+}
+
+/// A node that kept Mia's record writes no other with her first start after a restart; a record whose key names no
+/// profile is said and passed over.
+#[test]
+fn a_profile_named_before_a_restart_is_not_named_again() {
+    let mut core = node(true);
+    let restored = core.step(Input::Restored {
+        collection: history::PROFILES.into(),
+        records: vec![
+            Record {
+                key: "mia".into(),
+                value: Vec::new(),
+            },
+            Record {
+                key: "Not a key".into(),
+                value: Vec::new(),
+            },
+        ],
+    });
+    assert!(restored.contains(&Output::Event(Event::StateNotRead {
+        collection: history::PROFILES.into(),
+        key: "Not a key".into(),
+    })));
+    let play = press(&mut core, STORY);
+    let first = core.step(reported(play, Transport::Playing));
+    assert_eq!(recorded(&first).len(), 1);
+    assert!(named(&first).is_empty());
+    assert!(jukelet_core::RESTORED.contains(&history::PROFILES));
+}
+
+/// Mia's whole history erased while her story plays: nothing more of the story is recorded, not even its end, also once
+/// it pauses, plays again and stops. Her record went with it, so her next start names her again.
+#[test]
+fn a_history_erased_while_a_story_plays_records_nothing_more_of_it() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let entries = record(&mut core, [reported(play, Transport::Playing), pass(2_000)]);
+    assert_eq!(entries.len(), 1);
+    let after = record(
+        &mut core,
+        [
+            Input::HistoryErased {
+                profile: key("mia"),
+                from: None,
+                to: None,
+                gone: true,
+            },
+            pass(1_000),
+            reported(play, Transport::Paused),
+            reported(play, Transport::Playing),
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert!(after.is_empty(), "{after:?}");
+
+    let play = press(&mut core, STORY);
+    let next = core.step(reported(play, Transport::Playing));
+    assert_eq!(named(&next), ["mia"]);
+    assert_eq!(recorded(&next).len(), 1);
+}
+
+/// An erasure holds only the sessions of its profile that started in its period: Mia's story of 2026-12-03 plays on in
+/// her history after an erasure of Leo's and one of Mia's from 2026-12-04, and stops being recorded after one of
+/// 2026-12-01 to 2026-12-03.
+#[test]
+fn an_erasure_of_a_period_holds_only_the_sessions_that_started_in_it() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    record(&mut core, [reported(play, Transport::Playing)]);
+    let ended = record(
+        &mut core,
+        [
+            Input::HistoryErased {
+                profile: key("leo"),
+                from: None,
+                to: None,
+                gone: true,
+            },
+            Input::HistoryErased {
+                profile: key("mia"),
+                from: Some(date("2026-12-04")),
+                to: None,
+                gone: false,
+            },
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert_eq!(ended.len(), 1, "the end: {ended:?}");
+
+    let play = press(&mut core, STORY);
+    assert_eq!(
+        record(&mut core, [reported(play, Transport::Playing)]).len(),
+        1
+    );
+    let after = record(
+        &mut core,
+        [
+            Input::HistoryErased {
+                profile: key("mia"),
+                from: Some(date("2026-12-01")),
+                to: Some(date("2026-12-03")),
+                gone: false,
+            },
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert!(after.is_empty(), "{after:?}");
 }

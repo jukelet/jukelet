@@ -14,21 +14,31 @@
 //! A start that the store did not keep is written again at the next step, so that no end is written without it; one
 //! that it kept is not, whatever else the store did not take, so that no session has two starts.
 //! Progress and the counters of limits are kept apart, also where history is off (C-06).
+//!
+//! The first start written for a profile also names the profile in [`PROFILES`], so that the host finds every history,
+//! also that of a profile the configuration no longer has, to keep it only as long as the household says and to
+//! delete it (F-STAT-5). A history the host erased ([`Recorder::erased`]) is not written again: a session of it that
+//! plays on is recorded no further, not even its end.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId, RecordId};
 use serde::{Deserialize, Serialize};
 
-use crate::storage::Write;
-use crate::time::{Confidence, Now};
+use crate::storage::{Record, Write};
+use crate::time::{Confidence, Date, Now};
 
 /// The version of the entries this recorder writes.
 pub const VERSION: u32 = 1;
 
 /// What the name of every journal of history begins with: [`journal`] adds the profile's key.
 pub const JOURNALS: &str = "history/";
+
+/// The collection that names each profile with a history: a record under the profile's key, with nothing in it. The
+/// recorder writes it in the batch of the first start it writes for a profile it does not know to be named, and the
+/// host takes it away with the profile's whole history.
+pub const PROFILES: &str = "history-profiles";
 
 /// The journal of the history of `profile`.
 pub fn journal(profile: &ConfigKey) -> String {
@@ -125,6 +135,8 @@ struct Open {
     id: RecordId,
     owner: ConfigKey,
     item: ItemId,
+    /// The household date it started on; none before the time service's first reading.
+    date: Option<Date>,
     heard: bool,
     heard_ms: u64,
 }
@@ -137,9 +149,11 @@ pub(crate) struct Recorder {
     finished: Vec<(ConfigKey, ItemId)>,
     /// The node shut down: what played is ended in the history, and nothing more is recorded.
     shut: bool,
-    /// The sessions that played while their owner's history was off, by their outputs: they are not recorded, also
-    /// once the history is switched on.
+    /// The sessions that played while their owner's history was off, or whose history was erased while they played,
+    /// by their outputs: they are not recorded, also once the history is switched on.
     passed_over: BTreeMap<ConfigKey, u64>,
+    /// The profiles that [`PROFILES`] names, as far as the store is known to have kept them.
+    named: BTreeSet<ConfigKey>,
 }
 
 impl Recorder {
@@ -160,6 +174,54 @@ impl Recorder {
         self.shut = true;
     }
 
+    /// The profiles that [`PROFILES`] names, as the store kept them; the keys of the records that name none.
+    pub(crate) fn restore(&mut self, records: Vec<Record>) -> Vec<String> {
+        let mut unread = Vec::new();
+        for record in records {
+            match record.key.parse::<ConfigKey>() {
+                Ok(profile) => {
+                    self.named.insert(profile);
+                }
+                Err(_) => unread.push(record.key),
+            }
+        }
+        unread
+    }
+
+    /// The host erased the history of `profile`: of the plays that started on the household dates from `from` to
+    /// `to`, both in it and either open, or all of it without either. Its sessions that play now and that the erasure
+    /// holds are recorded no further, not even their ends, so that nothing of what was erased is written again; a
+    /// session without a date is held only by an erasure of every date. `gone` says that the profile's record in
+    /// [`PROFILES`] went in the same batch, so that its next start writes it again.
+    pub(crate) fn erased(
+        &mut self,
+        profile: &ConfigKey,
+        from: Option<Date>,
+        to: Option<Date>,
+        gone: bool,
+    ) {
+        let every = from.is_none() && to.is_none();
+        let held = |open: &Open| {
+            open.owner == *profile
+                && (every
+                    || open.date.is_some_and(|date| {
+                        from.is_none_or(|from| from <= date) && to.is_none_or(|to| date <= to)
+                    }))
+        };
+        let forgotten: Vec<ConfigKey> = (self.open.iter())
+            .filter(|(_, open)| held(open))
+            .map(|(output, _)| output.clone())
+            .collect();
+        for output in forgotten {
+            if let Some(open) = self.open.remove(&output) {
+                self.passed_over.insert(output, open.session);
+            }
+        }
+        if gone {
+            self.named.remove(profile);
+        }
+    }
+
     /// The store did not take `writes`: the sessions whose starts were among them are written again at the next
     /// settling, so that no end is written for a start the history does not have. A start that is not among them was
     /// kept, by this batch's settling or another's, and is not written again, so that no session has two starts in the
@@ -178,6 +240,17 @@ impl Recorder {
             .map(|entry| entry.session)
             .collect();
         self.open.retain(|_, open| !lost.contains(&open.id));
+        // A record naming a profile that was not kept is written again with its next start.
+        for write in writes {
+            if let Write::Put {
+                collection, key, ..
+            } = write
+                && collection == PROFILES
+                && let Ok(profile) = key.parse::<ConfigKey>()
+            {
+                self.named.remove(&profile);
+            }
+        }
     }
 
     /// Follows the sessions as they are after a step, at `now`: the writes that add the entries of the sessions first
@@ -236,6 +309,13 @@ impl Recorder {
             }
             let (session, reserved) = id();
             writes.extend(reserved);
+            if self.named.insert(seen.owner.clone()) {
+                writes.push(Write::Put {
+                    collection: PROFILES.into(),
+                    key: alloc::format!("{}", seen.owner),
+                    value: Vec::new(),
+                });
+            }
             writes.push(append(
                 seen.owner,
                 session,
@@ -257,6 +337,7 @@ impl Recorder {
                     id: session,
                     owner: seen.owner.clone(),
                     item: seen.item,
+                    date: now.map(|now| now.date),
                     heard: seen.heard,
                     heard_ms: 0,
                 },
