@@ -7,17 +7,17 @@
 //! The service publishes neither the size of its rate limit nor that of a quota, only that the rate is counted
 //! over a rolling window of 30 seconds. So that the node's own questions never take the requests a listener's
 //! press needs, the plugin counts its own requests over such a window and keeps ceilings of its own ([`Budget`]).
-//! A request refused here was never sent. With the plugin's own budget, 30 requests in a window of which 20 are
+//! A request refused here was never sent. With the plugin's own budget, 60 requests in a window of which 40 are
 //! exploration's (row D176 of `plan-0.4.md`), and no output `spotify-connect` over the app's accounts, each urgency
 //! is asked while the count of all the requests of the window is under its ceiling:
 //!
 //! | Urgency | Asked while the window holds |
 //! |---|---|
-//! | [`Playback`](Urgency::Playback) | Fewer than 30 |
-//! | [`Exploration`](Urgency::Exploration) | Fewer than 20 |
-//! | [`Background`](Urgency::Background) | Fewer than 15 |
+//! | [`Playback`](Urgency::Playback) | Fewer than 60 |
+//! | [`Exploration`](Urgency::Exploration) | Fewer than 40 |
+//! | [`Background`](Urgency::Background) | Fewer than 35 |
 //!
-//! So playback has 10 beside a full exploration, and exploration 5 beside a full background.
+//! So playback has 20 beside a full exploration, and exploration 5 beside a full background.
 //!
 //! While an output `spotify-connect` plays on the devices of the app's accounts ([`Limits::serve_commands`], row D3),
 //! a listener's commands and the reads of players are asked too, and three urgencies keep requests of their own in
@@ -25,26 +25,26 @@
 //!
 //! | Urgency | Its own | Besides, asked while | With no room |
 //! |---|---|---|---|
-//! | [`Command`](Urgency::Command) | 4 | Accepted while the window holds fewer than 30 | Refused `timeout` |
-//! | [`Playback`](Urgency::Playback) | 3 | The kept and the counted are under 30 | Held |
-//! | [`Watching`](Urgency::Watching) | None | The same, and its own reads under 10 | Held |
-//! | [`Exploration`](Urgency::Exploration) | 5 | The same, and all but watching under 20 (13 in use) | Held |
-//! | [`Background`](Urgency::Background) | None | The same, and all but watching under 15 (8 in use) | Held |
+//! | [`Command`](Urgency::Command) | 4 | Accepted while the window holds fewer than 60 | Refused `timeout` |
+//! | [`Playback`](Urgency::Playback) | 3 | The kept and the counted are under 60 | Held |
+//! | [`Watching`](Urgency::Watching) | None | The same, and its own reads under 20 | Held |
+//! | [`Exploration`](Urgency::Exploration) | 5 | The same, and all but watching under 40 (33 in use) | Held |
+//! | [`Background`](Urgency::Background) | None | The same, and all but watching under 35 (28 in use) | Held |
 //!
 //! "The kept and the counted" sums, for each urgency, its requests in the window or its own if it has fewer, and the
 //! requests for tokens. A request within its urgency's own is asked whatever else the window holds, up to the most
 //! a window may hold ([`HIGHEST`]); any other only while the others' own stay free, so that none takes them:
 //! background, for one, never takes the 5 that the lists a press opens have of their own, nor the 3 of playback, a
 //! lookup to play or a mark, however the window filled; and watching and exploration together never leave playback
-//! without its 3. "In use": while a read of a player or a command to one is in the window; exploration then has 13
-//! of all but watching, its 20 less what commands and playback keep, which leaves watching its own 10.
+//! without its 3. "In use": while a read of a player or a command to one is in the window; exploration then has 33
+//! of all but watching, its 40 less what commands and playback keep, which leaves watching its own 20.
 //!
 //! A command is accepted while commands have fewer than their own 4 in the window, or while the window holds fewer
-//! than 30 ([`Limits::accept`]): it may take what playback and exploration keep and have not used, as they are less
+//! than 60 ([`Limits::accept`]): it may take what playback and exploration keep and have not used, as they are less
 //! urgent. An accepted command is promised as many requests as it sends at most, counted as commands from its
 //! acceptance until it sent them or is over, so that commands accepted in the same moment do not all pass; its
 //! requests are then sent whatever the count, so that a command accepted is carried out whole. So a window holds at
-//! most 29 and the requests of the largest command, a play's 9: 38 ([`HIGHEST`]). Over that go only the requests
+//! most 59 and the requests of the largest command, a play's 9: 68 ([`HIGHEST`]). Over that go only the requests
 //! sent whatever the count that no acceptance promised: the pause of a stop, which is always accepted, and of what
 //! the service plays on by itself after an item; a renewal of an access token, one an hour for each account; and a
 //! request sent again after the service refused it for a token or answered 429. The size of the service's own limit
@@ -140,7 +140,7 @@ pub const fn highest(all: u32) -> u32 {
 }
 
 /// The most requests a window holds with the plugin's own budget ([`highest`]).
-pub const HIGHEST: u32 = highest(30);
+pub const HIGHEST: u32 = highest(60);
 
 /// How many requests the plugin sends within one [`WINDOW`]. These are the plugin's own ceilings, not numbers of
 /// the service, which publishes none.
@@ -157,8 +157,8 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            all: 30,
-            exploration: 20,
+            all: 60,
+            exploration: 40,
         }
     }
 }
@@ -464,6 +464,13 @@ impl Limits {
 mod tests {
     use super::*;
 
+    /// The ceilings the counts of these tests are written for. The plugin's own are larger, and the count works the same
+    /// under any.
+    const TESTED: Budget = Budget {
+        all: 30,
+        exploration: 20,
+    };
+
     #[test]
     fn playback_is_asked_when_exploration_no_longer_is() {
         let limits = Limits::with(Budget {
@@ -488,23 +495,44 @@ mod tests {
         assert_eq!(limits.admit(200, Urgency::Exploration), Ok(()));
         // A clock set back forgets what it put in the future and does not make the wait longer than a window.
         assert_eq!(limits.admit(10, Urgency::Exploration), Ok(()));
-        assert_eq!(Budget::default().all, 30);
-        assert!(Budget::default().exploration < Budget::default().all);
+    }
+
+    /// The plugin's own ceilings: 60 requests a window, of which 40 for exploration, which leaves playback 20 beside
+    /// a full exploration and the lists of presses 5 beside full background descriptions.
+    #[test]
+    fn the_plugins_own_ceilings() {
+        let Budget { all, exploration } = Budget::default();
+        assert_eq!((all, exploration), (60, 40));
+        assert_eq!(HIGHEST, 68);
+        let limits = Limits::default();
+        let background = exploration - LEFT_FOR_PRESSES;
+        for _ in 0..background {
+            assert_eq!(limits.admit(100, Urgency::Background), Ok(()));
+        }
+        assert!(limits.admit(100, Urgency::Background).is_err());
+        for _ in background..exploration {
+            assert_eq!(limits.admit(100, Urgency::Exploration), Ok(()));
+        }
+        assert!(limits.admit(100, Urgency::Exploration).is_err());
+        for _ in exploration..all {
+            assert_eq!(limits.admit(100, Urgency::Playback), Ok(()));
+        }
+        assert!(limits.admit(100, Urgency::Playback).is_err());
     }
 
     /// Without an output `spotify-connect` the count is a source's alone: playback has the whole window, the ten
     /// beside exploration's full 20 too, and requests for tokens count as any.
     #[test]
     fn without_an_output_playback_has_ten_beside_a_full_exploration() {
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         assert_eq!(take(&limits, 100, Urgency::Exploration, 40), 20);
         assert_eq!(take(&limits, 100, Urgency::Playback, 40), 10);
         assert_eq!(limits.total(100), 30);
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         limits.count(100);
         assert_eq!(take(&limits, 100, Urgency::Playback, 40), 29);
         // An output that is gone leaves the count as it was before it.
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         drop(served(&limits));
         assert_eq!(take(&limits, 100, Urgency::Exploration, 40), 20);
         assert_eq!(take(&limits, 100, Urgency::Playback, 40), 10);
@@ -522,14 +550,14 @@ mod tests {
     /// Neither takes what commands and playback keep of their own.
     #[test]
     fn watching_leaves_exploration_its_share_and_the_others_their_own() {
-        let Budget { all, exploration } = Budget::default();
+        let Budget { all, exploration } = TESTED;
         assert_eq!((all, exploration), (30, 20));
         assert_eq!(
             (KEPT_FOR_COMMANDS, KEPT_FOR_PLAYBACK, LEFT_FOR_PRESSES),
             (4, 3, 5)
         );
         // Nothing watched: exploration has its 20.
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let _output = served(&limits);
         assert_eq!(take(&limits, 100, Urgency::Exploration, 40), 20);
         assert_eq!(limits.admit(100, Urgency::Exploration), Err(30));
@@ -542,7 +570,7 @@ mod tests {
 
         // Watched first: watching has its 10, exploration its 20 less what commands and playback keep, and they
         // their own.
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let _output = served(&limits);
         assert_eq!(take(&limits, 100, Urgency::Watching, 40), 10);
         assert_eq!(limits.admit(100, Urgency::Watching), Err(30));
@@ -558,7 +586,7 @@ mod tests {
     /// send is given up when it is settled.
     #[test]
     fn the_requests_of_an_accepted_command_pass_the_count() {
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let output = served(&limits);
         let play = limits.accept(100, 9, &output).unwrap();
         assert_eq!(limits.total(100), 9);
@@ -588,7 +616,7 @@ mod tests {
     /// with what it was promised.
     #[test]
     fn commands_accepted_at_once_are_counted_with_what_they_need() {
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let output = served(&limits);
         let mut accepted = 0;
         while limits.accept(100, 9, &output).is_ok() {
@@ -602,14 +630,14 @@ mod tests {
         for urgency in [Urgency::Exploration, Urgency::Watching, Urgency::Background] {
             assert_eq!(take(&limits, 100, urgency, 40), 0);
         }
-        assert_eq!(limits.total(100), HIGHEST);
+        assert_eq!(limits.total(100), highest(TESTED.all));
     }
 
     /// Requests for tokens are counted with all, but take nothing a command keeps of its own: a command is accepted
     /// with any number of them in the window and no command.
     #[test]
     fn token_requests_take_no_command_its_own() {
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let output = served(&limits);
         for _ in 0..20 {
             limits.count(100);
@@ -625,7 +653,7 @@ mod tests {
     #[test]
     fn a_window_holds_at_most_the_highest_total() {
         use Urgency::{Background, Command, Exploration, Playback, Watching};
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let output = served(&limits);
         assert_eq!(take(&limits, 100, Background, 40), 15);
         assert_eq!(take(&limits, 100, Command, 4), 4);
@@ -638,12 +666,12 @@ mod tests {
         for urgency in [Playback, Watching, Exploration, Background] {
             assert_eq!(take(&limits, 100, urgency, 40), 0, "{urgency:?}");
         }
-        assert_eq!(limits.total(100), HIGHEST);
-        assert_eq!(HIGHEST, 38);
+        assert_eq!(limits.total(100), highest(TESTED.all));
+        assert_eq!(highest(TESTED.all), 38);
 
         // Whatever asks, a second at a time, with plays and other commands accepted at once and sending what they
         // were promised over the next seconds, the window never holds more.
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let output = served(&limits);
         let mut seed: u64 = 0x2026_1208;
         let mut next = |most: u64| {
@@ -676,7 +704,7 @@ mod tests {
             }
             highest = highest.max(limits.total(second));
             assert!(
-                limits.total(second) <= HIGHEST,
+                limits.total(second) <= super::highest(TESTED.all),
                 "{} at {second}",
                 limits.total(second)
             );
@@ -710,10 +738,10 @@ mod tests {
             (Exploration, 20, 13),
             (Background, 15, 8),
         ] {
-            let limits = Limits::default();
+            let limits = Limits::with(TESTED);
             let _output = served(&limits);
             assert_eq!(take(&limits, 100, urgency, 40), alone, "{urgency:?}");
-            let limits = Limits::default();
+            let limits = Limits::with(TESTED);
             let _output = served(&limits);
             assert_eq!(limits.admit(100, Watching), Ok(()));
             let taken = take(&limits, 100, urgency, 40);
@@ -724,7 +752,7 @@ mod tests {
             for other in (others.into_iter()).filter(|other| ![keeper, Command].contains(other)) {
                 for watched in [false, true] {
                     for taken in 0..=40 {
-                        let limits = Limits::default();
+                        let limits = Limits::with(TESTED);
                         let _output = served(&limits);
                         if watched {
                             assert_eq!(limits.admit(100, Watching), Ok(()));
@@ -752,7 +780,7 @@ mod tests {
     #[test]
     fn a_press_is_asked_at_once_after_background_and_a_play_filled_the_window() {
         use Urgency::{Background, Exploration, Playback, Watching};
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let output = served(&limits);
         // Nothing plays: background takes its 15.
         for second in 100..115 {
@@ -780,13 +808,13 @@ mod tests {
         }
         assert_eq!(limits.room(126, Watching), Err(6));
         assert_eq!(limits.room(132, Watching), Ok(()));
-        assert!(limits.total(125) <= HIGHEST);
+        assert!(limits.total(125) <= highest(TESTED.all));
     }
 
     #[test]
     fn background_leaves_room_for_exploration() {
-        let limits = Limits::default();
-        let background = Budget::default().exploration - LEFT_FOR_PRESSES;
+        let limits = Limits::with(TESTED);
+        let background = TESTED.exploration - LEFT_FOR_PRESSES;
         for _ in 0..background {
             assert_eq!(limits.admit(100, Urgency::Background), Ok(()));
         }
@@ -807,7 +835,7 @@ mod tests {
 
     #[test]
     fn a_wait_is_bounded_and_shared() {
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         assert_eq!(limits.waiting(1000), None);
         let wait = limits.wait(1000, Some(" 7 "), false);
         assert_eq!(
@@ -837,21 +865,21 @@ mod tests {
                 quota: true
             })
         );
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         assert_eq!(
             limits
                 .wait(0, Some("Fri, 04 Dec 2026 10:00:00 GMT"), false)
                 .seconds,
             WAIT_UNSAID
         );
-        assert_eq!(Limits::default().wait(0, Some("0"), false).seconds, 1);
-        let limits = Limits::default();
+        assert_eq!(Limits::with(TESTED).wait(0, Some("0"), false).seconds, 1);
+        let limits = Limits::with(TESTED);
         assert_eq!(
             limits.wait(0, Some("4294967295"), false).seconds,
             WAIT_LONGEST
         );
         assert_eq!(limits.waiting(u64::from(WAIT_LONGEST)), None);
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         assert_eq!(
             limits.wait(0, Some("99999999999999999999"), false).seconds,
             WAIT_UNSAID
@@ -859,7 +887,7 @@ mod tests {
 
         // A clock that was set back does not keep the app silent: a wait with more left than the longest one
         // is dropped.
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         let month = 30 * u64::from(WAIT_LONGEST);
         limits.wait(month, Some("86400"), false);
         assert_eq!(
@@ -870,7 +898,7 @@ mod tests {
         assert_eq!(limits.waiting(month), None, "it is gone, not hidden");
 
         // A shorter wait does not end a longer one; a longer one replaces a shorter.
-        let limits = Limits::default();
+        let limits = Limits::with(TESTED);
         limits.wait(0, Some("100"), true);
         assert_eq!(
             limits.wait(10, Some("5"), false),
