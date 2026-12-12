@@ -127,9 +127,10 @@ impl Node {
             }
             (Kind::Query, Profile::NAME) => {
                 let query: Profile = read(input)?;
-                // The station offers no private profile, so only the active one can be private.
+                // The station offers no private profile, so only the active one can be private. The core says which
+                // it is: the answer names it `private` to a caller that may not see it.
                 let profiles = self.station_profile(&caller, &query)?;
-                if self.is_private(&profiles.active.key) {
+                if self.private_active(&query.station) {
                     return Err(not_shown());
                 }
                 Ok(json(profiles))
@@ -138,26 +139,25 @@ impl Node {
                 let query: NowPlaying = read(input)?;
                 let playing = self.now_playing(&caller, &query)?;
                 // A private profile's session plays on after its station has left the profile: its owner is checked
-                // apart from the profiles active on the output's stations.
-                let owner = (playing.now.as_ref()).and_then(|now| now.owner.as_ref());
+                // apart from the profiles active on the output's stations. The core says whose it is: the answer names
+                // a private owner `private` to a caller that may not see it.
+                let owner = self
+                    .core
+                    .session(&query.output)
+                    .map(|session| session.owner);
                 let private_there = (self.config.stations.iter())
                     .filter(|station| {
                         output_key(&station.output, &station.device).as_ref() == Some(&query.output)
                     })
                     .any(|station| self.private_active(&station.key));
-                if private_there || owner.is_some_and(|owner| self.is_private(owner)) {
+                // An owner the household no longer has counts as private: nothing says it was not.
+                if private_there || owner.is_some_and(|owner| self.may_be_private(&owner)) {
                     return Err(not_shown());
                 }
                 Ok(json(playing))
             }
             _ => self.operate(&caller, kind, name, input),
         }
-    }
-
-    /// Whether the profile `key` is private (F-PRF-3), as the configuration says: whom it belongs to does not make it
-    /// so.
-    fn is_private(&self, key: &ConfigKey) -> bool {
-        (self.core.profile(key)).is_some_and(|profile| profile.private)
     }
 
     /// Whether the active profile of the station `station` is private.
