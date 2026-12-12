@@ -62,7 +62,8 @@ fn plays() -> Vec<Write> {
 }
 
 /// While the folder is held, as a node that runs on it holds it, the rebuild is refused and changes nothing; once it is
-/// not, it makes the totals of a record that could not be read, and made again it says and makes the same.
+/// not, it makes the totals of a record that could not be read, names the profile as one with a history, so that the
+/// node folds and trims it, and made again it says and makes the same.
 #[test]
 fn a_rebuild_is_refused_while_the_folder_is_held_and_makes_the_totals_after() {
     let folder = folder("rebuild");
@@ -117,6 +118,9 @@ fn a_rebuild_is_refused_while_the_folder_is_held_and_makes_the_totals_after() {
     let (day, folded) = totals(&database);
     assert_eq!((day.all.plays, day.all.heard_ms), (3, 3_000));
     assert_eq!((folded.position, folded.open.len()), (6, 0));
+    let store = SqliteStore::open(&database).unwrap();
+    assert!(store.get("history-profiles", "mia").unwrap().is_some());
+    drop(store);
 
     let again = rebuild(&state);
     assert!(again.status.success(), "{}", said(&again));

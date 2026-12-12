@@ -343,10 +343,10 @@ pub struct Rebuilt {
 }
 
 /// Makes the totals of `profile`'s history, its day index and the record of its fold again from its journal, as the
-/// node's fold makes them, in a store that no node uses meanwhile. The totals of the dates from that of the journal's
-/// first start with a date on are those the journal gives, and those of earlier dates, whose plays the household's
-/// retention may have erased, stay as they were. One batch: a rebuild that fails changes nothing, and one made again
-/// changes nothing more.
+/// node's fold makes them, in a store that no node uses meanwhile, and names the profile among those with a history
+/// where anything of it is left. The totals of the dates from that of the journal's first start with a date on are
+/// those the journal gives, and those of earlier dates, whose plays the household's retention may have erased, stay as
+/// they were. One batch: a rebuild that fails changes nothing, and one made again changes nothing more.
 pub fn rebuild(store: &mut dyn Store, profile: &ConfigKey) -> Result<Rebuilt, StoreError> {
     let journal = recorded::journal(profile);
     let through = store.last(&journal)?;
@@ -439,6 +439,14 @@ pub fn rebuild(store: &mut dyn Store, profile: &ConfigKey) -> Result<Rebuilt, St
         key: profile.to_string(),
         value: serde_json::to_vec(&folded).expect("the record of a fold is written as JSON"),
     });
+    // A profile is named while anything of its history is left, so that the node folds and trims it.
+    if rebuilt.entries > 0 || rebuilt.made > 0 || rebuilt.kept > 0 {
+        batch.push(Write::Put {
+            collection: recorded::PROFILES.into(),
+            key: profile.to_string(),
+            value: Vec::new(),
+        });
+    }
     store.apply(batch)?;
     Ok(rebuilt)
 }
