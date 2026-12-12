@@ -61,7 +61,9 @@ pub struct Described {
     pub failed: Vec<FailedInstance>,
     /// How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as
     /// the file `state-replaced.json` in its state folder said when the node started; none when there was no such file.
-    /// Someone who deletes the file to clear it sees it gone once the node starts again.
+    /// Someone who deletes the file to clear it sees it gone once the node starts again. An integration that asks is
+    /// told that the node replaced it, and whether from a snapshot, with `not shown to an integration` in place of each
+    /// text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_replaced: Option<StateReplaced>,
     /// The automatic snapshots of the node's state that it could not take the last time it tried, each kind once, until
@@ -90,7 +92,8 @@ pub struct StateReplaced {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SnapshotFailed {
     pub kind: SnapshotKind,
-    /// Why it could not be taken the last time, as the node's log says it.
+    /// Why it could not be taken the last time, as the node's log says it. An integration that asks is told
+    /// `not shown to an integration` in its place.
     pub reason: String,
     /// When it could not be taken the first time since one was taken, as RFC 3339 writes it in UTC, to the second.
     pub since: String,

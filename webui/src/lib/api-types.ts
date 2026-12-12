@@ -1254,7 +1254,9 @@ export interface components {
             /**
              * @description How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as
              *     the file `state-replaced.json` in its state folder said when the node started; none when there was no such file.
-             *     Someone who deletes the file to clear it sees it gone once the node starts again.
+             *     Someone who deletes the file to clear it sees it gone once the node starts again. An integration that asks is
+             *     told that the node replaced it, and whether from a snapshot, with `not shown to an integration` in place of each
+             *     text.
              */
             "state-replaced"?: components["schemas"]["StateReplaced"] | null;
             /**
@@ -2343,7 +2345,10 @@ export interface components {
         /** @description An automatic snapshot of the node's state that it could not take, as `node.overview` says it. */
         SnapshotFailed: {
             kind: components["schemas"]["SnapshotKind"];
-            /** @description Why it could not be taken the last time, as the node's log says it. */
+            /**
+             * @description Why it could not be taken the last time, as the node's log says it. An integration that asks is told
+             *     `not shown to an integration` in its place.
+             */
             reason: string;
             /** @description When it could not be taken the first time since one was taken, as RFC 3339 writes it in UTC, to the second. */
             since: string;

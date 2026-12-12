@@ -2337,3 +2337,183 @@ fn an_integration_cannot_press_its_way_to_a_profile() {
     let pressed = node.operate_for_integration(&bridge, Kind::Command, "surface.press", unknown);
     assert_eq!(pressed.unwrap_err().kind, ErrorKind::Unavailable);
 }
+
+/// Every field of `node.overview`, as its OpenAPI schema has it, and whether an integration is told it as it is or is
+/// told `not shown to an integration` in place of a text of the host's.
+const OVERVIEW: [(&str, Told); 31] = [
+    ("default-output", Told::AsItIs),
+    ("failed[].again-in-s", Told::AsItIs),
+    ("failed[].failure", Told::NotShown),
+    ("failed[].failures", Told::AsItIs),
+    ("failed[].kind", Told::AsItIs),
+    ("failed[].name", Told::AsItIs),
+    ("failed[].plugin", Told::AsItIs),
+    ("failed[].station", Told::AsItIs),
+    ("keeps-changes", Told::AsItIs),
+    ("outputs[]", Told::AsItIs),
+    ("requests[].requests", Told::AsItIs),
+    ("requests[].source", Told::AsItIs),
+    ("requests[].wait-s", Told::AsItIs),
+    ("snapshots-failed[].kind", Told::AsItIs),
+    ("snapshots-failed[].reason", Told::NotShown),
+    ("snapshots-failed[].since", Told::AsItIs),
+    ("sources[].accounts[].account", Told::AsItIs),
+    ("sources[].accounts[].default", Told::AsItIs),
+    ("sources[].accounts[].known", Told::AsItIs),
+    ("sources[].accounts[].label", Told::AsItIs),
+    ("sources[].accounts[].signed-in", Told::AsItIs),
+    ("sources[].refuses", Told::AsItIs),
+    ("sources[].source", Told::AsItIs),
+    ("state-replaced.damage", Told::NotShown),
+    ("state-replaced.kept-as", Told::NotShown),
+    ("state-replaced.snapshot", Told::NotShown),
+    ("station-details[].output", Told::AsItIs),
+    ("station-details[].station", Told::AsItIs),
+    ("station-details[].surfaces[]", Told::AsItIs),
+    ("stations[]", Told::AsItIs),
+    ("surfaces[]", Told::AsItIs),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Told {
+    AsItIs,
+    NotShown,
+}
+
+/// The path of every value a document of this schema can have, arrays as `[]`, following the references of `schemas`.
+fn fields(
+    schema: &serde_json::Value,
+    schemas: &serde_json::Value,
+    path: &str,
+    found: &mut Vec<String>,
+) {
+    if let Some(reference) = schema["$ref"].as_str() {
+        let name = reference.rsplit('/').next().unwrap();
+        return fields(&schemas[name], schemas, path, found);
+    }
+    for any in ["anyOf", "oneOf", "allOf"] {
+        if let Some(each) = schema[any].as_array() {
+            for schema in each {
+                fields(schema, schemas, path, found);
+            }
+            return;
+        }
+    }
+    let kind = match &schema["type"] {
+        serde_json::Value::Array(kinds) => kinds.iter().find(|kind| *kind != "null").cloned(),
+        kind => Some(kind.clone()),
+    };
+    match kind.as_ref().and_then(serde_json::Value::as_str) {
+        None | Some("null") => {}
+        Some("object") => {
+            for (name, schema) in schema["properties"].as_object().unwrap() {
+                let path = match path {
+                    "" => name.clone(),
+                    path => format!("{path}.{name}"),
+                };
+                fields(schema, schemas, &path, found);
+            }
+        }
+        Some("array") => fields(&schema["items"], schemas, &format!("{path}[]"), found),
+        Some(_) => found.push(path.to_owned()),
+    }
+}
+
+/// Each value of a document with its path, arrays as `[]`.
+fn values<'a>(
+    value: &'a serde_json::Value,
+    path: &str,
+    found: &mut Vec<(String, &'a serde_json::Value)>,
+) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (name, value) in fields {
+                let path = match path {
+                    "" => name.clone(),
+                    path => format!("{path}.{name}"),
+                };
+                values(value, &path, found);
+            }
+        }
+        serde_json::Value::Array(each) => {
+            for value in each {
+                values(value, &format!("{path}[]"), found);
+            }
+        }
+        value => found.push((path.to_owned(), value)),
+    }
+}
+
+/// `node.overview` tells an integration no text of the host's: of an instance that failed, not what happened to it; of a
+/// damaged state database it replaced, that it did and whether from a snapshot; of a snapshot it could not take, its
+/// kind and since when. Every field of the overview has its rule here, so that one the API adds fails this test until
+/// it has one.
+#[test]
+fn an_integration_is_told_no_text_of_the_host() {
+    let document = jukelet_api::document::openapi();
+    let schemas = &document["components"]["schemas"];
+    let mut schema = Vec::new();
+    fields(&schemas["Described"], schemas, "", &mut schema);
+    schema.sort();
+    schema.dedup();
+    let ruled: Vec<&str> = OVERVIEW.iter().map(|(path, _)| *path).collect();
+    assert_eq!(schema, ruled, "every field of the overview has a rule");
+
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    bridge_faults(&plugins).arm("integration.poll", Fault::Panic);
+    node.pump();
+    node.pump();
+    node.say_state_replaced(jukelet_api::node::StateReplaced {
+        damage: "*** in database main ***\nPage 7: btreeInitPage() returns error code 11".into(),
+        kept_as: "state.sqlite.damaged-2026-12-12".into(),
+        snapshot: Some("state-2026-12-11.sqlite".into()),
+    });
+    let failed = jukelet_api::node::SnapshotFailed {
+        kind: jukelet_api::node::SnapshotKind::Daily,
+        reason: "backups/state-2026-12-12.sqlite: no space left on device".into(),
+        since: "2026-12-12T03:00:00Z".into(),
+    };
+    node.watch_snapshots(std::sync::Arc::new(std::sync::Mutex::new(vec![failed])));
+    let local = serde_json::to_value(node.overview(&Caller::local()).unwrap()).unwrap();
+    let integration = Caller::integration("bridge".parse().unwrap());
+    let told = serde_json::to_value(node.overview(&integration).unwrap()).unwrap();
+
+    let (mut local_values, mut told_values) = (Vec::new(), Vec::new());
+    values(&local, "", &mut local_values);
+    values(&told, "", &mut told_values);
+    assert_eq!(local_values.len(), told_values.len());
+    let mut withheld = Vec::new();
+    for ((path, local), (told_path, told)) in local_values.iter().zip(&told_values) {
+        assert_eq!(path, told_path);
+        let rule = OVERVIEW
+            .iter()
+            .find(|(field, _)| field == path)
+            .map(|(_, rule)| *rule);
+        match rule.unwrap_or_else(|| panic!("'{path}' has no rule")) {
+            Told::AsItIs => assert_eq!(local, told, "{path}"),
+            Told::NotShown => {
+                assert_ne!(local, told, "{path}");
+                assert_eq!(
+                    **told,
+                    serde_json::Value::from("not shown to an integration"),
+                    "{path}"
+                );
+                withheld.push(path.as_str());
+            }
+        }
+    }
+    withheld.sort();
+    assert_eq!(
+        withheld,
+        [
+            "failed[].failure",
+            "snapshots-failed[].reason",
+            "state-replaced.damage",
+            "state-replaced.kept-as",
+            "state-replaced.snapshot"
+        ]
+    );
+}

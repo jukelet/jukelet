@@ -838,9 +838,12 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   (ADR 0013). Every other name, an operation of the API or not, also one the API adds later, is refused with
   `permission` and the reason `not-for-integrations` until it is allowed here, and so is a switch to a profile
   that asks for its PIN; an input that is not the operation's is refused with `validation` and `malformed`. ADR 0023's
-  principal of a plugin, with the commands granted to it, replaces this list. The audit trail names an
-  integration by its key. No other press makes a private profile active: no key, gesture or scene of the configuration
-  switches to one, and no station offers one among its profiles.
+  principal of a plugin, with the commands granted to it, replaces this list. `node.overview` tells it no text of the
+  host's: of an instance that failed, its kind, name and failures but not what happened to it; of a damaged state
+  database the node replaced, that it did and whether from a snapshot; of a snapshot it could not take, its kind and
+  since when; with `not shown to an integration` in place of each text. The audit trail names an integration by its
+  key. No other press makes a private profile active: no key, gesture or scene of the configuration switches to one,
+  and no station offers one among its profiles.
 - **What it is not shown.** A private profile (`visibility: private`; a user who owns a profile does not make it
   private) is not shown to an integration: it is told that someone listens, and not who or to what (C-04).
   - `profile-changed` names it `private`, also when it becomes active; the event of the return names the default
