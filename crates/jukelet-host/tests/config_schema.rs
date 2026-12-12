@@ -1,6 +1,6 @@
 //! The JSON Schema of the configuration (F-CFG-2) against what the node reads: the documents the repository ships
-//! follow it, a document whose shape the node refuses does not, and the identifiers' patterns say what the node
-//! reads as an identifier.
+//! follow it, a document whose shape the node refuses does not, and the patterns of identifiers, times, periods and
+//! anchors say what the node reads.
 
 use jukelet_core::config::layers::Layer;
 use jukelet_core::config::schema;
@@ -283,6 +283,9 @@ fn what_the_node_refuses_for_its_shape_the_schema_refuses() {
         json!({ "rule-templates": { "quiet": quiet_template(json!({ "type": "time", "optional": null })) } }),
         json!({ "rule-templates": { "quiet": quiet_template(json!({ "type": "time", "default": null })) } }),
         json!({ "rule-templates": { "quiet": quiet_template(json!({ "type": "number", "min": null })) } }),
+        // A window of time that is not two times of day.
+        json!({ "rules": { "quiet": quiet_window(json!(["20:00"])) } }),
+        json!({ "rules": { "quiet": quiet_window(json!(["20:00", "07:00", "08:00"])) } }),
     ];
     for case in cases {
         let document = household(case.clone());
@@ -299,6 +302,15 @@ fn quiet_rule(scope: Value) -> Value {
     json!({
         "scope": scope,
         "if": { "time-between": ["20:00", "07:00"] },
+        "then": [{ "restrict": { "play": "deny" } }],
+    })
+}
+
+/// A rule of quiet hours for the household in the window of time `between`.
+fn quiet_window(between: Value) -> Value {
+    json!({
+        "scope": "household",
+        "if": { "time-between": between },
         "then": [{ "restrict": { "play": "deny" } }],
     })
 }
@@ -376,4 +388,335 @@ fn the_patterns_of_identifiers_say_what_the_node_reads() {
     // The cases cover both answers.
     assert!("itm_7zzzzzzzzzzzzzzzzzzzzzzzzz".parse::<ItemId>().is_ok());
     assert!("itm_80000000000000000000000000".parse::<ItemId>().is_err());
+}
+
+/// A field whose text the node reads with a grammar: where it is, as a household that is right but for a `"$"` in the
+/// place of its value, the texts the node takes there, and texts it refuses for their form.
+struct Written {
+    field: &'static str,
+    case: Value,
+    takes: &'static [&'static str],
+    refuses: Vec<&'static str>,
+}
+
+/// Texts that are no time span of `s`, `m` or `h`.
+const NO_SPAN: &[&str] = &[
+    "", "5", "m", "s", "5 m", " 5m", "5m ", "5M", "+5m", "-5m", "5.5m", "5d", "5ms", "5min",
+    "1h30m", "m5", "5m\n", "５m",
+];
+
+/// Texts that are no time span above 0, besides those of [`NO_SPAN`].
+const ZERO_SPANS: &[&str] = &["0s", "00m", "0h"];
+
+/// Texts that are no time of day `HH:MM`.
+const NO_TIME_OF_DAY: &[&str] = &[
+    "", "24:00", "7:00", "07:0", "07:60", "0700", "07:00:00", " 07:00", "07:00 ", "07.00", "-1:00",
+    "+7:00", "07:00\n", "０7:00",
+];
+
+/// Texts that are no period of days or years.
+const NO_PERIOD: &[&str] = &[
+    "", "0d", "0y", "00d", "90", "d", "90 d", "90D", "90w", "-1d", "+1d", "1.5y", "None", "90d\n",
+];
+
+/// Texts that are no time of `ms` or `s`.
+const NO_SHORT_TIME: &[&str] = &[
+    "", "600", "ms", "s", "600 ms", "0.6s", "1m", "600MS", "-300ms", "+300ms", "1h", "600msec",
+    "600ms\n",
+];
+
+/// Texts that are no time of `ms`, `s`, `m` or `h`.
+const NO_TIME: &[&str] = &[
+    "", "180", "ms", "s", "3 m", "3M", "3d", "1.5s", "-1s", "+1s", "3min", "1h30m", "3mss",
+    "180s\n",
+];
+
+/// Texts that are no anchor.
+const NO_ANCHOR: &[&str] = &[
+    "",
+    "dial",
+    "dial 1",
+    "top left",
+    "Top-left",
+    "top-left-ish",
+    "row 0, column 1",
+    "row 01, column 1",
+    "row 256, column 1",
+    "row -0, column 1",
+    "row -256, column 1",
+    "row 1",
+    "row1, column 1",
+    "row 1, column",
+    "row 1, column1",
+    "row 1, column 1, column 2",
+    "row 1, 1",
+    "row 1 column 1",
+    "column 1, row 1",
+    "row 1, columns 1",
+    "row 1.5, last",
+    "row 1, column 1\u{feff}",
+    "\u{feff}top-left",
+];
+
+/// The fields the node reads with a grammar, each with texts in its range that it takes and texts it refuses for
+/// their form.
+fn written() -> Vec<Written> {
+    let time_rule = |extra: Value| {
+        let mut rule = json!({ "scope": "household", "when": { "time": "20:00" }, "then": [] });
+        merge(rule.as_object_mut().unwrap(), extra);
+        json!({ "rules": { "evening": rule } })
+    };
+    let gesture = |with: Value| {
+        json!({ "screens": { "stories": { "placements": { "sam": { "gestures": {
+            "long-press": [{ "do": "playback.stop", "with": with }],
+        } } } } } })
+    };
+    let restrict = |restrict: Value| {
+        json!({ "rules": { "quiet": {
+            "scope": "household",
+            "if": { "time-between": ["20:00", "07:00"] },
+            "then": [{ "restrict": restrict }],
+        } } })
+    };
+    let mode = |with: Value| {
+        let mut case = time_rule(json!({ "then": [{ "do": "mode.start", "with": with }] }));
+        merge(
+            case.as_object_mut().unwrap(),
+            json!({ "modes": { "evening": { "name": "Evening" } } }),
+        );
+        case
+    };
+    vec![
+        Written {
+            field: "rules.*.grace",
+            case: json!({ "rules": { "stories": {
+                "scope": { "profile": "mia" },
+                "counter": { "name": "stories", "window": "day" },
+                "grace": "$",
+                "if": { "counter": "stories", "at-least": 3 },
+                "then": [{ "restrict": { "play": "deny" } }],
+            } } }),
+            takes: &[
+                "0s",
+                "0ms",
+                "500ms",
+                "180s",
+                "3m",
+                "1h",
+                "3600000ms",
+                "0060s",
+            ],
+            refuses: NO_TIME.to_vec(),
+        },
+        Written {
+            field: "rules.*.catch-up",
+            case: time_rule(json!({ "catch-up": "$", "then": [{ "do": "playback.stop" }] })),
+            takes: &["0s", "90s", "30m", "2h"],
+            refuses: NO_SPAN.to_vec(),
+        },
+        Written {
+            field: "rules.*.when.time",
+            case: time_rule(
+                json!({ "when": { "time": "$" }, "then": [{ "do": "playback.stop" }] }),
+            ),
+            takes: &["00:00", "07:00", "20:30", "23:59", "19:05"],
+            refuses: NO_TIME_OF_DAY.to_vec(),
+        },
+        Written {
+            field: "rules.*.when.inactivity",
+            case: json!({ "rules": { "sleep": {
+                "scope": "household",
+                "when": { "inactivity": "$" },
+                "then": [{ "do": "playback.stop" }],
+            } } }),
+            takes: &["1s", "90s", "20m", "1h", "01m"],
+            refuses: [NO_SPAN, ZERO_SPANS].concat(),
+        },
+        Written {
+            field: "rules.*.if.time-between",
+            case: json!({ "rules": { "quiet": quiet_window(json!(["$", "12:34"])) } }),
+            takes: &["00:00", "07:00", "20:30", "23:59"],
+            refuses: NO_TIME_OF_DAY.to_vec(),
+        },
+        Written {
+            field: "rules.*.then.with.after",
+            case: time_rule(
+                json!({ "then": [{ "do": "timer.start", "with": { "timer": "bedtime", "after": "$" } }] }),
+            ),
+            takes: &["1s", "90s", "20m", "2h"],
+            refuses: [NO_SPAN, ZERO_SPANS].concat(),
+        },
+        Written {
+            field: "rules.*.then.with.fade",
+            case: time_rule(
+                json!({ "then": [{ "do": "playback.stop", "with": { "fade": "$" } }] }),
+            ),
+            takes: &["5s", "30s", "5m", "300s"],
+            refuses: NO_SPAN.to_vec(),
+        },
+        Written {
+            field: "rules.*.then.with.until",
+            case: mode(json!({ "mode": "evening", "until": "$" })),
+            takes: &["00:00", "07:00", "23:59"],
+            refuses: NO_TIME_OF_DAY.to_vec(),
+        },
+        Written {
+            field: "rules.*.then.with.for",
+            case: mode(json!({ "mode": "evening", "for": "$" })),
+            takes: &["1s", "90s", "2h"],
+            refuses: [NO_SPAN, ZERO_SPANS].concat(),
+        },
+        Written {
+            field: "rules.*.then.restrict.overrun",
+            case: restrict(json!({ "play": "deny", "overrun": "$" })),
+            takes: &["0s", "90s", "5m", "1h", "3600s"],
+            refuses: NO_SPAN.to_vec(),
+        },
+        Written {
+            field: "rules.*.then.restrict.fade",
+            case: restrict(json!({ "play": "deny", "overrun": "5m", "fade": "$" })),
+            takes: &["5s", "30s", "5m", "300s"],
+            refuses: NO_SPAN.to_vec(),
+        },
+        Written {
+            field: "household.oops-within",
+            case: json!({ "household": { "oops-within": "$" } }),
+            takes: &["30s", "90s", "5m", "30m", "1800s"],
+            refuses: NO_SPAN.to_vec(),
+        },
+        Written {
+            field: "household.retention.detail",
+            case: json!({ "household": { "retention": { "detail": "$" } } }),
+            takes: &["none", "1d", "90d", "0090d", "1y", "3y"],
+            refuses: NO_PERIOD.to_vec(),
+        },
+        Written {
+            field: "household.retention.totals",
+            case: json!({ "household": { "retention": { "totals": "$" } } }),
+            takes: &["90d", "3y", "100y", "36525d"],
+            refuses: [NO_PERIOD, &["none"]].concat(),
+        },
+        Written {
+            field: "household.gestures.long-press-after",
+            case: json!({ "household": { "gestures": { "long-press-after": "$" } } }),
+            takes: &["300ms", "600ms", "1s", "2s", "2000ms"],
+            refuses: NO_SHORT_TIME.to_vec(),
+        },
+        Written {
+            field: "household.gestures.double-press-within",
+            case: json!({ "household": { "gestures": { "double-press-within": "$" } } }),
+            takes: &["150ms", "300ms", "600ms"],
+            refuses: NO_SHORT_TIME.to_vec(),
+        },
+        Written {
+            field: "household.finished-rule.remaining",
+            case: json!({ "household": { "finished-rule": { "remaining": "$" } } }),
+            takes: &["0s", "30s", "2m", "1h"],
+            refuses: NO_SPAN.to_vec(),
+        },
+        Written {
+            field: "screens.*.placements.*.gestures.*.with.after",
+            case: gesture(json!({ "after": "$" })),
+            takes: &["1s", "90s", "20m"],
+            refuses: [NO_SPAN, ZERO_SPANS].concat(),
+        },
+        Written {
+            field: "screens.*.placements.*.gestures.*.with.fade",
+            case: gesture(json!({ "fade": "$" })),
+            takes: &["5s", "30s", "5m"],
+            refuses: NO_SPAN.to_vec(),
+        },
+        Written {
+            field: "stations.*.pin-lockout.for",
+            case: json!({ "stations": { "demo": { "pin-lockout": { "failures": 3, "for": "$" } } } }),
+            takes: &["1s", "5m", "1h"],
+            refuses: [NO_SPAN, ZERO_SPANS].concat(),
+        },
+        Written {
+            field: "stations.*.dim.after-inactivity",
+            case: json!({ "stations": { "demo": { "dim": { "after-inactivity": "$", "to": 10 } } } }),
+            takes: &["1s", "90s", "2m", "1h"],
+            refuses: [NO_SPAN, ZERO_SPANS].concat(),
+        },
+        Written {
+            field: "profiles.*.return.after-inactivity",
+            case: json!({ "profiles": { "mia": { "return": { "after-inactivity": "$" } } } }),
+            takes: &["1s", "30m", "4h"],
+            refuses: [NO_SPAN, ZERO_SPANS].concat(),
+        },
+        Written {
+            field: "templates.*.slots.*.anchor",
+            case: json!({ "templates": { "basic": { "slots": { "home": { "anchor": "$", "action": "nav.home" } } } } }),
+            takes: &[
+                "top-left",
+                "top-right",
+                "bottom-left",
+                "bottom-right",
+                "row 1, column 1",
+                "row -1, column -3",
+                "row 1, last",
+                "row 2, first",
+                "row first, column last",
+                "row last,first",
+                "row 255, column -255",
+                "row 99, column 100",
+                "  top-left  ",
+                "row\t1 ,  last",
+                "row 1,column 2",
+                "row\u{85}1, last",
+                "row 1,\u{3000}first",
+                "\u{a0}bottom-left\u{2029}",
+            ],
+            refuses: NO_ANCHOR.to_vec(),
+        },
+    ]
+}
+
+/// A household with `value` in the place of every `"$"` of `case`.
+fn filled(case: &Value, value: &str) -> Value {
+    match case {
+        Value::String(text) if text == "$" => Value::String(value.into()),
+        Value::Array(values) => {
+            Value::Array(values.iter().map(|each| filled(each, value)).collect())
+        }
+        Value::Object(map) => Value::Object(
+            (map.iter())
+                .map(|(key, each)| (key.clone(), filled(each, value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The patterns of durations, times of day, periods and anchors in the schema take the texts the node reads in each
+/// field that has them, and refuse the texts the node refuses for their form. A text of the right form out of a
+/// field's range, as `10s` for `oops-within`, the node refuses and the schema allows.
+#[test]
+fn the_patterns_of_durations_times_and_anchors_say_what_the_node_reads() {
+    let schema = Compiled::new();
+    for Written {
+        field,
+        case,
+        takes,
+        refuses,
+    } in written()
+    {
+        let texts = (takes.iter().map(|text| (*text, true)))
+            .chain(refuses.iter().map(|text| (*text, false)));
+        for (text, reads) in texts {
+            let document = household(filled(&case, text));
+            let ran = runs(&document);
+            assert_eq!(
+                ran.is_ok(),
+                reads,
+                "{field} {text:?}: the node reads it: {reads}: {ran:?}"
+            );
+            let allowed = schema.check(&document);
+            assert_eq!(
+                allowed.is_ok(),
+                reads,
+                "{field} {text:?}: the schema allows it: {reads}: {allowed:?}"
+            );
+        }
+    }
 }

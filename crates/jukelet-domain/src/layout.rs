@@ -183,6 +183,43 @@ impl fmt::Display for Anchor {
     }
 }
 
+/// White space as the reader of an anchor takes it, Rust's `char::is_whitespace`, as a class of a regular expression
+/// of JSON Schema, whose `\s` takes other characters.
+macro_rules! space {
+    () => {
+        "[\\t\\n\\v\\f\\r \\x85\\xA0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+    };
+}
+
+/// A line of an anchor as a regular expression: `first`, `last`, or a whole number from 1 to 255, negative from the
+/// end.
+macro_rules! anchor_line {
+    () => {
+        "(first|last|-?(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]?))"
+    };
+}
+
+/// The pattern of the text [`Anchor`] reads, for the configuration's JSON Schema: a corner, or a row and a column,
+/// with white space where the reader takes it.
+pub const ANCHOR_PATTERN: &str = concat!(
+    "^",
+    space!(),
+    "*(top-left|top-right|bottom-left|bottom-right|row",
+    space!(),
+    "+",
+    anchor_line!(),
+    space!(),
+    "*,",
+    space!(),
+    "*(first|last|column",
+    space!(),
+    "+",
+    anchor_line!(),
+    "))",
+    space!(),
+    "*$",
+);
+
 /// Reads an anchor: a corner (`top-left`, `top-right`, `bottom-left`, `bottom-right`), or `row <line>, column
 /// <line>`, where a line is a whole number from 1 to 255 counted from the top or the left, a negative one counted
 /// from the bottom or the right (`-1` is the last), or `first` or `last`. `row <line>, first` and `row <line>,

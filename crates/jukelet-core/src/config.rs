@@ -253,6 +253,7 @@ pub struct RuleDocument {
     pub counter: Option<CounterDocument>,
     /// How long an item must be heard before it counts, as `180s`; without it, as soon as it is heard.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = ANY_TIME_PATTERN)))]
     pub grace: Option<String>,
     /// For a trigger of the time of day: `fire` to fire while the time is uncertain, `skip` not to, the default.
     #[serde(default)]
@@ -260,6 +261,7 @@ pub struct RuleDocument {
     /// For a trigger of the time of day: how late it still fires after a jump of the clock to a trusted time, as
     /// `30m`; not at all without it.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN)))]
     pub catch_up: Option<String>,
 }
 
@@ -271,12 +273,14 @@ pub struct RuleDocument {
 pub struct TriggerDocument {
     /// The household's time of day, as `HH:MM`.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = TIME_OF_DAY_PATTERN)))]
     pub time: Option<String>,
     /// With `time`: the days of the week it fires on, as `mon` to `sun`; every day without it.
     #[serde(default)]
     pub days: Option<Vec<String>>,
     /// How long nobody pressed a key of a station while its output played, as `20m`.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_ABOVE_ZERO_PATTERN)))]
     pub inactivity: Option<String>,
     /// `started`, `ended` or `stopped`.
     #[serde(default)]
@@ -383,6 +387,7 @@ pub struct ConditionDocument {
     /// The household's time of day from the first, up to the second, as `HH:MM`; over midnight when the second is
     /// earlier.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(inner(regex(pattern = TIME_OF_DAY_PATTERN)), length(equal = 2)))]
     pub time_between: Option<Vec<String>>,
     /// A counter's name: the profile that acts has played at least `at-least` items of it today.
     #[serde(default)]
@@ -440,6 +445,7 @@ pub struct RuleWithDocument {
     pub timer: Option<String>,
     /// How long after `timer.start` the timer runs out, as `20m`.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_ABOVE_ZERO_PATTERN)))]
     pub after: Option<String>,
     /// The HTTP request `http.request` sends.
     #[serde(default)]
@@ -449,6 +455,7 @@ pub struct RuleWithDocument {
     pub scene: Option<ConfigKey>,
     /// Over how long `playback.stop` fades out what plays, as `30s`.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN)))]
     pub fade: Option<String>,
     /// From when `playback.stop` with `after` counts: `start`, the default, or `last-press`.
     #[serde(default)]
@@ -458,9 +465,11 @@ pub struct RuleWithDocument {
     pub mode: Option<ConfigKey>,
     /// The household's time of day, as `HH:MM`, at which a mode that `mode.start` starts ends by itself.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = TIME_OF_DAY_PATTERN)))]
     pub until: Option<String>,
     /// How long after it starts a mode that `mode.start` starts ends by itself, as `2h`.
     #[serde(default, rename = "for")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_ABOVE_ZERO_PATTERN)))]
     pub lasting: Option<String>,
 }
 
@@ -497,9 +506,11 @@ pub struct RestrictDocument {
     /// With `play: deny`: how long what plays when the restriction starts to hold goes on, as `5m`, before it fades out
     /// and stops; it is not stopped without it.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN)))]
     pub overrun: Option<String>,
     /// With `overrun`: over how long it fades out, as `30s`.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN)))]
     pub fade: Option<String>,
 }
 
@@ -649,6 +660,7 @@ pub struct HouseholdDocument {
     pub gestures: Option<GestureTimesDocument>,
     /// How long after a press "oops" undoes it, from 30 s to 30 min, as `5m` or `90s`; 5 min without it.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN)))]
     pub oops_within: Option<String>,
     /// The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and
     /// times of day are those of this zone; without it, the zone of the system the node runs on.
@@ -689,9 +701,11 @@ pub struct RetentionDocument {
     /// How long the records of what was listened to, and of interactions, are kept, or `none` to keep them only until
     /// the totals are made of them; 90 days without it.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = DETAIL_PATTERN)))]
     pub detail: Option<String>,
     /// How long the totals made of them are kept, at least as long as `detail`; 3 years without it.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = PERIOD_PATTERN)))]
     pub totals: Option<String>,
 }
 
@@ -702,9 +716,11 @@ pub struct RetentionDocument {
 pub struct GestureTimesDocument {
     /// How long a key is held before its press is a long one, from 300 ms to 2 s; 600 ms without it.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SHORT_TIME_PATTERN)))]
     pub long_press_after: Option<String>,
     /// How soon after a release a second press makes a double press, from 150 to 600 ms; 300 ms without it.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SHORT_TIME_PATTERN)))]
     pub double_press_within: Option<String>,
 }
 
@@ -799,12 +815,14 @@ pub struct GestureWithDocument {
     #[serde(default)]
     pub timer: Option<String>,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_ABOVE_ZERO_PATTERN)))]
     pub after: Option<String>,
     #[serde(default)]
     pub request: Option<ConfigKey>,
     #[serde(default)]
     pub scene: Option<ConfigKey>,
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN)))]
     pub fade: Option<String>,
     #[serde(default)]
     pub from: Option<String>,
@@ -893,6 +911,7 @@ pub struct FinishedRuleDocument {
     pub listened_share: Option<serde_json::Number>,
     /// How much of the item may be left, as a time: `30s`, `2m`.
     #[serde(default)]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN)))]
     pub remaining: Option<String>,
 }
 
@@ -914,6 +933,7 @@ pub struct SlotDocument {
     /// Where the slot is: a corner, as `top-left`, or a row and a column, as `row 1, last` or `row -1, column -3`,
     /// counted from 1, negative from the end.
     // As `Anchor` reads it.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = layout::ANCHOR_PATTERN)))]
     pub anchor: String,
     #[serde(default)]
     pub action: Option<SlotActionDocument>,
@@ -1413,6 +1433,7 @@ pub struct PinLockoutDocument {
     pub failures: i64,
     /// How long: a whole number and `s`, `m` or `h`, as in `5m`.
     #[serde(rename = "for")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_ABOVE_ZERO_PATTERN)))]
     pub lasting: String,
 }
 
@@ -1435,6 +1456,7 @@ pub struct ShiftDocument {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct DimDocument {
     /// How long without a press: a whole number and `s`, `m` or `h`, as in `90s` or `2m`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_ABOVE_ZERO_PATTERN)))]
     pub after_inactivity: String,
     /// The brightness of a dimmed surface, in per cent.
     pub to: u8,
@@ -1597,6 +1619,7 @@ pub enum PinDocument {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct ReturnDocument {
     /// How long nobody touches a surface of the station: a whole number and `s`, `m` or `h`, as in `30m` or `4h`.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_ABOVE_ZERO_PATTERN)))]
     pub after_inactivity: String,
     /// Whether the time does not count while the profile's own session on the station's output starts or plays
     /// (F-PRF-12). Without it, it counts.
@@ -2037,6 +2060,13 @@ fn period_text(period: Period) -> String {
     }
 }
 
+/// The pattern of a period as [`period`] reads it, for the configuration's JSON Schema: a whole number above 0, and
+/// `d` or `y`. How long a period may be is not in it.
+pub const PERIOD_PATTERN: &str = "^[0-9]*[1-9][0-9]*[dy]$";
+
+/// The pattern of how long detail is kept: a period, as [`PERIOD_PATTERN`], or `none`.
+pub const DETAIL_PATTERN: &str = "^(none|[0-9]*[1-9][0-9]*[dy])$";
+
 /// Reads a period as `90d` or `3y`: a whole number above 0, and `d` for days or `y` for years, up to a hundred
 /// years.
 fn period(written: &str) -> Option<Period> {
@@ -2146,6 +2176,13 @@ fn icon(
         }
     }
 }
+
+/// The pattern of a short time as [`millis`] reads it, for the configuration's JSON Schema: a whole number and `ms` or
+/// `s`. The range of each such time is not in it.
+pub const SHORT_TIME_PATTERN: &str = "^[0-9]+(ms|s)$";
+
+/// The pattern of a time that [`millis`] or [`seconds`] reads: a whole number and `ms`, `s`, `m` or `h`.
+pub const ANY_TIME_PATTERN: &str = "^[0-9]+(ms|s|m|h)$";
 
 /// A short time as configuration writes it, in milliseconds: a whole number and `ms` or `s`, as in `600ms` or `1s`.
 fn millis(written: &str) -> Option<u32> {
@@ -2826,8 +2863,14 @@ pub(crate) fn language(
     valid
 }
 
-/// A time span as configuration writes it, in seconds: a whole number and `s`, `m` or `h`. Whether spans and
-/// times of day stay text is an open point of the schema; this reads the form its draft uses.
+/// The pattern of a time span as [`seconds`] reads it, for the configuration's JSON Schema: a whole number and `s`, `m`
+/// or `h`. The range of each span, and that the seconds fit 32 bits, are not in it.
+pub const SPAN_PATTERN: &str = "^[0-9]+[smh]$";
+
+/// The pattern of a time span above 0, as [`SPAN_PATTERN`] with a digit other than 0.
+pub const SPAN_ABOVE_ZERO_PATTERN: &str = "^[0-9]*[1-9][0-9]*[smh]$";
+
+/// A time span as configuration writes it, in seconds: a whole number and `s`, `m` or `h`.
 fn seconds(written: &str) -> Option<u32> {
     let unit = written.chars().last()?;
     let digits = written.strip_suffix(unit)?;
@@ -4902,6 +4945,9 @@ fn rule_condition(
         }
     }
 }
+
+/// The pattern of a time of day as [`minute`] reads it, for the configuration's JSON Schema.
+pub const TIME_OF_DAY_PATTERN: &str = "^([01][0-9]|2[0-3]):[0-5][0-9]$";
 
 /// A time of day written `HH:MM`, in minutes after midnight.
 fn minute(written: &str) -> Option<u16> {
