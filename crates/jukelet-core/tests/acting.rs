@@ -451,6 +451,27 @@ fn a_rule_s_play_counts_for_its_owner_and_the_active_profile_s_count_decides() {
     );
 }
 
+/// A rule that names no profile plays for the household's profile (ADR 0014), also where a press of the active
+/// profile's sets it off: what it plays counts for the household, and the active profile's count does not grow, so
+/// her limit does not hold back what her own presses set off.
+#[test]
+fn a_household_rule_that_a_press_sets_off_counts_for_the_household() {
+    let mut core = start(&config(json!({
+        "one-song": one_song(),
+        "song": on_up(json!("household"), SONG, json!({}))
+    })));
+    for household in [1, 2, 3] {
+        let asked = press(&mut core, UP_KEY);
+        let (play, _) = heard(&mut core, asked);
+        assert_eq!(whose(&core).map(|(owner, _)| owner), Some(key("household")));
+        assert_eq!(
+            (songs(&core, "mia"), songs(&core, "household")),
+            (0, household)
+        );
+        stop(&mut core, play);
+    }
+}
+
 /// A rule written for a private profile plays for it only while it is active on the station: one that switches the
 /// station to another profile and then plays is refused, without naming the profile. A rule written for a public
 /// profile plays for it after such a switch, as one whose `play` names it does.
