@@ -162,7 +162,7 @@ alongside A4–A6.
 |---|---|---|---|
 | B1 | `pack.yaml` read and checked (`docs/config-schema.md:361-394`): only permitted kinds, entities only in the pack's namespace; `jukelet pack check`. **Serves** F-COL-2. **Files** `crates/jukelet-core/src/config/pack.rs`, `crates/jukelet/src/pack.rs`. **Shared** `config-schema.md`. **Needs** – | no | built: the manifest (namespace, name, version, plugins with Cargo-style requirements, capabilities, `provides`) and the documents checked in the core, `semver` added; only the permitted sections; keys without a namespace; `$remove`, `items` and `speech` refused (D314); references outside the pack refused by validating the pack on its own, a rule template's with its holes filled and its defaults held to the pack's own, and a pack that cannot be read whole never valid; timers refused until B2; behaviours only from a list (D317); a link, a hard link, a special file and files above the size limits refused; `jukelet pack check`; "Packs as built" in `config-schema.md` with the draft's corrections. Not built: the namespace prefix (B2), sources (B3). Not verified: the Xtensa build with `semver` (CI does it); a pack's pictures and recordings are not looked for. For B2: `explore` ends the tree's key at the first `/`, so a namespaced tree needs a written form |
 | B2 | The pack layer read from the state folder, merged, watched and shown in `--origins`. The pack's keys put in its namespace, and its timers too: a timer's name, now one lower-case word, takes the namespace, and B1's refusal of timers in a pack is lifted. **Files** `layers.rs`, `crates/jukelet-host/src/config.rs`, `config/watch.rs`. **Shared** `config-schema.md`. **Needs** B1 | no | built: `Layer::Packs` between `defaults` and `files`, one layer for all packs (D364); the node reads `<state>/packs/<ns>/` (D307) and watches it, `jukelet config check`, `show` and `diff` read `--packs <folder>`, and the managed layer edits over it; each pack read as `jukelet pack check` reads one, in a folder named after its namespace (D360), and one that fails, or whatever else is in the folder of packs, left out whole while the rest runs, said in the log and reported by `jukelet config check` (D361, decided by the owner); a pack whose namespace is also the key of a household's source or tree left out (D365); a rule of a pack's mode made from the pack's template checked and put in the namespace as made, and a template's default by the field its hole fills; a pack names no counter (D365); keys and every value that names the pack's own entities put in the namespace (`config/pack/namespace.rs`), holes left; `--origins` and problems name the pack's file and line as the pack writes it; a folder of packs among the household's documents refused; timers named as keys, `ns/name`, a pack's timers in its namespace and `playback.stop` with `after` running the pack's `sleep`, B1's refusal lifted; a timer record's key `station name` with older `station/name` records moved (D363); `explore: <ns>/<tree>[/<node>]` (D362); a rule's press on a pack's screen, `<ns>/<screen>/<placement>`; a pack's rule that listens to a webhook refused, as the household's webhooks have tokens in its identity data; the API's `Place.layer` says `packs`. Not built: a pack's pictures and recordings, sources (B3), what the import and the update write (B4, B6). Not verified: the Xtensa build (CI does it); a node on real hardware with a pack. For B3: a pack's source reference is to be bound before the namespacing, which passes over what is not the pack's |
-| B3 | Source binding: a pack names a plugin, and the import binds it to one of the household's instances. **Needs** B2 | no | not started |
+| B3 | Source binding: a pack names a plugin, and the import binds it to one of the household's instances. **Needs** B2 | no | built: an item or a container at a source in a pack names in `source` a plugin its manifest requires (D368), and one it does not require is refused; `jukelet pack check` and the layer check the pack with a stand-in source of each required plugin, keyed `plugin/<id>`, which no `explore` reaches; the layer binds each plugin the pack names to the household's source named in the new section `packs.<ns>.sources.<plugin>`, in any layer with `managed` winning, or else to its only source of the plugin, before the namespace (D304, D369); a pack that cannot be bound (no source, several and none named, a named one that is missing or of another plugin) left out with a notice that names the setting, read again on every change; a pack explores no source's tree: `explore` and `explore: deny` name only the pack's trees, and a tree's `from` is refused (D470); a hole in `source` in a pack's template refused (D471); `schemas/config.json` regenerated; tests of the check, of the binding and its notices, of what a pack reaches, and of a node whose pack leaves and comes back bound to another source while a story plays. Not built: what the import writes into `packs` (B4); the binding shown in the WebUI. Not verified: a real plugin's items through a bound pack; the Xtensa build (CI does it). For B4: the import writes `packs.<ns>.sources` into `managed` for a plugin of which the household has several sources, and lists a required plugin the household has no source of |
 | B4 | `jukelet pack import`: missing plugins, capabilities, review flags (threat model 4.6), attachment to profiles through `config.change`, terminal confirmation. **Serves** F-COL-3, S-13. **Needs** B3 | no | not started |
 | B5 | An availability query on the node (each item asked of its source for the account); unavailable items imported with ⚠️. **Serves** F-COL-3, S-13. **Files** `crates/jukelet-api/src/pack.rs`, `node/api.rs`, `server.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** B4 | no | not started |
 | B6 | Update with a difference view; a renamed tile is kept. **Serves** F-COL-3, S-13. **Needs** B2; can run beside B4 | no | not started |
@@ -175,7 +175,8 @@ alongside A4–A6.
 
 **Open decisions:**
 - **D304**, **Binding sources:** bind by plugin at import, automatically where the household has one instance. Reason:
-  source keys are the household's own.
+  source keys are the household's own. Built as recommended in B3, where the node binds whenever it reads the pack and
+  the import is to write a choice among several instances into `packs` (D369).
 - **D305**, **Namespacing:** authors write plain keys and the loader prefixes them; references to household entities are
   refused. Reason: matches threat model 4.6. Put to the owner, built as recommended in B1 for the check; the prefix
   comes with B2.
@@ -258,6 +259,35 @@ alongside A4–A6.
   its namespace only, which leaves the household's own `explore: files/music` naming two things. Reason: a counter and
   a webhook are the household's, kept by its rules and called with its tokens, as a profile is; a pack names only what
   it defines. Put to the owner, built as recommended in B2.
+
+- **D368**, **A pack names the plugin of a source:** in a pack, the `source` of an item or a container is the id of a
+  plugin the manifest requires, as `podcasts`, and the node puts the key of one of the household's sources of it in its
+  place when it reads the pack. A plugin the pack does not require is refused. The other choice is for the pack to name
+  a source key of its own, which the import maps to the household's. Reason: the plugin is what a pack's author knows,
+  and `requires.plugins` already lists it, so a pack names nothing but what it says it needs. Put to the owner, built as
+  recommended in B3.
+- **D369**, **Where a pack's binding is kept:** in the household's section `packs`, as `packs.<ns>.sources.<plugin>:
+  <source key>`, written by hand in the files or by the program in `managed`, which wins value by value as everywhere;
+  without it, a pack plays from the household's only source of the plugin (D304). A pack that cannot be bound, as when
+  a second source of the plugin comes and none is named, is left out with a notice that names the setting (D361), and
+  is bound again on every change. The other choices are to keep the binding beside the pack in the state folder, which
+  the household's files cannot then set, and to refuse the household's configuration where a binding is missing. Reason:
+  ADR 0005 has the section `packs` for what the program keeps of packs, and a household that adds a second source of a
+  plugin keeps a node that runs, without the pack until it names one. Put to the owner, built as recommended in B3.
+- **D470**, **What a pack reaches of a source** (from the coordination of B3): a pack reaches of a household's source
+  only the items and the containers it writes. It explores only its own trees: a placement's `explore` and an
+  `explore: deny` name nodes of the pack's trees, which the namespace already made sure of at run time, and a pack's
+  tree lists no node of a source's tree (`from`), which the namespace does not touch. While a pack is checked, the
+  source that stands in for the household's is keyed `plugin/<id>`, which no `explore` can name, as its first word is
+  a source's key. The other choice is to let a pack explore a node it names of the source it plays from, which shows a
+  household's folder of `files` or its account's playlists on the pack's screens. Reason: a source's tree is the
+  household's library, and threat model 4.6 keeps a pack inside its own. A series made from a container lists what the
+  source has in that container, which for `files` is a folder of the household's that the pack names. Put to the
+  owner, built as recommended in B3.
+- **D471**, **A hole in `source`:** a pack's template writes the plugin of an item's source itself; a hole in `source`
+  is refused, as the household's rule made from the template would fill it with one of the household's sources, and a
+  default would be a plugin that the binding of D368 does not reach. A hole may stand for the whole item, which the
+  household gives. Put to the owner, built as recommended in B3.
 
 **Cannot be verified without real services:**
 - availability of Spotify items in other countries;
