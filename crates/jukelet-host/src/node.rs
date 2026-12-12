@@ -951,6 +951,9 @@ pub struct Node {
     ahead_wanted: Arc<std::sync::atomic::AtomicBool>,
     /// The reasons why sounds of the current batch made ahead failed that the log has said, so that each is said once.
     ahead_failed: BTreeSet<String>,
+    /// The entries of history that `history.list` found it cannot read and the log has said, by profile and position,
+    /// so that each is said once however often it is read.
+    unreadable_history: BTreeSet<(ConfigKey, u64)>,
     /// The recordings that cannot be played, by language and text, with why, as last said in the log.
     unplayable: BTreeMap<(Language, String), String>,
     /// The number of the last sound asked for, by the output and the kind of its announcement: a newer one of a kind
@@ -1378,6 +1381,7 @@ impl Node {
             ahead_asked: 0,
             ahead_wanted: Arc::default(),
             ahead_failed: BTreeSet::new(),
+            unreadable_history: BTreeSet::new(),
             unplayable: BTreeMap::new(),
             speaking: BTreeMap::new(),
             asked: 0,
