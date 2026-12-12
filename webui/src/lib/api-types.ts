@@ -2601,9 +2601,10 @@ export interface components {
              */
             snapshot?: string | null;
             /**
-             * @description What starting from the snapshot undid, said in words: everything done after the moment the snapshot was taken,
-             *     deletions of history among it, whose plays are back until the history is deleted again. None when the node
-             *     started from a new state, or for a replacement made before the node said it.
+             * @description What starting from the snapshot undid, said in words: what the state database kept since the snapshot was taken,
+             *     by what the node's clock read then, deletions of history among it, whose plays are back until the history is
+             *     deleted again; changes of the configuration are not in the database and stay. None when the node started from a
+             *     new state, or for a replacement made before the node said it.
              */
             undone?: string | null;
         };
