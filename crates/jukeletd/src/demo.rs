@@ -168,7 +168,7 @@ pub fn start(
             crate::say(&line);
         }
         // The demo's configuration is inside the program: there is no file to watch.
-        Ok((node, std::rc::Rc::new(plugins).ticker(None)))
+        Ok((node, std::rc::Rc::new(plugins).ticker(None, Vec::new())))
     })?;
     let console = std::mem::take(&mut *console.lock().unwrap_or_else(PoisonError::into_inner));
     Ok((server, console))

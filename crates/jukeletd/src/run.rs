@@ -169,6 +169,7 @@ pub fn start(
     for line in &running.notes {
         crate::say(line);
     }
+    let noted = running.notes;
     let config = running.config;
     // From now on the files are watched: a change is applied without a restart, or not at all (S-25).
     let watcher = Watcher::start_with_packs(
@@ -277,7 +278,7 @@ pub fn start(
                 listed: None,
             }));
         }
-        Ok((node, plugins.ticker(Some(watcher))))
+        Ok((node, plugins.ticker(Some(watcher), noted.clone())))
     })?;
     let console = std::mem::take(&mut *console.lock().unwrap_or_else(PoisonError::into_inner));
     Ok((server, console))

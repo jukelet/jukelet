@@ -458,6 +458,65 @@ fn a_pack_that_fails_its_checks_is_left_out_at_the_start_and_on_a_change() {
     assert!(overview.contains(r#""study""#), "{overview}");
 }
 
+/// The node says which of the household's sources a pack plays from, and what it names there, when it starts; a change
+/// of the files says it again only where it changed.
+#[test]
+fn what_a_pack_plays_from_is_said_once_until_it_changes() {
+    let (folder, configuration) = household("packs-noted");
+    let state = folder.join(".state");
+    let pack = state.join("packs/classic-tales");
+    std::fs::create_dir_all(&pack).unwrap();
+    let manifest = "schema: 1\nid: classic-tales\nname: { en: A pack }\nversion: 1.0.0\n\
+                    requires: { plugins: [{ id: local-files }] }\n";
+    std::fs::write(pack.join("pack.yaml"), manifest).unwrap();
+    let screens = "schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements:\n      \
+                   wolf: { order: 10, label: The wolf, item: { source: local-files, path: tune.wav } }\n";
+    std::fs::write(pack.join("stories.yaml"), screens).unwrap();
+    let noted = |names: &str| {
+        format!(
+            "{} plays from the household's source 'files' of the plugin 'local-files', and names there {names}",
+            pack.display()
+        )
+    };
+    let count = |node: &Running, line: &str| node.log().matches(line).count();
+
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    until("the log says what the pack plays from", || {
+        count(&node, &noted("'tune.wav'")) == 1
+    });
+    // A change that leaves the pack as it was, applied, and one that leaves the configuration as it runs.
+    std::fs::write(
+        folder.join("home.yaml"),
+        configuration.replace("label: First", "label: Second"),
+    )
+    .unwrap();
+    until("the change is applied", || {
+        node.screen().contains(r#""label":"Second""#)
+    });
+    std::fs::write(
+        folder.join("home.yaml"),
+        configuration.replace("label: First", "label: Second") + "# the same\n",
+    )
+    .unwrap();
+    until(
+        "the log says the configuration is the one that runs",
+        || {
+            node.log()
+                .contains("the configuration is the one that runs")
+        },
+    );
+    assert_eq!(count(&node, &noted("'tune.wav'")), 1, "{}", node.log());
+    // The pack names another file: that is said.
+    std::fs::write(
+        pack.join("stories.yaml"),
+        screens.replace("path: tune.wav", "path: other.wav"),
+    )
+    .unwrap();
+    until("the log says what the pack names now", || {
+        count(&node, &noted("'other.wav'")) == 1
+    });
+}
+
 /// What the panel changed of a pack that fails its checks is left out with the pack: the node starts without both, says
 /// so, leaves the managed file as it is, and applies the change again once the pack passes its checks.
 #[test]

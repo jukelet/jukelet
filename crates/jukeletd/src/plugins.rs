@@ -467,7 +467,10 @@ impl Linked {
     ///
     /// The plugins go with it: a changed configuration may need new instances of them, and they are created
     /// on the node's thread, where this runs.
-    pub fn ticker(self: Rc<Self>, watcher: Option<Rc<Watcher>>) -> Tick {
+    ///
+    /// `noted` is what the node said of its packs when it started ([`jukelet_host::config::Running::notes`]): a
+    /// change of the files says only the lines that changed.
+    pub fn ticker(self: Rc<Self>, watcher: Option<Rc<Watcher>>, mut noted: Vec<String>) -> Tick {
         Box::new(move |node: &mut Node| {
             // What the node logged came before what its plugins did since: a press it handled at the end of the last
             // round is followed by what an output did with it, and what an output reported is handled after this.
@@ -524,7 +527,7 @@ impl Linked {
                 });
             }
             while let Some(outcome) = watcher.as_ref().and_then(|watcher| watcher.next()) {
-                for line in changed(node, &self, outcome) {
+                for line in changed(node, &self, outcome, &mut noted) {
                     crate::say(&line);
                 }
             }
@@ -571,10 +574,13 @@ impl Configuration for Changes {
 
 /// Applies a configuration that changed on disk, as a whole or not at all (S-25), and says in lines for the
 /// log what became of it. A configuration that is not valid, or that the node cannot apply, changes nothing.
+/// Of what the node says of the packs it runs, only the lines that `noted`, what it said last, does not hold are said,
+/// as a change of a household's file mostly leaves them as they were.
 fn changed(
     node: &mut Node,
     plugins: &Linked,
     outcome: jukelet_host::config::watch::Outcome,
+    noted: &mut Vec<String>,
 ) -> Vec<String> {
     const KEPT: &str = "the configuration changed and was not applied; the node runs as before";
     // What the node refuses is not in the text of a document: a plugin the program does not have, a device
@@ -598,9 +604,12 @@ fn changed(
                 Ok(false) => vec!["the configuration is the one that runs".into()],
                 Err(reasons) => return with(REFUSED, reasons),
             };
-            (said.into_iter().chain(left_out))
-                .chain(running.notes.iter().cloned())
-                .collect()
+            let notes: Vec<String> = (running.notes.iter())
+                .filter(|line| !noted.contains(line))
+                .cloned()
+                .collect();
+            *noted = running.notes;
+            (said.into_iter().chain(left_out)).chain(notes).collect()
         }
     }
 }
@@ -1356,7 +1365,7 @@ screens:
         let config = jukelet_host::config::parse(TICKED, "home.yaml").expect("a valid document");
         let plugins = Rc::new(Linked::default());
         let mut node = Node::start(&config, &*plugins, None).expect("the node starts");
-        let mut tick = Rc::clone(&plugins).ticker(None);
+        let mut tick = Rc::clone(&plugins).ticker(None, Vec::new());
         tick(&mut node);
         let caller = jukelet_host::caller::Caller::local();
         let outputs = node.overview(&caller).unwrap().outputs;

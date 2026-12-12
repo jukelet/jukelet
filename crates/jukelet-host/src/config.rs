@@ -846,7 +846,7 @@ impl Layers {
                                 "{} plays from the household's source '{source}' of the plugin '{plugin}', and names \
                                  there {}",
                                 folder.display(),
-                                listed(names)
+                                few(names)
                             ),
                         });
                     }
@@ -1004,7 +1004,7 @@ impl Layers {
             };
             let plays = match names.is_empty() {
                 true => "plays".to_owned(),
-                false => format!("plays {}", listed(names)),
+                false => format!("plays {}", few(names)),
             };
             let named = household.named.get(namespace.as_str());
             let source = match named.and_then(|named| named.get(plugin)) {
@@ -1249,6 +1249,23 @@ impl Effective<'_> {
             document,
             place(places, &document.as_written(path)),
         ))
+    }
+}
+
+/// How many of the names a pack names at a source its notice and the node's notes say before they count the rest.
+/// `jukelet pack check` lists them all.
+const FEW: usize = 5;
+
+/// The first [`FEW`] of the names quoted, as [`listed`] says them, and how many more there are.
+fn few(names: &BTreeSet<String>) -> String {
+    match names.len().checked_sub(FEW) {
+        None | Some(0) => listed(names),
+        Some(more) => {
+            let first: Vec<String> = (names.iter().take(FEW))
+                .map(|name| format!("'{name}'"))
+                .collect();
+            format!("{} and {more} more", first.join(", "))
+        }
     }
 }
 

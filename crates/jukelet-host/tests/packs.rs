@@ -915,6 +915,66 @@ fn a_pack_without_a_source_to_play_from_is_left_out_with_what_to_set() {
     );
 }
 
+/// A pack that names many items says the first few and counts the rest, in the node's notes and in the notice of a
+/// pack left out alike; `jukelet pack check` lists them all.
+#[test]
+fn what_a_pack_names_is_said_in_a_few_names_and_a_count() {
+    let folder = folder("few", WITH_A_SOURCE);
+    let placements: String = (1..=7)
+        .map(|number| {
+            format!("      n{number}: {{ order: {number}, item: {{ source: simulated-source, path: sam/{number} }} }}\n")
+        })
+        .collect();
+    let stories = format!(
+        "schema: 1\nscreens:\n  stories:\n    name: Stories\n    placements:\n{placements}"
+    );
+    pack(
+        &folder,
+        "classic-tales",
+        &[("pack.yaml", REQUIRING), ("stories.yaml", &stories)],
+    );
+    let pack_folder = folder
+        .join("state/packs/classic-tales")
+        .display()
+        .to_string();
+    let named = "'sam/1', 'sam/2', 'sam/3', 'sam/4', 'sam/5' and 2 more";
+    let running = read(&folder)
+        .unwrap()
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    assert_eq!(
+        running.notes,
+        [format!(
+            "{pack_folder} plays from the household's source 'catalogue' of the plugin 'simulated-source', and names \
+             there {named}"
+        )]
+    );
+    std::fs::write(
+        folder.join("home/home.yaml"),
+        WITH_A_SOURCE.replace(
+            "  catalogue: { plugin: simulated-source }\n",
+            "  catalogue: { plugin: other }\n",
+        ),
+    )
+    .unwrap();
+    let running = read(&folder)
+        .unwrap()
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    let [left] = running.left_out.as_slice() else {
+        panic!("{:#?}", running.left_out);
+    };
+    assert_eq!(
+        said(&left.problems),
+        [format!(
+            "{pack_folder}: the pack plays {named} from a source of the plugin 'simulated-source', and the household \
+             has none: add one"
+        )]
+    );
+}
+
 /// What the household's `packs` says that nothing reads, of a pack that is not there or of a plugin the pack does not
 /// require, is noted and keeps nothing from running: with one source of a plugin a pack needs none of it.
 #[test]
