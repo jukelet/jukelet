@@ -81,11 +81,12 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in]
                  the node's state folder, readable only by the user who runs it, which should be the
                  user the node runs as. The key is not checked against the configuration. With --clear,
                  take the profile's PIN away. A node reads the PINs when it starts.
-  secret         Set a secret that an HTTP request of the configuration names as `{ secret: <name> }`: one
-                 line, read from the first line of standard input, not shown when that is a terminal,
-                 kept as it is in identity.json in the node's state folder, beside the PINs, and never
-                 in a configuration file. The name is not checked against the configuration. With
-                 --clear, take the secret away. A node reads the secrets when it starts.
+  secret         Set a secret that the configuration names as `{ secret: <name> }`, in an HTTP request or
+                 an integration's settings, as the password of an MQTT broker: one line, read from the
+                 first line of standard input, not shown when that is a terminal, kept as it is in
+                 identity.json in the node's state folder, beside the PINs, and never in a configuration
+                 file. The name is not checked against the configuration. With --clear, take the secret
+                 away. A node reads the secrets when it starts.
   hook           Make a new token for the incoming webhook of this name, which replaces any it had,
                  keep it in identity.json in the node's state folder, and print the path to call:
                  /hooks/<token>, at the address of --hooks. With --clear, take the webhook away.
