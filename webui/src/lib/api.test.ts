@@ -123,7 +123,7 @@ describe("the API as the page calls it", () => {
 
   it("tells the page when the node no longer knows its session, and not when a sign-in fails", async () => {
     const signedOut = vi.fn();
-    api.onSignedOut(signedOut);
+    api.onSessionChanged(signedOut);
     answering(401, { kind: "authentication", message: "the name or the password is wrong", reason: "sign-in-failed" });
     await expect(api.signIn("ada", "wrong")).rejects.toMatchObject({ reason: "sign-in-failed" });
     expect(signedOut).not.toHaveBeenCalled();
@@ -131,7 +131,74 @@ describe("the API as the page calls it", () => {
     answering(401, { kind: "authentication", message: "'node.overview' needs a signed-in user", reason: "not-signed-in" });
     await expect(api.overview()).rejects.toMatchObject({ kind: "authentication" });
     expect(signedOut).toHaveBeenCalledOnce();
-    api.onSignedOut(undefined);
+    expect(signedOut).toHaveBeenCalledWith();
+    api.onSessionChanged(undefined);
+  });
+
+  /** A node whose answers to each address are given in turn, and the anti-forgery token each command sent. */
+  function answeringInTurn(answers: Record<string, [number, unknown][]>) {
+    const sent: (string | undefined)[] = [];
+    const fetch = vi.fn(async (address: string, init?: RequestInit) => {
+      const name = address.split("/").pop()!.split("?")[0]!;
+      if (init?.method === "POST") {
+        sent.push((init.headers as Record<string, string>)["jukelet-anti-forgery"]);
+      }
+      const [status, body] = answers[name]!.shift()!;
+      return new Response(JSON.stringify(body), { status });
+    });
+    vi.stubGlobal("fetch", fetch);
+    return sent;
+  }
+
+  const session = (user: string, token: string) => ({
+    caller: "user",
+    user,
+    role: "administrator",
+    "anti-forgery": token,
+    "setup-needed": false,
+  });
+  const staleToken: [number, unknown] = [
+    403,
+    { kind: "permission", message: "a command of a session comes from the node's page", reason: "anti-forgery" },
+  ];
+
+  it("sends a command again with the token of the session the browser has now, after another tab signed in again", async () => {
+    const told = vi.fn();
+    api.onSessionChanged(told);
+    answeringInTurn({ "session.sign-in": [[200, session("ada", "f00d")]] });
+    await api.signIn("ada", "made-up password");
+    const sent = answeringInTurn({
+      "playback.stop": [staleToken, [200, null]],
+      "session.status": [[200, session("ada", "beef")]],
+    });
+    await expect(api.stop("demo/browser")).resolves.toBeNull();
+    expect(sent).toEqual(["f00d", "beef"]);
+    expect(told).not.toHaveBeenCalled();
+
+    // Refused again, the page has no session it can send commands of: it shows the sign-in.
+    const again = answeringInTurn({
+      "playback.stop": [staleToken, staleToken],
+      "session.status": [[200, session("ada", "cafe")]],
+    });
+    await expect(api.stop("demo/browser")).rejects.toMatchObject({ reason: "anti-forgery" });
+    expect(again).toEqual(["beef", "cafe"]);
+    expect(told).toHaveBeenCalledWith();
+    api.onSessionChanged(undefined);
+  });
+
+  it("does not send a command of one user again as another who signed in on another tab", async () => {
+    const told = vi.fn();
+    api.onSessionChanged(told);
+    answeringInTurn({ "session.sign-in": [[200, session("ada", "f00d")]] });
+    await api.signIn("ada", "made-up password");
+    const sent = answeringInTurn({
+      "playback.stop": [staleToken],
+      "session.status": [[200, session("bob", "beef")]],
+    });
+    await expect(api.stop("demo/browser")).rejects.toMatchObject({ reason: "anti-forgery" });
+    expect(sent).toEqual(["f00d"]);
+    expect(told).toHaveBeenCalledWith(expect.objectContaining({ user: "bob" }));
+    api.onSessionChanged(undefined);
   });
 
   it("finishes the setup and answers the new administrator's session", async () => {
