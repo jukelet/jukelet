@@ -15,12 +15,18 @@
 //!
 //! A second test cuts the power between a deletion of history and the purge it owes (NF-PRIV-1): the deleted plays must
 //! still be in the files after the cut, the deletion must be kept, the next start must purge, and the deleted plays
-//! must then be in no file of the state folder. The two tests take turns, as they share the folder on LazyFS.
+//! must then be in no file of the state folder. A third kills the node again and again while it folds a long history
+//! into its totals and trims it (ADR 0017): after each kill the totals, the day index and the record of the fold must
+//! be what a fold at once of the entries up to that record gives, and no entry after it may be erased. The tests take
+//! turns, as they share the folder on LazyFS.
 #![cfg(unix)]
 
+use jukelet_core::history::{self as recorded, Day, Entry, Folded};
 use jukelet_core::progress::{COLLECTION, Progress, WRITE_EVERY};
 use jukelet_core::storage::{Store, Write as Written};
+use jukelet_core::time::Date;
 use jukelet_host::storage::{self, SqliteStore};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -223,11 +229,32 @@ impl Moments {
     /// The next moment, from half a second to nine seconds after the press: before the first write, between writes
     /// and, now and then, while one is under way.
     fn next(&mut self) -> Duration {
+        self.within(500, 8_500)
+    }
+
+    /// The next moment from `from` milliseconds on, within `span` more.
+    fn within(&mut self, from: u64, span: u64) -> Duration {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
-        Duration::from_millis(500 + self.0 % 8_500)
+        Duration::from_millis(from + self.0 % span)
     }
+}
+
+/// The seed of the random moments: `JUKELET_POWER_CUT_SEED`, or the time, printed so that it can be set again.
+fn seed() -> u64 {
+    let seed = match std::env::var("JUKELET_POWER_CUT_SEED") {
+        Ok(seed) => seed.parse::<u64>().expect("the seed is a number") | 1,
+        Err(_) => {
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as u64
+                | 1
+        }
+    };
+    eprintln!("JUKELET_POWER_CUT_SEED={seed}");
+    seed
 }
 
 #[test]
@@ -248,19 +275,9 @@ fn progress_survives_a_kill_at_any_moment_less_at_most_one_interval() {
     std::fs::write(&file, configuration).unwrap();
     let disk = Disk::from_environment(&folder);
 
-    let seed = match std::env::var("JUKELET_POWER_CUT_SEED") {
-        Ok(seed) => seed.parse::<u64>().expect("the seed is a number") | 1,
-        Err(_) => {
-            SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos() as u64
-                | 1
-        }
-    };
+    let seed = seed();
     let kills =
         std::env::var("JUKELET_POWER_CUT_KILLS").map_or(KILLS, |kills| kills.parse().unwrap());
-    eprintln!("JUKELET_POWER_CUT_SEED={seed}");
     let mut moments = Moments(seed);
 
     // A run that plays longer than this must write: one interval and the slack, in real time.
@@ -581,5 +598,271 @@ fn a_deletion_cut_off_before_its_purge_is_purged_at_the_next_start() {
     assert_eq!(
         holding(&state.join("backups"), marker),
         Vec::<PathBuf>::new()
+    );
+}
+
+/// How many days of history the test of the fold seeds, up to the present date, and how many plays each day has.
+const DAYS: i32 = 400;
+const PLAYS_A_DAY: u64 = 30;
+
+/// How many days of detail the household of the test of the fold keeps.
+const DETAIL_DAYS: i32 = 30;
+
+/// The present household date, in UTC, as the test's household has it.
+fn today() -> Date {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap();
+    Date::from_days(i32::try_from(now.as_secs() / 86_400).unwrap())
+}
+
+/// A history of `everyone` over [`DAYS`] days up to `today`, in the order of the journal: each play's end comes after
+/// the start of the next, on the other output, so that a fold that stops anywhere has plays whose ends it waits for.
+fn long_history(today: Date) -> Vec<serde_json::Value> {
+    let mut entries = Vec::new();
+    let mut waiting: Option<serde_json::Value> = None;
+    for day in (today.days() - DAYS + 1)..=today.days() {
+        let date = Date::from_days(day);
+        for play in 0..PLAYS_A_DAY {
+            let number = (day as u64) * PLAYS_A_DAY + play;
+            let at = (day as u64) * 86_400_000 + play * 60_000;
+            let session = format!("ses_{number:0>26}");
+            let output = ["browser", "kitchen"][(play % 2) as usize];
+            entries.push(serde_json::json!({
+                "version": 1, "session": session, "at": at, "confidence": "trusted",
+                "date": date.to_string(), "entry": "started",
+                "item": format!("itm_{:0>26}", number % 7), "title": format!("Song {number}"),
+                "owner": "everyone", "output": output,
+                "station": "study", "origin": "device",
+            }));
+            entries.extend(waiting.take());
+            waiting = Some(serde_json::json!({
+                "version": 1, "session": session, "at": at + 30_000, "confidence": "trusted",
+                "entry": "ended", "heard-ms": 30_000 + number % 1_000, "finished": number.is_multiple_of(3),
+            }));
+        }
+    }
+    entries.extend(waiting);
+    entries
+}
+
+/// The position of the first start of `history` on a date the household keeps the detail of on `today`.
+fn first_kept(history: &[serde_json::Value], today: Date) -> u64 {
+    let first = Date::from_days(today.days() - DETAIL_DAYS + 1).to_string();
+    let at = history.iter().position(|entry| {
+        entry["entry"] == "started" && entry["date"].as_str().is_some_and(|date| *date >= *first)
+    });
+    at.map(|at| at as u64 + 1)
+        .expect("the history has plays of the dates kept")
+}
+
+/// What a fold at once of the first `through` entries of `history` gives: the record of the fold, the totals of each
+/// day, and the first position of each date's starts.
+fn folded_at_once(
+    history: &[serde_json::Value],
+    through: u64,
+) -> (Folded, BTreeMap<Date, Day>, BTreeMap<Date, u64>) {
+    let entries: Vec<(u64, Entry)> = (history.iter().take(through as usize).enumerate())
+        .map(|(at, entry)| {
+            (
+                at as u64 + 1,
+                serde_json::from_value(entry.clone()).unwrap(),
+            )
+        })
+        .collect();
+    let mut folded = Folded::default();
+    let mut days = BTreeMap::new();
+    let folding = recorded::fold(&mut folded, &mut days, &entries, through);
+    (folded, days, folding.first)
+}
+
+/// What the state database of the test of the fold holds of `everyone`'s history, checked whole: the position of the
+/// fold, the positions in the journal, the totals of each day and the day index.
+struct Kept {
+    folded: Option<Folded>,
+    positions: Vec<u64>,
+    totals: BTreeMap<String, Day>,
+    index: BTreeMap<String, String>,
+}
+
+impl Disk {
+    fn history(&self) -> Kept {
+        let database = self.state.join("state.db");
+        let checked: String = rusqlite::Connection::open(&database)
+            .and_then(|connection| {
+                connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            })
+            .expect("the state database can be checked");
+        assert_eq!(checked, "ok", "the state database is whole");
+        let store = SqliteStore::open(&database).expect("the state database opens");
+        let records = |collection: &str| store.scan(collection, "", 100_000).unwrap();
+        let folded = (store.get("history-folded", "everyone").unwrap())
+            .map(|record| serde_json::from_slice(&record).expect("a record of the fold"));
+        let positions = (store.read("history/everyone", 0, 100_000).unwrap().iter())
+            .map(|entry| entry.position)
+            .collect();
+        let totals = (records("history-totals/everyone").into_iter())
+            .map(|record| {
+                (
+                    record.key,
+                    serde_json::from_slice(&record.value).expect("a day's totals"),
+                )
+            })
+            .collect();
+        let index = (records("history-days/everyone").into_iter())
+            .map(|record| (record.key, String::from_utf8(record.value).unwrap()))
+            .collect();
+        Kept {
+            folded,
+            positions,
+            totals,
+            index,
+        }
+    }
+}
+
+/// Checks what a kill left of `everyone`'s history, `history` as seeded: the totals, the index and the record of the
+/// fold are those of a fold at once up to the record, every entry after it is still in the journal, and the trim took
+/// only a beginning of it, none of the days kept. The position the fold had got to.
+fn check_history(kept: &Kept, history: &[serde_json::Value], today: Date) -> u64 {
+    let last = history.len() as u64;
+    let through = kept.folded.as_ref().map_or(0, |folded| folded.position);
+    let (folded, totals, first) = folded_at_once(history, through);
+    if let Some(record) = &kept.folded {
+        assert_eq!(
+            record.open, folded.open,
+            "the plays the fold waits for, at {through}"
+        );
+    }
+    let expected: BTreeMap<String, Day> = (totals.into_iter())
+        .map(|(date, day)| (date.to_string(), day))
+        .collect();
+    assert_eq!(
+        kept.totals.keys().collect::<Vec<_>>(),
+        expected.keys().collect::<Vec<_>>(),
+        "the days with totals, at {through}"
+    );
+    assert!(
+        kept.totals == expected,
+        "the totals are a fold at once, at {through}"
+    );
+    let index: BTreeMap<String, String> = (first.into_iter())
+        .map(|(date, position)| (date.to_string(), position.to_string()))
+        .collect();
+    assert_eq!(kept.index, index, "the day index, at {through}");
+
+    let first_of_kept = first_kept(history, today);
+    let begins = kept.positions.first().copied().unwrap_or(last + 1);
+    assert_eq!(
+        kept.positions,
+        (begins..=last).collect::<Vec<_>>(),
+        "the trim erases a beginning of the journal"
+    );
+    assert!(
+        begins <= through + 1,
+        "no entry after the fold's record is erased: {begins} > {through}"
+    );
+    assert!(begins <= first_of_kept, "no play of a date kept is erased");
+    through
+}
+
+/// A long history, folded into its totals and trimmed to a month while the node is killed again and again: what the
+/// fold made is kept with its record in each batch, so the totals hold each entry up to the record once, whatever the
+/// moment; the trim erases nothing the fold has not read; a last run brings both to their end.
+#[test]
+fn a_kill_while_the_node_folds_and_trims_loses_no_play_from_the_totals() {
+    let _turn = ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("power-cut-totals");
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join("media")).unwrap();
+    std::fs::write(folder.join("media/story.mp3"), b"not really sound").unwrap();
+    let media = folder.join("media").display().to_string();
+    let file = folder.join("home.yaml");
+    let configuration = CONFIGURATION
+        .replace(
+            "schema: 1\n",
+            &format!(
+                "schema: 1\nhousehold: {{ history: true, timezone: UTC, retention: {{ detail: {DETAIL_DAYS}d }} }}\n"
+            ),
+        )
+        .replace("{media}", &media.replace('\\', "\\\\").replace('"', "\\\""))
+        .replace("{speed}", &SPEED.to_string());
+    std::fs::write(&file, configuration).unwrap();
+    let disk = Disk::from_environment(&folder);
+    let state = disk.state.clone();
+    std::fs::create_dir_all(&state).unwrap();
+    let today = today();
+    let history = long_history(today);
+    {
+        let mut store =
+            SqliteStore::open(state.join("state.db")).expect("the state database opens");
+        let batch = (history.iter())
+            .map(|entry| Written::Append {
+                journal: "history/everyone".into(),
+                entry: serde_json::to_vec(entry).unwrap(),
+            })
+            .collect();
+        store.apply(batch).expect("the history is kept");
+    }
+
+    let mut moments = Moments(seed());
+    let kills =
+        std::env::var("JUKELET_POWER_CUT_KILLS").map_or(KILLS, |kills| kills.parse().unwrap());
+    let mut through = 0;
+    for kill in 1..=kills {
+        let (mut program, _) = start(&file, &state);
+        let moment = moments.within(50, 1_500);
+        std::thread::sleep(moment);
+        program.0.kill().expect("the program is killed");
+        program.0.wait().unwrap();
+        disk.cut();
+        let kept = disk.history();
+        let now = check_history(&kept, &history, today);
+        eprintln!(
+            "kill {kill} after {moment:?}: folded to {now} of {}, the journal begins at {:?}",
+            history.len(),
+            kept.positions.first()
+        );
+        assert!(now >= through, "the fold went back from {through} to {now}");
+        through = now;
+    }
+
+    let (program, _) = start(&file, &state);
+    let last = history.len() as u64;
+    let done = within(60, || {
+        let reader = reading(&state);
+        let folded: Option<Vec<u8>> = reader
+            .query_row(
+                "SELECT value FROM records WHERE collection = 'history-folded' AND key = CAST('everyone' AS BLOB)",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        let position = (folded.and_then(|folded| serde_json::from_slice::<Folded>(&folded).ok()))
+            .map_or(0, |folded| folded.position);
+        let first: Option<i64> = reader
+            .query_row(
+                "SELECT min(position) FROM entries WHERE journal = 'history/everyone'",
+                [],
+                |row| row.get(0),
+            )
+            .ok();
+        position == last && first == i64::try_from(first_kept(&history, today)).ok()
+    });
+    drop(program);
+    assert!(done, "the last run folds the whole history and trims it");
+    let kept = disk.history();
+    assert_eq!(check_history(&kept, &history, today), last);
+    assert_eq!(
+        kept.positions.first(),
+        Some(&first_kept(&history, today)),
+        "the journal begins with the first play of the month kept"
+    );
+    assert_eq!(
+        kept.totals.len() as i32,
+        DAYS,
+        "the totals of every day are kept after their detail"
     );
 }
