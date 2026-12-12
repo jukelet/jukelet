@@ -1822,7 +1822,7 @@ fn accounts_are_signed_in_through_a_running_node() {
     let (code, out, problems) = jukelet_typing(&walk, &format!("{typed}\n"));
     assert_eq!(code, Some(1), "{out}");
     assert!(
-        out.contains("Redirect URI      http://127.0.0.1:8721/jukelet\n"),
+        out.contains("Redirect URI      https://auth.jukelet.org/callback\n"),
         "{out}"
     );
     assert!(
