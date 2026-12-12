@@ -1137,9 +1137,15 @@ fn what_a_rule_plays_for_is_a_public_profile_and_a_press_names_none() {
         pressed["screens"]["home"]["placements"]["song"] = json!({ "order": 1, "label": "Song", "gestures": {
             "press": { "action": "play", "with": { "item": SONG, "profile": profile } }
         } });
-        at(
-            pressed,
-            "screens.home.placements.song.gestures.press.with.profile",
+        assert_eq!(
+            problems(pressed),
+            [(
+                "screens.home.placements.song.gestures.press.with.profile".to_owned(),
+                format!(
+                    "a press does not say `profile: {profile}`: it plays for the station's active profile, and \
+                     `profile` in `play` is for rules"
+                )
+            )]
         );
     }
     let mut scene = document(json!({}));
@@ -1149,8 +1155,13 @@ fn what_a_rule_plays_for_is_a_public_profile_and_a_press_names_none() {
     scene["screens"]["home"]["placements"]["song"] = json!({ "order": 1, "label": "Song", "gestures": {
         "press": { "action": "scene.run", "with": { "scene": "for-dad" } }
     } });
-    at(
-        scene,
-        "screens.home.placements.song.gestures.press.with.scene",
+    assert_eq!(
+        problems(scene),
+        [(
+            "screens.home.placements.song.gestures.press.with.scene".to_owned(),
+            "the scene says `profile: dad` in a `play`, which a press does not: a press plays for the station's \
+             active profile, and `profile` in `play` is for rules"
+                .to_owned()
+        )]
     );
 }

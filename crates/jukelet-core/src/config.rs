@@ -2617,8 +2617,8 @@ fn step(
                 problem(
                     format!("{at}.with.profile"),
                     format!(
-                        "a press plays for the station's active profile, not for '{profile}': `profile` in `play` \
-                         is for rules"
+                        "a press does not say `profile: {profile}`: it plays for the station's active profile, and \
+                         `profile` in `play` is for rules"
                     ),
                 );
                 return None;
@@ -2627,8 +2627,8 @@ fn step(
                 problem(
                     format!("{at}.with.scene"),
                     format!(
-                        "the scene plays for the profile '{profile}', which a press does not: a press plays for the \
-                         station's active profile"
+                        "the scene says `profile: {profile}` in a `play`, which a press does not: a press plays for \
+                         the station's active profile, and `profile` in `play` is for rules"
                     ),
                 );
                 return None;
