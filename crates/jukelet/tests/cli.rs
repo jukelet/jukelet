@@ -1953,12 +1953,28 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
         )
     );
 
+    // An import makes no lock file in the state folder, where a node would meet it.
+    assert!(!folder.join(".state/state.lock").exists());
+
+    // The same pack again is in place already, file for file, and nothing is left to do; another is not replaced.
+    let (code, out, problems) = import(&["--yes"]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""));
+    assert!(
+        out.ends_with(
+            "It is in place already, at .state/packs/classic-tales, file for file, and is not copied again.\n\
+             Nothing is left to import: the pack classic-tales is in place.\n"
+        ),
+        "{out}"
+    );
+    std::fs::write(Path::new(handed).join("icons/wolf.png"), "another picture").unwrap();
     let (code, out, problems) = import(&["--yes"]);
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert_eq!(
         problems,
-        "jukelet: the household has the pack 'classic-tales' already, at .state/packs/classic-tales: an import does \
-         not replace it\n"
+        format!(
+            "jukelet: the household has the pack 'classic-tales' already, at .state/packs/classic-tales, and not as \
+             it is in {handed}: an import does not replace it\n"
+        )
     );
 
     // A state folder that is not there is mistyped, or no node has run on it: it is not made.
@@ -2225,6 +2241,21 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         )
     );
     assert!(pack.join("pack.yaml").exists());
+    // The pack in place is this one file for file: it is not copied again, and the change goes to the node. One that
+    // the node refuses leaves it in place, as this import did not put it there.
+    let (code, out, problems) =
+        import(&["--yes", "--source", "podcasts=feeds", "--node", &refusing]);
+    assert_eq!(code, Some(1));
+    assert!(
+        out.contains("It is in place already, at .state/packs/classic-tales, file for file, and is not copied again.\n"),
+        "{out}"
+    );
+    assert_eq!(
+        problems,
+        "jukelet: the node refused config.change: not today; the node that runs on .state did not take the sources \
+         chosen, and the pack stays in place, as it was before this import\n"
+    );
+    assert!(pack.join("pack.yaml").exists());
     std::fs::remove_dir_all(&pack).unwrap();
     // A node that takes the change and does not keep it in the managed file of the state folder runs on another.
     let (elsewhere, _) = changing("200 OK", "null", None);
@@ -2264,9 +2295,11 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         ),
         "{out}"
     );
+    // Whether a node runs is asked before the question and again after it, as it may have stopped meanwhile.
     assert_eq!(
         *asked.lock().unwrap(),
         [
+            "GET /api/v1/queries/node.overview HTTP/1.1",
             "GET /api/v1/queries/node.overview HTTP/1.1",
             concat!(
                 r#"POST /api/v1/commands/config.change HTTP/1.1{"edits":["#,
@@ -2277,4 +2310,16 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         ]
     );
     assert!(folder.join(".state/packs/classic-tales/pack.yaml").exists());
+    // Run again, as after an answer that was lost, the import finds the pack in place and gives the node the change.
+    let keeps = Some((folder.join(".state/managed.yaml"), managed));
+    let (node, _) = changing("200 OK", "null", keeps);
+    let (code, out, problems) = import(&["--yes", "--source", "podcasts=feeds", "--node", &node]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert!(
+        out.ends_with(
+            "The pack classic-tales 1.2.0 is in place already, at .state/packs/classic-tales. The node keeps the \
+             sources chosen in its managed layer.\n"
+        ),
+        "{out}"
+    );
 }

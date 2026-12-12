@@ -1394,6 +1394,19 @@ fn an_imported_pack_is_put_in_place_whole_and_never_read_on_the_way() {
             packs.join("classic-tales").display()
         )
     );
+
+    // The pack in place is the one handed over as a node reads it, what starts with a dot apart, until one changes.
+    let same = || jukelet_host::config::pack::same(&handed, &at).unwrap();
+    assert!(same());
+    std::fs::create_dir(at.join("empty")).unwrap();
+    assert!(!same());
+    std::fs::remove_dir(at.join("empty")).unwrap();
+    std::fs::write(at.join("icons/wolf.png"), "a pictur!").unwrap();
+    assert!(!same());
+    std::fs::write(at.join("icons/wolf.png"), "a picture").unwrap();
+    assert!(same());
+    std::fs::rename(at.join("icons/wolf.png"), at.join("icons/fox.png")).unwrap();
+    assert!(!same());
 }
 
 #[cfg(unix)]

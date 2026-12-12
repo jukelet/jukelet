@@ -533,6 +533,81 @@ fn importing(packs: &Path) -> Result<Held, String> {
     })
 }
 
+/// Whether the pack in `other` is the pack in `folder` as a node reads it: the same folders and files, apart from those
+/// whose names start with a dot, with the same bytes, and in neither a link, anything that is neither a file nor a
+/// folder, or more than [`PACK_FILES`] files and folders. A pack that an import put in place is so, until someone
+/// changes one of the two.
+///
+/// # Errors
+///
+/// A folder or a file of either that cannot be read.
+#[cfg(feature = "native")]
+pub fn same(folder: &Path, other: &Path) -> std::io::Result<bool> {
+    let (mut mine, mut theirs) = (BTreeMap::new(), BTreeMap::new());
+    if !listed(folder, Path::new(""), &mut mine)?
+        || !listed(other, Path::new(""), &mut theirs)?
+        || mine != theirs
+    {
+        return Ok(false);
+    }
+    for path in (mine.iter()).filter_map(|(path, file)| file.then_some(path)) {
+        if !same_bytes(&folder.join(path), &other.join(path))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Adds to `found` the folders (`false`) and files (`true`) below `inside`, a folder of the pack in `folder`, by their
+/// paths inside it, apart from those whose names start with a dot; whether there is no link, nothing that is neither
+/// a file nor a folder, and no more than [`PACK_FILES`] of them.
+#[cfg(feature = "native")]
+fn listed(
+    folder: &Path,
+    inside: &Path,
+    found: &mut BTreeMap<PathBuf, bool>,
+) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(folder.join(inside))? {
+        let entry = entry?;
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let kind = entry.file_type()?;
+        let path = inside.join(entry.file_name());
+        if found.len() >= PACK_FILES || !(kind.is_dir() || kind.is_file()) {
+            return Ok(false);
+        }
+        found.insert(path.clone(), kind.is_file());
+        if kind.is_dir() && !listed(folder, &path, found)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether two files have the same bytes, read a piece at a time.
+#[cfg(feature = "native")]
+fn same_bytes(one: &Path, other: &Path) -> std::io::Result<bool> {
+    const PIECE: u64 = 1 << 16;
+    let (mut one, mut other) = (std::fs::File::open(one)?, std::fs::File::open(other)?);
+    if one.metadata()?.len() != other.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut mine, mut theirs) = (Vec::new(), Vec::new());
+    loop {
+        mine.clear();
+        theirs.clear();
+        (&mut one).take(PIECE).read_to_end(&mut mine)?;
+        (&mut other).take(PIECE).read_to_end(&mut theirs)?;
+        if mine != theirs {
+            return Ok(false);
+        }
+        if mine.is_empty() {
+            return Ok(true);
+        }
+    }
+}
+
 /// Takes the pack of `namespace` out of the folder of packs `packs` again, as an import that cannot be finished does:
 /// it is first given the name of the folder an import copies into, which no node reads, in one step, and then taken
 /// away, so that a node sees it go whole. It holds [`IMPORT_LOCK`] meanwhile, as [`install`] does.
