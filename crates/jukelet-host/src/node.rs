@@ -2357,6 +2357,21 @@ impl Node {
         // A change a caller asked for is written to the audit trail before the node first runs it, and is not made
         // when the trail cannot have it: a privileged change is never made without a trace (ADR 0023).
         if let Some(mut tracing) = self.tracing.take() {
+            // A token's change does not have a key send a request that no key sent: the node would send it at the
+            // token's press, though no person put it on a key. Asked of the change itself, the first time the node is
+            // asked to apply it, and not of the way back to what the node ran.
+            if tracing.written.is_none() && tracing.caller.token().is_some() {
+                let sent = self.config.requests_on_keys();
+                let added =
+                    (config.requests_on_keys().into_iter()).find(|request| !sent.contains(request));
+                if let Some(request) = added {
+                    let refused = crate::permissions::token_cannot_give_a_key(&request);
+                    let reasons = vec![refused.message.clone()];
+                    tracing.refused = Some(refused);
+                    self.tracing = Some(tracing);
+                    return Err(reasons);
+                }
+            }
             if tracing.written.is_none() {
                 tracing.written = Some(self.audit(&tracing.caller, tracing.what.clone()));
             }

@@ -187,6 +187,14 @@ pub fn may_reach(caller: &Caller, reach: &Reach) -> Result<(), Error> {
     }
 }
 
+/// The refusal of a token's change of the configuration after which a key would send the household's HTTP request
+/// `request`, which no key sent before: a person writes the requests, and puts on a key those a press may send.
+pub fn token_cannot_give_a_key(request: &ConfigKey) -> Error {
+    confirmation_needed(&format!(
+        "a change after which a key sends the request '{request}', which no key sent before,"
+    ))
+}
+
 /// The refusal of a switch with a token to the profile `profile`, which the token may not act as.
 pub fn token_cannot_switch(profile: &ConfigKey) -> Error {
     not_permitted(
@@ -260,7 +268,8 @@ fn section(first: Option<&str>) -> Section {
 /// Whether `caller` may make every edit of a configuration change, each by the section it changes, as
 /// [`Permission::EditConfiguration`] describes. `private` says whether a profile is private, which only a caller that
 /// may manage every profile changes; so does an edit that makes a profile private, and one of the whole map of
-/// profiles, which may change one.
+/// profiles, which may change one. What a change of the screens does to the keys is asked where the node applies it: a
+/// token's that has a key send a request no key sent is refused there ([`token_cannot_give_a_key`]).
 pub fn may_edit(
     caller: &Caller,
     edits: &[Edit],
