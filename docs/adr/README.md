@@ -46,6 +46,7 @@ project owner accepts them.
 | [0039](0039-sign-in-relay-page-of-its-own.md) | The sign-in relay page has a repository and a name of its own | `jukelet/auth.jukelet.org`, served at `auth.jukelet.org/callback`; returns the browser to the node, on a local network only; changes ADR 0019 – **proposed** 2026-12-11 |
 | [0040](0040-journal-erasure-and-purge.md) | The storage port erases a range of a journal, reads its last position and purges | A deletion a person asked for is followed by a purge, which SQLite does with `VACUUM` and a truncated log; the file system and the medium are not reached; changes ADR 0006 – **proposed** 2026-12-11 |
 | [0041](0041-documentation-site.md) | The documentation site | One mdBook site at `docs.jukelet.org`, built here, in eight sections by reader; reference generated; plans named only at a fixed revision; changes ADR 0019 – **proposed** 2026-12-11 |
+| [0042](0042-plugin-calls-with-deadlines.md) | How the host calls a plugin with a deadline | Options for the owner: a thread per instance (recommended), a shared pool, `async` calls, or a watchdog that ends the program – **proposed** 2026-12-12 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
@@ -60,7 +61,9 @@ any household or venue. ADR 0037 was added when the owner asked for the demo on 
 a press wait for its list (D224 of [`plan-0.4.md`][plan-0.4]). ADR 0039 was added when the owner asked that a household
 sign in to a service without a terminal (D242 of [`plan-0.4.md`][plan-0.4]). ADR 0040 was added when the deletion
 of a period of history needed more of the storage port than ADR 0006 gives (D276 and D288 of [`plan-0.5.md`][plan-0.5]).
-ADR 0041 was added when the owner asked which documentation the project keeps from 1.0 on.
+ADR 0041 was added when the owner asked which documentation the project keeps from 1.0 on. ADR 0042 was added
+when the owner asked for the options of containing a plugin call that hangs (D293 and row M4 of
+[`plan-0.5.md`][plan-0.5]).
 
 [plan-0.1]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.1.md
 [plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md
