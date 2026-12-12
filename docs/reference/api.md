@@ -127,9 +127,12 @@ makes these signed in.
 at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role
 leaves it. When it expires is judged by the node's time: while the node's clock is not synchronised, by the last
 synchronised time moved on by the time the node ran, so a clock set ahead ends no token, and an expired token is kept
-until the clock is synchronised again. A user has 32 tokens at most. The audit trail has each token made and revoked,
-and the commands a token calls, refused ones too: one entry `token-used` for each token and command, with the number of
-calls since the first, written an hour after the first call, when the trail is read, and when the node stops.
+until the clock is synchronised again. A node that never had a synchronised time makes no token (`time-never-trusted`),
+as it could not tell when one ends. A node that was off for long and starts without a synchronised time goes on from the
+time it kept, so it accepts the tokens that ended meanwhile until its clock is synchronised. A user has 32 tokens at
+most. The audit trail has each token made and revoked, and the commands a token calls, refused ones too: one entry
+`token-used` for each token and command, with the number of calls since the first, written an hour after the first call,
+when the trail is read, and when the node stops.
 
 A stream opened with a token is closed within a minute once the token ends or is revoked, once its user is taken away,
 and once its user's role or acting profile changes: the program opens it again, and is sent what it may see now.

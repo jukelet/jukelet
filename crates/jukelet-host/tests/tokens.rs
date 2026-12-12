@@ -805,22 +805,79 @@ fn a_token_that_ended_by_an_uncertain_time_is_refused_and_kept_until_a_trusted_o
     make("assistant", 1_000_000, TokenTime::trusted(5_000)).unwrap();
 }
 
-#[test]
-fn a_node_judges_tokens_by_its_time_and_takes_none_away_while_it_is_uncertain() {
-    use jukelet_host::clock::{Clock, WallClock};
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    /// A clock a test sets, and says synchronised or not.
-    #[derive(Clone)]
-    struct Set(Arc<AtomicU64>, Arc<AtomicBool>);
-    impl Clock for Set {
-        fn read(&self) -> WallClock {
-            WallClock {
-                unix_ms: self.0.load(Ordering::Relaxed),
-                synchronised: self.1.load(Ordering::Relaxed),
-            }
+/// A clock a test sets, and says synchronised or not.
+#[derive(Clone)]
+struct Set(
+    std::sync::Arc<std::sync::atomic::AtomicU64>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+);
+
+impl jukelet_host::clock::Clock for Set {
+    fn read(&self) -> jukelet_host::clock::WallClock {
+        use std::sync::atomic::Ordering;
+        jukelet_host::clock::WallClock {
+            unix_ms: self.0.load(Ordering::Relaxed),
+            synchronised: self.1.load(Ordering::Relaxed),
         }
     }
+}
+
+/// A node that never had a trusted time would judge a token's end by a time that may be years off, and a token made
+/// then could last far longer than its days once the time is put right: it makes none until it has had one.
+#[test]
+fn a_node_that_never_had_a_trusted_time_makes_no_token() {
+    use std::sync::atomic::Ordering;
+    // A day of December 2026, made up; the clock is three years ahead of it and not synchronised.
+    const START_MS: u64 = 1_797_000_000_000;
+    let clock = Set(Default::default(), Default::default());
+    let set = |at: u64, synchronised: bool| {
+        clock.0.store(at, Ordering::Relaxed);
+        clock.1.store(synchronised, Ordering::Relaxed);
+    };
+    set(START_MS + 3 * 365 * 24 * 60 * 60 * 1000, false);
+    let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    node.use_users(users.clone());
+    node.use_clock(Box::new(clock.clone()));
+    node.advance(jukelet_host::node::READ_CLOCK_EVERY);
+    let ada = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
+    let make = |node: &mut Node, name: &str| {
+        let make = serde_json::from_value(json!({ "name": name, "scopes": ["read"] })).unwrap();
+        node.make_token(&ada, &make).map(|_| ())
+    };
+    let refused = make(&mut node, "assistant").unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Unavailable);
+    assert_eq!(
+        refused.reason.as_deref(),
+        Some("time-never-trusted"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(users.tokens(None, 0).unwrap(), []);
+    // Once the clock is synchronised, it makes tokens, also while the time is uncertain again.
+    set(START_MS, true);
+    node.advance(jukelet_host::node::READ_CLOCK_EVERY);
+    assert_eq!(make(&mut node, "assistant"), Ok(()));
+    set(START_MS + 3 * 365 * 24 * 60 * 60 * 1000, false);
+    node.advance(jukelet_host::node::READ_CLOCK_EVERY);
+    assert!(!node.token_time().trusted);
+    assert_eq!(make(&mut node, "other"), Ok(()));
+}
+
+#[test]
+fn a_node_judges_tokens_by_its_time_and_takes_none_away_while_it_is_uncertain() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     const DAY_MS: u64 = 24 * 60 * 60 * 1000;
     // A day of December 2026, made up.
     const START_MS: u64 = 1_797_000_000_000;
