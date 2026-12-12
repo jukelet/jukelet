@@ -405,6 +405,17 @@ impl Node {
                 reason: Some("no-such-profile".into()),
             });
         }
+        // A node that never had a trusted time judges a token's end by a time that may be far off: a token made then
+        // could last far longer than its days once the time is put right.
+        if self.time_never_trusted() {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: "the node has never had a trusted time, by which a token's end is judged: make the token \
+                          once the node has the time from the network, a time source or a clock that kept running"
+                    .into(),
+                reason: Some("time-never-trusted".into()),
+            });
+        }
         let at = self.token_time();
         let wanted = Wanted {
             name: &make.name,
@@ -476,6 +487,14 @@ impl Node {
             revoke.name
         ));
         Ok(())
+    }
+
+    /// Whether the node's time is uncertain and the node never had a trusted one, since it started or in the time it
+    /// kept; false for a node without a clock, which takes the system's as trusted ([`Node::token_time`]).
+    fn time_never_trusted(&self) -> bool {
+        let uncertain = (self.core.now())
+            .is_some_and(|now| now.confidence != jukelet_core::time::Confidence::Trusted);
+        uncertain && self.core.trusted_ms().is_none()
     }
 
     /// The time tokens are judged by ([`TokenTime`]): the time service's, when it is trusted; while it is uncertain, the
