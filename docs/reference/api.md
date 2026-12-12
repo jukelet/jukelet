@@ -40,9 +40,9 @@ answer, in the header `jukelet-anti-forgery`, and the node's own origin in `Orig
 opened from the node's own origin. Queries need the cookie only.
 
 Failed sign-ins are counted for the name and for the sender: after five, each next try waits a second, then twice as
-long after each further failure, up to 15 minutes. One try of a name or a sender is checked at a time; another waits a
-second. A try that must wait is answered 429 with the seconds in `Retry-After`. `setup.finish` is counted for its
-sender the same way.
+long after each further failure, up to 15 minutes. One try of a name or a sender is checked at a time, and another waits
+until it is, for a minute at most. A try that must wait is answered 429 with the seconds in `Retry-After`.
+`setup.finish` is counted for its sender the same way.
 
 ## Refusals
 
