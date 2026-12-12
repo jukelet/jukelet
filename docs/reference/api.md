@@ -20,7 +20,9 @@ flowchart LR
 
 - **A signed-in user** may do what its role grants (administrator, member or guest), as the table below says.
 - **A program on the node's own machine** that does not sign in may do everything: whoever has the machine has its
-  configuration and its identity data too. `jukeletd demo --require-sign-in` has it sign in all the same.
+  configuration and its identity data too. It asks under the machine's own name: `localhost`, or an address of
+  loopback, at the node's port. A request from the machine under another name, as one a reverse proxy passed on, signs
+  in. `jukeletd demo --require-sign-in` has every program sign in all the same.
 - **Anyone else** may only sign in and ask whom the node takes it for; while the node has no user, it may set it up
   with the setup code too. Everything else is refused with 401.
 
