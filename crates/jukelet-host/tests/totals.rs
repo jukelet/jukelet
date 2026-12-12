@@ -348,8 +348,8 @@ fn an_unreadable_record_of_the_fold_waits_for_a_rebuild() {
     assert!(store.totals("mia").is_empty());
 
     let mut kept = store.clone();
-    let rebuilt = rebuild(&mut kept, &"mia".parse().unwrap()).unwrap();
-    assert_eq!(rebuilt.from, Some("2026-12-03".parse().unwrap()));
+    let rebuilt = rebuild(&mut kept, &"mia".parse().unwrap(), date("2026-12-04")).unwrap();
+    assert_eq!(rebuilt.from, Some(date("2026-12-03")));
     store.record("mia", &plays(4, 4, "2026-12-03"));
     a_minute(&mut node);
     let (whole, days) = store.folded_at_once("mia");
@@ -460,8 +460,8 @@ fn a_period_begins_where_the_day_index_says_with_the_same_plays() {
 }
 
 /// A rebuild makes the totals, the day index and the record of the fold as the node's fold makes them, of the days from
-/// the first that the history holds on, and keeps the totals of earlier days as they were; made again, it changes
-/// nothing.
+/// the first that the history holds on, and keeps the totals of earlier days, and of later days it holds no play of, as
+/// they were; made again, it changes nothing.
 #[test]
 fn a_rebuild_makes_the_totals_of_the_days_the_history_holds() {
     let mut store = Watched::default();
@@ -502,19 +502,22 @@ fn a_rebuild_makes_the_totals_of_the_days_the_history_holds() {
             },
         ])
         .unwrap();
-    let rebuilt = rebuild(&mut store, &profile).unwrap();
+    let rebuilt = rebuild(&mut store, &profile, date("2026-12-05")).unwrap();
     assert_eq!(
         rebuilt,
         Rebuilt {
             entries: 12,
             unreadable: 0,
-            from: Some("2026-12-03".parse().unwrap()),
+            present: date("2026-12-05"),
+            from: Some(date("2026-12-03")),
             made: 2,
-            kept: 1,
+            kept: vec!["2026-11-01".into()],
+            unheld: vec!["2026-12-05".into()],
         }
     );
     let (whole, mut days) = store.folded_at_once("mia");
-    days.insert("2026-11-01".parse().unwrap(), old.clone());
+    days.insert(date("2026-11-01"), old.clone());
+    days.insert(date("2026-12-05"), wrong.clone());
     assert_eq!(store.totals("mia"), days);
     assert_eq!(store.folded("mia"), Some(whole));
     assert_eq!(
@@ -526,7 +529,7 @@ fn a_rebuild_makes_the_totals_of_the_days_the_history_holds() {
     );
     let kept = |store: &Watched| (store.totals("mia"), store.index("mia"), store.folded("mia"));
     let before = kept(&store);
-    rebuild(&mut store, &profile).unwrap();
+    rebuild(&mut store, &profile, date("2026-12-05")).unwrap();
     assert_eq!(kept(&store), before, "a rebuild made again changes nothing");
 
     // A history with no play with a date keeps every total.
@@ -546,15 +549,17 @@ fn a_rebuild_makes_the_totals_of_the_days_the_history_holds() {
             value: serde_json::to_vec(&old).unwrap(),
         }])
         .unwrap();
-    let rebuilt = rebuild(&mut store, &"leo".parse().unwrap()).unwrap();
+    let rebuilt = rebuild(&mut store, &"leo".parse().unwrap(), date("2026-12-05")).unwrap();
     assert_eq!(
         rebuilt,
         Rebuilt {
             entries: 3,
             unreadable: 1,
+            present: date("2026-12-05"),
             from: None,
             made: 0,
-            kept: 1,
+            kept: vec!["2026-11-01".into()],
+            unheld: Vec::new(),
         }
     );
     assert_eq!(
@@ -562,4 +567,88 @@ fn a_rebuild_makes_the_totals_of_the_days_the_history_holds() {
         [("undated/00000000000000000001".to_owned(), String::new())]
     );
     assert_eq!(store.folded("leo").map(|folded| folded.position), Some(3));
+}
+
+fn date(text: &str) -> Date {
+    text.parse().unwrap()
+}
+
+/// Plays dated a year ahead, by a clock that ran ahead for a while, which the retention leaves at the beginning of the
+/// journal, do not hide the days a rebuild is for: it makes the totals of every day from that of the first start dated
+/// up to the present on, these ahead among them, also where they cannot be read, and keeps those of earlier days. After a clock set back, the date of the household's last trim is the
+/// present; with none, no play is dated up to it, and every total is kept.
+#[test]
+fn a_rebuild_passes_over_plays_dated_ahead_of_the_present() {
+    let wrong = Day {
+        version: 1,
+        all: recorded::Count {
+            plays: 99,
+            heard_ms: 0,
+        },
+        ..Day::default()
+    };
+    let history = || {
+        let store = Watched::default();
+        store.record("mia", &plays(1, 2, "2027-12-01"));
+        store.record("mia", &plays(3, 4, "2026-12-02"));
+        store.record("mia", &plays(5, 6, "2026-12-03"));
+        let put = |key: &str, value: Vec<u8>| Write::Put {
+            collection: "history-totals/mia".into(),
+            key: key.into(),
+            value,
+        };
+        (store.kept.borrow_mut())
+            .apply(vec![
+                put("2026-11-30", serde_json::to_vec(&wrong).unwrap()),
+                put("2026-12-02", b"not totals".to_vec()),
+                put("2027-12-01", serde_json::to_vec(&wrong).unwrap()),
+                Write::Put {
+                    collection: "history-folded".into(),
+                    key: "mia".into(),
+                    value: b"not a record".to_vec(),
+                },
+            ])
+            .unwrap();
+        store
+    };
+    let profile = "mia".parse().unwrap();
+
+    // The clock is set back a year, before the plays; with no trim, no date is known to be later.
+    let mut store = history();
+    let back = rebuild(&mut store, &profile, date("2025-12-04")).unwrap();
+    assert_eq!((back.from, back.made), (None, 0));
+    assert_eq!(back.kept, ["2026-11-30", "2026-12-02", "2027-12-01"]);
+    let unmade = store.get("history-totals/mia", "2026-12-02").unwrap();
+    assert_eq!(unmade.as_deref(), Some(&b"not totals"[..]));
+
+    let mut store = history();
+    let rebuilt = rebuild(&mut store, &profile, date("2026-12-04")).unwrap();
+    let expected = Rebuilt {
+        entries: 12,
+        unreadable: 0,
+        present: date("2026-12-04"),
+        from: Some(date("2026-12-02")),
+        made: 3,
+        kept: vec!["2026-11-30".into()],
+        unheld: Vec::new(),
+    };
+    assert_eq!(rebuilt, expected);
+    let (whole, mut days) = store.folded_at_once("mia");
+    days.insert(date("2026-11-30"), wrong);
+    assert_eq!(store.totals("mia"), days);
+    assert_eq!(store.folded("mia"), Some(whole));
+
+    // The clock set back again, after a trim of the household on the present date.
+    (store.kept.borrow_mut())
+        .apply(vec![Write::Put {
+            collection: "history-trimmed".into(),
+            key: "date".into(),
+            value: b"2026-12-04".to_vec(),
+        }])
+        .unwrap();
+    let before = (store.totals("mia"), store.index("mia"), store.folded("mia"));
+    let again = rebuild(&mut store, &profile, date("2025-12-04")).unwrap();
+    assert_eq!(again, expected);
+    let after = (store.totals("mia"), store.index("mia"), store.folded("mia"));
+    assert_eq!(after, before);
 }

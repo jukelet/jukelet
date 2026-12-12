@@ -618,7 +618,9 @@ fn main() -> ExitCode {
     let mut rebuilds: Vec<Duration> = (0..CATCH_UPS)
         .map(|_| {
             let started = Instant::now();
-            fold::rebuild(&mut reader, &"mia".parse().unwrap()).expect("the year is folded again");
+            let present = fold::present(std::time::SystemTime::now());
+            fold::rebuild(&mut reader, &"mia".parse().unwrap(), present)
+                .expect("the year is folded again");
             started.elapsed()
         })
         .collect();
