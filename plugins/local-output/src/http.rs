@@ -195,7 +195,7 @@ fn parts(url: &str) -> Result<(String, u16, String), String> {
 /// Where a redirect leads: an absolute address, an address without a scheme, a path on the same server, or a path
 /// beside the one that moved.
 fn resolve(from: &str, location: &str) -> String {
-    if location.contains("://") {
+    if has_scheme(location) {
         return location.to_owned();
     }
     if let Some(rest) = location.strip_prefix("//") {
@@ -211,6 +211,19 @@ fn resolve(from: &str, location: &str) -> String {
     let path = from[origin_end..].split(['?', '#']).next().unwrap_or("");
     let folder = path.rfind('/').map_or("/", |slash| &path[..=slash]);
     format!("{origin}{folder}{location}")
+}
+
+/// Whether a location begins with a scheme and `://`, as an absolute address does (RFC 3986): a letter, then letters,
+/// digits, `+`, `-` or `.`. A path or a query that holds an address further on is not one.
+fn has_scheme(location: &str) -> bool {
+    let Some((scheme, _)) = location.split_once("://") else {
+        return false;
+    };
+    let mut chars = scheme.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
 }
 
 fn read_head(body: &mut impl BufRead) -> io::Result<String> {
@@ -397,6 +410,36 @@ mod tests {
         assert_eq!(
             resolve("http://radio.example?id=5", "/stream"),
             "http://radio.example/stream"
+        );
+    }
+
+    /// A location that holds an address only in its path or query is relative, not absolute.
+    #[test]
+    fn an_address_in_a_query_does_not_make_a_redirect_absolute() {
+        assert_eq!(
+            resolve(
+                "http://radio.example/live",
+                "/redirect?url=http://cdn.example/live.mp3"
+            ),
+            "http://radio.example/redirect?url=http://cdn.example/live.mp3"
+        );
+        assert_eq!(
+            resolve(
+                "http://radio.example/listen/now",
+                "next?src=http://cdn.example/a.mp3"
+            ),
+            "http://radio.example/listen/next?src=http://cdn.example/a.mp3"
+        );
+        assert_eq!(
+            resolve(
+                "http://radio.example/x",
+                "//cdn.example/y?u=http://z.example"
+            ),
+            "http://cdn.example/y?u=http://z.example"
+        );
+        assert_eq!(
+            resolve("http://radio.example/x", "HTTP://cdn.example/y"),
+            "HTTP://cdn.example/y"
         );
     }
 
