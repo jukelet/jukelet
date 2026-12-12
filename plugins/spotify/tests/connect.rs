@@ -6,13 +6,20 @@ use jukelet_plugin_api::types::{Encoding, Error, HttpStream, PlayableForm, Servi
 use jukelet_plugin_spotify::client::{Client, Failure};
 use jukelet_plugin_spotify::connect::{Connect, DEVICES_EVERY, TAIL_GRACE};
 use jukelet_plugin_spotify::http::Method;
-use jukelet_plugin_spotify::limits::{Budget, HIGHEST, Limits, Urgency};
+use jukelet_plugin_spotify::limits::{Budget, Limits, Urgency, highest};
 use jukelet_plugin_spotify::made_up::{LENGTH_MS, MadeUp, MadeUpDevice, device};
 use jukelet_sdk::output::{self, Harness};
 use jukelet_sdk::{Recorder, Reported};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+/// The ceilings the counts of these tests are written for. The plugin's own are larger, and the count works the same
+/// under any.
+const TESTED: Budget = Budget {
+    all: 30,
+    exploration: 20,
+};
 
 /// A household's accounts at the made-up service, with the output that plays on their devices.
 struct Home {
@@ -26,7 +33,7 @@ struct Home {
 
 impl Home {
     fn new(accounts: &[(&str, Vec<MadeUpDevice>)]) -> Self {
-        Self::with(accounts, Limits::default())
+        Self::with(accounts, Limits::with(TESTED))
     }
 
     fn with(accounts: &[(&str, Vec<MadeUpDevice>)], limits: Limits) -> Self {
@@ -778,7 +785,7 @@ fn a_press_on_the_last_room_plays_and_the_next_waits() {
         home.play("living-room", 2, "madeUpLullaby", Some("kids")),
         Err(Error::Timeout)
     ));
-    assert!(home.limits.total(now) <= HIGHEST);
+    assert!(home.limits.total(now) <= highest(TESTED.all));
     home.pass(Duration::from_millis(10));
     assert_eq!(
         home.states("kitchen", 1),
@@ -823,7 +830,7 @@ fn the_output_works_on_a_thread_of_its_own() {
     let made_up = MadeUp::default();
     made_up.account("family", vec![device("madeUpKitchen", "Kitchen")]);
     let clock = Arc::new(|| 1_800_000_000);
-    let client = made_up.client("family", Limits::default(), clock);
+    let client = made_up.client("family", Limits::with(TESTED), clock);
     let host = Recorder::new();
     let mut plugin = Connect::new(Box::new(host.clone()));
     plugin.accounts(vec![("family".into(), client)]);

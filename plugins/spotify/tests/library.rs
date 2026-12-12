@@ -27,6 +27,13 @@ use serde_json::{Value, json as object};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+/// The ceilings the counts of these tests are written for. The plugin's own are larger, and the count works the same
+/// under any.
+const TESTED: Budget = Budget {
+    all: 30,
+    exploration: 20,
+};
+
 /// The time the tests start at.
 const START: u64 = 1_800_000_000;
 
@@ -1119,7 +1126,7 @@ fn a_deep_page_of_a_long_playlist_asked_alone_has_no_repeats() {
         .collect();
     api.at("/v1/playlists/madeUpList1/items", paged(entries));
     // The plugin's own ceilings: twenty requests of exploration in thirty seconds.
-    let world = World::over(api, Budget::default());
+    let world = World::over(api, TESTED);
     let mut source = world.source();
     let mut ask = |cursor: &str| {
         source.children(
@@ -1555,7 +1562,7 @@ impl jukelet_plugin_api::tree_provider::TreeProvider for Patient {
 #[test]
 fn the_suites_pass_on_the_sources_own_thread_within_its_own_ceilings() {
     // The source as the node has it: asked on its worker, with the ceilings of requests the plugin sets itself.
-    let world = World::over(service(), Budget::default());
+    let world = World::over(service(), TESTED);
     let mut patient = Patient {
         source: Spotify::new(world.client()).with_audiobooks(true),
         now: world.now.clone(),
@@ -2495,7 +2502,7 @@ fn a_favourite_is_marked_and_taken_away_at_the_account() {
 
 #[test]
 fn search_and_marks_pass_their_suites_on_the_sources_own_thread() {
-    let world = World::over(service(), Budget::default());
+    let world = World::over(service(), TESTED);
     let mut patient = Patient {
         source: Spotify::new(world.client()).with_audiobooks(true),
         now: world.now.clone(),
@@ -2662,12 +2669,12 @@ fn a_press_is_asked_before_the_descriptions_that_wait() {
 #[test]
 fn descriptions_leave_room_for_a_press_in_the_count() {
     use jukelet_plugin_spotify::limits::LEFT_FOR_PRESSES;
-    let world = World::over(with_artists(service(), 30), Budget::default());
+    let world = World::over(with_artists(service(), 30), TESTED);
     let mut source = world.source();
     let answers: Vec<_> = (1..=30)
         .map(|number| source.get(artist_id(number), None))
         .collect();
-    let described = Budget::default().exploration - LEFT_FOR_PRESSES;
+    let described = TESTED.exploration - LEFT_FOR_PRESSES;
     assert_eq!(
         answers.iter().filter(|answer| answer.is_ok()).count(),
         described as usize
@@ -2688,7 +2695,7 @@ fn descriptions_leave_room_for_a_press_in_the_count() {
 /// description: it is answered while descriptions fill their part of the count (row D172, 2026-12-08).
 #[test]
 fn a_lookup_for_a_press_is_not_held_back_with_descriptions() {
-    let world = World::over(with_artists(service(), 30), Budget::default());
+    let world = World::over(with_artists(service(), 30), TESTED);
     let mut source = world.source();
     let held = (1..=30)
         .map(|number| source.get(artist_id(number), None))
@@ -2761,7 +2768,7 @@ fn a_mark_held_back_by_the_count_is_sent_when_there_is_room() {
 /// it is answered while descriptions fill their part of the count (row D172, 2026-12-08).
 #[test]
 fn a_lookup_to_play_is_not_held_back_with_descriptions() {
-    let world = World::over(with_artists(service(), 30), Budget::default());
+    let world = World::over(with_artists(service(), 30), TESTED);
     let mut source = world.source();
     let held = (1..=30)
         .map(|number| source.get(artist_id(number), None))
@@ -2812,7 +2819,7 @@ fn a_held_question_is_asked_soon_after_there_is_room() {
 /// the description is answered from what was had (row D222, after the review of 2026-12-08).
 #[test]
 fn an_item_described_while_its_description_waited_is_not_asked_again() {
-    let world = World::over(with_artists(service(), 30), Budget::default());
+    let world = World::over(with_artists(service(), 30), TESTED);
     let mut source = Spotify::new(world.client());
     for number in 1..=30 {
         assert_eq!(source.get(artist_id(number), None), Err(Error::Timeout));
