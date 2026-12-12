@@ -116,6 +116,11 @@ impl Timers {
         moved
     }
 
+    /// Whether the station's timer runs.
+    pub(crate) fn runs(&self, station: &ConfigKey, timer: &ConfigKey) -> bool {
+        (self.deadlines).contains_key(&(station.clone(), timer.clone()))
+    }
+
     /// Stops the timer without its running out; nothing if it does not run.
     pub(crate) fn cancel(&mut self, station: &ConfigKey, timer: &ConfigKey) -> Option<Write> {
         (self.deadlines.remove(&(station.clone(), timer.clone()))).map(|_| delete(station, timer))

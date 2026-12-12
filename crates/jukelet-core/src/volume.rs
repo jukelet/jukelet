@@ -19,10 +19,10 @@
 //! A fade (D133) lowers an output's volume in steps every [`FADE_STEP`] over its time, from the volume it heads for
 //! when it begins down towards 0; when its time is over, the output is to stop, and once it no longer plays it is asked
 //! for that volume again, so that what plays next is not silent. A press on the station ends a fade that yields to one
-//! and asks for that volume at once; the fade of a limit does not yield, so that pressing does not keep what it denies
-//! playing. An output whose volume is not known cannot fade: it stops at once.
+//! and asks for that volume at once, and so does a call of the API; the fade of a limit does not yield, so that
+//! pressing does not keep what it denies playing. An output whose volume is not known cannot fade: it stops at once.
 
-use crate::{Effect, Event, Output, SurfaceId};
+use crate::{Effect, Event, Output, Sleep, SurfaceId};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -100,7 +100,7 @@ pub(crate) struct Ceiling {
 }
 
 /// A fade of an output's volume (D133).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Fade {
     /// The volume it began from, which the output is asked for again after it.
     from: u8,
@@ -112,6 +112,8 @@ struct Fade {
     asked: u8,
     /// Whether a press ends it.
     yields: bool,
+    /// The sleep timer whose stop it is, if it is one's.
+    sleep: Option<Sleep>,
     /// Whether its time is over and the output was asked to stop: it waits for the output to stop playing.
     stopping: bool,
 }
@@ -137,14 +139,15 @@ impl Volumes {
         }
     }
 
-    /// Begins to fade `output` out over `fade_ms`, from the volume it heads for; a press ends it if it `yields`. An
-    /// error, and nothing done, if that volume is not known: then whoever asked stops it at once. Nothing if it already
-    /// fades: that fade goes on.
+    /// Begins to fade `output` out over `fade_ms`, from the volume it heads for; a press ends it if it `yields`, and
+    /// `sleep` is the sleep timer whose stop it is, if it is one's. An error, and nothing done, if that volume is not
+    /// known: then whoever asked stops it at once. Nothing if it already fades: that fade goes on.
     pub(crate) fn fade(
         &mut self,
         output: &ConfigKey,
         fade_ms: u32,
         yields: bool,
+        sleep: Option<Sleep>,
     ) -> Result<Vec<Output>, ()> {
         if self.fading.contains_key(output) {
             return Ok(Vec::new());
@@ -158,6 +161,7 @@ impl Volumes {
             gone_ms: 0,
             asked: from,
             yields,
+            sleep,
             stopping: false,
         };
         self.fading.insert(output.clone(), fade);
@@ -175,9 +179,18 @@ impl Volumes {
     /// A press on the station ends the fade of its output if it yields to one, and the output is asked for the volume
     /// it began from (D133).
     pub(crate) fn pressed(&mut self, output: &ConfigKey) -> Vec<Output> {
+        self.yielded(output).0
+    }
+
+    /// Ends the fade of `output` if it yields to a press, as [`Volumes::pressed`] does, and says which sleep timer's
+    /// stop it was, if it was one's.
+    pub(crate) fn yielded(&mut self, output: &ConfigKey) -> (Vec<Output>, Option<Sleep>) {
         match self.fading.get(output) {
-            Some(fade) if fade.yields && !fade.stopping => self.end_fade(output),
-            _ => Vec::new(),
+            Some(fade) if fade.yields && !fade.stopping => {
+                let sleep = fade.sleep.clone();
+                (self.end_fade(output), sleep)
+            }
+            _ => (Vec::new(), None),
         }
     }
 
