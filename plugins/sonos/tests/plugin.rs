@@ -1166,6 +1166,159 @@ fn what_someone_else_begins_on_an_idle_speaker_is_reported_from_its_event() {
     assert_eq!(room.host.take(), []);
 }
 
+/// What someone else plays on a speaker before the host calls for it, which the speaker's event said when it was no
+/// output, is reported once the host calls for it: a speaker that plays on sends no other event until it changes.
+#[test]
+fn what_someone_else_plays_before_the_host_calls_for_the_speaker_is_reported() {
+    let mut room = unnamed_room(&[]);
+    room.host.take();
+    someone_plays_and_says_so(&mut room, "PLAYING");
+    room.tick();
+    assert_eq!(foreign(room.host.take()), []);
+    let _ = room.plugin.volume("speaker-a".into());
+    room.tick();
+    assert_eq!(
+        foreign(room.host.take()),
+        [Some((Transport::Playing, Some("Blue in Green".into())))]
+    );
+}
+
+/// What the host was told of what someone else plays on speaker A, in its order: the state and the title, or its end.
+type Foreigns = Vec<Option<(Transport, Option<String>)>>;
+
+/// What the host is told of what someone else plays on speaker A, among what else it is told.
+fn foreign(reported: Vec<Reported>) -> Foreigns {
+    elsewhere(
+        (reported.into_iter())
+            .filter(|reported| matches!(reported, Reported::ForeignChanged { .. }))
+            .collect(),
+    )
+}
+
+/// A speaker that joined a group that plays, before the host called for it, is watched once the host does: what the
+/// group plays is what its coordinator's last event said, and a coordinator that plays on sends no other.
+#[test]
+fn a_speaker_that_joined_a_group_that_plays_is_watched_once_the_host_calls_for_it() {
+    let mut room = unnamed_room(&[]);
+    room.host.take();
+    room.speakers.with("192.0.2.40", |speaker| {
+        speaker.uri = "x-sonos-spotify:track".into();
+        speaker.state = "PLAYING".into();
+        speaker.track = NowPlaying {
+            title: Some("Blue in Green".into()),
+            artist: None,
+            album: None,
+        };
+    });
+    let sid = room.speakers.sid("192.0.2.40", Service::Transport);
+    let playing =
+        r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/></InstanceID></Event>"#;
+    room.plugin.deliver(event("192.0.2.40", sid, playing));
+    room.tick();
+    // Speaker A joins the group of the other, which plays on.
+    room.speakers.with("192.0.2.38", |speaker| {
+        speaker.coordinator = Some("192.0.2.40".into())
+    });
+    for _ in 0..60 {
+        room.tick();
+    }
+    room.host.take();
+    let _ = room.plugin.volume("speaker-a".into());
+    room.tick();
+    assert_eq!(
+        foreign(room.host.take()),
+        [Some((Transport::Playing, Some("Blue in Green".into())))]
+    );
+}
+
+/// How often speaker A is asked over the eleven seconds after the host calls for it, with these events of its own
+/// before, and what the host is told of what someone else plays meanwhile.
+fn asked_once_named(events: &[&str]) -> (usize, Foreigns) {
+    let mut room = unnamed_room(&[]);
+    room.host.take();
+    for state in events {
+        someone_plays_and_says_so(&mut room, state);
+    }
+    room.tick();
+    room.host.take();
+    let before = room.speakers.asked("192.0.2.38");
+    let _ = room.plugin.volume("speaker-a".into());
+    for _ in 0..11 {
+        room.tick();
+    }
+    (
+        room.speakers.asked("192.0.2.38") - before,
+        foreign(room.host.take()),
+    )
+}
+
+/// A speaker whose last event before the host called for it said that it stopped is not watched: it is asked as
+/// often as one that never said anything, and nothing is reported. One whose last event said that it plays is.
+#[test]
+fn a_speaker_that_stopped_before_the_host_calls_for_it_is_not_watched() {
+    let (idle, reported) = asked_once_named(&[]);
+    assert_eq!(reported, []);
+    let (stopped, reported) = asked_once_named(&["PLAYING", "STOPPED"]);
+    assert_eq!(stopped, idle, "asked as a speaker that said nothing");
+    assert_eq!(reported, []);
+    let (playing, mut reported) = asked_once_named(&["PLAYING"]);
+    assert!(playing > idle, "asked {playing} times, {idle} when idle");
+    // Said again each second, with where it is.
+    reported.dedup();
+    assert_eq!(
+        reported,
+        [Some((Transport::Playing, Some("Blue in Green".into())))]
+    );
+}
+
+/// What a coordinator said is forgotten when it is gone: one that comes back says nothing until its next event, and a
+/// speaker that joins its group then is not watched on what it said before it went.
+#[test]
+fn what_a_coordinator_that_went_said_is_forgotten() {
+    let mut room = unnamed_room(&[]);
+    room.host.take();
+    room.speakers
+        .with("192.0.2.40", |speaker| speaker.state = "PLAYING".into());
+    let sid = room.speakers.sid("192.0.2.40", Service::Transport);
+    let playing =
+        r#"<Event><InstanceID val="0"><TransportState val="PLAYING"/></InstanceID></Event>"#;
+    room.plugin.deliver(event("192.0.2.40", sid, playing));
+    room.tick();
+    room.plugin.take_log();
+    // It goes: three searches in a row miss it, a minute apart.
+    room.speakers
+        .with("192.0.2.40", |speaker| speaker.answers = false);
+    for _ in 0..181 {
+        room.tick();
+    }
+    assert!(
+        (room.plugin.take_log().iter()).any(|line| line == "the Sonos speaker 'pokoj-mii' is gone")
+    );
+    // It comes back stopped, which no event says, and speaker A joins its group.
+    room.speakers.with("192.0.2.40", |speaker| {
+        speaker.answers = true;
+        speaker.state = "STOPPED".into();
+    });
+    room.speakers.with("192.0.2.38", |speaker| {
+        speaker.coordinator = Some("192.0.2.40".into())
+    });
+    for _ in 0..61 {
+        room.tick();
+    }
+    room.host.take();
+    let before = room.speakers.asked("192.0.2.40");
+    let _ = room.plugin.volume("speaker-a".into());
+    for _ in 0..11 {
+        room.tick();
+    }
+    assert_eq!(
+        room.speakers.asked("192.0.2.40") - before,
+        0,
+        "the coordinator is not asked what it plays"
+    );
+    assert_eq!(foreign(room.host.take()), []);
+}
+
 /// Someone plays on speaker A, and its coordinator's event says so.
 fn someone_plays_and_says_so(room: &mut Room, state: &str) {
     room.speakers.with("192.0.2.38", |speaker| {
