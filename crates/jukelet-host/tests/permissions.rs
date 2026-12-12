@@ -92,7 +92,7 @@ fn table(name: &str) -> &'static str {
         "series.entries" | "rules.explain" | "history.list" => "yyyyay y",
         "surface.press" | "playback.stop" | "station.switch-profile" => "yyypay y",
         // What a key of the station does: a guest, who has no grant to control playback, uses the device itself. A
-        // token's volume is held to the ceiling, as a key's is.
+        // token's volume is held to the ceiling, as a key's is, and its scene as its press is, before any step runs.
         "playback.set-volume" | "scene.run" => "yyypay y",
         // Favourites are read by whoever may mark them: the profile the call names is checked once it is read.
         "favourite.set" | "profile.favourites" => "yyypay y",

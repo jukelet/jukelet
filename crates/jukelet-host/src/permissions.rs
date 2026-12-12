@@ -21,7 +21,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::{ByToken, Kind, Operation, Permission};
 use jukelet_core::rules::Reach;
 use jukelet_domain::id::ConfigKey;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 /// The kind and the permission of every operation of the API, by its name.
@@ -155,13 +155,14 @@ pub fn may_play_as(caller: &Caller, profile: &ConfigKey) -> bool {
     caller.token().is_none() || may_act_as(caller, profile)
 }
 
-/// The refusal of a press with a token on the station `station`, whose active profile the token may not act as: it does
-/// not name the profile, which may be one the token may not know of.
+/// The refusal of a press with a token on the station `station`, whose active profile the token may not act as, and of a
+/// scene run there as a key's: it does not name the profile, which may be one the token may not know of.
 pub fn token_cannot_press(station: &ConfigKey) -> Error {
     not_permitted(
         "token-cannot-act",
         format!(
-            "the token may not act as the profile active on the station '{station}', into whose history a press plays"
+            "the token may not act as the profile active on the station '{station}', into whose history a press or a \
+             scene plays"
         ),
     )
 }
@@ -184,6 +185,28 @@ pub fn may_reach(caller: &Caller, reach: &Reach) -> Result<(), Error> {
             "token-cannot-act",
             "the token may not act as a profile this would make active on the station".into(),
         )),
+    }
+}
+
+/// Whether `caller` may have a scene send the household's HTTP requests `requests`, asked before any of it runs: any
+/// caller without a token, and a token only those that a key sends, by itself, by a step of its list or of a scene, or
+/// by a rule a press on it sets off (`on_keys`, [`Config::requests_on_keys`](jukelet_core::config::Config)). A person
+/// writes the requests and puts on a key those a press may send: a token does not send one meant for a rule alone, as
+/// one that turns the heating down at night, by running the scene of that rule (`confirmation-needed`).
+pub fn may_send(
+    caller: &Caller,
+    requests: &[ConfigKey],
+    on_keys: impl FnOnce() -> BTreeSet<ConfigKey>,
+) -> Result<(), Error> {
+    if caller.token().is_none() || requests.is_empty() {
+        return Ok(());
+    }
+    let on_keys = on_keys();
+    match (requests.iter()).find(|request| !on_keys.contains(*request)) {
+        Some(request) => Err(confirmation_needed(&format!(
+            "a scene that sends the request '{request}', which no key sends,"
+        ))),
+        None => Ok(()),
     }
 }
 

@@ -3291,7 +3291,7 @@ impl Core {
         let navigation = &self.stations[s].navigation;
         let mut reach = rules::Reach {
             profiles: navigation.switches(surface, key, gesture),
-            modes: false,
+            ..rules::Reach::default()
         };
         if let Some((Some(screen), Some(placement), _)) = navigation.place(surface, key) {
             let pressed = rules::Trigger::Press { screen, placement };
