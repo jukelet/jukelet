@@ -588,7 +588,11 @@ fn replace_damaged(
     // from the others.
     let number =
         (next_number(state).map_err(|error| cannot(error.to_string()))?).unwrap_or(HIGHEST);
-    let kept = state.join(name(number, now, None).replacen(NAMED, DAMAGED, 1));
+    let kept = free_name(state, number, now).ok_or_else(|| {
+        cannot(format!(
+            "each name under which it would be kept, numbered {number} at this moment, is taken"
+        ))
+    })?;
     let copy = backup::beside(&database, ".restored");
     let replacing = state.join(REPLACING);
     // What a replacement that stopped before it was decided left behind.
@@ -727,6 +731,29 @@ fn passing(folder: &Path) -> Result<Option<PathBuf>, String> {
         }
     }
     Ok(None)
+}
+
+/// How many names [`free_name`] tries before it gives up.
+const NAMES_TRIED: u32 = 100;
+
+/// The path in the state folder `state` under which a damaged database numbered `number` is kept at the moment `now`:
+/// its name, or the first of it with `-2`, `-3`… after the moment, that no file has, neither as itself nor with
+/// what SQLite keeps beside a database after it. A name is taken where the number is the highest, which every damaged
+/// database kept once no number is left has, or where a file of an earlier replacement was left with it; the damaged
+/// database is never given a name that is taken, which would keep the other file in its place and lose it. None when
+/// all [`NAMES_TRIED`] are taken.
+fn free_name(state: &Path, number: u64, now: SystemTime) -> Option<PathBuf> {
+    (1..=NAMES_TRIED)
+        .map(|tried| {
+            let after = (tried > 1).then(|| tried.to_string());
+            state.join(name(number, now, after.as_deref()).replacen(NAMED, DAMAGED, 1))
+        })
+        .find(|kept| {
+            !exists(kept)
+                && !BESIDE
+                    .iter()
+                    .any(|beside| exists(&backup::beside(kept, beside)))
+        })
 }
 
 /// Gives the file `from` the second name `to`, unless it is not there or `to` is: as a second name of the same file
@@ -1282,6 +1309,37 @@ mod tests {
             damaged
         );
         assert!(highest.exists());
+    }
+
+    /// A damaged database is kept under a name that no file has: one numbered the highest at the same moment, or a log
+    /// left without its database under the name it would take, is left as it is.
+    #[test]
+    fn a_damaged_database_is_never_kept_under_a_name_that_is_taken() {
+        let state = folder("name-taken");
+        let (damaged, _) = damaged_with_log(&state);
+        snapshot(&state, 1, day(1), b"the snapshot");
+        let first = state.join(name(HIGHEST, day(3), None).replacen(NAMED, DAMAGED, 1));
+        std::fs::write(&first, "made up").unwrap();
+        let second = state.join(name(HIGHEST, day(3), Some("2")).replacen(NAMED, DAMAGED, 1));
+        let left = backup::beside(&second, "-wal");
+        std::fs::write(&left, "a log left alone").unwrap();
+
+        let replaced = at_start(&state, day(3)).unwrap().unwrap();
+        assert_eq!(
+            replaced.kept_as,
+            "state-damaged-999999999999-2026-12-04T00-00-00Z-3.db"
+        );
+        assert_eq!(
+            std::fs::read(state.join(&replaced.kept_as)).unwrap(),
+            damaged
+        );
+        assert_eq!(std::fs::read(&first).unwrap(), b"made up");
+        assert_eq!(std::fs::read(&left).unwrap(), b"a log left alone");
+        assert!(!second.exists());
+        assert_eq!(
+            free_name(&state, HIGHEST, day(3)),
+            Some(state.join(name(HIGHEST, day(3), Some("4")).replacen(NAMED, DAMAGED, 1)))
+        );
     }
 
     /// A state database with the record `marker`.
