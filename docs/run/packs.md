@@ -39,7 +39,8 @@ A running node reads the pack within about ten seconds; one that does not run re
 which source the pack plays from, as for every pack. With `--source` or `--attach`, the pack is put in place first and
 the choice handed to the node then, as the node checks it against the packs it has; until then the log may say that the
 pack is left out for want of a source. Should the node refuse the choice, the pack is taken out again and nothing is
-imported. Should it give no answer, the pack stays in place, and the node's log says whether it took the choice.
+imported; so it is when the node that answers is not the one that runs on the state folder, which the command says.
+Should the node give no answer, the pack stays in place, and the node's log says whether it took the choice.
 
 ## What the import does not do
 
