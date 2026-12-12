@@ -79,7 +79,7 @@ fn node() -> Core {
     node_of(vec![bookworm(), radio(), album()])
 }
 
-/// The same node, knowing `items`.
+/// The same node, knowing `items`, whose source said it does not have the deleted file.
 fn node_of(items: Vec<Item>) -> Core {
     let placements = [bookworm().id, radio().id, album().id, missing()]
         .into_iter()
@@ -92,7 +92,7 @@ fn node_of(items: Vec<Item>) -> Core {
             target: Some(Target::Item(id)),
             gestures: Default::default(),
         });
-    Core::new(Setup {
+    let mut core = Core::new(Setup {
         stations: vec![StationSetup::new(
             "home".parse().unwrap(),
             Profiles::one(Profile::new(
@@ -109,7 +109,12 @@ fn node_of(items: Vec<Item>) -> Core {
         items,
         transformers: vec![Transformer::FileServer, Transformer::StreamProxy],
         ..Default::default()
-    })
+    });
+    core.step(Input::ItemsDescribed {
+        items: Vec::new(),
+        gone: vec![missing()],
+    });
+    core
 }
 
 /// A speaker on the network: it fetches plain HTTP and nothing else.

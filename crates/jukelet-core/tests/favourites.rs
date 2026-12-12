@@ -281,6 +281,10 @@ fn favourites_set_from_outside_come_last_first_and_asking_twice_changes_nothing(
     assert!(set(&mut core, GONE, false).is_empty());
 
     // An item no source has is unavailable rather than a favourite: that says why a press does nothing.
+    core.step(Input::ItemsDescribed {
+        items: Vec::new(),
+        gone: vec![id(GONE)],
+    });
     set(&mut core, GONE, true);
     let outputs = press(&mut core, 1);
     let shown = tiles(&outputs).unwrap();

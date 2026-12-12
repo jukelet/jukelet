@@ -1605,13 +1605,14 @@ fn tile(
             // or not (F-SRC-9), and says so only while its connection is there, as nobody signs in without one. What
             // the source does not have, and what the station's output plays in none of its forms (F-OUT-5,
             // ADR 0015), is unavailable. Each says why a press does nothing, and goes before the mark of a favourite
-            // in their corner (D67).
+            // in their corner (D67). An item whose source has not answered yet is none of these: a press on it asks
+            // its source and plays what it says.
             let unavailable = if playback.offline(*item) {
                 Some(BadgeKind::Offline)
             } else if playback.unauthorised(*item, lead.behaviours, &lead.profile.key, lead.mode) {
                 Some(BadgeKind::AuthorisationNeeded)
             } else {
-                (playback.title(*item).is_none() || playback.unplayable(*item))
+                (playback.gone(*item) || playback.unplayable(*item))
                     .then_some(BadgeKind::Unavailable)
             };
             // An entry of a series that `unlock` keeps from the profile says so wherever it is (D155, S-28).
