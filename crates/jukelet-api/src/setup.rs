@@ -2,7 +2,7 @@
 //! only the device shows, in its log, on its console and, when asked, on its control surfaces.
 
 use crate::user::User;
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ impl Operation for SetupStatus {
     const NAME: &'static str = "setup.status";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::Setup;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = SetupNeeded;
 }
 
@@ -37,6 +38,7 @@ impl Operation for ShowSetupCode {
     const NAME: &'static str = "setup.show-code";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Setup;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }
 
@@ -68,5 +70,6 @@ impl Operation for FinishSetup {
     const NAME: &'static str = "setup.finish";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Setup;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = User;
 }

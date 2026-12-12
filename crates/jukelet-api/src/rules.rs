@@ -1,6 +1,6 @@
 //! Rules (ADR 0009): which restrictions hold now, why a command is refused, and the counters of limits.
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -33,6 +33,7 @@ impl Operation for Explain {
     const NAME: &'static str = "rules.explain";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Explained;
 }
 
@@ -100,6 +101,7 @@ impl Operation for Reset {
     const NAME: &'static str = "counters.reset";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditRules;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -124,6 +126,7 @@ impl Operation for RunScene {
     const NAME: &'static str = "scene.run";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }
 
@@ -186,6 +189,7 @@ impl Operation for Log {
     const NAME: &'static str = "rules.log";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::ViewEveryProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Logged;
 }
 

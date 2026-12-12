@@ -5,7 +5,7 @@ use crate::node::InstanceKind;
 use crate::rules::Confidence;
 use crate::token::Scope;
 use crate::user::Role;
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -33,6 +33,7 @@ impl Operation for Log {
     const NAME: &'static str = "audit.log";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Trail;
 }
 

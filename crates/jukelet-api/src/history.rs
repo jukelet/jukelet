@@ -2,7 +2,7 @@
 //! shown on a device.
 
 use crate::rules::Confidence;
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -38,6 +38,7 @@ impl Operation for List {
     const NAME: &'static str = "history.list";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Listened;
 }
 
@@ -81,6 +82,7 @@ impl Operation for Delete {
     const NAME: &'static str = "history.delete";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditRules;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = Deleted;
 }
 

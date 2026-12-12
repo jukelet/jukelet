@@ -9,7 +9,7 @@
 //! A program on the node's own machine needs no session: what it asks without one, it asks as that machine.
 
 use crate::user::Role;
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,7 @@ impl Operation for SessionSignIn {
     const NAME: &'static str = "session.sign-in";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Anyone;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Session;
 }
 
@@ -62,6 +63,7 @@ impl Operation for SessionSignOut {
     const NAME: &'static str = "session.sign-out";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Anyone;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Session;
 }
 
@@ -74,6 +76,7 @@ impl Operation for SessionStatus {
     const NAME: &'static str = "session.status";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::Anyone;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Session;
 }
 

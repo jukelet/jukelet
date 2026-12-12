@@ -6,12 +6,13 @@
 //! who loses a permission loses it in each of its tokens too. A token's profiles, where it names some, are the only
 //! profiles it views and acts as.
 //!
-//! A call made with a token is refused for the operations of [`crate::permission::PRIVILEGED`], which a person
-//! confirms first (ADR 0023), and for an edit of the configuration that needs the permission to administer the node.
+//! A call made with a token is refused for the operations that a person confirms first (ADR 0023), as each says
+//! ([`crate::Operation::BY_TOKEN`]), and for an edit of the configuration that needs the permission to administer the
+//! node.
 //! A token whose user acts as a profile that the token may not act as is refused, rather than acting as another
 //! profile.
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -92,6 +93,7 @@ impl Operation for MakeToken {
     const NAME: &'static str = "token.make";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = MadeToken;
 }
 
@@ -123,6 +125,7 @@ impl Operation for ListTokens {
     const NAME: &'static str = "token.list";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = TokenList;
 }
 
@@ -149,5 +152,6 @@ impl Operation for RevokeToken {
     const NAME: &'static str = "token.revoke";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::AdministerOrSelf;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }

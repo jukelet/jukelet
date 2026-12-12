@@ -2,7 +2,7 @@
 //! and MCP, each with a role of ADR 0013, as ADR 0036 names them. The first of them, an administrator, is made with
 //! the setup code ([`crate::setup`]); the others by a user. No operation gives a password or its hash back.
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -56,6 +56,7 @@ impl Operation for ListUsers {
     const NAME: &'static str = "user.list";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = UserList;
 }
 
@@ -93,6 +94,7 @@ impl Operation for CreateUser {
     const NAME: &'static str = "user.create";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = User;
 }
 
@@ -108,6 +110,7 @@ impl Operation for RemoveUser {
     const NAME: &'static str = "user.remove";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -125,6 +128,7 @@ impl Operation for SetRole {
     const NAME: &'static str = "user.set-role";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -160,5 +164,6 @@ impl Operation for SetPassword {
     const NAME: &'static str = "user.set-password";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::AdministerOrSelf;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }

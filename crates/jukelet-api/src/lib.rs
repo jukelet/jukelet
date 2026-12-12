@@ -42,7 +42,7 @@ pub mod surface;
 pub mod token;
 pub mod user;
 
-pub use permission::Permission;
+pub use permission::{ByToken, Permission};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -64,6 +64,9 @@ pub trait Operation: Serialize + DeserializeOwned + JsonSchema {
     /// Who may call the operation. The node refuses every other caller: one who has not signed in as not signed in,
     /// any other as not permitted.
     const PERMISSION: Permission;
+    /// What a call made with a token may do with the operation (ADR 0023): every operation says it, so that none is
+    /// open to tokens because nobody thought of them.
+    const BY_TOKEN: ByToken;
     /// What a successful call returns.
     type Output: Serialize + DeserializeOwned + JsonSchema;
 }

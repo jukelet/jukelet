@@ -159,9 +159,11 @@ fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
         BTreeSet::new(),
     )
     .unwrap();
+    let by_token: std::collections::BTreeMap<_, _> =
+        jukelet_api::document::by_token().into_iter().collect();
     for (name, _, permission) in jukelet_api::document::permissions() {
         let with_token = permissions::permit(&token, name, permission, Some(false));
-        let privileged = jukelet_api::permission::PRIVILEGED.contains(&name);
+        let privileged = by_token[name] == jukelet_api::ByToken::Confirmed;
         match privileged {
             true => {
                 let error = with_token.unwrap_err();

@@ -16,7 +16,7 @@ use crate::error::Error;
 use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
 use crate::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
-use crate::permission::PRIVILEGED;
+use crate::permission::ByToken;
 use crate::playback::{NowPlaying, SetVolume, Stop};
 use crate::rules;
 use crate::screen::Users;
@@ -44,6 +44,8 @@ pub struct Described {
     pub kind: Kind,
     /// Who may call it.
     pub permission: Permission,
+    /// What a call made with a token may do with it.
+    pub by_token: ByToken,
     /// The schema of what the operation takes: the body of a command, the parameters of a query.
     pub input: Value,
     /// The schema of what it answers with.
@@ -55,6 +57,7 @@ fn describe<O: Operation>(schemas: &mut SchemaGenerator) -> Described {
         name: O::NAME,
         kind: O::KIND,
         permission: O::PERMISSION,
+        by_token: O::BY_TOKEN,
         input: schemas.subschema_for::<O>().to_value(),
         output: schemas.subschema_for::<O::Output>().to_value(),
     }
@@ -143,6 +146,15 @@ pub fn permissions() -> Vec<(&'static str, Kind, Permission)> {
     operations
         .into_iter()
         .map(|operation| (operation.name, operation.kind, operation.permission))
+        .collect()
+}
+
+/// The name of every operation and what a call made with a token may do with it, for code that checks callers.
+pub fn by_token() -> Vec<(&'static str, ByToken)> {
+    let operations = operations(&mut generator());
+    operations
+        .into_iter()
+        .map(|operation| (operation.name, operation.by_token))
         .collect()
 }
 
@@ -242,7 +254,7 @@ pub fn openapi() -> Value {
         }
         described.insert(
             "description".into(),
-            json!(match PRIVILEGED.contains(&operation.name) {
+            json!(match operation.by_token == ByToken::Confirmed {
                 true => format!(
                     "Who may call it: {} Not a call made with a token, until a person can confirm it.",
                     operation.permission.described()
@@ -250,7 +262,7 @@ pub fn openapi() -> Value {
                 false => format!("Who may call it: {}", operation.permission.described()),
             }),
         );
-        if PRIVILEGED.contains(&operation.name) {
+        if operation.by_token == ByToken::Confirmed {
             described.insert("x-privileged".into(), json!(true));
         }
         described.insert("x-permission".into(), json!(operation.permission.word()));
@@ -275,7 +287,7 @@ pub fn openapi() -> Value {
             Kind::Query => session.clone(),
         };
         let open = matches!(operation.permission, Permission::Anyone | Permission::Setup);
-        let privileged = PRIVILEGED.contains(&operation.name);
+        let privileged = operation.by_token == ByToken::Confirmed;
         described.insert(
             "security".into(),
             match (open, privileged) {

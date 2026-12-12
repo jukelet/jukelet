@@ -1,6 +1,6 @@
 //! The node itself: what it has.
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -16,6 +16,7 @@ impl Operation for Overview {
     const NAME: &'static str = "node.overview";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Described;
 }
 
@@ -188,6 +189,7 @@ impl Operation for RestartPlugin {
     const NAME: &'static str = "plugin.restart";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -204,6 +206,7 @@ impl Operation for ClearStateReplaced {
     const NAME: &'static str = "node.clear-state-replaced";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -283,6 +286,7 @@ impl Operation for Compatibility {
     const NAME: &'static str = "node.compatibility";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Compatible;
 }
 
