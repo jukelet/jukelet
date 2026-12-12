@@ -651,8 +651,8 @@ impl Schedule {
                 }
                 let line = match not {
                     NotFolded::Store(error) => format!(
-                        "the totals of the history of {profile} cannot be made now: {error}; the node tries again in \
-                         a minute"
+                        "the totals of the history of {profile} cannot be made now: {error}; the node tries again at \
+                         its next fold, within a quarter of an hour"
                     ),
                     NotFolded::Unreadable(what) => format!(
                         "{what}; the node makes no totals of the history of {profile} until `jukeletd history rebuild` \
