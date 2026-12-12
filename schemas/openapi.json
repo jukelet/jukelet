@@ -884,7 +884,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as\nthe file `state-replaced.json` in its state folder said when the node started; none when there was no such file.\nSomeone who deletes the file to clear it sees it gone once the node starts again."
+            "description": "How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as\nthe file `state-replaced.json` in its state folder said when the node started; none when there was no such file.\nSomeone who deletes the file to clear it sees it gone once the node starts again. An integration that asks is\ntold that the node replaced it, and whether from a snapshot, with `not shown to an integration` in place of each\ntext."
           },
           "station-details": {
             "default": [],
@@ -3881,7 +3881,7 @@
             "$ref": "#/components/schemas/SnapshotKind"
           },
           "reason": {
-            "description": "Why it could not be taken the last time, as the node's log says it.",
+            "description": "Why it could not be taken the last time, as the node's log says it. An integration that asks is told\n`not shown to an integration` in its place.",
             "type": "string"
           },
           "since": {

@@ -9,6 +9,7 @@
 //! operation that does what an administrator would want traced writes it to the audit trail with its caller.
 
 use super::Node;
+use super::contain::NOT_SHOWN;
 use crate::audit;
 use crate::caller::{Caller, ProfileScope};
 use crate::config::schema;
@@ -25,7 +26,8 @@ use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite}
 use jukelet_api::history::{List as HistoryList, Listened, Recording};
 use jukelet_api::node::{
     AccountDetails, Cell, Compatible, Described, NotPlayableBecause, OutputAccepts, Plays,
-    SourceDetails, SourceOffers, SourceRequests, StationDetails, Unplayable,
+    SnapshotFailed, SourceDetails, SourceOffers, SourceRequests, StateReplaced, StationDetails,
+    Unplayable,
 };
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
 use jukelet_api::rules::{self, LogEntry, Logged, RuleDid};
@@ -52,6 +54,36 @@ use jukelet_plugin_api::surface::{Image, KeyGrid};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+
+/// A damaged state database that the node replaced, as an integration is told of it: that it did, and whether from a
+/// snapshot, without what SQLite found or the names of files.
+fn replaced_for_integrations(replaced: &StateReplaced) -> StateReplaced {
+    // Every field is named, so that one the API adds is told or withheld here by a decision, not by default.
+    let StateReplaced {
+        damage: _,
+        kept_as: _,
+        snapshot,
+    } = replaced;
+    StateReplaced {
+        damage: NOT_SHOWN.into(),
+        kept_as: NOT_SHOWN.into(),
+        snapshot: snapshot.as_ref().map(|_| NOT_SHOWN.into()),
+    }
+}
+
+/// A snapshot that could not be taken, as an integration is told of it: its kind and since when, without why.
+fn snapshot_failed_for_integrations(failed: &SnapshotFailed) -> SnapshotFailed {
+    let SnapshotFailed {
+        kind,
+        reason: _,
+        since,
+    } = failed;
+    SnapshotFailed {
+        kind: *kind,
+        reason: NOT_SHOWN.into(),
+        since: since.clone(),
+    }
+}
 
 /// What the API says in place of a private profile to a caller that may not be told of it, and what an integration is
 /// told: the neutral value of C-04, which the station's devices show too.
@@ -1112,9 +1144,12 @@ impl Node {
         })
     }
 
-    /// `node.overview`: the surfaces and outputs of the node.
+    /// `node.overview`: the surfaces and outputs of the node. An integration is told no text of the host's, as what
+    /// happened to an instance that failed, what SQLite found wrong, the names of files in the state folder or why a
+    /// snapshot failed: whoever reaches its service has no use for them, and reads what it is told.
     pub fn overview(&self, caller: &Caller) -> Result<Described, Error> {
         crate::permissions::check::<jukelet_api::node::Overview>(caller, None)?;
+        let told = caller.integration_key().is_none();
         let surfaces = self
             .surfaces
             .values()
@@ -1158,12 +1193,20 @@ impl Node {
             station_details,
             keeps_changes: self.configuration.is_some(),
             failed: self.failed_instances(caller),
-            state_replaced: self.state_replaced.clone(),
+            state_replaced: match told {
+                true => self.state_replaced.clone(),
+                false => self.state_replaced.as_ref().map(replaced_for_integrations),
+            },
             snapshots_failed: (self.snapshots_failed.as_ref())
                 .map(|failed| {
-                    (failed.lock())
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone()
+                    let failed = (failed.lock()).unwrap_or_else(std::sync::PoisonError::into_inner);
+                    match told {
+                        true => failed.clone(),
+                        false => failed
+                            .iter()
+                            .map(snapshot_failed_for_integrations)
+                            .collect(),
+                    }
                 })
                 .unwrap_or_default(),
             requests: (self.sources.iter())
