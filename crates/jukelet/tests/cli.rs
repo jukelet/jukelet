@@ -1412,7 +1412,9 @@ fn history_delete_needs_yes_and_says_what_was_deleted_and_what_was_not() {
         "The history of mia from 2026-12-01 to 2026-12-03 is deleted: 4 entries, a start and an end of each play.\n"
     );
     assert!(
-        notes.contains("backups made with\njukeletd backup and the exports made before still hold"),
+        notes.contains("- the backups made with jukeletd backup and the exports")
+            && notes.contains("the log of the rules")
+            && notes.contains("how many entries the history ever had"),
         "{notes}"
     );
 
