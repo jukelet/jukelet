@@ -38,10 +38,6 @@ serde_json = { workspace = true, features = ["std"] }
 unicode-normalization = { workspace = true }
 ureq = { workspace = true }
 
-# The space free on the disk of the state folder before a snapshot is taken (`statvfs`).
-[target.'cfg(unix)'.dependencies]
-nix = { workspace = true }
-
 [dev-dependencies]
 jukelet-core = { workspace = true }
 jukelet-sdk = { workspace = true }

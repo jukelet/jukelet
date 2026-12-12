@@ -30,7 +30,7 @@ use jukelet_api::history::{
 };
 use jukelet_api::node::{
     AccountDetails, Cell, ClearStateReplaced, Compatible, Described, NotPlayableBecause,
-    OutputAccepts, Plays, SnapshotFailed, SourceDetails, SourceOffers, SourceRequests,
+    OutputAccepts, Plays, PurgeOwed, SnapshotFailed, SourceDetails, SourceOffers, SourceRequests,
     StateReplaced, StationDetails, Unplayable,
 };
 use jukelet_api::playback::{Now, NowPlaying, Playing, State, Stop};
@@ -86,6 +86,15 @@ fn snapshot_failed_for_integrations(failed: &SnapshotFailed) -> SnapshotFailed {
         kind: *kind,
         reason: NOT_SHOWN.into(),
         since: since.clone(),
+    }
+}
+
+/// A purge of deleted history that is owed, as an integration is told of it: that one is, without what it waits for,
+/// which may hold what the store said when a purge failed.
+fn purge_owed_for_integrations(owed: &PurgeOwed) -> PurgeOwed {
+    let PurgeOwed { waiting: _ } = owed;
+    PurgeOwed {
+        waiting: NOT_SHOWN.into(),
     }
 }
 
@@ -1374,6 +1383,10 @@ impl Node {
                     }
                 })
                 .unwrap_or_default(),
+            purge_owed: (self.purge_owed()).map(|owed| match told {
+                true => owed,
+                false => purge_owed_for_integrations(&owed),
+            }),
             requests: (self.sources.iter())
                 .map(|(key, source)| SourceRequests {
                     source: key.clone(),

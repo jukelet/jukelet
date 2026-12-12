@@ -70,6 +70,20 @@ pub struct Described {
     /// it takes one again; none on a node that keeps its state in memory.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub snapshots_failed: Vec<SnapshotFailed>,
+    /// The purge of what a person deleted of the history that the node owes, while it owes one (ADR 0040): until it is
+    /// made, what was deleted may still be read from the database file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purge_owed: Option<PurgeOwed>,
+}
+
+/// A purge of deleted history that the node owes, as `node.overview` says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PurgeOwed {
+    /// What the purge waits for, as the node's log says it: a time with nothing playing and no key pressed, the next
+    /// start for a database too large to purge while the node runs, or an hour after a purge that was held, failed,
+    /// as for want of room on the disk, or stopped before it ended.
+    pub waiting: String,
 }
 
 /// A damaged state database that the node replaced at a start, as `node.overview` says it.

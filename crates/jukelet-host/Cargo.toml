@@ -41,8 +41,8 @@ serde-saphyr = { workspace = true }
 serde_path_to_error = { workspace = true }
 web-time = { workspace = true }
 
-# Opens picture files folder by folder without following a link or waiting on a pipe, and lists the machine's
-# addresses and their networks for the listeners.
+# Opens picture files folder by folder without following a link or waiting on a pipe, lists the machine's addresses
+# and their networks for the listeners, and asks how much room the disk of the state has (`statvfs`).
 [target.'cfg(unix)'.dependencies]
 nix = { workspace = true }
 

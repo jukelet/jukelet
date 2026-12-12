@@ -23,6 +23,11 @@ use std::time::Duration;
 pub(crate) const PURGE_OWED: &str = "purge-owed";
 pub(crate) const PURGE_KEY: &str = "history";
 
+/// The record of [`PURGE_OWED`] that is there while a purge is under way, written before it begins and taken away once
+/// it returns: one that a start finds says that a purge stopped before it ended, as when the system stopped the node
+/// for want of memory, or the power was cut.
+pub(crate) const PURGE_UNFINISHED: &str = "unfinished";
+
 /// How many records of [`recorded::PROFILES`] are read at once.
 const PROFILES_AT_ONCE: usize = 500;
 
@@ -75,13 +80,27 @@ pub(crate) struct Deleting {
 /// A purge that the node owes.
 #[derive(Debug, Default)]
 pub(crate) struct Owed {
-    /// The time the node must have run before it tries.
+    /// The time the node must have run before it tries, and why, as `node.overview` says it.
     pub(crate) not_before: Duration,
-    /// What the log was told once: that a purge was held, that one failed, and that the database is too large for a
-    /// purge while the node runs.
+    pub(crate) delayed: Option<String>,
+    /// The database's size in MiB, once it was too large for a purge while the node runs.
+    pub(crate) large: Option<u64>,
+    /// What the log was told once: that a purge was held, and that one failed.
     pub(crate) held_said: bool,
     pub(crate) failed_said: bool,
-    pub(crate) large_said: bool,
+}
+
+impl Owed {
+    /// What the purge waits for now, as `node.overview` says it: the node's time of running is `running`.
+    pub(crate) fn waiting(&self, running: Duration) -> String {
+        match (&self.delayed, self.large) {
+            (Some(delayed), _) if running < self.not_before => delayed.clone(),
+            (_, Some(large)) => format!(
+                "the next start, as the state database is {large} MiB, larger than the node purges while it runs"
+            ),
+            _ => "nothing playing and no key pressed for 30 s".into(),
+        }
+    }
 }
 
 /// The profiles whose histories the store holds, as the recorder named them; a record whose key names no profile is

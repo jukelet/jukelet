@@ -354,6 +354,7 @@ fn a_client_learns_what_the_node_has() {
             failed: Vec::new(),
             state_replaced: None,
             snapshots_failed: Vec::new(),
+            purge_owed: None,
         }
     );
 

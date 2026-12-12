@@ -107,6 +107,10 @@ struct Shared {
     held: Rc<Cell<bool>>,
     size: Rc<Cell<Option<u64>>>,
     refusing: Rc<Cell<bool>>,
+    /// Why a purge fails, while one does, as for want of room on the disk.
+    failing: Rc<RefCell<Option<String>>>,
+    /// Whether the record of a purge under way was there when each purge began.
+    begun: Rc<RefCell<Vec<bool>>>,
 }
 
 impl Store for Shared {
@@ -130,6 +134,11 @@ impl Store for Shared {
     }
     fn purge(&mut self) -> Result<Purge, StoreError> {
         self.purges.set(self.purges.get() + 1);
+        let begun = self.get("purge-owed", "unfinished")?.is_some();
+        self.begun.borrow_mut().push(begun);
+        if let Some(why) = self.failing.borrow().clone() {
+            return Err(StoreError::Failed(why));
+        }
         match self.held.get() {
             true => Ok(Purge::Held),
             false => self.kept.borrow_mut().purge(),
@@ -652,8 +661,14 @@ fn an_administrator_deletes_a_history_from_elsewhere() {
     let store = Shared::default();
     store.append("mia", &play(1, Some("2026-12-03")));
     let mut home = start("administrator", HOME, &store);
-    let administrator =
-        Caller::user("ada", Role::Administrator, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let administrator = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
     let answer = (home.node)
         .history_delete(&administrator, &delete("mia", None, None, None))
         .expect("an administrator deletes");
@@ -678,14 +693,27 @@ fn every_part_is_audited_but_one_that_goes_on_from_an_audited_part() {
     store.append("mia", &plays(1..=1_250));
     let mut home = start("audited-parts", HOME, &store);
     let first = deleted(&mut home.node, &delete("mia", None, None, Some(0)));
-    assert_eq!(deletions(&mut home.node).len(), 1, "after a position the caller chose");
+    assert_eq!(
+        deletions(&mut home.node).len(),
+        1,
+        "after a position the caller chose"
+    );
     let second = deleted(&mut home.node, &delete("mia", None, None, first.more_after));
     assert_eq!(deletions(&mut home.node).len(), 1, "goes on from the first");
     assert!(second.more_after.is_some());
-    let administrator =
-        Caller::user("ada", Role::Administrator, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let administrator = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
     (home.node)
-        .history_delete(&administrator, &delete("mia", None, None, second.more_after))
+        .history_delete(
+            &administrator,
+            &delete("mia", None, None, second.more_after),
+        )
         .expect("an administrator deletes");
     assert_eq!(deletions(&mut home.node).len(), 2, "another caller");
     assert!(store.positions("mia").is_empty());
@@ -699,7 +727,11 @@ fn every_part_is_audited_but_one_that_goes_on_from_an_audited_part() {
         &mut home.node,
         &delete("mia", Some("2026-12-01"), Some("2026-12-01"), Some(0)),
     );
-    assert_eq!(deletions(&mut home.node).len(), 5, "each asked after 0 again");
+    assert_eq!(
+        deletions(&mut home.node).len(),
+        5,
+        "each asked after 0 again"
+    );
     assert!(store.positions("mia").is_empty());
 }
 
@@ -754,10 +786,100 @@ fn a_large_database_is_purged_at_the_next_start() {
     home.node.advance(Duration::from_secs(31));
     assert_eq!(store.purges.get(), 0, "not while the node runs");
     assert_eq!(said(&mut home.node, "purged at the next start"), 1);
+    assert_eq!(
+        (home.node.overview(&Caller::local()).unwrap().purge_owed).map(|owed| owed.waiting),
+        Some(
+            "the next start, as the state database is 300 MiB, larger than the node purges while it runs".into()
+        )
+    );
 
     drop(home);
     let _again = start("large-again", HOME, &store);
     assert_eq!(store.purges.get(), 1);
+    assert!(store.keys("purge-owed").is_empty());
+}
+
+/// A purge that fails, as for want of room on the disk, is tried again an hour later, and `node.overview` says what it
+/// waits for until it is made; the record of a purge under way is written before each purge and taken away after it.
+#[test]
+fn a_purge_without_room_waits_and_says_so() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    let mut home = start("no-room", HOME, &store);
+    *store.failing.borrow_mut() =
+        Some("the disk has 0.1 MB free, and the purge needs 20.4 MB".into());
+    deleted(&mut home.node, &delete("mia", None, None, None));
+    let waiting = |home: &mut Household| {
+        (home.node.overview(&Caller::local()).unwrap().purge_owed).map(|owed| owed.waiting)
+    };
+    assert_eq!(
+        waiting(&mut home).as_deref(),
+        Some("nothing playing and no key pressed for 30 s")
+    );
+    home.node.advance(Duration::from_secs(31));
+    assert_eq!(store.purges.get(), 1);
+    assert_eq!(
+        waiting(&mut home).as_deref(),
+        Some("an hour, as it failed: the disk has 0.1 MB free, and the purge needs 20.4 MB")
+    );
+    assert_eq!(said(&mut home.node, "the disk has 0.1 MB free"), 1);
+    *store.failing.borrow_mut() = None;
+    home.node.advance(Duration::from_secs(61 * 60));
+    assert_eq!(store.purges.get(), 2);
+    assert_eq!(waiting(&mut home), None);
+    assert_eq!(*store.begun.borrow(), [true, true]);
+    assert!(store.keys("purge-owed").is_empty());
+
+    // Once the hour is over, it waits for quiet again.
+    store.held.set(true);
+    store.append("mia", &play(2, Some("2026-12-03")));
+    deleted(&mut home.node, &delete("mia", None, None, None));
+    home.node.advance(Duration::from_secs(31));
+    assert_eq!(store.purges.get(), 3);
+    assert!(waiting(&mut home).is_some_and(|waiting| waiting.contains("another program held it")));
+    home.node.advance(Duration::from_secs(60 * 60 - 10));
+    home.press(0, 0);
+    home.node.advance(Duration::from_secs(20));
+    assert_eq!(store.purges.get(), 3, "not while a key was just pressed");
+    assert_eq!(
+        waiting(&mut home).as_deref(),
+        Some("nothing playing and no key pressed for 30 s")
+    );
+}
+
+/// A purge that stopped before it ended, as when the system stops the node for want of memory, is not tried at the
+/// next start, which takes presses first: the node purges once it has run for an hour and is idle. The start after
+/// that one purges again before it takes presses.
+#[test]
+fn a_purge_that_stopped_is_not_tried_again_at_the_next_start() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    store.put("purge-owed", "history");
+    store.put("purge-owed", "unfinished");
+    let mut home = start("stopped", HOME, &store);
+    assert_eq!(store.purges.get(), 0, "not before presses");
+    assert_eq!(said(&mut home.node, "stopped before it ended"), 1);
+    assert!(
+        (home.node.overview(&Caller::local()).unwrap().purge_owed)
+            .is_some_and(|owed| owed.waiting.starts_with("an hour of running"))
+    );
+    assert_eq!(store.keys("purge-owed"), ["history"]);
+    home.node.advance(Duration::from_secs(30 * 60));
+    assert_eq!(store.purges.get(), 0, "not before an hour");
+
+    // The system stops the node again before the hour: the next start purges.
+    drop(home);
+    let _again = start("stopped-again", HOME, &store);
+    assert_eq!(store.purges.get(), 1);
+    assert!(store.keys("purge-owed").is_empty());
+
+    // Or the node runs an hour, and purges once it is idle.
+    store.put("purge-owed", "history");
+    store.put("purge-owed", "unfinished");
+    let mut home = start("stopped-idle", HOME, &store);
+    assert_eq!(store.purges.get(), 1);
+    home.node.advance(Duration::from_secs(61 * 60));
+    assert_eq!(store.purges.get(), 2);
     assert!(store.keys("purge-owed").is_empty());
 }
 

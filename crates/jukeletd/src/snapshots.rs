@@ -363,23 +363,9 @@ fn free_space(folder: &Path) -> Option<u64> {
     system_free_space(folder)
 }
 
-/// How many bytes are free for this program on the disk of the folder `folder`, as the system says.
-#[cfg(unix)]
+/// How many bytes are free for this program on the disk of the folder `folder`, as the system says, where it says.
 fn system_free_space(folder: &Path) -> Option<u64> {
-    let found = nix::sys::statvfs::statvfs(folder).ok()?;
-    // The types of these counts differ from one system to another; on some they are already of 64 bits.
-    #[allow(clippy::useless_conversion)]
-    let (blocks, size) = (
-        u64::from(found.blocks_available()),
-        u64::from(found.fragment_size()),
-    );
-    blocks.checked_mul(size)
-}
-
-/// How many bytes are free on the disk of a folder: the system is not asked here, and the copy is tried.
-#[cfg(not(unix))]
-fn system_free_space(_folder: &Path) -> Option<u64> {
-    None
+    storage::free_space(folder)
 }
 
 /// Takes a snapshot of the state database of the state folder `state` at the moment `at`, and deletes every snapshot

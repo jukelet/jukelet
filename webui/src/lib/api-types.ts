@@ -1324,6 +1324,11 @@ export interface components {
             /** @description The attached outputs, in the order of their names. */
             outputs: string[];
             /**
+             * @description The purge of what a person deleted of the history that the node owes, while it owes one (ADR 0040): until it is
+             *     made, what was deleted may still be read from the database file.
+             */
+            "purge-owed"?: components["schemas"]["PurgeOwed"] | null;
+            /**
              * @description What each source of the configuration asked of its service, in the order of their names.
              * @default []
              */
@@ -2053,6 +2058,15 @@ export interface components {
              * @description Where it was left, in milliseconds from its start.
              */
             "position-ms": number;
+        };
+        /** @description A purge of deleted history that the node owes, as `node.overview` says it. */
+        PurgeOwed: {
+            /**
+             * @description What the purge waits for, as the node's log says it: a time with nothing playing and no key pressed, the next
+             *     start for a database too large to purge while the node runs, or an hour after a purge that was held, failed,
+             *     as for want of room on the disk, or stopped before it ended.
+             */
+            waiting: string;
         };
         /**
          * @description `series.refresh`: have a series listed from its source now. It answers at once; what the source lists shows

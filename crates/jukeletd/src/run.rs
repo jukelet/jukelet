@@ -36,6 +36,17 @@ pub fn run(
     // No other node and no restore uses the state folder while this node runs, which ends when this function does.
     let _held =
         (state.map(crate::backup::hold_for_a_node).transpose()).map_err(|reason| vec![reason])?;
+    // SQLite's temporary files, among them the copy that a purge of deleted history builds, go on the disk of the
+    // state, which a purge asks room of, rather than into memory or a system folder that may be in memory. Set before
+    // any other thread uses SQLite.
+    if let Some(state) = state
+        && let Err(error) = jukelet_host::storage::keep_temporary_files_in(state)
+    {
+        crate::say(&format!(
+            "SQLite keeps its temporary files in the system's folder for them, not in '{}': {error}",
+            state.display()
+        ));
+    }
     // A damaged state database is replaced before the node opens it, and the node says so until someone deletes what
     // says it.
     let replaced_now = (state.map(|state| crate::snapshots::at_start(state, SystemTime::now())))

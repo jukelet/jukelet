@@ -1503,7 +1503,6 @@ dependencies = [
  "jukelet-plugin-spotify",
  "jukelet-plugin-streamdeck",
  "jukelet-sdk",
- "nix",
  "rpassword",
  "rusqlite",
  "serde_json",

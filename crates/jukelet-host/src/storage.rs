@@ -9,6 +9,11 @@
 //! person asked for is followed by a purge (F-STAT-5, NF-PRIV-1), which writes the whole database again
 //! (`VACUUM`) and truncates the log. Neither reaches what the file system or the storage medium keeps of blocks
 //! the database once used.
+//!
+//! A purge builds a copy of what the database holds, then writes it back through the log, so it needs room on the
+//! disk for about twice the database's pages in use. It builds the copy in a temporary file, in the folder that
+//! [`keep_temporary_files_in`] names, and not in memory, which a board may have less of than the database is large.
+//! It asks for the room first, as a snapshot does, and is not made without it.
 
 use jukelet_core::storage::{Entry, Purge, Record, StoreError, validate};
 /// The port, its writes and the store of tests and of a node that keeps nothing, for programs that start a node.
@@ -48,6 +53,63 @@ const TABLES: &str = "
 
 /// How long a statement waits for a lock that another connection to the file holds before it fails.
 const BUSY: Duration = Duration::from_secs(5);
+
+/// The room a purge leaves to spare beyond the copy and the log it writes, as a part of them in percent and a number
+/// of bytes, for the writes of the node while it purges and of the file system: as a snapshot leaves.
+const PURGE_SPARE: (u64, u64) = (5, 10_000_000);
+
+/// Keeps the temporary files of SQLite in `folder`, for every connection of the program: among them the copy of the
+/// database that a purge builds, which is then on the disk of the state, which the purge asks room of. SQLite deletes
+/// the name of such a file as it makes it, so that none is left behind; its blocks hold what the database holds, never
+/// what was deleted. This is SQLite's setting for the whole program, which it reads as it makes a file: it is set
+/// once, before any other thread uses SQLite, and not changed.
+pub fn keep_temporary_files_in(folder: &Path) -> Result<(), StoreError> {
+    let folder = folder.to_str().ok_or_else(|| {
+        StoreError::Failed(format!(
+            "the folder '{}' is not named in UTF-8",
+            folder.display()
+        ))
+    })?;
+    let connection = Connection::open_in_memory().map_err(failed)?;
+    connection
+        .execute_batch(&format!(
+            "PRAGMA temp_store_directory = '{}'",
+            folder.replace('\'', "''")
+        ))
+        .map_err(failed)
+}
+
+/// How many bytes are free for this program on the disk of the folder `folder`, as the system says, where it says.
+pub fn free_space(folder: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(free) = tests::FREE.get() {
+        return Some(free);
+    }
+    system_free_space(folder)
+}
+
+#[cfg(unix)]
+fn system_free_space(folder: &Path) -> Option<u64> {
+    let found = nix::sys::statvfs::statvfs(folder).ok()?;
+    // The types of these counts differ from one system to another; on some they are already of 64 bits.
+    #[allow(clippy::useless_conversion)]
+    let (blocks, size) = (
+        u64::from(found.blocks_available()),
+        u64::from(found.fragment_size()),
+    );
+    blocks.checked_mul(size)
+}
+
+#[cfg(not(unix))]
+fn system_free_space(_folder: &Path) -> Option<u64> {
+    None
+}
+
+/// `bytes` in megabytes of a million bytes, rounded up to a tenth, for what the node says.
+fn megabytes(bytes: u64) -> String {
+    let tenths = bytes.div_ceil(100_000);
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
 
 /// A store in a SQLite database file.
 ///
@@ -120,14 +182,59 @@ impl SqliteStore {
     /// database is written again cannot be told beforehand: the purge is then held with a log as large as the
     /// database.
     fn rewrite(&self) -> Result<Purge, StoreError> {
+        self.room()?;
         if self.mark_log()? == Purge::Held || self.truncate_log()? == Purge::Held {
             return Ok(Purge::Held);
         }
-        match self.connection.execute_batch("VACUUM") {
+        // The copy that `VACUUM` builds goes into a temporary file, not into memory, for this statement alone: the
+        // other temporary files hold what a batch replaces, deleted rows among them, and stay in memory.
+        (self.connection)
+            .pragma_update(None, "temp_store", "FILE")
+            .map_err(failed)?;
+        let vacuumed = self.connection.execute_batch("VACUUM");
+        (self.connection)
+            .pragma_update(None, "temp_store", "MEMORY")
+            .map_err(failed)?;
+        match vacuumed {
             Err(error) if busy(&error) => return Ok(Purge::Held),
             done => done.map_err(failed)?,
         }
         self.truncate_log()
+    }
+
+    /// That the disk of the database has room for a purge: the copy of the pages that hold something, the log they are
+    /// written back through, as large, and [`PURGE_SPARE`]. Where the system does not say, the purge is tried.
+    fn room(&self) -> Result<(), StoreError> {
+        let Some(folder) = (self.connection.path())
+            .and_then(|path| Path::new(path).parent())
+            .filter(|folder| !folder.as_os_str().is_empty())
+        else {
+            return Ok(());
+        };
+        let pragma = |name: &str| {
+            (self.connection)
+                .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+                .map_err(failed)
+                .map(|count| u64::try_from(count).unwrap_or(0))
+        };
+        let in_use = (pragma("page_count")?.saturating_sub(pragma("freelist_count")?))
+            .saturating_mul(pragma("page_size")?);
+        let (percent, bytes) = PURGE_SPARE;
+        let written = in_use.saturating_mul(2);
+        let asked = (written.saturating_mul(percent) / 100)
+            .saturating_add(bytes)
+            .saturating_add(written);
+        match free_space(folder) {
+            Some(free) if free < asked => Err(StoreError::Failed(format!(
+                "the disk has {} free, and the purge needs {}: a copy of the {} of the database that hold something, \
+                 the log it is written back through, as large, and {percent} % of that and {} more",
+                megabytes(free),
+                megabytes(asked),
+                megabytes(in_use),
+                megabytes(bytes)
+            ))),
+            _ => Ok(()),
+        }
     }
 
     /// Writes the first page of the database into the log, unchanged: the schema version is set to what it is.
@@ -691,6 +798,47 @@ fn read_only(path: &Path) -> Result<Connection, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// The free space that [`free_space`] says in a test of this thread, in place of the system's.
+        pub(super) static FREE: Cell<Option<u64>> = const { Cell::new(None) };
+    }
+
+    /// A purge asks the disk for room for the copy of the database's pages in use and its log, and is not made without
+    /// it: what was deleted stays until there is room.
+    #[test]
+    fn a_purge_needs_room_for_its_copy_and_its_log() {
+        let folder =
+            std::env::temp_dir().join(format!("jukelet-purge-room-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut store = SqliteStore::open(folder.join("state.db")).unwrap();
+        let entries = (0..200)
+            .map(|number| Write::Append {
+                journal: "history/mia".into(),
+                entry: format!("{number:0>2000}").into_bytes(),
+            })
+            .collect();
+        store.apply(entries).unwrap();
+        store
+            .apply(vec![Write::Erase {
+                journal: "history/mia".into(),
+                from: 0,
+                before: 100,
+            }])
+            .unwrap();
+        FREE.set(Some(1_000));
+        let refused = store.purge().expect_err("no room");
+        assert!(
+            refused.to_string().contains("the disk has 0.1 MB free"),
+            "{refused}"
+        );
+        FREE.set(Some(1_000_000_000));
+        assert_eq!(store.purge(), Ok(Purge::Done));
+        FREE.set(None);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     fn lines(text: &[&str]) -> Vec<String> {
         text.iter().map(|line| (*line).to_owned()).collect()

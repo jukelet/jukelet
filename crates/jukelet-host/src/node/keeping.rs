@@ -10,13 +10,17 @@
 //! A deletion that a person asked for owes a purge. The node purges on its own connection, which holds its thread for
 //! a time that grows with the database, so it waits until nothing sounds and no key moved for [`QUIET_BEFORE_PURGE`];
 //! a database larger than [`PURGE_WHILE_RUNNING`] waits for the next start. A purge that another program held, as a
-//! backup being taken, or that failed is tried again after [`PURGE_AGAIN`], and the log says each once. Retention
-//! does not purge, since a purge writes the whole database again.
+//! backup being taken, or that failed, as for want of room on the disk, is tried again after [`PURGE_AGAIN`], and the
+//! log says each once. Retention does not purge, since a purge writes the whole database again.
+//!
+//! A purge that stopped before it ended, as when the system stopped the node for want of memory, would stop the next
+//! start the same way, and the node would never run: it is not tried at that start, but once the node has run for
+//! [`PURGE_AGAIN`] and is idle, and the start after that tries again. `node.overview` says what a purge owed waits for.
 
 use super::Node;
 use crate::history::trim::{
-    self, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED, PURGE_WHILE_RUNNING, QUIET_BEFORE_PURGE,
-    TRIM_EVERY,
+    self, Owed, PURGE_AGAIN, PURGE_KEY, PURGE_OWED, PURGE_UNFINISHED, PURGE_WHILE_RUNNING,
+    QUIET_BEFORE_PURGE, TRIM_EVERY,
 };
 use jukelet_core::Input;
 use jukelet_core::SessionState;
@@ -65,11 +69,30 @@ impl Node {
         }
     }
 
-    /// Purges at the start, before the node takes presses, while a purge is owed.
+    /// Purges at the start, before the node takes presses, while a purge is owed, unless the last one stopped before
+    /// it ended.
     pub(super) fn purge_at_start(&mut self) {
         match self.store.get(PURGE_OWED, PURGE_KEY) {
             Ok(Some(_)) => {
                 self.keeping.owed = Some(Owed::default());
+                if let Ok(Some(_)) = self.store.get(PURGE_OWED, PURGE_UNFINISHED) {
+                    // The start after this one tries again before it takes presses.
+                    let _ = self.store.apply(vec![Write::Delete {
+                        collection: PURGE_OWED.into(),
+                        key: PURGE_UNFINISHED.into(),
+                    }]);
+                    let waiting = "an hour of running, as a purge stopped before it ended, as when the system \
+                                   stopped the node for want of memory";
+                    if let Some(owed) = &mut self.keeping.owed {
+                        owed.not_before = self.running + PURGE_AGAIN;
+                        owed.delayed = Some(waiting.into());
+                    }
+                    self.log.push(format!(
+                        "the last purge of deleted history stopped before it ended; the node takes presses first and \
+                         purges after {waiting}"
+                    ));
+                    return;
+                }
                 self.purge_now();
             }
             Ok(None) => {}
@@ -98,6 +121,13 @@ impl Node {
     /// A deletion a person asked for was kept: a purge is owed, which the node makes once it is idle.
     pub(super) fn owe_purge(&mut self) {
         self.keeping.owed.get_or_insert_with(Owed::default);
+    }
+
+    /// What a purge owed waits for, for `node.overview`.
+    pub(super) fn purge_owed(&self) -> Option<jukelet_api::node::PurgeOwed> {
+        (self.keeping.owed.as_ref()).map(|owed| jukelet_api::node::PurgeOwed {
+            waiting: owed.waiting(self.running),
+        })
     }
 
     /// One step of trimming: the trim begins at the first tick at which the node knows the household date, and again
@@ -182,9 +212,9 @@ impl Node {
         match self.store.size() {
             Ok(Some(size)) if size > PURGE_WHILE_RUNNING => {
                 if let Some(owed) = &mut self.keeping.owed
-                    && !owed.large_said
+                    && owed.large.is_none()
                 {
-                    owed.large_said = true;
+                    owed.large = Some(size / (1024 * 1024));
                     self.log.push(format!(
                         "the state database is {} MiB, too large to purge while the node runs: what was deleted of \
                          the history is purged at the next start",
@@ -202,15 +232,35 @@ impl Node {
     /// Purges the store, and takes the record of the purge owed away once it is done; one that is held or fails is
     /// tried again after [`PURGE_AGAIN`].
     fn purge_now(&mut self) {
-        let purged = self.store.purge().and_then(|purged| match purged {
-            Purge::Done => (self.store)
-                .apply(vec![Write::Delete {
-                    collection: PURGE_OWED.into(),
-                    key: PURGE_KEY.into(),
-                }])
-                .map(|_| Purge::Done),
-            Purge::Held => Ok(Purge::Held),
-        });
+        let unfinished = || Write::Delete {
+            collection: PURGE_OWED.into(),
+            key: PURGE_UNFINISHED.into(),
+        };
+        // Written before the purge begins: a purge that the system stops leaves it for the next start.
+        let begun = self.store.apply(vec![Write::Put {
+            collection: PURGE_OWED.into(),
+            key: PURGE_UNFINISHED.into(),
+            value: Vec::new(),
+        }]);
+        let purged = begun
+            .and_then(|_| self.store.purge())
+            .and_then(|purged| match purged {
+                Purge::Done => (self.store)
+                    .apply(vec![
+                        Write::Delete {
+                            collection: PURGE_OWED.into(),
+                            key: PURGE_KEY.into(),
+                        },
+                        unfinished(),
+                    ])
+                    .map(|_| Purge::Done),
+                Purge::Held => Ok(Purge::Held),
+            });
+        if !matches!(purged, Ok(Purge::Done)) {
+            // The purge returned: it did not stop the node. A record that cannot be taken away now delays the purge
+            // by one start.
+            let _ = self.store.apply(vec![unfinished()]);
+        }
         let again = self.running + PURGE_AGAIN;
         let Some(owed) = &mut self.keeping.owed else {
             return;
@@ -222,6 +272,9 @@ impl Node {
             }
             Ok(Purge::Held) => {
                 owed.not_before = again;
+                owed.delayed = Some(
+                    "an hour, as another program held it: a backup or an export being taken".into(),
+                );
                 (!std::mem::replace(&mut owed.held_said, true)).then(|| {
                     "the purge of deleted history was held by another program reading the state database, as a \
                      backup being taken; the node tries again in an hour"
@@ -230,6 +283,11 @@ impl Node {
             }
             Err(error) => {
                 owed.not_before = again;
+                let why = match &error {
+                    jukelet_core::storage::StoreError::Failed(why) => why.clone(),
+                    other => other.to_string(),
+                };
+                owed.delayed = Some(format!("an hour, as it failed: {why}"));
                 (!std::mem::replace(&mut owed.failed_said, true)).then(|| {
                     format!(
                         "the purge of deleted history failed: {error}; the node tries again in an hour"
