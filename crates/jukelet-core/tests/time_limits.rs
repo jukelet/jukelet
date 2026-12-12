@@ -1,14 +1,15 @@
 //! Limits of time and the fade (row B4b of the plan for 0.3, D132 to D134): a counter of time counts the minutes its
 //! items are heard; a `play: deny` with an overrun lets what plays go on for it, then fades it out and stops it; a fade
 //! lowers the volume in steps, stops and sets the volume back, and a press ends it; `playback.stop` with
-//! `from: last-press` starts its timer again at every press.
+//! `from: last-press` starts its timer again at every press. A call of the API does not put off a sleep timer; one
+//! during its fade ends it, and the sleep timer counts again from the call.
 
 use jukelet_core::config::{Config, Problem, validate};
 use jukelet_core::storage::Record;
 use jukelet_core::time::Reading;
 use jukelet_core::{
-    Core, Effect, Event, Input, Output, PlayId, RESTORED, Refusal, Setup, StationSetup, SurfaceId,
-    Transport,
+    Core, Effect, Event, Gesture, Input, Output, PlayId, RESTORED, Refusal, Setup, StationSetup,
+    SurfaceId, Transport,
 };
 use jukelet_domain::id::{ConfigKey, ItemId, Slug};
 use jukelet_domain::item::{Item, ItemType};
@@ -537,56 +538,245 @@ fn every_press_starts_a_sleep_timer_from_the_last_press_again() {
     assert!(stopped(&go_by(&mut core, 5_000)));
 }
 
-/// A volume set or a scene run through the API does first what a press on the station does: the sleep timer that
-/// every press starts again starts again from then, so that what plays stops that long after it, as after a press.
-#[test]
-fn the_api_starts_a_sleep_timer_from_the_last_press_again_as_a_press_does() {
-    let rules = json!({
+/// The sleep timer as the template `sleep-timer` writes it: a rule of inactivity whose stop fades out.
+fn sleep_after_inactivity() -> Json {
+    json!({
+        "sleep": {
+            "scope": "household",
+            "when": { "inactivity": "10m" },
+            "then": [ { "do": "playback.stop", "with": { "fade": "10s" } } ]
+        }
+    })
+}
+
+/// The sleep timer as `playback.stop` with `from: last-press`, started by the key of the wolf.
+fn sleep_from_the_last_press() -> Json {
+    json!({
         "sleep": {
             "scope": "household",
             "when": { "press": "home/wolf" },
             "then": [ {
                 "do": "playback.stop",
-                "with": { "after": "10m", "from": "last-press", "fade": "5s" }
+                "with": { "after": "10m", "from": "last-press", "fade": "10s" }
             } ]
         }
-    });
+    })
+}
+
+/// The household with `rules`, the scene `softer`, and a key that turns the volume up in place of the folder's.
+fn calling(rules: Json) -> Config {
     let mut document = document(rules);
     document["scenes"] =
         json!({ "softer": { "steps": [ { "do": "volume.set", "with": { "percent": 20 } } ] } });
-    let config =
-        validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
-    let asked = [
-        Input::SetVolume {
-            output: output(),
-            percent: 20,
-        },
-        Input::RunScene {
-            station: key("hall"),
-            scene: key("softer"),
-            user: None,
-        },
-    ];
-    for asked in asked {
-        let mut core = start(&config);
+    let placements = document["screens"]["home"]["placements"]
+        .as_object_mut()
+        .unwrap();
+    placements.remove("folder");
+    placements.insert(
+        "louder".into(),
+        json!({ "order": 6, "action": "volume.step", "with": { "by": 5 } }),
+    );
+    validate(&serde_json::from_value(document).unwrap()).expect("the document is valid")
+}
+
+const LOUDER_KEY: usize = 5;
+
+/// The calls of the API that act on what plays at the station, by the names of their operations: a volume set, a
+/// scene run, and a key of the station's surface chosen in a browser.
+fn calls() -> [(&'static str, Input); 3] {
+    [
+        (
+            "playback.set-volume",
+            Input::SetVolume {
+                output: output(),
+                percent: 30,
+            },
+        ),
+        (
+            "scene.run",
+            Input::RunScene {
+                station: key("hall"),
+                scene: key("softer"),
+                user: None,
+            },
+        ),
+        (
+            "surface.press",
+            Input::KeyChosen {
+                surface: DECK,
+                key: LOUDER_KEY,
+                gesture: Gesture::Press,
+            },
+        ),
+    ]
+}
+
+/// Lets `millis` of what plays go by in steps of at most a minute; all that the core said.
+fn quiet(core: &mut Core, millis: u32) -> Vec<Output> {
+    let mut all = Vec::new();
+    let mut left = millis;
+    while left > 0 {
+        let step = left.min(60_000);
+        all.extend(pass(core, step));
+        left -= step;
+    }
+    all
+}
+
+fn fade_cancelled(outputs: &[Output]) -> bool {
+    event(outputs, |event| {
+        matches!(event, Event::FadeCancelled { .. })
+    })
+}
+
+fn timer_started(outputs: &[Output]) -> Option<u64> {
+    outputs.iter().find_map(|output| match output {
+        Output::Event(Event::TimerStarted { deadline_ms, .. }) => Some(*deadline_ms),
+        _ => None,
+    })
+}
+
+fn fired(outputs: &[Output]) -> Vec<String> {
+    (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Event(Event::RuleFired { rule, .. }) => Some(rule.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A call of the API is nobody at the station's devices: it does not put off the sleep timer that counts since the
+/// last press, in either of the ways it is written (F-RULE-2).
+#[test]
+fn a_call_does_not_put_off_a_sleep_timer_that_counts() {
+    for (call, input) in calls() {
+        let mut core = start(&calling(sleep_after_inactivity()));
+        playing(&mut core, WOLF_KEY);
+        quiet(&mut core, 9 * 60_000);
+        let outputs = core.step(input.clone());
+        answer(&mut core, &outputs);
+        let outputs = quiet(&mut core, 59_000);
+        assert!(!fade_started(&outputs), "{call}: {outputs:?}");
+        let outputs = quiet(&mut core, 1_000);
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+        assert!(stopped(&go_by(&mut core, 10_000)), "{call}");
+
+        let mut core = start(&calling(sleep_from_the_last_press()));
         playing(&mut core, WOLF_KEY);
         clock(&mut core, NOON + 9 * 60_000, true);
-        let outputs = core.step(asked);
+        let outputs = core.step(input);
+        assert_eq!(timer_started(&outputs), None, "{call}: {outputs:?}");
+        answer(&mut core, &outputs);
+        let outputs = clock(&mut core, NOON + 10 * 60_000, true);
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+        assert!(stopped(&go_by(&mut core, 10_000)), "{call}");
+    }
+}
+
+/// A call during the fade of a sleep timer written as a rule of inactivity ends the fade, as whoever called wants what
+/// plays now, and the rule counts again from the call: what plays fades out and stops again after its time.
+#[test]
+fn a_call_during_the_fade_of_a_rule_of_inactivity_lets_it_count_again() {
+    for (call, input) in calls() {
+        let mut core = start(&calling(sleep_after_inactivity()));
+        playing(&mut core, WOLF_KEY);
+        assert!(fade_started(&quiet(&mut core, 10 * 60_000)), "{call}");
+        assert_eq!(asked(&go_by(&mut core, 2_000)), [32], "{call}");
+        let outputs = core.step(input);
+        assert!(fade_cancelled(&outputs), "{call}: {outputs:?}");
+        assert_eq!(asked(&outputs).first(), Some(&40), "{call}: {outputs:?}");
+        answer(&mut core, &outputs);
+        let outputs = quiet(&mut core, 10 * 60_000 - 1_000);
         assert!(
-            event(
-                &outputs,
-                |event| matches!(event, Event::TimerStarted { deadline_ms, .. }
-                if *deadline_ms == NOON + 19 * 60_000)
-            ),
-            "the timer starts again: {outputs:?}"
+            !fade_started(&outputs) && !stopped(&outputs),
+            "{call}: {outputs:?}"
+        );
+        let outputs = quiet(&mut core, 1_000);
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+        assert!(stopped(&go_by(&mut core, 10_000)), "{call}");
+    }
+}
+
+/// A call during the fade of a sleep timer from the last press that ran out ends the fade and starts the timer again
+/// from the call: what plays fades out and stops again after its time.
+#[test]
+fn a_call_during_the_fade_of_a_timer_from_the_last_press_starts_it_again() {
+    for (call, input) in calls() {
+        let mut core = start(&calling(sleep_from_the_last_press()));
+        playing(&mut core, WOLF_KEY);
+        let outputs = clock(&mut core, NOON + 10 * 60_000, true);
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+        go_by(&mut core, 2_000);
+        let outputs = core.step(input);
+        assert!(fade_cancelled(&outputs), "{call}: {outputs:?}");
+        assert_eq!(
+            timer_started(&outputs),
+            Some(NOON + 20 * 60_000),
+            "{call}: {outputs:?}"
         );
         answer(&mut core, &outputs);
-        let outputs = clock(&mut core, NOON + 11 * 60_000, true);
-        assert!(!fade_started(&outputs) && !stopped(&outputs), "{outputs:?}");
         let outputs = clock(&mut core, NOON + 19 * 60_000, true);
-        assert!(fade_started(&outputs), "{outputs:?}");
-        assert!(stopped(&go_by(&mut core, 5_000)));
+        assert!(
+            !fade_started(&outputs) && !stopped(&outputs),
+            "{call}: {outputs:?}"
+        );
+        let outputs = clock(&mut core, NOON + 20 * 60_000, true);
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+        assert!(stopped(&go_by(&mut core, 10_000)), "{call}");
     }
+}
+
+/// A press at the station during the fade of a sleep timer ends the fade. The rule of inactivity counts again from
+/// the press; the timer from the last press, which ran out, does not start again, and what plays goes on.
+#[test]
+fn a_press_during_the_fade_of_a_sleep_timer_ends_it() {
+    let mut core = start(&calling(sleep_after_inactivity()));
+    playing(&mut core, WOLF_KEY);
+    assert!(fade_started(&quiet(&mut core, 10 * 60_000)));
+    go_by(&mut core, 2_000);
+    let outputs = press(&mut core, LOUDER_KEY);
+    assert!(fade_cancelled(&outputs), "{outputs:?}");
+    answer(&mut core, &outputs);
+    assert!(!fade_started(&quiet(&mut core, 10 * 60_000 - 1_000)));
+    assert!(fade_started(&quiet(&mut core, 1_000)));
+
+    let mut core = start(&calling(sleep_from_the_last_press()));
+    playing(&mut core, WOLF_KEY);
+    assert!(fade_started(&clock(&mut core, NOON + 10 * 60_000, true)));
+    go_by(&mut core, 2_000);
+    let outputs = press(&mut core, LOUDER_KEY);
+    assert!(fade_cancelled(&outputs), "{outputs:?}");
+    assert_eq!(timer_started(&outputs), None, "{outputs:?}");
+    answer(&mut core, &outputs);
+    let outputs = clock(&mut core, NOON + 60 * 60_000, true);
+    assert!(!fade_started(&outputs) && !stopped(&outputs), "{outputs:?}");
+    assert!(!stopped(&go_by(&mut core, 10_000)));
+}
+
+/// A call that ends the fade of a rule of inactivity lets only that rule count again: another rule of inactivity of
+/// the station counts on from the last press.
+#[test]
+fn a_call_during_a_fade_puts_off_no_other_rule_of_inactivity() {
+    let mut rules = sleep_after_inactivity();
+    rules["later"] = json!({
+        "scope": "household",
+        "when": { "inactivity": "15m" },
+        "then": [ { "do": "volume.set", "with": { "percent": 10 } } ]
+    });
+    let mut core = start(&calling(rules));
+    playing(&mut core, WOLF_KEY);
+    assert!(fade_started(&quiet(&mut core, 10 * 60_000)));
+    go_by(&mut core, 2_000);
+    let outputs = core.step(Input::SetVolume {
+        output: output(),
+        percent: 30,
+    });
+    assert!(fade_cancelled(&outputs), "{outputs:?}");
+    answer(&mut core, &outputs);
+    let outputs = quiet(&mut core, 5 * 60_000 - 3_000);
+    assert!(fired(&outputs).is_empty(), "{outputs:?}");
+    let outputs = quiet(&mut core, 1_000);
+    assert_eq!(fired(&outputs), ["later"], "{outputs:?}");
 }
 
 /// What is wrong with a limit of time or a fade is said where it is written.

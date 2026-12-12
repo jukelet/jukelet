@@ -279,7 +279,8 @@ pub enum Input {
     KeyPressed { surface: SurfaceId, key: usize },
     /// A key was chosen with this gesture by someone who sees the surface's screen somewhere else, as a client of the
     /// API does. It does what the key does for the gesture, at once, also on a dimmed surface, which it wakes. A
-    /// double press on a key without one does what a press does, once (D60).
+    /// double press on a key without one does what a press does, once (D60). Being nobody at the station's devices, it
+    /// does to a fade and a sleep timer what [`Input::SetVolume`] does first, not what a press does.
     KeyChosen {
         surface: SurfaceId,
         key: usize,
@@ -392,14 +393,16 @@ pub enum Input {
     /// End the mode active on a station, as a rule's `mode.stop` does; nothing if none is.
     StopMode { station: ConfigKey },
     /// A user of the remote asked for the volume of `output` (`playback.set-volume`): it is set as a `volume.set` key
-    /// of the station that plays on the output sets it, within that station's ceiling, after what a press of one of the
-    /// station's keys does first: a fade that yields to a press ends, and the timers a press starts again start again.
-    /// An output on which no station plays changes nothing ([`Event::VolumeRefused`]).
+    /// of the station that plays on the output sets it, within that station's ceiling. First a fade that yields to a
+    /// press ends, and a sleep timer whose stop it was counts again from now; a sleep timer that counts goes on as it
+    /// was, as it counts the time since someone was at the station's devices (F-RULE-2). An output on which no station
+    /// plays changes nothing ([`Event::VolumeRefused`]).
     SetVolume { output: ConfigKey, percent: u8 },
     /// A user of the remote asked for a scene to run on `station` (`scene.run`): its steps run as a key of the station
-    /// that runs the scene runs them, refused as a whole if one would be ([`Event::SceneRefused`]). What it plays
-    /// belongs to the station's active profile and starts a session of the user's, by the name the node knows the user
-    /// by; none for whoever asks without one.
+    /// that runs the scene runs them, refused as a whole if one would be ([`Event::SceneRefused`]), after what
+    /// [`Input::SetVolume`] does first to a fade and a sleep timer. What it plays belongs to the station's active
+    /// profile and starts a session of the user's, by the name the node knows the user by; none for whoever asks
+    /// without one.
     RunScene {
         station: ConfigKey,
         scene: ConfigKey,
@@ -1623,6 +1626,24 @@ struct Station {
     /// As `quiet`, since the last press or the start of the station's mode, whichever came later: the inactivity of a
     /// mode's rule counts from when the mode started (D158).
     mode_quiet: u64,
+    /// The rules of inactivity whose stop was fading out when a call of the API ended the fade, each with the
+    /// milliseconds the output played since: such a rule counts from the call in place of `quiet` or `mode_quiet`,
+    /// until the next press, so that it can stop what plays again after its time without the call putting off any
+    /// other rule's count (F-RULE-2).
+    quiet_since_call: BTreeMap<ConfigKey, u64>,
+}
+
+/// The sleep timer whose stop a fade is, which a call of the API that ends the fade lets count again (F-RULE-2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Sleep {
+    /// A rule of inactivity of the station with `playback.stop`, as the template `sleep-timer` writes it.
+    Inactive { station: ConfigKey, rule: ConfigKey },
+    /// A timer of `playback.stop` with `after` that every press starts again (`from: last-press`), which ran out.
+    Timer {
+        station: ConfigKey,
+        timer: ConfigKey,
+        stop: timer::Stopping,
+    },
 }
 
 /// What a station's output played and at what volume before a press that started something there, and the record
@@ -1689,6 +1710,7 @@ impl Station {
             quiet: 0,
             quiet_fired: BTreeSet::new(),
             mode_quiet: 0,
+            quiet_since_call: BTreeMap::new(),
         }
     }
 
@@ -1697,6 +1719,7 @@ impl Station {
         self.quiet = 0;
         self.quiet_fired.clear();
         self.mode_quiet = 0;
+        self.quiet_since_call.clear();
     }
 
     /// The station's active profile.
@@ -3360,6 +3383,9 @@ impl Core {
             started
                 .quiet_fired
                 .retain(|fired| !of_modes.contains(fired));
+            started
+                .quiet_since_call
+                .retain(|rule, _| !of_modes.contains(rule));
         }
         let mut outputs = Vec::new();
         // The mode before ends, as it does when it is stopped, so that whoever follows modes sees it end.
@@ -7695,11 +7721,12 @@ impl Core {
                 gesture,
             } => match self.station_of(surface) {
                 Some(s) => {
-                    // Whoever chose saw the screen: the surface wakes and the key does what it says.
+                    // Whoever chose saw the screen: the surface wakes and the key does what it says. A client of the
+                    // API is nobody at the station's devices: it acts on a sleep timer as any call does.
+                    let mut outputs = self.called(s);
                     let station = &mut self.stations[s];
                     station.idle = 0;
-                    station.touched();
-                    let mut outputs = station.lights.press(surface).unwrap_or_default();
+                    outputs.extend(station.lights.press(surface).unwrap_or_default());
                     // A key that waited for a second press on the device acts first, as a press on another key would
                     // make it. If that changed what the keys stand for, the key chosen is not the one that was seen,
                     // and it does nothing.
@@ -8255,6 +8282,9 @@ impl Core {
                     if sounding {
                         station.quiet = station.quiet.saturating_add(u64::from(millis));
                         station.mode_quiet = station.mode_quiet.saturating_add(u64::from(millis));
+                        for quiet in station.quiet_since_call.values_mut() {
+                            *quiet = quiet.saturating_add(u64::from(millis));
+                        }
                     }
                     // What a press changed can be undone for the household's time (D71).
                     let within = u64::from(self.timings.oops_ms);
@@ -8696,7 +8726,13 @@ impl Core {
                     && let Some(s) = self.station(&station)
                 {
                     let output = self.stations[s].output.clone();
-                    outputs.extend(self.stop_fading(output, stop.fade_ms, true));
+                    // One that every press starts again is a sleep timer, which a call that ends its fade starts again.
+                    let sleep = (stop.again_ms > 0).then(|| Sleep::Timer {
+                        station: station.clone(),
+                        timer: timer.clone(),
+                        stop,
+                    });
+                    outputs.extend(self.stop_fading(output, stop.fade_ms, true, sleep));
                 }
                 if let Some(s) = self.station(&station) {
                     let timed_out = Occurrence::TimedOut {
@@ -8727,13 +8763,15 @@ impl Core {
             })
             .collect();
         // A rule whose scope or condition does not hold yet is looked at again in later steps, as the time goes on.
-        // A mode's rule counts from when its mode started, if that came after the last press.
+        // A mode's rule counts from when its mode started, if that came after the last press; a rule whose fade a call
+        // of the API ended counts from the call.
         for s in 0..self.stations.len() {
             for (rule, key, ms, of_mode) in &inactive {
                 let station = &self.stations[s];
-                let quiet = match of_mode {
-                    true => station.mode_quiet,
-                    false => station.quiet,
+                let quiet = match (station.quiet_since_call.get(key), of_mode) {
+                    (Some(quiet), _) => *quiet,
+                    (None, true) => station.mode_quiet,
+                    (None, false) => station.quiet,
                 };
                 if quiet < *ms || station.quiet_fired.contains(key) {
                     continue;
@@ -9104,33 +9142,22 @@ impl Core {
     fn command(&mut self, s: usize, rule: Option<&ConfigKey>, command: &Command) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let station = self.stations[s].key.clone();
-        let start = |core: &mut Core,
-                     timer: &ConfigKey,
-                     after_ms: u32,
-                     stop: Option<timer::Stopping>| match core.clock.now() {
-            Some(now) => {
-                let deadline_ms = now.unix_ms.saturating_add(u64::from(after_ms));
-                let write = core.timers.start(&station, timer, deadline_ms, stop);
-                core.keep(write);
-                vec![Output::Event(Event::TimerStarted {
-                    station: station.clone(),
-                    timer: timer.clone(),
-                    deadline_ms,
-                })]
-            }
-            None => vec![Output::Event(Event::TimerNotStarted {
-                station: station.clone(),
-                timer: timer.clone(),
-            })],
-        };
         match command {
             // Only a press says it, which `press` does: it answers the profile at the surface.
             Command::SayLeft(_) => Vec::new(),
+            // The stop of a rule of inactivity is a sleep timer, which a call that ends its fade lets count again.
             Command::Stop {
                 after: None,
                 fade_ms,
                 ..
-            } => self.stop_fading(output, *fade_ms, true),
+            } => {
+                let sleep =
+                    (rule.filter(|rule| self.of_inactivity(rule))).map(|rule| Sleep::Inactive {
+                        station,
+                        rule: rule.clone(),
+                    });
+                self.stop_fading(output, *fade_ms, true, sleep)
+            }
             // Stopping later is a timer that stops what plays when it runs out (D127), which a press may start again
             // (D134).
             Command::Stop {
@@ -9142,9 +9169,11 @@ impl Core {
                     fade_ms: *fade_ms,
                     again_ms: if *from_press { *after_ms } else { 0 },
                 };
-                start(self, timer, *after_ms, Some(stop))
+                self.start_timer(&station, timer, *after_ms, Some(stop))
             }
-            Command::StartTimer { timer, after_ms } => start(self, timer, *after_ms, None),
+            Command::StartTimer { timer, after_ms } => {
+                self.start_timer(&station, timer, *after_ms, None)
+            }
             // A rule that fires on several stations at once sends its requests once, as on the first of them.
             Command::Request(request) => {
                 let first = match rule {
@@ -9183,17 +9212,88 @@ impl Core {
         self.pending.push(write);
     }
 
+    /// Starts the timer `timer` of `station`, or starts it again, to run out `after_ms` from now, and then to stop what
+    /// plays on the station if `stop` says so, and how. Without a clock it does not start, and says so.
+    fn start_timer(
+        &mut self,
+        station: &ConfigKey,
+        timer: &ConfigKey,
+        after_ms: u32,
+        stop: Option<timer::Stopping>,
+    ) -> Vec<Output> {
+        match self.clock.now() {
+            Some(now) => {
+                let deadline_ms = now.unix_ms.saturating_add(u64::from(after_ms));
+                let write = self.timers.start(station, timer, deadline_ms, stop);
+                self.keep(write);
+                vec![Output::Event(Event::TimerStarted {
+                    station: station.clone(),
+                    timer: timer.clone(),
+                    deadline_ms,
+                })]
+            }
+            None => vec![Output::Event(Event::TimerNotStarted {
+                station: station.clone(),
+                timer: timer.clone(),
+            })],
+        }
+    }
+
+    /// Whether `rule` is a rule of inactivity.
+    fn of_inactivity(&self, rule: &ConfigKey) -> bool {
+        (self.rules.triggered()).any(|(_, triggered)| {
+            triggered.key == *rule
+                && matches!(triggered.trigger, Some(rules::Trigger::Inactivity { .. }))
+        })
+    }
+
     /// Stops what plays on `output`, fading it out over `fade_ms` first where that is above 0, something plays and its
     /// volume is known (D133); at once otherwise.
-    /// A press ends the fade if it `yields` to one.
-    fn stop_fading(&mut self, output: ConfigKey, fade_ms: u32, yields: bool) -> Vec<Output> {
+    /// A press ends the fade if it `yields` to one; `sleep` is the sleep timer whose stop it is, if it is one's.
+    fn stop_fading(
+        &mut self,
+        output: ConfigKey,
+        fade_ms: u32,
+        yields: bool,
+        sleep: Option<Sleep>,
+    ) -> Vec<Output> {
         if fade_ms > 0
             && self.playback.sounding(&output)
-            && let Ok(outputs) = self.volumes.fade(&output, fade_ms, yields)
+            && let Ok(outputs) = self.volumes.fade(&output, fade_ms, yields, sleep)
         {
             return outputs;
         }
         self.playback.stop(output)
+    }
+
+    /// The station `s` is acted on by a call of the API, which is nobody at its devices: a timer that every press starts
+    /// again and the count of the triggers of inactivity go on as they were, so that a call does not put off a sleep
+    /// timer that counts (F-RULE-2). A fade of its output that yields to a press ends, as whoever called wants what
+    /// plays now; if it was the stop of a sleep timer that counts from the last press, a rule of inactivity or a timer
+    /// of `playback.stop` with `from: last-press` that ran out, that one counts again from the call, so that what plays
+    /// stops again after its time.
+    fn called(&mut self, s: usize) -> Vec<Output> {
+        let output = self.stations[s].output.clone();
+        let (mut outputs, sleep) = self.volumes.yielded(&output);
+        match sleep {
+            Some(Sleep::Inactive { station, rule }) => {
+                if let Some(s) = self.station(&station) {
+                    let station = &mut self.stations[s];
+                    station.quiet_fired.remove(&rule);
+                    station.quiet_since_call.insert(rule, 0);
+                }
+            }
+            // A timer that started again meanwhile counts as it was started.
+            Some(Sleep::Timer {
+                station,
+                timer,
+                stop,
+            }) if !self.timers.runs(&station, &timer) => {
+                outputs.extend(self.start_timer(&station, &timer, stop.again_ms, Some(stop)));
+            }
+            Some(Sleep::Timer { .. }) | None => {}
+        }
+        outputs
     }
 
     /// A key of `surface` went down: the fade of its station's output ends, and the timers that a press starts again
@@ -9205,9 +9305,8 @@ impl Core {
         }
     }
 
-    /// The station `s` is acted on as at a press of one of its keys, also by the API: the fade of its output that
-    /// yields to a press ends, and the timers that a press starts again start again, so that a sleep timer whose fade
-    /// ended still stops what plays later.
+    /// The station `s` is acted on as at a press of one of its keys: the fade of its output that yields to a press
+    /// ends, and the timers that a press starts again start again.
     fn pressing_at(&mut self, s: usize) -> Vec<Output> {
         let output = self.stations[s].output.clone();
         let station = self.stations[s].key.clone();
@@ -9304,7 +9403,7 @@ impl Core {
                         rule: rule.clone(),
                     }));
                     // A press does not end the fade of a limit: pressing would keep what it denies playing.
-                    outputs.extend(self.stop_fading(output.clone(), overrun.fade_ms, false));
+                    outputs.extend(self.stop_fading(output.clone(), overrun.fade_ms, false, None));
                     break;
                 }
             }
@@ -9802,7 +9901,7 @@ impl Core {
     }
 
     /// The volume of `output` set to `percent` for a user of the remote ([`Input::SetVolume`]): as a `volume.set` key
-    /// of the station on the output does, after what a press of one of its keys does first ([`Self::pressing_at`]).
+    /// of the station on the output does, after what a call does first ([`Self::called`]).
     fn set_volume(&mut self, output: &ConfigKey, percent: u8) -> Vec<Output> {
         let Some(s) = (self.stations.iter()).position(|station| station.output == *output) else {
             return vec![Output::Event(Event::VolumeRefused {
@@ -9812,7 +9911,7 @@ impl Core {
                 rule: None,
             })];
         };
-        let mut outputs = self.pressing_at(s);
+        let mut outputs = self.called(s);
         outputs.extend(self.volumes.set(None, output, percent));
         outputs
     }
@@ -9820,9 +9919,9 @@ impl Core {
     /// The scene `scene` run on `station` for a user of the remote ([`Input::RunScene`]). A scene with a step that a key
     /// would not run ([`not_for_a_key`](Self::not_for_a_key)) is refused before any step. Otherwise its steps are first
     /// run on a copy of the core, as a key's list of steps is: if one would be refused, nothing of any step happens,
-    /// and the scene is refused with that step's refusal. What a press of one of the station's keys does first is done
-    /// first ([`Self::pressing_at`]), on the copy too: a scene that was refused leaves a fade going and the timers as
-    /// they were. A ceiling is no refusal: the volume goes as far as it allows.
+    /// and the scene is refused with that step's refusal. What a call does first is done first ([`Self::called`]), on
+    /// the copy too: a scene that was refused leaves a fade going and the timers as they were. A ceiling is no refusal:
+    /// the volume goes as far as it allows.
     fn run_scene(
         &mut self,
         station: ConfigKey,
@@ -9844,7 +9943,7 @@ impl Core {
             return vec![refused(step)];
         }
         let mut trial = self.clone();
-        let mut outputs = trial.pressing_at(s);
+        let mut outputs = trial.called(s);
         for (index, step) in steps.iter().enumerate() {
             let done = trial.scene_step(s, step, &user);
             if done.iter().any(refuses) {

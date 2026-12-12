@@ -915,6 +915,43 @@ fn a_modes_inactivity_counts_from_its_start() {
     assert!(stopped(&outputs));
 }
 
+/// A call of the API during the fade of a mode's sleep timer ends the fade, and the mode's rule counts again from the
+/// call, not from the start of the mode: what plays fades out and stops again after its time.
+#[test]
+fn a_call_during_the_fade_of_a_modes_sleep_timer_lets_it_count_again() {
+    let sleep = json!({ "evening": { "rules": { "evening-sleep": {
+        "scope": "household",
+        "when": { "inactivity": "1m" },
+        "then": [ { "do": "playback.stop", "with": { "fade": "10s" } } ]
+    } } } });
+    let config = config(json!({}), sleep);
+    let mut core = start(&config);
+    start_mode(&mut core, "evening", ModeEnd::Never);
+    play(&mut core, LULLABY_KEY);
+    let outputs = core.step(Input::TimePassed { millis: 60_000 });
+    assert_eq!(fired(&outputs), ["evening-sleep"]);
+    assert!(outputs.contains(&Output::Event(Event::FadeStarted {
+        output: output(),
+        fade_ms: 10_000,
+    })));
+    let outputs = core.step(Input::SetVolume {
+        output: output(),
+        percent: 30,
+    });
+    assert!(
+        outputs.contains(&Output::Event(Event::FadeCancelled { output: output() })),
+        "{outputs:?}"
+    );
+    core.step(Input::VolumeChanged {
+        output: output(),
+        percent: 30,
+    });
+    let outputs = core.step(Input::TimePassed { millis: 59_000 });
+    assert!(fired(&outputs).is_empty(), "{outputs:?}");
+    let outputs = core.step(Input::TimePassed { millis: 1_000 });
+    assert_eq!(fired(&outputs), ["evening-sleep"]);
+}
+
 /// A mode without screens of its own leaves every surface where it is, when it starts and when it ends (D157).
 #[test]
 fn a_mode_without_screens_leaves_the_surfaces_where_they_are() {
