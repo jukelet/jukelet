@@ -4,8 +4,7 @@ use jukelet_plugin_api::api::Kind;
 use jukelet_plugin_api::api::document::names;
 use jukelet_plugin_api::host_api::HostApi;
 use jukelet_plugin_api::integration::Integration;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Something an integration asked of the host, with the number the host gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,10 +16,10 @@ pub struct Asked {
 }
 
 /// The host's side of an integration for tests: a [`HostApi`] that numbers the requests from 1 and remembers them.
-/// Clones share what they remember, so a test keeps one and hands the plugin another.
+/// Clones share what they remember, so a test keeps one and hands the plugin another, also on another thread.
 #[derive(Clone, Default)]
 pub struct Asking {
-    asked: Rc<RefCell<(u64, Vec<Asked>)>>,
+    asked: Arc<Mutex<(u64, Vec<Asked>)>>,
 }
 
 impl Asking {
@@ -30,11 +29,16 @@ impl Asking {
 
     /// What was asked since the last call, in order.
     pub fn take(&self) -> Vec<Asked> {
-        std::mem::take(&mut self.asked.borrow_mut().1)
+        std::mem::take(&mut self.asked().1)
+    }
+
+    /// What was asked. A panic while the lock was held leaves nothing half done: each change is a count and a push.
+    fn asked(&self) -> MutexGuard<'_, (u64, Vec<Asked>)> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn ask(&mut self, kind: Kind, name: String, input: String) -> u64 {
-        let mut asked = self.asked.borrow_mut();
+        let mut asked = self.asked();
         asked.0 += 1;
         let request = asked.0;
         asked.1.push(Asked {

@@ -95,10 +95,8 @@ use jukelet_plugin_api::types::{
     ItemKind, ItemPage, LocalFile, Page, PlayableForm, ServiceUri,
 };
 use jukelet_render::{FontSet, Picture, Profile, Theme, render};
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime};
 
@@ -288,7 +286,27 @@ enum Origin {
     Surface(usize),
 }
 
-type Queue = Rc<RefCell<VecDeque<Report>>>;
+/// What the plugins reported and the node has not handled yet. The sinks of the instances share it, and may report
+/// from the thread an instance lives on (ADR 0042).
+#[derive(Clone, Default)]
+struct Queue(Arc<std::sync::Mutex<VecDeque<Report>>>);
+
+impl Queue {
+    fn push(&self, report: Report) {
+        self.reports().push_back(report);
+    }
+
+    fn pop(&self) -> Option<Report> {
+        self.reports().pop_front()
+    }
+
+    /// The reports. A panic while the lock was held leaves nothing half done: each change is one push or one pop.
+    fn reports(&self) -> std::sync::MutexGuard<'_, VecDeque<Report>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 
 /// The host's side of one plugin instance: what the plugin reports goes into the node's queue and is handled
 /// at the next `pump`, so a plugin never calls into the core.
@@ -299,15 +317,13 @@ struct Sink {
 
 impl HostEvents for Sink {
     fn devices_changed(&mut self) {
-        self.queue
-            .borrow_mut()
-            .push_back(Report::DevicesChanged(self.origin));
+        self.queue.push(Report::DevicesChanged(self.origin));
     }
 
     /// The core forms the gestures from the moments a key goes down and comes up (F-ACT-7).
     fn key_down(&mut self, device: String, row: u8, column: u8) {
         if let Origin::Surface(surface) = self.origin {
-            self.queue.borrow_mut().push_back(Report::Key {
+            self.queue.push(Report::Key {
                 surface,
                 device,
                 row,
@@ -319,7 +335,7 @@ impl HostEvents for Sink {
 
     fn key_up(&mut self, device: String, row: u8, column: u8) {
         if let Origin::Surface(surface) = self.origin {
-            self.queue.borrow_mut().push_back(Report::Key {
+            self.queue.push(Report::Key {
                 surface,
                 device,
                 row,
@@ -331,7 +347,7 @@ impl HostEvents for Sink {
 
     fn transport_changed(&mut self, device: String, play: u64, state: Reported) {
         if let Origin::Output(output) = self.origin {
-            self.queue.borrow_mut().push_back(Report::Transport {
+            self.queue.push(Report::Transport {
                 output,
                 device,
                 play,
@@ -343,7 +359,7 @@ impl HostEvents for Sink {
     /// The position goes to the core, for the progress of the session's owner (row D2 of the plan for 0.2).
     fn position_changed(&mut self, device: String, play: u64, position: Position) {
         if let Origin::Output(output) = self.origin {
-            self.queue.borrow_mut().push_back(Report::Position {
+            self.queue.push(Report::Position {
                 output,
                 device,
                 play,
@@ -356,7 +372,7 @@ impl HostEvents for Sink {
     /// this song?" (F-ACT-8).
     fn metadata_changed(&mut self, device: String, play: u64, metadata: NowPlaying) {
         if let Origin::Output(output) = self.origin {
-            self.queue.borrow_mut().push_back(Report::Metadata {
+            self.queue.push(Report::Metadata {
                 output,
                 device,
                 play,
@@ -367,7 +383,7 @@ impl HostEvents for Sink {
 
     fn volume_changed(&mut self, device: String, percent: u8) {
         if let Origin::Output(output) = self.origin {
-            self.queue.borrow_mut().push_back(Report::Volume {
+            self.queue.push(Report::Volume {
                 output,
                 device,
                 percent,
@@ -379,7 +395,7 @@ impl HostEvents for Sink {
     /// it (F-SES-8, contract 0.12).
     fn foreign_changed(&mut self, device: String, playing: Option<ForeignReported>) {
         if let Origin::Output(output) = self.origin {
-            self.queue.borrow_mut().push_back(Report::Foreign {
+            self.queue.push(Report::Foreign {
                 output,
                 device,
                 playing,
@@ -1353,7 +1369,7 @@ impl Node {
         plugins: &dyn Plugins,
         media: Option<&str>,
     ) -> Result<Self, Vec<String>> {
-        let queue: Queue = Rc::default();
+        let queue = Queue::default();
         let mut problems = Vec::new();
         let mut log = Vec::new();
 
@@ -3315,7 +3331,7 @@ impl Node {
         let mut handled = 0;
         loop {
             // Taken out in its own statement, so that the queue is free while the report is handled.
-            let report = self.queue.borrow_mut().pop_front();
+            let report = self.queue.pop();
             let Some(report) = report else { break };
             handled += 1;
             match report {

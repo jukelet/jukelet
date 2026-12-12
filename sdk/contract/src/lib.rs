@@ -21,8 +21,7 @@ pub mod tree;
 
 use jukelet_plugin_api::host_events::HostEvents;
 use jukelet_plugin_api::output::{Foreign, NowPlaying, Position, Transport};
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Something a plugin reported to the host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,10 +63,11 @@ pub enum Reported {
     },
 }
 
-/// A host that only listens. Clones share one list, so a test keeps one and gives the other to the plugin.
+/// A host that only listens. Clones share one list, so a test keeps one and gives the other to the plugin, also on
+/// another thread, as a host may call a plugin there (ADR 0042).
 #[derive(Debug, Clone, Default)]
 pub struct Recorder {
-    reported: Rc<RefCell<Vec<Reported>>>,
+    reported: Arc<Mutex<Vec<Reported>>>,
 }
 
 impl Recorder {
@@ -77,17 +77,23 @@ impl Recorder {
 
     /// What was reported since the last call, in order.
     pub fn take(&self) -> Vec<Reported> {
-        self.reported.take()
+        std::mem::take(&mut *self.reported())
+    }
+
+    /// The list. A panic of a test or a plugin while it held the lock leaves nothing half done: each change is one
+    /// push or one take.
+    fn reported(&self) -> MutexGuard<'_, Vec<Reported>> {
+        self.reported.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl HostEvents for Recorder {
     fn devices_changed(&mut self) {
-        self.reported.borrow_mut().push(Reported::DevicesChanged);
+        self.reported().push(Reported::DevicesChanged);
     }
 
     fn key_down(&mut self, device: String, row: u8, column: u8) {
-        self.reported.borrow_mut().push(Reported::KeyDown {
+        self.reported().push(Reported::KeyDown {
             device,
             row,
             column,
@@ -95,7 +101,7 @@ impl HostEvents for Recorder {
     }
 
     fn key_up(&mut self, device: String, row: u8, column: u8) {
-        self.reported.borrow_mut().push(Reported::KeyUp {
+        self.reported().push(Reported::KeyUp {
             device,
             row,
             column,
@@ -103,7 +109,7 @@ impl HostEvents for Recorder {
     }
 
     fn transport_changed(&mut self, device: String, play: u64, state: Transport) {
-        self.reported.borrow_mut().push(Reported::TransportChanged {
+        self.reported().push(Reported::TransportChanged {
             device,
             play,
             state,
@@ -111,7 +117,7 @@ impl HostEvents for Recorder {
     }
 
     fn position_changed(&mut self, device: String, play: u64, position: Position) {
-        self.reported.borrow_mut().push(Reported::PositionChanged {
+        self.reported().push(Reported::PositionChanged {
             device,
             play,
             position,
@@ -119,7 +125,7 @@ impl HostEvents for Recorder {
     }
 
     fn metadata_changed(&mut self, device: String, play: u64, metadata: NowPlaying) {
-        self.reported.borrow_mut().push(Reported::MetadataChanged {
+        self.reported().push(Reported::MetadataChanged {
             device,
             play,
             metadata,
@@ -127,14 +133,12 @@ impl HostEvents for Recorder {
     }
 
     fn volume_changed(&mut self, device: String, percent: u8) {
-        self.reported
-            .borrow_mut()
+        self.reported()
             .push(Reported::VolumeChanged { device, percent });
     }
 
     fn foreign_changed(&mut self, device: String, playing: Option<Foreign>) {
-        self.reported
-            .borrow_mut()
+        self.reported()
             .push(Reported::ForeignChanged { device, playing });
     }
 }
