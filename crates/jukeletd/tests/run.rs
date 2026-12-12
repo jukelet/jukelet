@@ -420,6 +420,18 @@ fn a_node_without_users_says_its_setup_code() {
     let (set_up, log) = run();
     assert!(!set_up.contains("No one is set up yet"), "{set_up}");
     assert!(!log.contains("No one is set up yet"), "{log}");
+
+    // Each code is in the audit trail, with the time the node's clock gave it, and not the code.
+    let store = jukelet_host::storage::SqliteStore::open(state.join("state.db")).unwrap();
+    let entries = jukelet_core::storage::Store::read(&store, "audit", 1, 10).unwrap();
+    assert_eq!(entries.len(), 2);
+    for entry in entries {
+        let written: serde_json::Value = serde_json::from_slice(&entry.entry).unwrap();
+        assert_eq!(written["what"]["kind"], "setup-code-made", "{written}");
+        assert_eq!(written["who"]["kind"], "local", "{written}");
+        assert!(written["confidence"].is_string(), "{written}");
+        assert!(!written.to_string().contains(code), "{written}");
+    }
 }
 
 /// `jukeletd query` asks a running node's API a query and prints its answer as JSON; a query the node refuses, or a
