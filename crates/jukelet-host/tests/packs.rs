@@ -339,6 +339,49 @@ fn what_is_no_pack_in_the_folder_of_packs_is_left_out_and_said() {
     assert_eq!(layers.config().unwrap_err().len(), expected.len());
 }
 
+/// `explore: files/music` would name the node `music` of the household's source `files` and the tree `music` of the
+/// pack `files`.
+#[test]
+fn a_pack_whose_namespace_is_a_source_of_the_household_s_is_left_out() {
+    let household = format!("{ALONE}sources:\n  files: {{ plugin: simulated-source }}\n");
+    let folder = folder("clash", &household);
+    let tree = "\
+schema: 1
+trees:
+  music:
+    roots:
+      - { key: songs, name: Songs, items: [itm_0000000000000000000000000a] }
+screens:
+  songs:
+    name: Songs
+    placements:
+      all: { order: 10, explore: music }
+";
+    pack(
+        &folder,
+        "files",
+        &[
+            ("pack.yaml", &MANIFEST.replace("classic-tales", "files")),
+            ("music.yaml", tree),
+        ],
+    );
+    let running = read(&folder)
+        .unwrap()
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    assert!(running.config.screens.contains_key(&key("music")));
+    assert!(!running.config.screens.contains_key(&key("files/songs")));
+    assert_eq!(
+        said(&running.left_out[0].problems),
+        [format!(
+            "{}: the namespace of the pack, 'files', is also the key of a source of the household's, and \
+             `explore: files/…` would name a node of both",
+            folder.join("state/packs/files").display()
+        )]
+    );
+}
+
 #[test]
 fn the_folder_of_packs_is_not_among_the_household_s_documents() {
     let folder = folder("among", ALONE);
