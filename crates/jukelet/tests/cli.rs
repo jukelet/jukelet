@@ -1363,6 +1363,106 @@ fn history_lists_and_exports_a_profiles_plays_page_by_page() {
     );
 }
 
+/// `history delete` needs --yes before it asks the node; it says how much the node deleted and what still holds it,
+/// stops at a node that does not read on, and says a refusal.
+#[test]
+fn history_delete_needs_yes_and_says_what_was_deleted_and_what_was_not() {
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (code, out, problems) = jukelet(
+        here,
+        &[
+            "history",
+            "delete",
+            "--profile",
+            "mia",
+            "--node",
+            "127.0.0.1:9",
+        ],
+    );
+    assert_eq!((code, out.as_str()), (Some(2), ""));
+    assert!(
+        problems.contains(
+            "history delete deletes the history of mia for good, and needs --yes to say so"
+        ),
+        "{problems}"
+    );
+
+    let node = answering(&[(
+        "/api/v1/commands/history.delete",
+        "200 OK",
+        r#"{"entries":4}"#,
+    )]);
+    let asked = [
+        "history",
+        "delete",
+        "--profile",
+        "mia",
+        "--from",
+        "2026-12-01",
+        "--to",
+        "2026-12-03",
+        "--yes",
+        "--node",
+        &node,
+    ];
+    let (code, out, notes) = jukelet(here, &asked);
+    assert_eq!(code, Some(0), "{notes}");
+    assert_eq!(
+        out,
+        "The history of mia from 2026-12-01 to 2026-12-03 is deleted: 4 entries, a start and an end of each play.\n"
+    );
+    assert!(
+        notes.contains("backups made with\njukeletd backup and the exports made before still hold"),
+        "{notes}"
+    );
+
+    let stuck = answering(&[(
+        "/api/v1/commands/history.delete",
+        "200 OK",
+        r#"{"entries":1000,"more-after":1000}"#,
+    )]);
+    let (code, _, problems) = jukelet(
+        here,
+        &[
+            "history",
+            "delete",
+            "--profile",
+            "mia",
+            "--yes",
+            "--node",
+            &stuck,
+        ],
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the node answered history.delete after 1000 with more after 1000, which does not read on\n"
+    );
+
+    let refusing = answering(&[(
+        "/api/v1/commands/history.delete",
+        "400 Bad Request",
+        r#"{"kind":"validation","message":"the household has no profile 'dad'","reason":"no-such-profile"}"#,
+    )]);
+    let (code, _, problems) = jukelet(
+        here,
+        &[
+            "history",
+            "delete",
+            "--profile",
+            "dad",
+            "--yes",
+            "--node",
+            &refusing,
+        ],
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the node refused history.delete: the household has no profile 'dad'\n"
+    );
+}
+
 /// What a node with two outputs and three sources answers `node.compatibility`.
 const MATRIX: &str = r#"{"sources":[{"source":"files","items":5,"undescribed":0,"forms":["local-file"]},{"source":"stream","items":3,"undescribed":2,"forms":["http-stream/https","service-uri/songs"]},{"source":"radio","items":0,"undescribed":0,"forms":[]},{"source":"shelf","items":0,"undescribed":1,"forms":[]}],"outputs":[{"output":"speaker/kitchen","services":[],"schemes":["http"],"local-files":false,"containers":["mp3"],"codecs":["mp3"]},{"output":"local/jack","services":["songs"],"schemes":["http","https"],"local-files":true,"containers":[],"codecs":[]}],"transformers":["file-server","stream-proxy"],"cells":[{"source":"files","output":"speaker/kitchen","plays":"some","playable":3,"opened":1,"through":["file-server"],"unplayable":[{"because":"encoding-not-supported","reason":"the output does not play the container ogg","items":1}]},{"source":"files","output":"local/jack","plays":"all","playable":5,"opened":0,"through":[],"unplayable":[]},{"source":"stream","output":"speaker/kitchen","plays":"none","playable":0,"opened":0,"through":[],"unplayable":[{"because":"service-not-supported","reason":"the output cannot play content of the service 'songs'","items":3}]},{"source":"stream","output":"local/jack","plays":"all","playable":3,"opened":0,"through":[],"unplayable":[]},{"source":"radio","output":"speaker/kitchen","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"radio","output":"local/jack","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"shelf","output":"speaker/kitchen","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"shelf","output":"local/jack","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]}]}"#;
 
