@@ -639,8 +639,31 @@ fn the_node_serves_the_pages_of_the_webui() {
             .contains("content-type: text/css")
     );
 
-    // Nothing outside the folder, nothing hidden, nothing that is not there.
+    // The page that finishes a sign-in is the WebUI's page, its answer in the query; it names no address to anyone.
+    let finish = get(at, "/accounts/finish?code=made-up-code&state=made-up-state");
+    assert_eq!(finish.status, 200);
+    assert_eq!(finish.body, b"<!doctype html><title>Jukelet</title>");
+    assert!(
+        finish
+            .head
+            .contains("content-security-policy: default-src 'self'"),
+        "{}",
+        finish.head
+    );
+    assert!(
+        finish.head.contains("referrer-policy: no-referrer"),
+        "{}",
+        finish.head
+    );
+    assert!(!get(at, "/").head.contains("referrer-policy"));
+
+    // Nothing outside the folder, nothing hidden, nothing that is not there; no other address of the WebUI is its
+    // page.
     for path in [
+        "/accounts",
+        "/accounts/finish/",
+        "/accounts/other",
+        "/people",
         "/.env",
         "/../private.txt",
         "/assets/../../private.txt",

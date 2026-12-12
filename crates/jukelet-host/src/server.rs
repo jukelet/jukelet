@@ -47,9 +47,9 @@ use axum::extract::ws::{Message as Frame, WebSocket, WebSocketUpgrade};
 use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_SECURITY_POLICY,
-    CONTENT_TYPE, HOST, RANGE,
+    CONTENT_TYPE, HOST, RANGE, REFERRER_POLICY,
 };
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
@@ -1369,6 +1369,9 @@ const NO_PAGES: &str = "<!doctype html>
 ";
 
 /// Serves a file of the WebUI. Only files below the folder are served, and none whose name starts with a dot.
+/// The path of the WebUI's page that finishes a sign-in, without its first `/`.
+const FINISH_SIGN_IN: &str = "accounts/finish";
+
 async fn page(pages: Pages, uri: Uri, headers: HeaderMap) -> Response {
     let nothing = || {
         let error = Error {
@@ -1379,9 +1382,13 @@ async fn page(pages: Pages, uri: Uri, headers: HeaderMap) -> Response {
         (StatusCode::NOT_FOUND, Json(error)).into_response()
     };
     let path = uri.path().strip_prefix('/').unwrap_or(uri.path());
+    // The page the project's relay page sends a browser back to after a sign-in at a service, with the service's
+    // answer in its query: the WebUI's one page, which reads the answer, completes the sign-in and takes the answer
+    // out of the address. It is the only address of the WebUI besides its root.
+    let finishing = path == FINISH_SIGN_IN;
     if matches!(pages, Pages::None) {
         return match path {
-            "" | "index.html" => {
+            "" | "index.html" | FINISH_SIGN_IN => {
                 // This page is one file with its style inside; it loads and does nothing else.
                 let policy =
                     "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
@@ -1394,7 +1401,11 @@ async fn page(pages: Pages, uri: Uri, headers: HeaderMap) -> Response {
             _ => nothing(),
         };
     }
-    let path = if path.is_empty() { "index.html" } else { path };
+    let path = if path.is_empty() || finishing {
+        "index.html"
+    } else {
+        path
+    };
     // The address is used as it was sent: a part that is `..`, empty, hidden or encoded names no file here.
     let plain = path.split('/').all(|part| {
         !part.is_empty()
@@ -1447,6 +1458,12 @@ async fn page(pages: Pages, uri: Uri, headers: HeaderMap) -> Response {
             response
                 .headers_mut()
                 .insert(CONTENT_SECURITY_POLICY, policy);
+        }
+        // The address of the page that finishes a sign-in has the service's code in it, which no request of the page
+        // names to anyone, as a stream it might play would.
+        if finishing {
+            (response.headers_mut())
+                .insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
         }
     }
     response
