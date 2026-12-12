@@ -14,9 +14,8 @@ use super::sign_ins;
 use crate::audit;
 use crate::caller::{Caller, ProfileScope};
 use crate::config::schema;
-use crate::history::SNAPSHOTS_OWED;
 use crate::history::read::{self as history_read, NotAPeriod, Period};
-use crate::history::trim::{self as history_trim, PURGE_KEY, PURGE_OWED};
+use crate::history::trim as history_trim;
 use jukelet_api::account::{
     BeginSignIn, BringBack, CompleteSignIn, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun,
     SignInCompleted, SignInFinished, SignInState, SignOut,
@@ -1203,16 +1202,7 @@ impl Node {
             // Under a key of its own, so that a replacement already under way takes no record of a later part away.
             let (id, reserved) = self.core.record_id(jukelet_domain::id::RecordKind::Event);
             batch.extend(reserved);
-            batch.push(jukelet_core::storage::Write::Put {
-                collection: PURGE_OWED.into(),
-                key: PURGE_KEY.into(),
-                value: Vec::new(),
-            });
-            batch.push(jukelet_core::storage::Write::Put {
-                collection: SNAPSHOTS_OWED.into(),
-                key: id.to_string(),
-                value: Vec::new(),
-            });
+            batch.extend(crate::history::owed(id.to_string()));
         }
         match self.store.apply(batch.clone()) {
             Ok(positions) => {
