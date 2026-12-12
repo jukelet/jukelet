@@ -64,6 +64,9 @@ When the disk cannot give the node a part of `state.db`, as a worn memory card m
 changes nothing and says in its log that the state database could not be read. Copy the state folder to a disk that
 works, or put a backup back on one.
 
+A node that stopped half-way through such a replacement leaves `state-replacing.json` in the state folder and finishes
+the replacement when it starts again. `jukeletd restore` waits for that: start the node once, then restore.
+
 ## Exporting the state
 
 An export writes what the node keeps in `state.db` into one JSON file that people and other programs can read:
