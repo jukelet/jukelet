@@ -108,9 +108,9 @@ secret is not set, does not stop the node: the log says why.
 
 An integration is never told which private profile listens, or what it plays. While one listens, and while what it
 started plays on, the integration is told `private` in place of the profile, of what plays and of what the station's
-keys show, and whether it plays or is paused; it cannot press that station's keys. Since it is told when each item
-starts, it can tell how long the items played, though not which they were. It is told the volume and the station's
-mode as they are, as anyone in the room hears and sees them.
+keys show, and whether it plays or is paused; it cannot press that station's keys, set its volume or run a scene
+there. Since it is told when each item starts, it can tell how long the items played, though not which they were.
+It is told the volume and the station's mode as they are, as anyone in the room hears and sees them.
 
 The plugin `mqtt` keeps the state of every station and speaker on an MQTT broker of the house, as Mosquitto, for
 a home automation system such as Home Assistant:

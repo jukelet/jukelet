@@ -26,14 +26,16 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// The operations an integration may ask: a press on a surface that does not ask for a PIN, playback control, a
-/// switch between public profiles that ask for no PIN, and the queries of a station's state, which show nothing of a
-/// private profile. Whoever reaches an integration's service reaches these, as anyone with access to a home automation
-/// system's broker; every other name, an operation of the API or not, also one added later, is refused to an
-/// integration until it is added here.
-const FOR_INTEGRATIONS: [(Kind, &str); 7] = [
+/// The operations an integration may ask: a press on a surface that does not ask for a PIN, playback control and its
+/// volume, a scene run as a key runs it, a switch between public profiles that ask for no PIN, and the queries of a
+/// station's state, which show nothing of a private profile. Whoever reaches an integration's service reaches these,
+/// as anyone with access to a home automation system's broker; every other name, an operation of the API or not, also
+/// one added later, is refused to an integration until it is added here.
+const FOR_INTEGRATIONS: [(Kind, &str); 9] = [
     (Kind::Command, Press::NAME),
     (Kind::Command, Stop::NAME),
+    (Kind::Command, SetVolume::NAME),
+    (Kind::Command, rules::RunScene::NAME),
     (Kind::Command, SwitchProfile::NAME),
     (Kind::Query, Overview::NAME),
     (Kind::Query, Profile::NAME),
@@ -68,7 +70,8 @@ impl Node {
     /// `permission`, and so is a switch to a profile that asks for a PIN. A private profile is not shown: a switch to
     /// one is refused as one to a profile the household does not have, and a station whose active profile is private,
     /// an output that plays a private profile's session and a surface whose screen the integration is not shown
-    /// ([`surface_shown`](Self::surface_shown)) are answered [`not_shown`].
+    /// ([`surface_shown`](Self::surface_shown)) are answered [`not_shown`]; so are the volume of an output it is not
+    /// shown and a scene on a station it is not shown ([`station_shown`](Self::station_shown)), as a press there is.
     pub fn operate_for_integration(
         &mut self,
         integration: &ConfigKey,
@@ -128,6 +131,27 @@ impl Node {
                     )));
                 }
                 self.switch_profile(&caller, &switch).map(json)
+            }
+            (Kind::Command, SetVolume::NAME) => {
+                let set: SetVolume = read(input)?;
+                // The volume of an output the integration is not shown is not set either, as the keys of its station
+                // are not pressed: one above the ceiling of a private profile would be set to it, and tell it.
+                if let Some(now) = self.playing.get(&set.output)
+                    && !self.playback_shown(&set.output, now.as_ref())
+                {
+                    return Err(not_shown());
+                }
+                self.set_output_volume(&caller, &set).map(json)
+            }
+            (Kind::Command, rules::RunScene::NAME) => {
+                let run: rules::RunScene = read(input)?;
+                self.station(&run.station)?;
+                // A scene acts for the station's active profile, as a press does, and is not run where a press would
+                // not be: while a private profile listens, or its session plays on after the station left it.
+                if !self.station_shown(&run.station) {
+                    return Err(not_shown());
+                }
+                self.run_scene(&caller, &run).map(json)
             }
             (Kind::Query, Profile::NAME) => {
                 let query: Profile = read(input)?;

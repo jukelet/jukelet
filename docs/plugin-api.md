@@ -838,8 +838,9 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   later call than the one that asked; an answer to a number it does not know is passed over.
 - **What it may ask.** Whoever reaches the integration's service reaches what it asks, as anyone with access to a home
   automation system's broker. The node therefore allows an integration only `surface.press` on a surface that does not
-  ask for a PIN and that it is shown, `playback.stop`, `station.switch-profile` between public profiles that ask for no
-  PIN, and the queries `node.overview`, `station.mode`, `station.profile` and `playback.now-playing`; it performs them
+  ask for a PIN and that it is shown, `playback.stop`, `playback.set-volume`, `scene.run`, `station.switch-profile`
+  between public profiles that ask for no PIN, and the queries `node.overview`, `station.mode`, `station.profile` and
+  `playback.now-playing`; it performs them
   as the household's profile, which may not make a private profile active, lift a restriction or view history
   (ADR 0013). Every other name, an operation of the API or not, also one the API adds later, is refused with
   `permission` and the reason `not-for-integrations` until it is allowed here, and so is a switch to a profile
@@ -865,9 +866,11 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
     (`tile` empty), label or state. What the keys would show of the profile's library, of what plays, of favourites,
     progress, series or limits is left out with them.
   - A switch to a private profile is answered as one to a profile the household does not have (`validation`,
-    `not-selectable`). `station.profile` of a station whose active profile is private, `playback.now-playing` of an
-    output it is not shown, a switch of such a station and a press on a surface it is not shown are answered alike,
-    `permission` with the reason `not-shown`, whichever profile, station, output or surface it is.
+    `not-selectable`). `station.profile` of a station whose active profile is private, `playback.now-playing` and
+    `playback.set-volume` of an output it is not shown, a switch of such a station, a press on a surface it is not
+    shown and `scene.run` on a station whose surfaces it would not be shown are answered alike, `permission` with the
+    reason `not-shown`, whichever profile, station, output or surface it is: a volume above a private profile's
+    ceiling would be set to it, and a scene acts for the active profile.
   - `mode-changed` is shown as it is: a mode is the station's, whichever profile listens there, and names no profile.
 
   Every kind of event has its rule in the host, which does not build without one for a kind the stream adds. An
