@@ -1114,6 +1114,110 @@ fn audit_log_prints_the_trail_page_by_page_and_says_a_refusal() {
     );
 }
 
+/// Two pages of Mia's history as `history.list` answers them, the second after the first's last play.
+const HISTORY: &[(&str, &str, &str)] = &[
+    (
+        "/api/v1/queries/history.list?profile=mia&from=2026-12-01&to=2026-12-03",
+        "200 OK",
+        r#"{"state":"recorded","plays":[{"position":1,"session":"ses_00000000000000000000000001","item":"itm_00000000000000000000000002","title":"Sam, the fireman","output":"living-room","station":"hall","origin":{"kind":"device"},"started":"2026-12-03T17:00:00Z","confidence":"trusted","date":"2026-12-03","end":{"at":"2026-12-03T17:03:07Z","heard-ms":187000,"finished":true}}],"more-after":2}"#,
+    ),
+    (
+        "/api/v1/queries/history.list?profile=mia&from=2026-12-01&to=2026-12-03&after=2",
+        "200 OK",
+        r#"{"state":"recorded","plays":[{"position":3,"session":"ses_00000000000000000000000003","item":"itm_00000000000000000000000004","title":"Lullaby","output":"living-room","origin":{"kind":"rule","rule":"bedtime"},"started":"2026-12-03T19:00:00Z","confidence":"uncertain","date":"2026-12-03"}]}"#,
+    ),
+];
+
+/// `history list` prints a profile's plays page by page, a line a play; `history export` writes the same plays as CSV
+/// or JSON, and a refusal of the node is said.
+#[test]
+fn history_lists_and_exports_a_profiles_plays_page_by_page() {
+    let node = answering(HISTORY);
+    let here = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let period = [
+        "--profile",
+        "mia",
+        "--from",
+        "2026-12-01",
+        "--to",
+        "2026-12-03",
+    ];
+    let list: Vec<&str> = ["history", "list"].iter().chain(&period).copied().collect();
+    let (code, out, problems) = jukelet(here, &[&list[..], &["--node", &node]].concat());
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        out,
+        "1  2026-12-03T17:00:00Z  Sam, the fireman on living-room at hall, pressed on the device; heard 3:07, finished\n\
+         3  2026-12-03T19:00:00Z (time uncertain)  Lullaby on living-room, played by the rule bedtime; no end recorded\n"
+    );
+
+    let export: Vec<&str> = ["history", "export"]
+        .iter()
+        .chain(&period)
+        .copied()
+        .collect();
+    let csv = [&export[..], &["--format", "csv", "--node", &node]].concat();
+    let (code, out, problems) = jukelet(here, &csv);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert_eq!(
+        out,
+        "position,session,started,confidence,date,item,title,output,station,origin,rule,ended,heard-ms,finished\r\n\
+         1,ses_00000000000000000000000001,2026-12-03T17:00:00Z,trusted,2026-12-03,itm_00000000000000000000000002,\
+         \"Sam, the fireman\",living-room,hall,device,,2026-12-03T17:03:07Z,187000,true\r\n\
+         3,ses_00000000000000000000000003,2026-12-03T19:00:00Z,uncertain,2026-12-03,itm_00000000000000000000000004,\
+         Lullaby,living-room,,rule,bedtime,,,\r\n"
+    );
+
+    let json = [&export[..], &["--format", "json", "--node", &node]].concat();
+    let (code, out, problems) = jukelet(here, &json);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    let plays: Vec<jukelet_api::history::Play> = serde_json::from_str(&out).unwrap();
+    let positions: Vec<u64> = plays.iter().map(|play| play.position).collect();
+    assert_eq!(positions, [1, 3]);
+
+    let (code, _, problems) = jukelet(
+        here,
+        &["history", "export", "--profile", "mia", "--node", &node],
+    );
+    assert_eq!(code, Some(2));
+    assert!(
+        problems.contains("history export needs --format csv or --format json"),
+        "{problems}"
+    );
+
+    let refusing = answering(&[(
+        "/api/v1/queries/history.list?profile=dad",
+        "400 Bad Request",
+        r#"{"kind":"validation","message":"the household has no profile 'dad'","reason":"no-such-profile"}"#,
+    )]);
+    let (code, _, problems) = jukelet(
+        here,
+        &["history", "list", "--profile", "dad", "--node", &refusing],
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(
+        problems,
+        "jukelet: the node refused history.list: the household has no profile 'dad'\n"
+    );
+
+    let empty = answering(&[(
+        "/api/v1/queries/history.list?profile=dad",
+        "200 OK",
+        r#"{"state":"not-recorded","plays":[]}"#,
+    )]);
+    let (code, out, _) = jukelet(
+        here,
+        &["history", "list", "--profile", "dad", "--node", &empty],
+    );
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            Some(0),
+            "The history of dad is not recorded now.\nThe history of dad has no plays.\n"
+        )
+    );
+}
+
 /// What a node with two outputs and three sources answers `node.compatibility`.
 const MATRIX: &str = r#"{"sources":[{"source":"files","items":5,"undescribed":0,"forms":["local-file"]},{"source":"stream","items":3,"undescribed":2,"forms":["http-stream/https","service-uri/songs"]},{"source":"radio","items":0,"undescribed":0,"forms":[]},{"source":"shelf","items":0,"undescribed":1,"forms":[]}],"outputs":[{"output":"speaker/kitchen","services":[],"schemes":["http"],"local-files":false,"containers":["mp3"],"codecs":["mp3"]},{"output":"local/jack","services":["songs"],"schemes":["http","https"],"local-files":true,"containers":[],"codecs":[]}],"transformers":["file-server","stream-proxy"],"cells":[{"source":"files","output":"speaker/kitchen","plays":"some","playable":3,"opened":1,"through":["file-server"],"unplayable":[{"because":"encoding-not-supported","reason":"the output does not play the container ogg","items":1}]},{"source":"files","output":"local/jack","plays":"all","playable":5,"opened":0,"through":[],"unplayable":[]},{"source":"stream","output":"speaker/kitchen","plays":"none","playable":0,"opened":0,"through":[],"unplayable":[{"because":"service-not-supported","reason":"the output cannot play content of the service 'songs'","items":3}]},{"source":"stream","output":"local/jack","plays":"all","playable":3,"opened":0,"through":[],"unplayable":[]},{"source":"radio","output":"speaker/kitchen","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"radio","output":"local/jack","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"shelf","output":"speaker/kitchen","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]},{"source":"shelf","output":"local/jack","plays":"unknown","playable":0,"opened":0,"through":[],"unplayable":[]}]}"#;
 
