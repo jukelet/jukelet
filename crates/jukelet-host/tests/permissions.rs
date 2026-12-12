@@ -1170,6 +1170,55 @@ fn a_page_that_does_not_know_the_session_of_its_browser_signs_in() {
     server.stop();
 }
 
+/// Signing out says whom the node takes the browser for afterwards, as the next request finds: this machine only under
+/// `localhost` or an address of loopback.
+#[test]
+fn signing_out_says_whom_the_node_takes_the_browser_for_next() {
+    let (server, _console) = serve_with(
+        users_of_the_household(),
+        Local::Trusted,
+        AccessClock::held(None),
+    );
+    let at = server.address();
+    let port = at.port();
+    let bob = json!({ "name": "bob", "password": "made-up password" }).to_string();
+    for (host, after) in [
+        (format!("jukelet.lan:{port}"), "nobody"),
+        (format!("127.0.0.1:{port}"), "local"),
+    ] {
+        let named = format!("Host: {host}");
+        let origin = format!("Origin: http://{host}");
+        let content = "Content-Type: application/json";
+        let signed = request(
+            at,
+            "POST",
+            "/api/v1/commands/session.sign-in",
+            &[&named, content],
+            &bob,
+        );
+        assert_eq!(signed.status, 200, "{host}: {}", signed.json());
+        let (token, _) = set_cookie(&signed).unwrap();
+        let cookie = format!("Cookie: jukelet-session={token}");
+        let anti_forgery = signed.json()["anti-forgery"].as_str().unwrap().to_owned();
+        let anti_forgery = format!("jukelet-anti-forgery: {anti_forgery}");
+        let out = request(
+            at,
+            "POST",
+            "/api/v1/commands/session.sign-out",
+            &[&named, &origin, &cookie, &anti_forgery],
+            "{}",
+        );
+        assert_eq!(
+            (out.status, out.json()["caller"].clone()),
+            (200, json!(after)),
+            "{host}"
+        );
+        let next = request(at, "GET", "/api/v1/queries/session.status", &[&named], "");
+        assert_eq!(next.json()["caller"], json!(after), "{host}");
+    }
+    server.stop();
+}
+
 #[test]
 fn a_name_that_fails_to_sign_in_again_and_again_waits_longer_each_time() {
     let clock = AccessClock::held(None);
