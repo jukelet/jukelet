@@ -143,7 +143,7 @@ pub struct Running {
     /// The packs left out of it, by their paths.
     pub left_out: Vec<LeftOut>,
     /// What a node says of the packs it runs, line by line, with nothing being wrong: the household's source that each
-    /// plays from, and what it names there.
+    /// plays from, and what it names there; and what `packs` says of a pack or a plugin that nothing reads it for.
     pub notes: Vec<String>,
 }
 
@@ -781,7 +781,10 @@ impl Layers {
         let namespaces: std::collections::BTreeSet<&Slug> = (self.documents.iter())
             .filter_map(|document| document.namespace.as_ref())
             .collect();
-        let household = match namespaces.is_empty() {
+        // What the household says is read only where a pack or its section `packs` may need it.
+        let household = match namespaces.is_empty()
+            && !contents.iter().any(|content| content.contains_key("packs"))
+        {
             true => None,
             false => Some(self.household(&contents)),
         };
@@ -855,9 +858,46 @@ impl Layers {
                 }
             }
         }
+        if let Some(household) = &household {
+            notes.extend(self.unread(household, &left_out));
+        }
         self.leave_out_managed(&mut contents, &mut left_out);
         left_out.sort_by(|one, other| one.path.cmp(&other.path));
         Ok((contents, Packs { left_out, notes }))
+    }
+
+    /// What the household's section `packs` says that nothing reads, as a person reads it: the sources it names for a
+    /// pack that is not there, and for a plugin that the pack does not require. Either is likely a mistake, and
+    /// neither keeps a pack from playing, as a household with one source of a plugin need not name it.
+    fn unread(&self, household: &Household, left_out: &[LeftOut]) -> Vec<String> {
+        let mut notes = Vec::new();
+        for (namespace, sources) in &household.named {
+            let pack = (self.packs.iter()).find(|pack| pack.namespace.as_str() == namespace);
+            let unreadable = || {
+                (left_out.iter()).any(|left_out| left_out.namespace().as_ref() == Some(namespace))
+            };
+            let Some(pack) = pack else {
+                if !unreadable() {
+                    notes.push(format!(
+                        "`packs.{namespace}` is said of the pack '{namespace}', and there is no such pack: nothing \
+                         reads it until there is"
+                    ));
+                }
+                continue;
+            };
+            let required: Vec<String> = (pack.plugins.iter()).map(ToString::to_string).collect();
+            for plugin in sources.keys().filter(|plugin| !required.contains(plugin)) {
+                let requires = match required.is_empty() {
+                    true => "it requires no plugin".to_owned(),
+                    false => format!("it requires {}", listed(&required)),
+                };
+                notes.push(format!(
+                    "`packs.{namespace}.sources.{plugin}` is said of the plugin '{plugin}', which the pack \
+                     '{namespace}' does not require: nothing reads it, as {requires}"
+                ));
+            }
+        }
+        notes
     }
 
     /// Takes out of the documents of the layer `managed`, in `contents`, every entity in the namespace of a pack that
