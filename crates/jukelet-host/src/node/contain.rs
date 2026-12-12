@@ -72,6 +72,13 @@ const MAKING: &str = "making";
 /// The call of a failure of an instance that the program could not make anew, for a reason it gave.
 const REMAKING: &str = "remaking";
 
+/// The call, for the watchdog, that drops an instance: a plugin may let go of a device or a connection there, and take
+/// its time.
+const DROP: &str = "drop";
+
+/// What the program keeps of sign-ins, for the watchdog.
+const SIGN_INS: &str = "what the program keeps of sign-ins";
+
 /// Why an instance failed: the call it panicked in, by its name in the contract or as the program names its own, and
 /// what the panic said.
 pub(super) struct Failure {
@@ -189,15 +196,18 @@ impl<P: ?Sized> Contained<P> {
     /// Drops the instance now, so that what it holds, as a device that only one instance can open, is let go; a
     /// panic in its drop is let go as well, as nothing of the node depends on it.
     fn let_go(&mut self) {
-        let plugin = self.plugin.take();
-        quietly(move || drop(plugin));
+        let Some(plugin) = self.plugin.take() else {
+            return;
+        };
+        watch::during(&self.fuse.what(), DROP, || quietly(move || drop(plugin)));
     }
 
     /// Drops the instance as the configuration lets it go, and says what a panic in its drop said, if it panicked,
     /// for the log: the instance is gone either way, but one that panics there may panic elsewhere too.
     pub(super) fn release(&mut self) -> Option<String> {
         let plugin = self.plugin.take()?;
-        match catch_unwind(AssertUnwindSafe(move || drop(plugin))) {
+        let dropping = || catch_unwind(AssertUnwindSafe(move || drop(plugin)));
+        match watch::during(&self.fuse.what(), DROP, dropping) {
             Ok(()) => None,
             Err(payload) => {
                 let said = said(&*payload);
@@ -278,17 +288,20 @@ pub(super) struct Guarded(pub(super) Box<dyn super::KeptSignIns>);
 
 impl super::KeptSignIns for Guarded {
     fn kept(&self) -> Result<Vec<super::KeptSignIn>, String> {
-        guarded(|| self.0.kept())
+        guarded("kept-sign-ins.kept", || self.0.kept())
     }
 
     fn forget(&self, source: &str, account: &str) -> Result<bool, String> {
-        guarded(|| self.0.forget(source, account))
+        guarded("kept-sign-ins.forget", || self.0.forget(source, account))
     }
 }
 
-/// Runs `run`, and answers a panic in it as an error that says what the panic said.
-fn guarded<T>(run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    match catch_unwind(AssertUnwindSafe(run)) {
+/// Runs `run`, the call `call` of what the program keeps of sign-ins, and answers a panic in it as an error that says
+/// what the panic said.
+fn guarded<T>(call: &'static str, run: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match watch::during(&Arc::from(SIGN_INS), call, || {
+        catch_unwind(AssertUnwindSafe(run))
+    }) {
         Ok(answer) => answer,
         Err(payload) => {
             let said = said(&*payload);
@@ -1081,6 +1094,7 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::watch::Watch;
 
     struct Panicking;
 
@@ -1271,10 +1285,70 @@ mod tests {
 
     #[test]
     fn a_panic_in_what_the_program_keeps_of_sign_ins_is_an_error() {
-        assert_eq!(guarded(|| Ok::<_, String>(3)), Ok(3));
+        assert_eq!(guarded("kept-sign-ins.kept", || Ok::<_, String>(3)), Ok(3));
         assert_eq!(
-            guarded(|| -> Result<u8, String> { panic!("no {}", "store") }),
+            guarded("kept-sign-ins.kept", || -> Result<u8, String> {
+                panic!("no {}", "store")
+            }),
             Err("it panicked: no store".into())
+        );
+    }
+
+    /// The calls under way that a test saw, by the instance's name and the call.
+    type Seen = Rc<RefCell<Vec<Option<(String, &'static str)>>>>;
+
+    /// An instance that notes, as it is dropped, which call the node's thread is in.
+    struct Noting(Watch, Seen);
+
+    impl Drop for Noting {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(under_way(&self.0));
+        }
+    }
+
+    fn under_way(watch: &Watch) -> Option<(String, &'static str)> {
+        (watch.under_way()).map(|under_way| (under_way.what.to_string(), under_way.call))
+    }
+
+    /// A plugin that is slow to let go of what it holds, as one that waits for its device as it is dropped, holds the
+    /// node there: its drop is noted as its call, as the configuration lets it go and as the node drops it, and so are
+    /// the calls of what the program keeps of sign-ins.
+    #[test]
+    fn a_drop_and_what_is_kept_of_sign_ins_are_noted_as_calls() {
+        let watch = Watch::default();
+        let seen = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    watch.watch_this_thread();
+                    let seen = Rc::new(RefCell::new(Vec::new()));
+                    let named = |what: &str| {
+                        let fuse = Fuse::default();
+                        *fuse.1.borrow_mut() = what.into();
+                        fuse
+                    };
+                    let noting = || Box::new(Noting(watch.clone(), seen.clone()));
+                    let mut released = Contained::new(noting(), named("output 'speakers'"));
+                    assert_eq!(released.release(), None);
+                    drop(Contained::new(noting(), named("surface 'deck'")));
+                    let kept = guarded("kept-sign-ins.kept", || {
+                        seen.borrow_mut().push(under_way(&watch));
+                        Ok::<_, String>(())
+                    });
+                    assert_eq!(kept, Ok(()));
+                    assert_eq!(under_way(&watch), None);
+                    seen.take()
+                })
+                .join()
+                .unwrap()
+        });
+        let noted = |what: &str, call| Some((what.to_owned(), call));
+        assert_eq!(
+            seen,
+            [
+                noted("output 'speakers'", DROP),
+                noted("surface 'deck'", DROP),
+                noted(SIGN_INS, "kept-sign-ins.kept"),
+            ]
         );
     }
 
