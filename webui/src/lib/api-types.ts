@@ -1039,8 +1039,8 @@ export interface components {
             sources: components["schemas"]["SourceDetails"][];
             /**
              * @description How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as
-             *     the file `state-replaced.json` in its state folder says until someone deletes it; none when there is no such
-             *     file.
+             *     the file `state-replaced.json` in its state folder said when the node started; none when there was no such file.
+             *     Someone who deletes the file to clear it sees it gone once the node starts again.
              */
             "state-replaced"?: components["schemas"]["StateReplaced"] | null;
             /**

@@ -3,27 +3,28 @@
 //! owner only. `jukeletd restore --from` puts one back.
 //!
 //! - A running node takes one when there is none, at once after it replaced a damaged state database, and then once a
-//!   day: when the newest was taken a day or more before, by the system's clock, and the database or its log was
-//!   written after it. A running node keeps its clock in its state every few minutes, so it takes one a day; a stopped
-//!   node takes none.
+//!   day: when the moment in the name of the newest is a day or more before the present one, by the system's clock,
+//!   and the database or its log was written after it, or when that moment is a day or more after the present one, as
+//!   the clock went back since. A running node keeps its clock in its state every few minutes, so it takes one a day; a
+//!   stopped node takes none.
 //! - Before a node opens a database of an older schema, which it then migrates, it takes one.
 //! - A deletion that a person asked for owes a replacement ([`storage::SNAPSHOTS_OWED`]): within [`LOOK`], the node
 //!   takes a new snapshot and deletes those taken before, which hold what was deleted (NF-PRIV-1). What the file
 //!   system or the storage medium keeps of the blocks of a deleted file is beyond its reach.
-//! - [`KEPT`] are kept: a new one and those the node prefers of the others, as below. Other files in the folder are
-//!   left alone.
+//! - [`KEPT`] are kept: a new one and the newest of the others, as below. Other files in the folder are left alone.
 //! - When SQLite's quick check finds the state database damaged as the node starts, the node keeps the damaged
 //!   database and its log in the state folder under another name, the newest [`KEPT_DAMAGED`] of them, and starts from
-//!   the snapshot that it prefers of those that pass the integrity check, or from a new state when none does. A
-//!   snapshot that the check finds damaged is deleted: it could not be put back, and it would take the place of one
-//!   that can. The node says so in its log, and writes how it replaced the database into [`REPLACED`] in the state
-//!   folder, which `node.overview` shows until someone deletes it.
+//!   the newest snapshot that passes the integrity check, or from a new state when none does. A snapshot that does not
+//!   pass is passed over and left for the count of [`KEPT`] to delete in its turn: a check that fails says nothing
+//!   certain of the file, and the node deletes nothing on its word. The node says so in its log, and writes how it
+//!   replaced the database into [`REPLACED`] in the state folder, which `node.overview` shows until someone deletes it.
 //!
-//! A snapshot is named `state-<moment>.db` after the moment it was taken, in UTC by the system's clock, so that the
-//! names sort in the order that clock gave. A clock that is ahead names snapshots after a moment still to come. The
-//! node prefers the snapshots named at or before the present moment, newest first, and only then those named after
-//! it: these are never the newest of the daily rule, the node starts from one only when no other passes the check,
-//! and they are the first to be deleted.
+//! A snapshot is named `state-<number>-<moment>Z.db`. The number is one past the highest of the snapshots and the
+//! damaged databases kept, so that it gives the order in which they were made, and the node orders them by it alone:
+//! the newest is the one with the highest number. The moment, in UTC by the system's clock, is for the person who
+//! reads the name, and for the daily rule. A clock can go back, as on a board without a clock of its own after a power
+//! cut, or be ahead, and the order of the snapshots does not follow it. A name without a number, as builds made before
+//! the first release gave, counts as the oldest.
 
 use crate::backup::{self, PARTIAL};
 use crate::run::STATE_DATABASE;
@@ -50,7 +51,7 @@ pub const REPLACED: &str = "state-replaced.json";
 
 /// The file in the state folder that names the replacement of a damaged state database that is under way: written once
 /// the replacement is ready, deleted once it is made.
-const REPLACING: &str = "state-replacing.json";
+pub(crate) const REPLACING: &str = "state-replacing.json";
 
 /// How often a running node looks whether a snapshot is due.
 pub const LOOK: Duration = Duration::from_secs(10);
@@ -59,11 +60,13 @@ pub const LOOK: Duration = Duration::from_secs(10);
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How long a node waits before it tries again a daily snapshot that it could not take, so that a full disk is not
-/// written to again and again.
+/// written to again and again; and the longest it waits before it tries again a replacement that a deletion owes.
 const AGAIN: Duration = Duration::from_secs(60 * 60);
 
-/// How long a node waits before it tries again a replacement that a deletion owes and that it could not make: sooner
-/// than a daily snapshot, since what was deleted stays in the older snapshots until then.
+/// How long a node waits before it tries again a replacement that a deletion owes and that it could not make the first
+/// time: sooner than a daily snapshot, since what was deleted stays in the older snapshots until then. Each time it
+/// fails again, the node waits twice as long, up to [`AGAIN`], so that a disk that stays full is not copied to every
+/// minute.
 const OWED_AGAIN: Duration = Duration::from_secs(60);
 
 /// How many owed replacements a node reads at one look; more are read at the next.
@@ -76,29 +79,50 @@ const ENDS: &str = ".db";
 /// How the name of a damaged state database that the node keeps begins.
 const DAMAGED: &str = "state-damaged-";
 
+/// How many digits the number in a name has at least, with zeros before it, so that a list of the names sorts by their
+/// numbers as long as none has more.
+const DIGITS: usize = 6;
+
 /// How the moment of a snapshot is written in its name, followed by `Z` for UTC.
 const MOMENT: &str = "%Y-%m-%dT%H-%M-%S";
+
+/// How many characters a moment written as [`MOMENT`] has.
+const MOMENT_LENGTH: usize = "2026-12-01T00-00-00".len();
 
 /// What SQLite keeps beside a database, named as the database with these after: its log, the index of its log, and
 /// its journal.
 const BESIDE: [&str; 3] = ["-wal", "-shm", "-journal"];
 
-/// The name of a snapshot taken at `at`, with `why` after the moment when it is said why it was taken.
-fn name(at: SystemTime, why: Option<&str>) -> String {
-    let moment = jiff::Timestamp::try_from(at).map_or_else(
-        |_| "0000-00-00T00-00-00".into(),
-        |at| at.strftime(MOMENT).to_string(),
-    );
-    match why {
-        Some(why) => format!("{NAMED}{moment}Z-{why}{ENDS}"),
-        None => format!("{NAMED}{moment}Z{ENDS}"),
-    }
+/// The name of the snapshot numbered `number` and taken at `at`, with `why` after the moment when it is said why it
+/// was taken. A moment the calendar cannot write is written as the start of 1970.
+fn name(number: u64, at: SystemTime, why: Option<&str>) -> String {
+    let at = jiff::Timestamp::try_from(at).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    let moment = at.strftime(MOMENT);
+    let why = why.map_or_else(String::new, |why| format!("-{why}"));
+    format!("{NAMED}{number:0DIGITS$}-{moment}Z{why}{ENDS}")
 }
 
-/// The moment the snapshot named `name` was taken, if `name` is the name of a snapshot.
-fn moment(name: &str) -> Option<SystemTime> {
-    let rest = name.strip_prefix(NAMED)?.strip_suffix(ENDS)?;
-    let (moment, after) = rest.split_at_checked("0000-00-00T00-00-00".len())?;
+/// What the name of a snapshot or of a damaged database kept says: its number, 0 for a name without one, and the
+/// moment written in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Named {
+    number: u64,
+    at: SystemTime,
+}
+
+/// What the name `name` says, if it begins with `begins` and is that of a snapshot or of a damaged database kept, in
+/// either form: with a number before the moment, or without one.
+fn named(name: &str, begins: &str) -> Option<Named> {
+    let rest = name.strip_prefix(begins)?.strip_suffix(ENDS)?;
+    let (number, rest) = match rest.split_once('-') {
+        Some((digits, after))
+            if digits.len() >= DIGITS && digits.bytes().all(|digit| digit.is_ascii_digit()) =>
+        {
+            (digits.parse().ok()?, after)
+        }
+        _ => (0, rest),
+    };
+    let (moment, after) = rest.split_at_checked(MOMENT_LENGTH)?;
     let after = after.strip_prefix('Z')?;
     if !(after.is_empty() || after.starts_with('-')) {
         return None;
@@ -107,20 +131,14 @@ fn moment(name: &str) -> Option<SystemTime> {
         .to_zoned_datetime(jiff::tz::TimeZone::UTC)
         .ok()?
         .timestamp();
-    SystemTime::try_from(at).ok()
+    let at = SystemTime::try_from(at).ok()?;
+    Some(Named { number, at })
 }
 
-/// The moment the damaged state database named `name` was kept, if `name` is the name of one.
-fn damaged_moment(name: &str) -> Option<SystemTime> {
-    moment(&format!("{NAMED}{}", name.strip_prefix(DAMAGED)?))
-}
-
-/// The files in the folder `folder` whose names `moment_of` gives a moment, oldest first, each with its moment. Of two
-/// of one second, the one with a count after its moment, which was made later, comes later.
-fn listed(
-    folder: &Path,
-    moment_of: fn(&str) -> Option<SystemTime>,
-) -> std::io::Result<Vec<(SystemTime, PathBuf)>> {
+/// The files in the folder `folder` whose names begin with `begins` and are those of snapshots or of damaged databases
+/// kept, oldest first: in the order of their numbers, and of their names where they have none. A folder that is not
+/// there has none.
+fn listed(folder: &Path, begins: &str) -> std::io::Result<Vec<(Named, PathBuf)>> {
     let entries = match std::fs::read_dir(folder) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         entries => entries?,
@@ -128,42 +146,39 @@ fn listed(
     let mut listed = Vec::new();
     for entry in entries {
         let entry = entry?;
-        if let Some(at) = entry.file_name().to_str().and_then(moment_of) {
-            listed.push((at, entry.path()));
+        let found = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| named(name, begins));
+        if let Some(found) = found {
+            listed.push((found, entry.path()));
         }
     }
     listed.sort_by(|(one, first), (other, second)| {
-        (one.cmp(other))
-            .then(first.as_os_str().len().cmp(&second.as_os_str().len()))
-            .then(first.cmp(second))
+        one.number.cmp(&other.number).then(first.cmp(second))
     });
     Ok(listed)
 }
 
-/// The snapshots in the folder `folder`, oldest first, each with the moment it was taken.
-fn taken(folder: &Path) -> std::io::Result<Vec<(SystemTime, PathBuf)>> {
-    listed(folder, moment)
+/// The snapshots in the folder `folder`, oldest first.
+fn taken(folder: &Path) -> std::io::Result<Vec<(Named, PathBuf)>> {
+    listed(folder, NAMED)
 }
 
-/// The files `listed`, oldest first, in the order the node prefers them at the moment `now`: those named at or before
-/// it, newest first, and then those named after it, which a clock that was ahead named, newest first.
-fn preferred(listed: &[(SystemTime, PathBuf)], now: SystemTime) -> Vec<&Path> {
-    let (before, after): (Vec<_>, Vec<_>) = listed.iter().rev().partition(|(at, _)| *at <= now);
-    (before.into_iter().chain(after))
-        .map(|(_, path)| path.as_path())
-        .collect()
+/// The paths of the files `listed`, which are oldest first, newest first.
+fn newest_first(listed: &[(Named, PathBuf)]) -> impl Iterator<Item = &Path> {
+    listed.iter().rev().map(|(_, path)| path.as_path())
 }
 
-/// A name for a new file in the folder `folder`, as `named` gives it, with a count after it when that name is taken:
-/// two snapshots may be taken within one second.
-fn unused(folder: &Path, named: impl Fn(Option<u32>) -> String) -> PathBuf {
-    let mut path = folder.join(named(None));
-    let mut count = 1;
-    while exists(&path) {
-        count += 1;
-        path = folder.join(named(Some(count)));
-    }
-    path
+/// The number of the next snapshot or damaged database kept of the state folder `state`: one past the highest of
+/// those in its folder of snapshots and of those kept in it.
+fn next_number(state: &Path) -> std::io::Result<u64> {
+    let snapshots = taken(&state.join(FOLDER))?;
+    let damaged = listed(state, DAMAGED)?;
+    let highest = (snapshots.iter().chain(&damaged))
+        .map(|(named, _)| named.number)
+        .max();
+    Ok(highest.map_or(1, |highest| highest + 1))
 }
 
 /// Whether there is a file, a folder or a link at `path`.
@@ -188,18 +203,15 @@ fn tidy(path: &Path) {
     }
 }
 
-/// Takes a snapshot of the state database `database` into the folder `folder`, which is made when it is not there,
-/// at the moment `at`, and deletes the snapshots there but it and the [`KEPT`] - 1 that the node prefers of the
-/// others at that moment. Returns its path.
+/// Takes a snapshot of the state database of the state folder `state` into its folder [`FOLDER`], which is made when
+/// it is not there, at the moment `at`, numbered past the others, and deletes the snapshots there but it and the
+/// newest [`KEPT`] - 1 of the others. Returns its path.
 ///
-/// The new one is never deleted, also when it is not the newest by name. Those named after a moment still to come go
-/// first, so that once the clock is right they make room for those taken since.
-pub fn take(
-    database: &Path,
-    folder: &Path,
-    at: SystemTime,
-    why: Option<&str>,
-) -> Result<PathBuf, String> {
+/// No snapshot is taken while the disk has less space free than the state database and its log take: the copy would
+/// fill it, and the node, which writes to the same disk, could then keep nothing.
+pub fn take(state: &Path, at: SystemTime, why: Option<&str>) -> Result<PathBuf, String> {
+    let database = state.join(STATE_DATABASE);
+    let folder = state.join(FOLDER);
     let cannot = |reason: String| {
         format!(
             "a snapshot of the state cannot be taken into '{}': {reason}",
@@ -210,10 +222,10 @@ pub fn take(
     made.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
-    made.create(folder)
+    made.create(&folder)
         .map_err(|error| cannot(error.to_string()))?;
     // What a snapshot that stopped half-way left behind: only a node writes here, and one node at a time.
-    for entry in std::fs::read_dir(folder).map_err(|error| cannot(error.to_string()))? {
+    for entry in std::fs::read_dir(&folder).map_err(|error| cannot(error.to_string()))? {
         let entry = entry.map_err(|error| cannot(error.to_string()))?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -221,22 +233,21 @@ pub fn take(
             backup::remove(&entry.path()).map_err(|error| cannot(error.to_string()))?;
         }
     }
-    let path = unused(folder, |count| {
-        let why = match (why, count) {
-            (why, None) => why.map(str::to_owned),
-            (None, Some(count)) => Some(count.to_string()),
-            (Some(why), Some(count)) => Some(format!("{why}-{count}")),
-        };
-        name(at, why.as_deref())
-    });
+    if !room(free_space(&folder), size(&database)) {
+        return Err(format!(
+            "a snapshot of the state is not taken into '{}': the disk has less space free than the state database \
+             takes",
+            folder.display()
+        ));
+    }
+    let number = next_number(state).map_err(|error| cannot(error.to_string()))?;
+    let path = folder.join(name(number, at, why));
     backup::write_new(&path, |partial| {
-        storage::copy(database, partial).map_err(|error| error.to_string())
+        storage::copy(&database, partial).map_err(|error| error.to_string())
     })
     .map_err(cannot)?;
-    let taken = taken(folder).map_err(|error| cannot(error.to_string()))?;
-    let others = preferred(&taken, at)
-        .into_iter()
-        .filter(|other| *other != path);
+    let taken = taken(&folder).map_err(|error| cannot(error.to_string()))?;
+    let others = newest_first(&taken).filter(|other| *other != path);
     for old in others.skip(KEPT - 1) {
         remove_with_beside(old).map_err(|error| {
             format!(
@@ -248,16 +259,51 @@ pub fn take(
     Ok(path)
 }
 
-/// Takes a snapshot of the state database `database` into the folder `folder` at the moment `at`, and deletes every
-/// snapshot that was there before, so that none holds what a deletion took away.
-pub fn replace(database: &Path, folder: &Path, at: SystemTime) -> Result<PathBuf, String> {
-    let before = taken(folder).map_err(|error| {
+/// How many bytes the state database `database` and its log take on the disk, as far as they can be read.
+fn size(database: &Path) -> u64 {
+    [database.to_owned(), backup::beside(database, "-wal")]
+        .iter()
+        .filter_map(|path| std::fs::metadata(path).ok())
+        .map(|file| file.len())
+        .sum()
+}
+
+/// Whether a disk with `free` bytes free, when the system says how many, has room for a copy of `needed` bytes. Where
+/// the system does not say, the copy is tried.
+fn room(free: Option<u64>, needed: u64) -> bool {
+    free.is_none_or(|free| free >= needed)
+}
+
+/// How many bytes are free for this program on the disk of the folder `folder`, as the system says.
+#[cfg(unix)]
+fn free_space(folder: &Path) -> Option<u64> {
+    let found = nix::sys::statvfs::statvfs(folder).ok()?;
+    // The types of these counts differ from one system to another; on some they are already of 64 bits.
+    #[allow(clippy::useless_conversion)]
+    let (blocks, size) = (
+        u64::from(found.blocks_available()),
+        u64::from(found.fragment_size()),
+    );
+    blocks.checked_mul(size)
+}
+
+/// How many bytes are free on the disk of a folder: the system is not asked here, and the copy is tried.
+#[cfg(not(unix))]
+fn free_space(_folder: &Path) -> Option<u64> {
+    None
+}
+
+/// Takes a snapshot of the state database of the state folder `state` at the moment `at`, and deletes every snapshot
+/// that was there before, so that none holds what a deletion took away.
+pub fn replace(state: &Path, at: SystemTime) -> Result<PathBuf, String> {
+    let folder = state.join(FOLDER);
+    let before = taken(&folder).map_err(|error| {
         format!(
             "the snapshots in '{}' cannot be listed: {error}",
             folder.display()
         )
     })?;
-    let new = take(database, folder, at, None)?;
+    let new = take(state, at, None)?;
     for (_, old) in before {
         remove_with_beside(&old).map_err(|error| {
             format!(
@@ -270,15 +316,17 @@ pub fn replace(database: &Path, folder: &Path, at: SystemTime) -> Result<PathBuf
     Ok(new)
 }
 
-/// Whether a daily snapshot is due at the moment `now`, when the newest was taken at `newest`, if one was, and the
-/// database was last written at `written`.
+/// Whether a daily snapshot is due at the moment `now`, when the newest snapshot has the moment `newest` in its name,
+/// if there is one, and the database was last written at `written`: when `now` is a day or more after that moment and
+/// the database was written since, or a day or more before it, as the clock went back since. The snapshot then taken is
+/// named by the clock as it is, and is the newest.
 fn due(newest: Option<SystemTime>, written: Option<SystemTime>, now: SystemTime) -> bool {
-    match newest {
-        None => true,
-        Some(newest) => {
-            now.duration_since(newest).is_ok_and(|age| age >= DAY)
-                && written.is_some_and(|written| written > newest)
-        }
+    let Some(newest) = newest else {
+        return true;
+    };
+    match now.duration_since(newest) {
+        Ok(age) => age >= DAY && written.is_some_and(|written| written > newest),
+        Err(ahead) => ahead.duration() >= DAY,
     }
 }
 
@@ -300,40 +348,52 @@ fn migrates(found: i64, known: i64) -> bool {
     0 < found && found < known
 }
 
-/// Looks at the state database of the state folder `state` before a node opens it, at the moment `now`. A replacement
-/// that a power cut stopped is finished first. When SQLite's quick check finds the database damaged, it is kept under
-/// another name and replaced, as this module says. Either way, how it was replaced is returned. When the database is
-/// of an older schema, a snapshot is taken first. A database that cannot be looked at keeps the node from starting:
-/// an error that is not damage, as one of the disk, says nothing of what the database holds.
+/// Looks at the state database of the state folder `state` before a node opens it, at the moment `now`, and returns
+/// how it replaced it, if it did.
+///
+/// 1. A replacement that a power cut stopped is finished first.
+/// 2. When SQLite's quick check finds the database damaged, it is kept under another name and replaced, as this module
+///    says. A database that a replacement put in place is checked too, unless the snapshot it was copied from passed
+///    the integrity check just before.
+/// 3. When the database is of an older schema, a snapshot is taken first.
+///
+/// A database that cannot be looked at keeps the node from starting, and nothing is changed: an error that is not
+/// damage, as a page that the storage medium fails to give, says nothing of what the database holds.
 pub fn at_start(state: &Path, now: SystemTime) -> Result<Option<StateReplaced>, String> {
+    let mut replaced = None;
     let replacing = state.join(REPLACING);
     if exists(&replacing) {
-        let replaced = read_replaced(&replacing).map_err(|reason| {
+        let decided = read_replaced(&replacing).map_err(|reason| {
             format!(
-                "a replacement of the damaged state database was under way, but '{}', which names it, cannot be read: \
-                 {reason}",
-                replacing.display()
+                "a replacement of the damaged state database was under way, but '{}', which names it, cannot be read \
+                 ({reason}), and the node does not start. To start from a snapshot in '{}' or a backup, delete that \
+                 file and put one back with `jukeletd restore --from`",
+                replacing.display(),
+                state.join(FOLDER).display()
             )
         })?;
-        finish(state, &replaced, now, Step::Done)?;
+        finish(state, &decided, Step::Done)?;
         crate::say(&format!(
             "A replacement of the damaged state database that stopped half-way is finished. {}.",
-            told(state, &replaced)
+            told(state, &decided)
         ));
-        return Ok(Some(replaced));
+        replaced = Some(decided);
     }
     let database = state.join(STATE_DATABASE);
     if !exists(&database) {
-        return Ok(None);
+        return Ok(replaced);
     }
     let damage = storage::damage(&database).map_err(|error| {
         format!(
-            "the state database '{}' cannot be checked: {error}",
+            "the state database '{}' cannot be checked, and the node does not start; nothing was changed: {error}",
             database.display()
         )
     })?;
     if let Some(damage) = damage {
-        return replace_damaged(state, damage, now, Step::Done).map(Some);
+        replaced = Some(replace_damaged(state, damage, now, Step::Done)?);
+        if !exists(&database) {
+            return Ok(replaced);
+        }
     }
     let schema = storage::schema(&database).map_err(|error| {
         format!(
@@ -343,7 +403,7 @@ pub fn at_start(state: &Path, now: SystemTime) -> Result<Option<StateReplaced>, 
     })?;
     if migrates(schema, storage::SCHEMA) {
         let why = format!("before-schema-{}", storage::SCHEMA);
-        let taken = take(&database, &state.join(FOLDER), now, Some(&why)).map_err(|reason| {
+        let taken = take(state, now, Some(&why)).map_err(|reason| {
             format!(
                 "the state database '{}' is of schema {schema} and is not migrated to schema {}, as {reason}",
                 database.display(),
@@ -357,7 +417,7 @@ pub fn at_start(state: &Path, now: SystemTime) -> Result<Option<StateReplaced>, 
             taken.display()
         ));
     }
-    Ok(None)
+    Ok(replaced)
 }
 
 /// How the node last replaced the damaged state database of the state folder `state`, as [`REPLACED`] says, until
@@ -419,9 +479,9 @@ enum Step {
 }
 
 /// Replaces the damaged state database of the state folder `state`, as SQLite's check found it with `damage` at the
-/// moment `now`, with a copy of the snapshot of its folder [`FOLDER`] that the node prefers of those that pass the
-/// integrity check, or with none, so that the node starts from a new state. The steps up to `until` are made: all of
-/// them, but in tests of a replacement that stops.
+/// moment `now`, with a copy of the newest snapshot of its folder [`FOLDER`] that passes the integrity check, or with
+/// none, so that the node starts from a new state. The steps up to `until` are made: all of them, but in tests of a
+/// replacement that stops.
 ///
 /// The copy is made whole, marked as restored as `jukeletd restore` marks one, and durable beside the database first,
 /// under the name `state.db.restored`. Then [`REPLACING`] says that the replacement is decided, and [`finish`] makes
@@ -439,11 +499,9 @@ fn replace_damaged(
             database.display()
         )
     };
-    let snapshot = passing(&state.join(FOLDER), now).map_err(cannot)?;
-    let kept = unused(state, |count| {
-        let named = name(now, count.map(|count| count.to_string()).as_deref());
-        named.replacen(NAMED, DAMAGED, 1)
-    });
+    let snapshot = passing(&state.join(FOLDER)).map_err(cannot)?;
+    let number = next_number(state).map_err(|error| cannot(error.to_string()))?;
+    let kept = state.join(name(number, now, None).replacen(NAMED, DAMAGED, 1));
     let copy = backup::beside(&database, ".restored");
     let replacing = state.join(REPLACING);
     // What a replacement that stopped before it was decided left behind.
@@ -485,7 +543,7 @@ fn replace_damaged(
         let _ = std::fs::remove_file(&copy);
         return Err(cannot(reason));
     }
-    finish(state, &replaced, now, until)?;
+    finish(state, &replaced, until)?;
     crate::say(&format!(
         "The state database '{}' is damaged (SQLite's check says: {damage}). {}.",
         database.display(),
@@ -512,40 +570,28 @@ fn told(state: &Path, replaced: &StateReplaced) -> String {
     }
 }
 
-/// The snapshot of the folder `folder` that the node prefers at the moment `now` of those that pass the integrity
-/// check, if one does. A snapshot that SQLite's quick check finds damaged is deleted, with what SQLite keeps beside
-/// it: it could not be put back, and it would take the place of one that can. One that cannot be checked for another
-/// reason, as an error of the disk, is passed over and left as it is. Each is said.
-fn passing(folder: &Path, now: SystemTime) -> Result<Option<PathBuf>, String> {
+/// The newest snapshot of the folder `folder` that passes the integrity check, if one does. One that does not, as
+/// SQLite's quick check finds it damaged or cannot read it, is passed over, left as it is, and said: a check that fails
+/// says nothing certain of the file, as a storage medium that failed once may read it the next time, and the snapshots
+/// that are not the newest go in their turn.
+fn passing(folder: &Path) -> Result<Option<PathBuf>, String> {
     let taken = taken(folder).map_err(|error| {
         format!(
             "the snapshots in '{}' cannot be listed: {error}",
             folder.display()
         )
     })?;
-    for snapshot in preferred(&taken, now) {
-        let found = storage::damage(snapshot);
-        let checked = match &found {
+    for snapshot in newest_first(&taken) {
+        let checked = match storage::damage(snapshot) {
             Ok(None) => storage::check(snapshot).map_err(|error| error.to_string()),
-            Ok(Some(damage)) => Err(damage.clone()),
+            Ok(Some(damage)) => Err(format!("it is damaged (SQLite's check says: {damage})")),
             Err(error) => Err(error.to_string()),
         };
         tidy(snapshot);
-        match (found, checked) {
-            (_, Ok(())) => return Ok(Some(snapshot.to_owned())),
-            (Ok(Some(damage)), _) => crate::say(&match remove_with_beside(snapshot) {
-                Ok(()) => format!(
-                    "The snapshot '{}' is damaged too (SQLite's check says: {damage}), and is deleted.",
-                    snapshot.display()
-                ),
-                Err(error) => format!(
-                    "The snapshot '{}' is damaged too (SQLite's check says: {damage}), and cannot be deleted: \
-                     {error}.",
-                    snapshot.display()
-                ),
-            }),
-            (_, Err(reason)) => crate::say(&format!(
-                "The snapshot '{}' cannot be checked, and is passed over: {reason}.",
+        match checked {
+            Ok(()) => return Ok(Some(snapshot.to_owned())),
+            Err(reason) => crate::say(&format!(
+                "The snapshot '{}' does not pass the check, and is passed over: {reason}.",
                 snapshot.display()
             )),
         }
@@ -570,10 +616,9 @@ fn keep(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(&partial, to)
 }
 
-/// Makes the decided replacement `replaced` of the damaged state database of the state folder `state`, at the moment
-/// `now`, in its steps up to `until`. Each step is made so that it can be made again, and a step that was made is
-/// passed over, so that a node finishes a replacement that a power cut stopped, from where it stopped, before it opens
-/// its state.
+/// Makes the decided replacement `replaced` of the damaged state database of the state folder `state` in its steps up
+/// to `until`. Each step is made so that it can be made again, and a step that was made is passed over, so that a node
+/// finishes a replacement that a power cut stopped, from where it stopped, before it opens its state.
 ///
 /// What holds at every moment: the files named after the state database are either the damaged database with its
 /// log, or, once the damaged database and its log are kept under their other names, the copy alone. The steps:
@@ -586,12 +631,7 @@ fn keep(from: &Path, to: &Path) -> std::io::Result<()> {
 /// 3. The copy is renamed into place, or, without one, the damaged database is taken away, made durable.
 /// 4. [`REPLACED`] says how the database was replaced, and [`REPLACING`] is taken away.
 /// 5. The oldest damaged databases kept beyond [`KEPT_DAMAGED`] are deleted, each with its log, and that is said.
-fn finish(
-    state: &Path,
-    replaced: &StateReplaced,
-    now: SystemTime,
-    until: Step,
-) -> Result<(), String> {
+fn finish(state: &Path, replaced: &StateReplaced, until: Step) -> Result<(), String> {
     let database = state.join(STATE_DATABASE);
     let kept = state.join(&replaced.kept_as);
     let copy = backup::beside(&database, ".restored");
@@ -637,16 +677,15 @@ fn finish(
         backup::sync_folder(&database).map_err(cannot)?;
     }
     if until >= Step::Done {
-        keep_the_newest_damaged(state, now);
+        keep_the_newest_damaged(state);
     }
     Ok(())
 }
 
-/// Deletes the damaged state databases kept in the state folder `state` but the [`KEPT_DAMAGED`] that the node
-/// prefers at the moment `now`, each with what SQLite keeps beside it, and says so. What cannot be deleted is said,
-/// and does not keep the node from starting.
-fn keep_the_newest_damaged(state: &Path, now: SystemTime) {
-    let listed = match listed(state, damaged_moment) {
+/// Deletes the damaged state databases kept in the state folder `state` but the newest [`KEPT_DAMAGED`], each with what
+/// SQLite keeps beside it, and says so. What cannot be deleted is said, and does not keep the node from starting.
+fn keep_the_newest_damaged(state: &Path) {
+    let listed = match listed(state, DAMAGED) {
         Ok(listed) => listed,
         Err(error) => {
             crate::say(&format!(
@@ -656,7 +695,7 @@ fn keep_the_newest_damaged(state: &Path, now: SystemTime) {
             return;
         }
     };
-    for old in preferred(&listed, now).into_iter().skip(KEPT_DAMAGED) {
+    for old in newest_first(&listed).skip(KEPT_DAMAGED) {
         crate::say(&match remove_with_beside(old) {
             Ok(()) => format!(
                 "The damaged state database '{}' is deleted: the node keeps the newest {KEPT_DAMAGED}.",
@@ -719,6 +758,7 @@ impl Drop for Keeper {
 
 /// What the thread of a [`Keeper`] keeps.
 struct Keeping {
+    state: PathBuf,
     database: PathBuf,
     folder: PathBuf,
     /// The node's state, opened at the first look, to read the replacements owed and to delete those made.
@@ -736,6 +776,8 @@ struct Keeping {
 struct Retry {
     failed: Option<String>,
     again: Option<Instant>,
+    /// How long it waited the last time, until it is done.
+    waited: Option<Duration>,
 }
 
 impl Retry {
@@ -744,17 +786,26 @@ impl Retry {
         self.again.is_none_or(|again| instant >= again)
     }
 
-    /// Notes how it went at `instant`. What went wrong is said when it differs from the last time, and tried again
-    /// after `wait`, which `waiting` says.
-    fn after(&mut self, done: Result<(), String>, instant: Instant, wait: Duration, waiting: &str) {
+    /// Notes how it went at `instant`. What went wrong is tried again after `first`, and after twice as long as the last
+    /// time each time it goes wrong again, up to `most`. It is said, with `waiting`, which says how long the node waits,
+    /// when it differs from what went wrong the last time.
+    fn after(
+        &mut self,
+        done: Result<(), String>,
+        instant: Instant,
+        (first, most): (Duration, Duration),
+        waiting: &str,
+    ) {
         match done {
             Ok(()) => *self = Self::default(),
             Err(reason) => {
                 if self.failed.as_ref() != Some(&reason) {
-                    crate::say(&format!("{reason}; the node tries again in {waiting}"));
+                    crate::say(&format!("{reason}; the node tries again {waiting}"));
                 }
+                let wait = self.waited.map_or(first, |waited| (waited * 2).min(most));
                 self.failed = Some(reason);
                 self.again = Some(instant + wait);
+                self.waited = Some(wait);
             }
         }
     }
@@ -763,6 +814,7 @@ impl Retry {
 impl Keeping {
     fn new(state: &Path, at_once: bool) -> Self {
         Self {
+            state: state.to_owned(),
             database: state.join(STATE_DATABASE),
             folder: state.join(FOLDER),
             store: None,
@@ -777,11 +829,13 @@ impl Keeping {
     fn look(&mut self, now: SystemTime, instant: Instant) {
         if self.owed.due(instant) {
             let done = self.replace_owed(now);
-            self.owed.after(done, instant, OWED_AGAIN, "a minute");
+            let waiting = "in a minute, and then less often, at least once an hour";
+            self.owed.after(done, instant, (OWED_AGAIN, AGAIN), waiting);
         }
         if self.daily.due(instant) {
             let done = self.take_due(now);
-            self.daily.after(done, instant, AGAIN, "an hour");
+            self.daily
+                .after(done, instant, (AGAIN, AGAIN), "in an hour");
         }
     }
 
@@ -803,7 +857,7 @@ impl Keeping {
         if owed.is_empty() {
             return Ok(());
         }
-        replace(&self.database, &self.folder, now)?;
+        replace(&self.state, now)?;
         self.at_once = false;
         let made = (owed.into_iter())
             .map(|record| Write::Delete {
@@ -827,12 +881,9 @@ impl Keeping {
                 self.folder.display()
             )
         })?;
-        let newest = (taken.into_iter())
-            .map(|(at, _)| at)
-            .filter(|at| *at <= now)
-            .max();
+        let newest = taken.last().map(|(named, _)| named.at);
         if self.at_once || due(newest, written(&self.database), now) {
-            take(&self.database, &self.folder, now, None)?;
+            take(&self.state, now, None)?;
             self.at_once = false;
         }
         Ok(())
@@ -864,37 +915,60 @@ mod tests {
     }
 
     #[test]
-    fn a_snapshot_is_named_after_the_moment_it_was_taken() {
-        assert_eq!(name(at(3_723), None), "state-2026-12-01T01-02-03Z.db");
+    fn a_snapshot_is_named_with_its_number_and_the_moment_it_was_taken() {
         assert_eq!(
-            name(at(0), Some("before-schema-2")),
-            "state-2026-12-01T00-00-00Z-before-schema-2.db"
+            name(42, at(3_723), None),
+            "state-000042-2026-12-01T01-02-03Z.db"
         );
-        assert_eq!(moment("state-2026-12-01T01-02-03Z.db"), Some(at(3_723)));
         assert_eq!(
-            moment("state-2026-12-01T00-00-00Z-before-schema-2.db"),
-            Some(at(0))
+            name(7, at(0), Some("before-schema-2")),
+            "state-000007-2026-12-01T00-00-00Z-before-schema-2.db"
         );
+        assert_eq!(
+            name(1, SystemTime::UNIX_EPOCH, None),
+            "state-000001-1970-01-01T00-00-00Z.db"
+        );
+        let numbered = |number, at| Some(Named { number, at });
+        for (name, expected) in [
+            (
+                "state-000042-2026-12-01T01-02-03Z.db",
+                numbered(42, at(3_723)),
+            ),
+            (
+                "state-000007-2026-12-01T00-00-00Z-before-schema-2.db",
+                numbered(7, at(0)),
+            ),
+            (
+                "state-1234567-2026-12-01T00-00-00Z.db",
+                numbered(1_234_567, at(0)),
+            ),
+            // Without a number, as builds before the first release named them: the oldest.
+            ("state-2026-12-01T01-02-03Z.db", numbered(0, at(3_723))),
+            ("state-2026-12-01T01-02-03Z-2.db", numbered(0, at(3_723))),
+        ] {
+            assert_eq!(named(name, NAMED), expected, "{name}");
+        }
         for other in [
-            "state-2026-12-01T01-02-03Z.db.partial",
-            "state-2026-12-01T01-02-03Z.db-wal",
-            "state-2026-12-01T01-02-03.db",
-            "state-2026-12-01T01-02-03Zx.db",
-            "state-damaged-2026-12-01T01-02-03Z.db",
-            "copy-2026-12-01T01-02-03Z.db",
+            "state-000042-2026-12-01T01-02-03Z.db.partial",
+            "state-000042-2026-12-01T01-02-03Z.db-wal",
+            "state-000042-2026-12-01T01-02-03.db",
+            "state-000042-2026-12-01T01-02-03Zx.db",
+            "state-0042-2026-12-01T01-02-03Z.db",
+            "state-damaged-000042-2026-12-01T01-02-03Z.db",
+            "copy-000042-2026-12-01T01-02-03Z.db",
             "state.db",
         ] {
-            assert_eq!(moment(other), None, "{other}");
+            assert_eq!(named(other, NAMED), None, "{other}");
         }
         assert_eq!(
-            damaged_moment("state-damaged-2026-12-01T01-02-03Z-2.db"),
-            Some(at(3_723))
+            named("state-damaged-000003-2026-12-01T01-02-03Z.db", DAMAGED),
+            numbered(3, at(3_723))
         );
         assert_eq!(
-            damaged_moment("state-damaged-2026-12-01T01-02-03Z.db-wal"),
+            named("state-damaged-000003-2026-12-01T01-02-03Z.db-wal", DAMAGED),
             None
         );
-        assert_eq!(damaged_moment("state-2026-12-01T01-02-03Z.db"), None);
+        assert_eq!(named("state-000003-2026-12-01T01-02-03Z.db", DAMAGED), None);
     }
 
     #[test]
@@ -906,6 +980,10 @@ mod tests {
         // Nothing written since the newest.
         assert!(!due(Some(at(60)), Some(at(0)), day(3)));
         assert!(!due(Some(at(0)), None, day(3)));
+        // The clock went back since the newest was taken: by less than a day, and by a day or more.
+        assert!(!due(Some(day(3)), written, day(3) - DAY + LOOK));
+        assert!(due(Some(day(3)), None, day(2)));
+        assert!(due(Some(day(3)), None, SystemTime::UNIX_EPOCH));
     }
 
     #[test]
@@ -917,35 +995,39 @@ mod tests {
         assert!(!migrates(-1, 2));
     }
 
+    /// The snapshots are in the order of their numbers, whatever the moments in their names; those without a number
+    /// come first. The next number is past those of the snapshots and of the damaged databases kept.
     #[test]
-    fn the_snapshots_named_after_the_present_moment_come_last() {
-        let listed: Vec<_> = [day(1), day(3), day(400), day(401)]
-            .into_iter()
-            .map(|at| (at, PathBuf::from(name(at, None))))
+    fn the_snapshots_are_in_the_order_of_their_numbers() {
+        let state = folder("order");
+        let snapshots = state.join(FOLDER);
+        std::fs::create_dir_all(&snapshots).unwrap();
+        for name in [
+            name(3, day(0), None),
+            name(1, day(400), None),
+            "state-2027-01-01T00-00-00Z.db".into(),
+            name(2, day(5), None),
+        ] {
+            std::fs::write(snapshots.join(name), "").unwrap();
+        }
+        let taken = taken(&snapshots).unwrap();
+        let names: Vec<String> = (newest_first(&taken))
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
-        let names = |now| -> Vec<String> {
-            (preferred(&listed, now).into_iter())
-                .map(|path| path.display().to_string())
-                .collect()
-        };
         assert_eq!(
-            names(day(11)),
+            names,
             [
-                "state-2026-12-04T00-00-00Z.db",
-                "state-2026-12-02T00-00-00Z.db",
-                "state-2028-01-06T00-00-00Z.db",
-                "state-2028-01-05T00-00-00Z.db",
+                "state-000003-2026-12-01T00-00-00Z.db",
+                "state-000002-2026-12-06T00-00-00Z.db",
+                "state-000001-2028-01-05T00-00-00Z.db",
+                "state-2027-01-01T00-00-00Z.db",
             ]
         );
-        assert_eq!(
-            names(day(500)),
-            [
-                "state-2028-01-06T00-00-00Z.db",
-                "state-2028-01-05T00-00-00Z.db",
-                "state-2026-12-04T00-00-00Z.db",
-                "state-2026-12-02T00-00-00Z.db",
-            ]
-        );
+        assert_eq!(next_number(&state).unwrap(), 4);
+        let damaged = name(9, day(0), None).replacen(NAMED, DAMAGED, 1);
+        std::fs::write(state.join(damaged), "").unwrap();
+        assert_eq!(next_number(&state).unwrap(), 10);
+        assert_eq!(next_number(&folder("order-none")).unwrap(), 1);
     }
 
     /// A state database with the record `marker`.
@@ -980,85 +1062,77 @@ mod tests {
 
     #[test]
     fn the_newest_snapshots_are_kept_and_other_files_are_left_alone() {
-        let folder = folder("kept");
-        let database_path = folder.join("state.db");
-        database(&database_path, b"one");
-        let snapshots = folder.join(FOLDER);
+        let state = folder("kept");
+        database(&state.join(STATE_DATABASE), b"one");
+        let snapshots = state.join(FOLDER);
         std::fs::create_dir_all(&snapshots).unwrap();
         std::fs::write(snapshots.join("by-hand.db"), "kept").unwrap();
         std::fs::write(
-            snapshots.join("state-2026-11-01T00-00-00Z.db.partial"),
+            snapshots.join("state-000001-2026-11-01T00-00-00Z.db.partial"),
             "left",
         )
         .unwrap();
         for days in 0..10 {
-            take(&database_path, &snapshots, day(days), None).unwrap();
+            take(&state, day(days), None).unwrap();
         }
         // What SQLite left beside one that was read goes with it.
-        std::fs::write(snapshots.join("state-2026-12-04T00-00-00Z.db-wal"), "").unwrap();
+        std::fs::write(
+            snapshots.join("state-000004-2026-12-04T00-00-00Z.db-wal"),
+            "",
+        )
+        .unwrap();
         // Two within one second.
-        let again = take(&database_path, &snapshots, day(9), None).unwrap();
+        let again = take(&state, day(9), None).unwrap();
         assert_eq!(
             again.file_name().unwrap(),
-            "state-2026-12-10T00-00-00Z-2.db"
+            "state-000011-2026-12-10T00-00-00Z.db"
         );
         assert_eq!(
             names(&snapshots),
             [
                 "by-hand.db",
-                "state-2026-12-05T00-00-00Z.db",
-                "state-2026-12-06T00-00-00Z.db",
-                "state-2026-12-07T00-00-00Z.db",
-                "state-2026-12-08T00-00-00Z.db",
-                "state-2026-12-09T00-00-00Z.db",
-                "state-2026-12-10T00-00-00Z-2.db",
-                "state-2026-12-10T00-00-00Z.db",
+                "state-000005-2026-12-05T00-00-00Z.db",
+                "state-000006-2026-12-06T00-00-00Z.db",
+                "state-000007-2026-12-07T00-00-00Z.db",
+                "state-000008-2026-12-08T00-00-00Z.db",
+                "state-000009-2026-12-09T00-00-00Z.db",
+                "state-000010-2026-12-10T00-00-00Z.db",
+                "state-000011-2026-12-10T00-00-00Z.db",
             ]
         );
         storage::check(&again).unwrap();
     }
 
-    /// Snapshots named after a moment still to come, which a clock that was ahead named, make room for those taken
-    /// once it is right, and are the first to go.
+    /// A disk with less space free than the state database takes gets no snapshot; where the system does not say how
+    /// much is free, the snapshot is tried.
     #[test]
-    fn the_snapshots_named_after_the_present_moment_are_deleted_first() {
-        let folder = folder("ahead");
-        let database_path = folder.join("state.db");
+    fn a_snapshot_needs_room_for_the_state_database_and_its_log() {
+        let state = folder("room");
+        let database_path = state.join(STATE_DATABASE);
         database(&database_path, b"one");
-        let snapshots = folder.join(FOLDER);
-        for days in 0..KEPT as u64 {
-            take(&database_path, &snapshots, day(400 + days), None).unwrap();
-        }
-        let ahead = |snapshots: &Path| {
-            (taken(snapshots).unwrap().into_iter())
-                .filter(|(at, _)| *at >= day(400))
-                .count()
-        };
-        let mut real = Vec::new();
-        for days in 0..KEPT as u64 {
-            real.push(take(&database_path, &snapshots, day(days), None).unwrap());
-            assert_eq!(taken(&snapshots).unwrap().len(), KEPT);
-            assert!(real.iter().all(|taken| taken.exists()), "{real:?}");
-            assert_eq!(ahead(&snapshots), KEPT - 1 - days as usize);
-        }
-        // Once only those taken since are left, the oldest of them goes.
-        let next = take(&database_path, &snapshots, day(KEPT as u64), None).unwrap();
-        assert!(next.exists() && !real[0].exists());
-        assert_eq!(ahead(&snapshots), 0);
+        let file = std::fs::metadata(&database_path).unwrap().len();
+        let log =
+            std::fs::metadata(backup::beside(&database_path, "-wal")).map_or(0, |log| log.len());
+        assert_eq!(size(&database_path), file + log);
+        assert!(!room(Some(file + log - 1), file + log));
+        assert!(room(Some(file + log), file + log));
+        assert!(room(None, file + log));
+        #[cfg(unix)]
+        assert!(free_space(&state).is_some_and(|free| free > 0));
     }
 
     #[test]
     fn a_replacement_deletes_every_snapshot_taken_before() {
-        let folder = folder("replaced");
-        let database_path = folder.join("state.db");
+        let state = folder("replaced");
+        let database_path = state.join(STATE_DATABASE);
         database(&database_path, b"before");
-        let snapshots = folder.join(FOLDER);
+        let snapshots = state.join(FOLDER);
         for days in 0..3 {
-            take(&database_path, &snapshots, day(days), None).unwrap();
+            take(&state, day(days), None).unwrap();
         }
         database(&database_path, b"after");
         // Within the second of the newest.
-        let new = replace(&database_path, &snapshots, day(2)).unwrap();
+        let new = replace(&state, day(2)).unwrap();
         let left: Vec<_> = taken(&snapshots)
             .unwrap()
             .into_iter()
@@ -1134,50 +1208,160 @@ mod tests {
         )
     }
 
-    /// A snapshot named after the moment `at` in the folder of the snapshots of `state`, with the marker `marker`.
-    fn snapshot(state: &Path, at: SystemTime, marker: &[u8]) -> PathBuf {
+    /// A snapshot numbered `number` and named after the moment `at` in the folder of the snapshots of `state`, with the
+    /// marker `marker`.
+    fn snapshot(state: &Path, number: u64, at: SystemTime, marker: &[u8]) -> PathBuf {
         let folder = state.join(FOLDER);
         std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join(name(at, None));
+        let path = folder.join(name(number, at, None));
         database(&path, marker);
         path
     }
 
-    /// A node whose clock was once ahead starts from the newest snapshot named at or before the present moment, and
-    /// from one named after it only when no other passes the check; one that the check finds damaged is deleted.
+    /// A snapshot of many pages, numbered `number` and named after the moment `at`, in the folder of the snapshots of
+    /// `state`, with the marker `marker`, and the size of its pages.
+    fn snapshot_of_pages(
+        state: &Path,
+        number: u64,
+        at: SystemTime,
+        marker: &[u8],
+    ) -> (PathBuf, u64) {
+        let folder = state.join(FOLDER);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(name(number, at, None));
+        let size = with_pages(&path, marker);
+        (path, size)
+    }
+
+    /// A damaged state database is replaced with the newest snapshot that passes the check. A newer one that does not
+    /// pass is passed over and left as it is, and checking a snapshot leaves nothing beside it.
     #[test]
-    fn a_damaged_state_is_replaced_with_a_snapshot_named_before_the_present_moment() {
-        let state = folder("recovered-ahead");
+    fn a_damaged_state_is_replaced_with_the_newest_snapshot_that_passes() {
+        let state = folder("recovered");
         damaged_with_log(&state);
-        snapshot(&state, day(10), b"of the tenth");
-        let ahead = snapshot(&state, day(200), b"ahead");
-        let replaced = at_start(&state, day(11)).unwrap().unwrap();
+        snapshot(&state, 1, day(10), b"the older");
+        let (damaged, size) = snapshot_of_pages(&state, 2, day(11), b"the newer");
+        damage_page(&damaged, size);
+        let replaced = at_start(&state, day(12)).unwrap().unwrap();
         assert_eq!(
             replaced.snapshot.as_deref(),
-            Some("state-2026-12-11T00-00-00Z.db")
+            Some("state-000001-2026-12-11T00-00-00Z.db")
         );
         assert_eq!(
             marker(&state.join(STATE_DATABASE)).as_deref(),
-            Some(&b"of the tenth"[..])
+            Some(&b"the older"[..])
         );
-        assert!(ahead.exists());
-
-        let state = folder("recovered-only-ahead");
-        damaged_with_log(&state);
-        let damaged = snapshot(&state, day(10), b"of the tenth");
-        let size = with_pages(&damaged, b"of the tenth");
-        damage_page(&damaged, size);
-        snapshot(&state, day(200), b"ahead");
-        let replaced = at_start(&state, day(11)).unwrap().unwrap();
-        assert_eq!(
-            replaced.snapshot.as_deref(),
-            Some("state-2027-06-19T00-00-00Z.db")
-        );
-        assert!(!damaged.exists(), "a damaged snapshot is deleted");
-        // Checking a snapshot leaves nothing beside it.
         assert_eq!(
             names(&state.join(FOLDER)),
-            ["state-2027-06-19T00-00-00Z.db"]
+            [
+                "state-000001-2026-12-11T00-00-00Z.db",
+                "state-000002-2026-12-12T00-00-00Z.db",
+            ]
+        );
+        assert_eq!(
+            replaced.kept_as,
+            "state-damaged-000003-2026-12-13T00-00-00Z.db"
+        );
+    }
+
+    /// The snapshots of a node taken daily, numbered 1 to `count`, the newest at `newest`, each a day after the one
+    /// before, each with its number as its marker.
+    fn daily(state: &Path, count: u64, newest: SystemTime) -> Vec<PathBuf> {
+        (1..=count)
+            .map(|number| {
+                let at = newest - DAY * u32::try_from(count - number).unwrap();
+                snapshot(state, number, at, number.to_string().as_bytes())
+            })
+            .collect()
+    }
+
+    /// A board without a clock of its own starts after a power cut from the time it last kept, which can be before the
+    /// newest snapshot was taken. That snapshot is the newest still: the node starts from it, and the snapshot it takes
+    /// at once keeps it.
+    #[test]
+    fn a_snapshot_taken_before_the_clock_went_back_is_the_newest() {
+        let state = folder("clock-back");
+        let taken = daily(
+            &state,
+            KEPT as u64,
+            day(7) + Duration::from_secs(3 * 60 * 60),
+        );
+        damaged_with_log(&state);
+        // The clock resumes two hours before the newest snapshot was taken.
+        let now = day(7) + Duration::from_secs(60 * 60);
+        let replaced = at_start(&state, now).unwrap().unwrap();
+        assert_eq!(
+            replaced.snapshot.as_deref(),
+            Some("state-000007-2026-12-08T03-00-00Z.db")
+        );
+        assert_eq!(
+            marker(&state.join(STATE_DATABASE)).as_deref(),
+            Some(&b"7"[..])
+        );
+        let mut keeping = Keeping::new(&state, true);
+        keeping.look(now + LOOK, Instant::now());
+        assert!(taken[KEPT - 1].exists(), "the newest is kept");
+        assert!(!taken[0].exists(), "the oldest goes");
+        assert_eq!(super::taken(&state.join(FOLDER)).unwrap().len(), KEPT);
+    }
+
+    /// A clock that reads 1970, as on a board that never kept the time, changes neither the snapshot the node starts
+    /// from nor those it keeps; it takes one at once, and the next a day later by that clock.
+    #[test]
+    fn the_snapshots_keep_their_order_with_the_clock_at_1970() {
+        let state = folder("clock-1970");
+        let taken = daily(&state, 3, day(3));
+        damaged_with_log(&state);
+        let now = SystemTime::UNIX_EPOCH;
+        let replaced = at_start(&state, now).unwrap().unwrap();
+        assert_eq!(
+            replaced.snapshot.as_deref(),
+            Some("state-000003-2026-12-04T00-00-00Z.db")
+        );
+        let mut keeping = Keeping::new(&state, true);
+        let instant = Instant::now();
+        keeping.look(now + LOOK, instant);
+        keeping.look(now + LOOK * 2, instant + LOOK);
+        assert!(keeping.daily.failed.is_none());
+        let folder = state.join(FOLDER);
+        let listed = super::taken(&folder).unwrap();
+        let newest = newest_first(&listed).next().unwrap();
+        assert_eq!(
+            newest.file_name().unwrap(),
+            "state-000005-1970-01-01T00-00-10Z.db"
+        );
+        assert_eq!(listed.len(), 4);
+        assert!(taken.iter().all(|path| path.exists()));
+    }
+
+    /// Snapshots taken while the clock was a year ahead are the newest still once it is right: the node takes one at
+    /// once named by the right clock, deletes the oldest by number, and starts from the newest.
+    #[test]
+    fn the_snapshots_keep_their_order_with_the_clock_a_year_ahead() {
+        let state = folder("clock-ahead");
+        database(&state.join(STATE_DATABASE), b"the state");
+        let ahead = daily(&state, KEPT as u64, day(372));
+        let mut keeping = Keeping::new(&state, false);
+        let now = day(8);
+        keeping.look(now, Instant::now());
+        let folder = state.join(FOLDER);
+        let listed = super::taken(&folder).unwrap();
+        assert_eq!(listed.len(), KEPT);
+        assert_eq!(
+            newest_first(&listed).next().unwrap().file_name().unwrap(),
+            "state-000008-2026-12-09T00-00-00Z.db"
+        );
+        assert!(!ahead[0].exists() && ahead[1..].iter().all(|path| path.exists()));
+        // At the next look the new one is the newest, and ten seconds old: none is due.
+        keeping.look(now + LOOK, Instant::now());
+        assert_eq!(super::taken(&folder).unwrap().len(), KEPT);
+
+        drop(keeping);
+        damaged_with_log(&state);
+        let replaced = at_start(&state, now + DAY).unwrap().unwrap();
+        assert_eq!(
+            replaced.snapshot.as_deref(),
+            Some("state-000008-2026-12-09T00-00-00Z.db")
         );
     }
 
@@ -1188,7 +1372,7 @@ mod tests {
         use jukelet_core::identifiers::{COLLECTION, KEY};
         let state = folder("recovered-marked");
         damaged_with_log(&state);
-        let snapshot = snapshot(&state, day(10), b"of the tenth");
+        let snapshot = snapshot(&state, 1, day(10), b"of the tenth");
         at_start(&state, day(11)).unwrap().unwrap();
         let reserved = SqliteStore::open(state.join(STATE_DATABASE))
             .unwrap()
@@ -1215,7 +1399,7 @@ mod tests {
                 let state = folder(&format!("stopped-{with_snapshot}-{until:?}"));
                 let (database, log) = damaged_with_log(&state);
                 if with_snapshot {
-                    snapshot(&state, day(10), b"of the tenth");
+                    snapshot(&state, 1, day(10), b"of the tenth");
                 }
                 let in_place = state.join(STATE_DATABASE);
                 let damage = storage::damage(&in_place).unwrap().unwrap();
@@ -1234,7 +1418,10 @@ mod tests {
                 assert_eq!(std::fs::read(&kept).unwrap(), database, "{until:?}");
                 let kept_log = std::fs::read(backup::beside(&kept, "-wal")).unwrap();
                 assert_eq!(kept_log, log, "{until:?}");
-                assert!(!backup::beside(&in_place, "-wal").exists(), "{until:?}");
+                // The damaged log is not beside the database in place: at most the empty one that the check of it
+                // made, as SQLite makes one for a reader of a database that keeps a log.
+                let beside = std::fs::read(backup::beside(&in_place, "-wal")).unwrap_or_default();
+                assert!(beside.is_empty(), "{until:?}");
                 match with_snapshot {
                     true => assert_eq!(
                         marker(&in_place).as_deref(),
@@ -1251,12 +1438,43 @@ mod tests {
         }
     }
 
-    /// The node keeps the newest damaged databases, each with its log, and deletes older ones as it keeps a new one.
+    /// A replacement that a power cut stopped is finished at the next start, and the database it put in place is
+    /// checked: one that is damaged too is replaced in turn.
+    #[test]
+    fn a_replacement_finished_at_the_start_is_checked_too() {
+        let state = folder("finished-checked");
+        damaged_with_log(&state);
+        snapshot_of_pages(&state, 1, day(10), b"of the tenth");
+        let in_place = state.join(STATE_DATABASE);
+        let damage = storage::damage(&in_place).unwrap().unwrap();
+        let decided = replace_damaged(&state, damage, day(11), Step::Decided).unwrap();
+        // The copy, whole when it was decided, is damaged by the time the node starts again.
+        let copy = backup::beside(&in_place, ".restored");
+        let page: i64 = rusqlite::Connection::open(&copy)
+            .unwrap()
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .unwrap();
+        damage_page(&copy, page.try_into().unwrap());
+
+        let again = at_start(&state, day(12)).unwrap().unwrap();
+        assert_ne!(again.kept_as, decided.kept_as);
+        assert_eq!(again.snapshot, decided.snapshot);
+        assert!(state.join(&decided.kept_as).exists());
+        assert!(state.join(&again.kept_as).exists());
+        assert_eq!(storage::damage(&in_place).unwrap(), None);
+        assert_eq!(marker(&in_place).as_deref(), Some(&b"of the tenth"[..]));
+        assert_eq!(replaced(&state), Some(again));
+    }
+
+    /// The node keeps the newest damaged databases by their numbers, whatever the moments in their names, each with its
+    /// log, and deletes older ones as it keeps a new one.
     #[test]
     fn the_newest_damaged_databases_are_kept() {
         let state = folder("damaged-kept");
-        for days in 1..=KEPT_DAMAGED as u64 {
-            let older = state.join(name(day(days), None).replacen(NAMED, DAMAGED, 1));
+        for number in 1..=KEPT_DAMAGED as u64 {
+            // Named after moments still to come.
+            let older =
+                state.join(name(number, day(30 + number), None).replacen(NAMED, DAMAGED, 1));
             std::fs::write(&older, "damaged").unwrap();
             std::fs::write(backup::beside(&older, "-wal"), "its log").unwrap();
         }
@@ -1268,12 +1486,12 @@ mod tests {
         assert_eq!(
             kept,
             [
-                "state-damaged-2026-12-03T00-00-00Z.db",
-                "state-damaged-2026-12-03T00-00-00Z.db-wal",
-                "state-damaged-2026-12-04T00-00-00Z.db",
-                "state-damaged-2026-12-04T00-00-00Z.db-wal",
-                "state-damaged-2026-12-11T00-00-00Z.db",
-                "state-damaged-2026-12-11T00-00-00Z.db-wal",
+                "state-damaged-000002-2027-01-02T00-00-00Z.db",
+                "state-damaged-000002-2027-01-02T00-00-00Z.db-wal",
+                "state-damaged-000003-2027-01-03T00-00-00Z.db",
+                "state-damaged-000003-2027-01-03T00-00-00Z.db-wal",
+                "state-damaged-000004-2026-12-11T00-00-00Z.db",
+                "state-damaged-000004-2026-12-11T00-00-00Z.db-wal",
             ]
         );
     }
@@ -1318,11 +1536,45 @@ mod tests {
         let state = folder("at-once");
         let database_path = state.join(STATE_DATABASE);
         database(&database_path, b"one");
-        snapshot(&state, day(1), b"one");
+        snapshot(&state, 1, day(1), b"one");
         let mut keeping = Keeping::new(&state, true);
         keeping.look(day(1) + LOOK, Instant::now());
         assert_eq!(taken(&state.join(FOLDER)).unwrap().len(), 2);
         keeping.look(day(1) + LOOK + LOOK, Instant::now());
         assert_eq!(taken(&state.join(FOLDER)).unwrap().len(), 2);
+    }
+
+    /// A replacement that a deletion owes and that cannot be made is tried again after a minute, and then after twice as
+    /// long each time, up to an hour; a replacement made starts again from a minute.
+    #[test]
+    fn an_owed_replacement_that_cannot_be_made_is_tried_less_and_less_often() {
+        let state = folder("owed-less-often");
+        let database_path = state.join(STATE_DATABASE);
+        database(&database_path, b"before");
+        (SqliteStore::open(&database_path).unwrap())
+            .apply(vec![Write::Put {
+                collection: storage::SNAPSHOTS_OWED.into(),
+                key: "made-up-deletion".into(),
+                value: Vec::new(),
+            }])
+            .unwrap();
+        // A file where the folder of the snapshots would be.
+        std::fs::write(state.join(FOLDER), "in the way").unwrap();
+        let mut keeping = Keeping::new(&state, false);
+        let mut instant = Instant::now();
+        let mut waits = Vec::new();
+        for _ in 0..8 {
+            keeping.look(day(1), instant);
+            let again = keeping.owed.again.unwrap();
+            waits.push((again - instant).as_secs() / 60);
+            assert!(!keeping.owed.due(again - LOOK));
+            instant = again;
+        }
+        assert_eq!(waits, [1, 2, 4, 8, 16, 32, 60, 60]);
+
+        std::fs::remove_file(state.join(FOLDER)).unwrap();
+        keeping.look(day(1), instant);
+        assert!(keeping.owed.failed.is_none() && keeping.owed.due(instant));
+        assert_eq!(taken(&state.join(FOLDER)).unwrap().len(), 1);
     }
 }

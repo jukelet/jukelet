@@ -44,19 +44,25 @@ owner only.
 ## Snapshots the node takes
 
 A node with a state folder also copies `state.db` by itself into `backups/` in that folder: when it starts with no copy
-there, at once after it replaced a damaged `state.db`, and then once a day while it runs. It keeps the newest seven,
-named after the moment in UTC, such as `state-2026-12-01T03-00-00Z.db`, and readable by the node's account only. They
-are on the same disk as the state, so they do not replace the copies above, but `jukeletd restore --from` puts one back
-as it puts back a backup.
+there, at once after it replaced a damaged `state.db`, and then once a day while it runs. Each copy has a number, one
+past the copies before, and the moment it was taken in UTC, such as `state-000042-2026-12-01T03-00-00Z.db`. The
+highest number is the newest, also when the system's clock was wrong. The node keeps the newest seven, readable by the
+node's account only. While the disk has less space free than `state.db` takes, it takes none, says so in its log and
+tries again later. The copies are on the same disk as the state, so they do not replace the copies above, but
+`jukeletd restore --from` puts one back as it puts back a backup.
 
 When the node starts and finds `state.db` damaged, it keeps the damaged file in the state folder as
-`state-damaged-<moment>.db`, with its log as `state-damaged-<moment>.db-wal` when it had one, and starts from the
-newest snapshot that is whole: what the household did since that snapshot is lost. A snapshot that is damaged too is
-deleted. With none that is whole, it starts from a new state, without progress, favourites or counters; PINs,
-passwords and sign-ins are in `identity.json` and stay. It says so in its log, and `jukeletd query node.overview` shows
-it under `state-replaced`, also after the node starts again, until you delete `state-replaced.json` from the state
-folder. The node keeps the newest three damaged files. They hold the household's state as well: delete them once
-nobody needs to look at them.
+`state-damaged-<number>-<moment>.db`, with its log as `state-damaged-<number>-<moment>.db-wal` when it had one. It
+starts from the newest snapshot that passes the check: what the household did since that snapshot is lost. A snapshot
+that does not pass is left, and goes in its turn as newer ones are taken. With none that passes, the node starts from a
+new state, without progress, favourites or counters; PINs, passwords and sign-ins are in `identity.json` and stay. It
+says so in its log, and `jukeletd query node.overview` shows it under `state-replaced` until you delete
+`state-replaced.json` from the state folder and the node starts again. The node keeps the newest three damaged files.
+They hold the household's state as well: delete them once nobody needs to look at them.
+
+When the disk cannot give the node a part of `state.db`, as a worn memory card may fail to, the node does not start,
+changes nothing and says in its log that the state database could not be read. Copy the state folder to a disk that
+works, or put a backup back on one.
 
 ## Exporting the state
 

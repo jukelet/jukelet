@@ -859,7 +859,7 @@
                 "type": "null"
               }
             ],
-            "description": "How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as\nthe file `state-replaced.json` in its state folder says until someone deletes it; none when there is no such\nfile."
+            "description": "How the node last replaced its state database at a start, when SQLite's check found it damaged (ADR 0006), as\nthe file `state-replaced.json` in its state folder said when the node started; none when there was no such file.\nSomeone who deletes the file to clear it sees it gone once the node starts again."
           },
           "station-details": {
             "default": [],
