@@ -677,7 +677,8 @@ fn a_restore_refuses_a_copy_it_cannot_take_and_changes_nothing() {
     assert_eq!(half.status.code(), Some(1), "{}", said(&half));
     let told = said(&half);
     assert!(
-        told.contains("is now that of") && told.contains("the identity data cannot be put back"),
+        told.contains("is now that of")
+            && told.contains(". The identity data cannot be put back: "),
         "{told}"
     );
     assert_eq!(
