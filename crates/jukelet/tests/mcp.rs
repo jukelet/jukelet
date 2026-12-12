@@ -585,3 +585,162 @@ fn an_assistant_presses_no_digit_of_a_pin() {
         "family"
     );
 }
+
+/// Sends a command to the node at `node` as this machine's local caller, which may do what an assistant is not
+/// offered; its answer's status line.
+fn command(node: &str, name: &str, body: &Value) -> String {
+    let body = body.to_string();
+    let mut stream = std::net::TcpStream::connect(node).unwrap();
+    write!(
+        stream,
+        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {node}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer.lines().next().unwrap_or_default().to_owned()
+}
+
+/// F-PRF-3, C-04: while a private profile listens, an assistant is told `private` for it and for the owner of what it
+/// plays, not what plays, and nothing about it that it asks for by its key, in the words it gets for a key the
+/// household does not have. What a profile a station offers has is given as before.
+#[test]
+fn an_assistant_is_not_told_about_a_private_profile() {
+    let household = HOUSEHOLD
+        .replacen(
+            "  family: { name: Family, home: stories }\n",
+            "  family: { name: Family, home: stories }\n  mia: { name: Mia, home: stories }\n  \
+               dad: { name: Dad, home: stories, visibility: private }\n",
+            1,
+        )
+        .replacen(
+            "    default-profile: family\n",
+            "    default-profile: family\n    selectable-profiles: [family, mia]\n",
+            1,
+        );
+    let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), move |_| {
+        let config = jukelet_host::config::parse(&household, "home.yaml").expect("valid");
+        let node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
+        Ok((
+            node,
+            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
+        ))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    assert!(
+        command(
+            &node,
+            "station.switch-profile",
+            &json!({ "station": "demo", "profile": "dad" })
+        )
+        .contains("200"),
+        "the local caller makes the private profile active"
+    );
+    let call = |id: u64, name: &str, arguments: Value| {
+        modern(
+            id,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    let spoken = speak(
+        &node,
+        &[
+            call(1, "surface_press", json!({ "surface": "deck", "key": 0 })),
+            call(2, "station_profile", json!({ "station": "demo" })),
+            call(
+                3,
+                "playback_now-playing",
+                json!({ "output": "browser/tab" }),
+            ),
+            call(4, "rules_explain", json!({})),
+            call(5, "profile_favourites", json!({ "profile": "dad" })),
+            call(6, "profile_favourites", json!({ "profile": "nobody" })),
+            call(7, "profile_favourites", json!({ "profile": "mia" })),
+            modern(
+                8,
+                "resources/read",
+                json!({ "uri": "jukelet://queries/station.profile?station=demo" }),
+            ),
+        ],
+    );
+    assert_eq!((spoken.code, spoken.said.as_str()), (Some(0), ""));
+    let answer = |id| {
+        let (text, failed) = spoken.tool(id);
+        assert!(!failed, "{id}: {text}");
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    assert_eq!(spoken.tool(1), ("done".into(), false));
+    let profiles = answer(2);
+    assert_eq!(
+        profiles["active"],
+        json!({ "key": "private", "name": "private" })
+    );
+    assert_eq!(
+        profiles["selectable"],
+        json!([{ "key": "family", "name": "Family" }, { "key": "mia", "name": "Mia" }])
+    );
+    let playing = answer(3);
+    assert_eq!(playing["now"]["owner"], "private");
+    assert!(playing["now"]["state"].is_string(), "{playing}");
+    for withheld in ["item", "title", "stream"] {
+        assert!(playing["now"].get(withheld).is_none(), "{playing}");
+    }
+    let (said, failed) = spoken.tool(4);
+    assert!(failed && said.contains("private profile"), "{said}");
+    // A private key and a key the household does not have are answered alike.
+    let (dads, failed) = spoken.tool(5);
+    assert!(failed, "{dads}");
+    assert_eq!(spoken.tool(6), (dads.clone(), true));
+    assert!(!dads.contains("dad") && !dads.contains("Dad"), "{dads}");
+    assert_eq!(answer(7)["profile"], "mia");
+    let read = &spoken.to(8)["result"]["contents"][0]["text"];
+    let read: Value = serde_json::from_str(read.as_str().unwrap()).unwrap();
+    assert_eq!(read["active"]["key"], "private");
+
+    // A switch does not stop what plays: the private profile's session goes on after the station is the family's
+    // again, as it does after a private profile returns by itself, and it is still not named.
+    assert!(
+        command(
+            &node,
+            "station.switch-profile",
+            &json!({ "station": "demo", "profile": "family" })
+        )
+        .contains("200"),
+        "the local caller makes the family active again"
+    );
+    let after = speak(
+        &node,
+        &[
+            call(1, "station_profile", json!({ "station": "demo" })),
+            call(
+                2,
+                "playback_now-playing",
+                json!({ "output": "browser/tab" }),
+            ),
+        ],
+    );
+    server.stop();
+    assert_eq!((after.code, after.said.as_str()), (Some(0), ""));
+    let (profiles, failed) = after.tool(1);
+    assert!(!failed, "{profiles}");
+    let profiles: Value = serde_json::from_str(&profiles).unwrap();
+    assert_eq!(profiles["active"]["key"], "family");
+    let (playing, failed) = after.tool(2);
+    assert!(!failed, "{playing}");
+    let playing: Value = serde_json::from_str(&playing).unwrap();
+    assert_eq!(
+        (&playing["now"]["owner"], playing["now"].get("title")),
+        (&json!("private"), None),
+        "{playing}"
+    );
+
+    // Nothing the assistant was given names the private profile.
+    for message in spoken.messages.iter().chain(&after.messages) {
+        let text = message.to_string();
+        assert!(!text.contains("\"dad\"") && !text.contains("Dad"), "{text}");
+    }
+}

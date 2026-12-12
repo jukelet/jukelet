@@ -43,6 +43,10 @@ Rules and limits refuse a press as they refuse a finger's. A PIN is for a person
 that asks for a profile's PIN, the command presses none of its keys and tells the assistant why. It looks at the
 screen just before each press, so a person who opens the PIN screen in that moment is not seen.
 
+A private profile stays private: the command calls it `private` where the node names it, says of what it plays only
+that it plays or is paused, and answers nothing about a profile that no station offers, in the same words whether the
+profile is private or the household has none of that name. A surface still shows what its device shows.
+
 The rest is not offered: changing the configuration, reading what it overrides, setting the node up, managing or
 listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit. An assistant that
 asks for one is told why, and the node is not asked. [MCP tools](../reference/mcp-tools.md) lists every tool, and
