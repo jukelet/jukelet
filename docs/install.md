@@ -193,7 +193,8 @@ sudo systemctl restart jukelet
 ```
 
 A user who lost the password, the administrator too, is given a new one the same way, over SSH; the running node takes
-it at once, without a restart. There is no other way back to a lost password:
+it at once, without a restart, and its [audit trail](run/audit.md) records it. There is no other way back to a lost
+password:
 
 ```sh
 sudo -u jukelet jukeletd user password <name> --state /var/lib/jukelet
