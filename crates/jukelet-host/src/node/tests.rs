@@ -1518,8 +1518,16 @@ fn an_integration_follows_the_node_and_is_answered() {
                 "account.notices",
                 "Permission not-for-integrations".into()
             ),
-            (5, "playback.volume", "Validation no-such-operation".into()),
-            (6, "station.profile", "Validation no-such-operation".into()),
+            (
+                5,
+                "playback.volume",
+                "Permission not-for-integrations".into()
+            ),
+            (
+                6,
+                "station.profile",
+                "Permission not-for-integrations".into()
+            ),
             (7, "station.profile", "Validation malformed".into()),
         ]
     );
@@ -1533,7 +1541,7 @@ fn an_integration_follows_the_node_and_is_answered() {
 }
 
 /// Every operation the API documents is performed by its name, and none of another kind. An integration may ask only
-/// the operations it is allowed, and is refused every other with `permission`, also one the API adds later.
+/// the operations it is allowed, and is refused every other name with `permission`, also one the API adds later.
 #[test]
 fn every_operation_of_the_api_is_performed_by_its_name() {
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
@@ -1556,7 +1564,7 @@ fn every_operation_of_the_api_is_performed_by_its_name() {
             _ => panic!("'{name}' is either read for an integration or refused to it: {asked:?}"),
         }
         let asked = reason(node.operate_for_integration(&bridge, other, name, "{}"));
-        assert_eq!(asked.as_deref(), Some("no-such-operation"), "'{name}'");
+        assert_eq!(asked.as_deref(), Some("not-for-integrations"), "'{name}'");
         // The operations of users and of the setup are the server's.
         if name.starts_with("user.") || name.starts_with("setup.") {
             continue;
@@ -1624,9 +1632,10 @@ fn with_private_profiles(folder: &std::path::Path) -> (Node, Simulated) {
     (node, plugins)
 }
 
-/// An integration may not switch to a private profile or one that asks for a PIN, nor ask what is not playback
-/// control or a station's state; what it may ask shows nothing of a private profile (NF-PRIV-1). A profile is
-/// private as the configuration says, not because a user owns it.
+/// An integration may not switch to a profile that asks for a PIN, nor ask what is not playback control or a station's
+/// state, and nothing it may ask shows a private profile (NF-PRIV-1): a switch to one is refused as one to a profile
+/// the household does not have, and a station in one, or out of one, is answered the same fixed way, which names
+/// nothing. A profile is private as the configuration says, not because a user owns it.
 #[test]
 fn an_integration_is_refused_what_a_household_keeps_to_itself() {
     let folder = scratch("integration-refused");
@@ -1649,12 +1658,22 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
         &switch("kids"),
     ));
     assert!(said.contains("asks for its PIN"), "{said}");
-    let said = refused(ask(
-        Kind::Command,
-        "station.switch-profile",
-        &switch("secret"),
-    ));
-    assert!(said.contains("is private"), "{said}");
+    // A private profile's key is answered as a key the household does not have.
+    let private = ask(Kind::Command, "station.switch-profile", &switch("secret"));
+    let unknown = ask(Kind::Command, "station.switch-profile", &switch("nobody"));
+    assert_eq!(
+        private.map_err(|(kind, reason, message)| (
+            kind,
+            reason,
+            message.replace("secret", "nobody")
+        )),
+        unknown
+    );
+    assert_eq!(
+        unknown.unwrap_err().1,
+        "not-selectable",
+        "refused as the station refuses a profile it does not offer"
+    );
     for (kind, name, input) in [
         (Kind::Command, "counters.reset", r#"{"counter":"a"}"#),
         (
@@ -1690,7 +1709,7 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
         .is_ok()
     );
     // While the private profile is active, which no user owns, the station's profile and what its output plays are
-    // not said.
+    // not shown, the station is not switched out of it, and each is answered alike.
     let secret = jukelet_api::station::SwitchProfile {
         station: "home".parse().unwrap(),
         profile: "secret".parse().unwrap(),
@@ -1700,13 +1719,38 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
         node.operate_for_integration(&bridge, kind, name, input)
             .map_err(|error| (error.kind, error.reason.unwrap_or_default(), error.message))
     };
-    refused(ask(Kind::Query, "station.profile", r#"{"station":"home"}"#));
-    refused(ask(
-        Kind::Query,
-        "playback.now-playing",
-        r#"{"output":"room/speaker"}"#,
+    let not_shown = Err((
+        ErrorKind::Permission,
+        "not-shown".to_string(),
+        "not shown to an integration now".to_string(),
     ));
+    assert_eq!(
+        ask(Kind::Query, "station.profile", r#"{"station":"home"}"#),
+        not_shown
+    );
+    assert_eq!(
+        ask(
+            Kind::Query,
+            "playback.now-playing",
+            r#"{"output":"room/speaker"}"#
+        ),
+        not_shown
+    );
+    for profile in ["everyone", "mum", "nobody"] {
+        assert_eq!(
+            ask(Kind::Command, "station.switch-profile", &switch(profile)),
+            not_shown
+        );
+    }
     assert!(ask(Kind::Query, "station.mode", r#"{"station":"home"}"#).is_ok());
+    let query = jukelet_api::station::Profile {
+        station: "home".parse().unwrap(),
+    };
+    let active = node
+        .station_profile(&Caller::local(), &query)
+        .unwrap()
+        .active;
+    assert_eq!(active.key.to_string(), "secret");
 }
 
 /// The audit trail names an integration by its key, apart from whoever uses the node's own machine.

@@ -2,7 +2,7 @@
 //! the plugin contract (contract 0.17). The HTTP server reads each operation's input itself, from a command's body or
 //! a query's parameters; both end in the same methods of the node.
 
-use super::{Node, output_key};
+use super::{Node, api, output_key};
 use crate::caller::Caller;
 use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::audit;
@@ -19,7 +19,7 @@ use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
 use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::surface::{Press, Screen};
-use jukelet_api::{Kind, Operation, document};
+use jukelet_api::{Kind, Operation};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::screen::ScreenId;
 use serde::Serialize;
@@ -27,10 +27,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 /// The operations an integration may ask: a press on a surface that does not ask for a PIN, playback control, a
-/// switch to a profile that is neither private nor asks for a PIN, and the queries of a station's state that show
-/// nothing of a private profile.
-/// Whoever reaches an integration's service reaches these, as anyone with access to a home automation system's broker;
-/// every other operation of the API, also one added later, is refused to an integration until it is added here.
+/// switch between public profiles that ask for no PIN, and the queries of a station's state, which show nothing of a
+/// private profile. Whoever reaches an integration's service reaches these, as anyone with access to a home automation
+/// system's broker; every other name, an operation of the API or not, also one added later, is refused to an
+/// integration until it is added here.
 const FOR_INTEGRATIONS: [(Kind, &str); 7] = [
     (Kind::Command, Press::NAME),
     (Kind::Command, Stop::NAME),
@@ -50,12 +50,24 @@ fn not_for_integrations(message: String) -> Error {
     }
 }
 
+/// What an integration is answered of a station whose active profile is private, or of an output that plays a private
+/// profile's session: the same, whichever profile and station or output it is, so that it names nothing (F-PRF-3,
+/// NF-PRIV-1).
+fn not_shown() -> Error {
+    Error {
+        kind: ErrorKind::Permission,
+        message: "not shown to an integration now".into(),
+        reason: Some("not-shown".into()),
+    }
+}
+
 impl Node {
     /// Performs the operation of the API with this name and kind for the integration `integration`, with its input
     /// as JSON, as [`Caller::integration`]; the answer is the operation's output as JSON, `null` for a command that
-    /// returns nothing, or the API's error. An operation that is not one of [`FOR_INTEGRATIONS`] is refused with
-    /// `permission`, and so is a switch to a private profile or one that asks for a PIN, and a query of a station or
-    /// an output where a private profile is active.
+    /// returns nothing, or the API's error. A name that is not one of [`FOR_INTEGRATIONS`] is refused with
+    /// `permission`, and so is a switch to a profile that asks for a PIN. A private profile is not shown: a switch to
+    /// one is refused as one to a profile the household does not have, and a station whose active profile is private,
+    /// or an output that plays a private profile's session, is answered [`not_shown`].
     pub fn operate_for_integration(
         &mut self,
         integration: &ConfigKey,
@@ -65,13 +77,9 @@ impl Node {
     ) -> Result<Value, Error> {
         let caller = Caller::integration(integration.clone());
         if !FOR_INTEGRATIONS.contains(&(kind, name)) {
-            if document::names().contains(&(name, kind)) {
-                return Err(not_for_integrations(format!(
-                    "an integration may not ask '{name}'"
-                )));
-            }
-            // A name the API does not have, or not of that kind, is refused as for anyone.
-            return self.operate(&caller, kind, name, input);
+            return Err(not_for_integrations(format!(
+                "an integration may not ask '{name}'"
+            )));
         }
         match (kind, name) {
             (Kind::Command, Press::NAME) => {
@@ -99,16 +107,19 @@ impl Node {
             }
             (Kind::Command, SwitchProfile::NAME) => {
                 let switch: SwitchProfile = read(input)?;
+                self.station(&switch.station)?;
+                // A station is not taken out of a private profile either, which a device may not leave unless the
+                // profile allows it, and whose being active is not shown.
+                if self.private_active(&switch.station) {
+                    return Err(not_shown());
+                }
                 let profile = self.core.profile(&switch.profile);
+                if profile.is_some_and(|profile| profile.private) {
+                    return Err(api::not_selectable(&switch));
+                }
                 if profile.is_some_and(|profile| profile.pin) {
                     return Err(not_for_integrations(format!(
                         "the profile '{}' asks for its PIN, and an integration may not switch to it",
-                        switch.profile
-                    )));
-                }
-                if profile.is_some_and(|profile| profile.private) {
-                    return Err(not_for_integrations(format!(
-                        "the profile '{}' is private, and an integration may not switch to it",
                         switch.profile
                     )));
                 }
@@ -119,28 +130,25 @@ impl Node {
                 // The station offers no private profile, so only the active one can be private.
                 let profiles = self.station_profile(&caller, &query)?;
                 if self.is_private(&profiles.active.key) {
-                    return Err(not_for_integrations(format!(
-                        "a private profile is active on the station '{}'",
-                        query.station
-                    )));
+                    return Err(not_shown());
                 }
                 Ok(json(profiles))
             }
             (Kind::Query, NowPlaying::NAME) => {
                 let query: NowPlaying = read(input)?;
+                let playing = self.now_playing(&caller, &query)?;
+                // A private profile's session plays on after its station has left the profile: its owner is checked
+                // apart from the profiles active on the output's stations.
+                let owner = (playing.now.as_ref()).and_then(|now| now.owner.as_ref());
                 let private_there = (self.config.stations.iter())
                     .filter(|station| {
                         output_key(&station.output, &station.device).as_ref() == Some(&query.output)
                     })
-                    .filter_map(|station| self.core.active_profile(&station.key))
-                    .any(|profile| profile.private);
-                if private_there {
-                    return Err(not_for_integrations(format!(
-                        "a private profile is active on a station of the output '{}'",
-                        query.output
-                    )));
+                    .any(|station| self.private_active(&station.key));
+                if private_there || owner.is_some_and(|owner| self.is_private(owner)) {
+                    return Err(not_shown());
                 }
-                self.now_playing(&caller, &query).map(json)
+                Ok(json(playing))
             }
             _ => self.operate(&caller, kind, name, input),
         }
@@ -150,6 +158,11 @@ impl Node {
     /// so.
     fn is_private(&self, key: &ConfigKey) -> bool {
         (self.core.profile(key)).is_some_and(|profile| profile.private)
+    }
+
+    /// Whether the active profile of the station `station` is private.
+    fn private_active(&self, station: &ConfigKey) -> bool {
+        (self.core.active_profile(station)).is_some_and(|profile| profile.private)
     }
 
     /// Performs the operation of the API with this name and kind, with its input as JSON, as `caller` asked for it;
