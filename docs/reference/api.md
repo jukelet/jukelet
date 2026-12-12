@@ -28,7 +28,10 @@ flowchart LR
 
 The API answers only senders of the local network (loopback, link-local, or a network of one of the machine's
 interfaces), only under the machine's address or a local name (one without a dot, or ending in `.local`, `.lan`,
-`.home`, `.home.arpa`, `.internal`, `.localhost`) at the node's port, and never a request that a proxy passed on.
+`.home`, `.home.arpa`, `.internal`, `.localhost`) at the node's port, and never a request that a proxy passed on. The
+network of an interface counts only when the interface is up and is no tunnel or VPN (point-to-point, as WireGuard,
+Tailscale or `utun`), and only up to a prefix of /8 for IPv4 and /48 for IPv6. The node's log names these networks when
+it starts.
 
 ## Signing in
 
