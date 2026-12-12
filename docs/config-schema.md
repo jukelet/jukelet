@@ -1302,8 +1302,9 @@ profiles:
   long as detail; a year counts as 365¼ days where one period is in days and the other in years.
 - Without `retention.detail`, detail is kept for 90 days on every device: the node does not know whether it runs as
   a full, a lite or an embedded node, for which ADR 0017 gives 90 days, 30 days and none.
-- The household's profile that the node makes, where `household.profile` names none, keeps what the household keeps,
-  as a profile that says nothing of history does.
+- The household's profile that the node makes, where `household.profile` names none, keeps no history and no
+  statistics (ADR 0014), also where the household keeps them; what plays for it is not recorded. A profile that
+  `household.profile` names, or one keyed `household`, is a profile of the household's and keeps what it says.
 - Where a profile's history is kept, the node notes when something it plays for the profile is first heard: the
   item and its title, the speaker, the station, what started it (a press on the device, the remote, a rule, or a
   queue that went on by itself) and the time. When the playing ends, is replaced or the node shuts down, it notes

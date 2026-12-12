@@ -105,9 +105,6 @@ pub struct Setup {
     /// of `profiles` or offered on a station, and otherwise the one the core makes ([`Profile::household`]). A key
     /// that is no profile of the household's counts as none.
     pub household_profile: Option<ConfigKey>,
-    /// The household's switches of history and statistics (ADR 0017), which the household's profile that the core
-    /// makes follows; off by default.
-    pub history: config::HistorySettings,
     /// The items that placements may refer to.
     pub items: Vec<Item>,
     /// The transformers this node runs, in its order of preference (ADR 0015).
@@ -1946,12 +1943,8 @@ pub const ANSWER_WITHIN_MS: u64 = 10_000;
 
 impl Core {
     pub fn new(setup: Setup) -> Self {
-        let (profiles, household) = household_profiles(
-            setup.profiles,
-            setup.household_profile,
-            &setup.stations,
-            &setup.history,
-        );
+        let (profiles, household) =
+            household_profiles(setup.profiles, setup.household_profile, &setup.stations);
         let stations = (setup.stations.into_iter())
             .map(|station| Station::new(station, &setup.screens, &setup.behaviours))
             .collect();
@@ -8373,10 +8366,9 @@ impl Core {
                     trees,
                     modes,
                     output_accounts,
-                    history,
                 } = *setup;
                 (self.profiles, self.household) =
-                    household_profiles(profiles, household_profile, &stations, &history);
+                    household_profiles(profiles, household_profile, &stations);
                 self.output_accounts = output_accounts;
                 self.counters.set(counters_of(&rules));
                 self.rules = rules;
@@ -9680,7 +9672,6 @@ fn household_profiles(
     mut profiles: BTreeMap<ConfigKey, Profile>,
     named: Option<ConfigKey>,
     stations: &[StationSetup],
-    history: &config::HistorySettings,
 ) -> (BTreeMap<ConfigKey, Profile>, ConfigKey) {
     for profile in stations
         .iter()
@@ -9691,11 +9682,9 @@ fn household_profiles(
     let household = match named.filter(|named| profiles.contains_key(named)) {
         Some(named) => named,
         None => {
-            let mut made = Profile::household();
-            // It keeps what the household keeps, as a profile that says nothing of it does.
-            if history.history {
-                made = made.keeping_history(history.statistics);
-            }
+            // It keeps no history and no statistics, also where the household keeps them (ADR 0014): what plays for
+            // nobody in particular is nobody's to look back on.
+            let made = Profile::household();
             let key = made.key.clone();
             profiles.entry(key.clone()).or_insert(made);
             key
