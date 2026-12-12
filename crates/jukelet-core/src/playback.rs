@@ -1359,11 +1359,14 @@ impl Playback {
     }
 
     /// Where the station's session is in its queue, moved by `by` items, with how long it has played since it
-    /// started, which may have been later on in the item: for the keys of next and previous. Nothing without a session or a queue, or past either end of the queue.
+    /// started, which may have been later on in the item: for the keys of next and previous. Nothing without a session
+    /// or a queue, or past either end of the queue. `pressed` says whether a person's press asks for it, whose mark
+    /// what it plays then carries (ADR 0043).
     pub(crate) fn step_queue(
         &self,
         output: &ConfigKey,
         by: isize,
+        pressed: bool,
     ) -> Option<(Following, Option<u64>)> {
         let session = self.session(output)?;
         let queue = session.queue.as_ref()?.moved(by)?;
@@ -1372,7 +1375,7 @@ impl Playback {
             surface: session.surface,
             whose: session.whose.clone(),
             queue,
-            pressed: true,
+            pressed,
         };
         let played = (session.position_ms).map(|at| at.saturating_sub(session.from_ms));
         Some((following, played))
