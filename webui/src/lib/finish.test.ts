@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "./api";
-import { answerAt, notCompleted, serviceSaid } from "./finish";
+import { answerAt, notCompleted, notFinished, serviceSaid } from "./finish";
 
 const at = (path: string) => {
   const url = new URL(path, "http://192.0.2.7:7878");
@@ -39,5 +39,9 @@ describe("the page a service sends a sign-in back to", () => {
     expect(notCompleted(new ApiError("permission", "the app was removed", "refused-by-service"))).toBe(
       "The service refused the sign-in: the app was removed.",
     );
+    expect(notFinished(new ApiError("validation", "not the answer", "not-the-answer"))).toContain(
+      "copy the whole address",
+    );
+    expect(notFinished(new ApiError("conflict", "answered", "answered"))).toContain("another answer");
   });
 });

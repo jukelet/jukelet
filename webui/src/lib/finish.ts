@@ -59,3 +59,11 @@ export function notCompleted(error: unknown): string {
         : `The sign-in could not be completed: ${error.message}.`;
   }
 }
+
+/** What a person reads when the address they pasted did not finish a sign-in. */
+export function notFinished(error: unknown): string {
+  return error instanceof ApiError && error.reason === "not-the-answer"
+    ? "That is not the address this sign-in waits for. After you agree at the service, copy the whole address from " +
+        "the browser's address bar, and paste it again."
+    : notCompleted(error);
+}

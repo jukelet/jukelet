@@ -4,7 +4,7 @@ import Accounts from "./Accounts.svelte";
 
 type Answer = [number, unknown];
 
-const overview = (signedIn: boolean, keeps = false) => ({
+const overview = (signedIn: boolean, keeps = false, redirect = "https://auth.jukelet.org/callback") => ({
   "default-output": "demo/browser",
   outputs: ["demo/browser"],
   surfaces: [],
@@ -14,11 +14,15 @@ const overview = (signedIn: boolean, keeps = false) => ({
     {
       source: "music",
       plugin: "spotify",
+      redirect,
       refuses: false,
       accounts: [{ account: "family", label: "The family's account", default: true, known: true, "signed-in": signedIn }],
     },
   ],
 });
+
+/** An address that the registered app of D357 sends the browser to, where nothing answers. */
+const LOOPBACK = "http://127.0.0.1:8721/jukelet";
 
 /** A node that answers each operation with what `answers` has for it, the last answer again once the others are used. */
 function node(answers: Record<string, Answer[]>) {
@@ -151,6 +155,90 @@ describe("the accounts at music services", () => {
     render(Accounts, { answer: "incomplete" });
     expect(await screen.findByText(/is incomplete, so no account was signed in/)).toBeTruthy();
     expect(sent(fetch, "account.sign-in.complete")).toEqual([]);
+  });
+
+  it("finishes the sign-in of a source with an address of its own by the address pasted back", async () => {
+    const open = "https://accounts.example/authorize?state=made-up";
+    const fetch = node({
+      "node.overview": [
+        [200, overview(false, false, LOOPBACK)],
+        [200, overview(true, false, LOOPBACK)],
+      ],
+      "account.notices": [[200, { notices: [] }]],
+      "account.sign-in.begin": [[200, { open, "bring-back": "redirected-address" }]],
+      "account.sign-in.finish": [
+        [400, { kind: "validation", message: "that is not what the sign-in waits for", reason: "not-the-answer" }],
+        [200, { state: "pending" }],
+        [200, { state: "signed-in", who: "Ada (made up)" }],
+      ],
+    });
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, origin: "http://192.0.2.7:7878", assign });
+    render(Accounts);
+    // The steps name the source's own address as the one to register.
+    expect(((await screen.findByLabelText(/Redirect URI/)) as HTMLInputElement).value).toBe(LOOPBACK);
+    expect(screen.getByText(/After you agree at Spotify, your browser ends there/)).toBeTruthy();
+
+    // The sign-in is begun without the page's origin, and the service's page opens in a tab of its own.
+    await fireEvent.click(screen.getByRole("button", { name: "Sign in The family's account" }));
+    const link = await screen.findByRole("link", { name: "Open Spotify's sign-in page" });
+    expect(link.getAttribute("href")).toBe(open);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(assign).not.toHaveBeenCalled();
+    expect(sent(fetch, "account.sign-in.begin")).toEqual([{ source: "music", account: "family" }]);
+
+    // What is not the answer is said, and the field stays for another try.
+    const field = screen.getByLabelText("Paste the address your browser ended at:");
+    await fireEvent.input(field, { target: { value: "made-up" } });
+    await fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    expect(await screen.findByText(/That is not the address this sign-in waits for/)).toBeTruthy();
+
+    // The whole address goes to the node, which checks its state there.
+    const back = `${LOOPBACK}?code=made-up&state=check`;
+    await fireEvent.input(field, { target: { value: ` ${back} ` } });
+    await fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+    expect(
+      await screen.findByText("The account “The family's account” of the source music is signed in as Ada (made up).",
+        undefined, { timeout: 3000 }),
+    ).toBeTruthy();
+    expect(sent(fetch, "account.sign-in.finish")).toEqual([
+      { source: "music", account: "family", answer: "made-up" },
+      { source: "music", account: "family", answer: back },
+      { source: "music", account: "family", answer: back },
+    ]);
+    expect(screen.queryByLabelText("Paste the address your browser ended at:")).toBeNull();
+    await waitFor(() => expect(screen.getByText("Signed in")).toBeTruthy());
+  });
+
+  it("begins again for the address to be pasted where the relay page would not send the browser back", async () => {
+    const open = "https://accounts.example/authorize?state=made-up";
+    const fetch = node({
+      "node.overview": [[200, overview(false)]],
+      "account.notices": [[200, { notices: [] }]],
+      "account.sign-in.begin": [
+        [400, { kind: "validation", message: "not an origin of a local network", reason: "origin-not-local" }],
+        [200, { open, "bring-back": "redirected-address" }],
+      ],
+    });
+    const assign = vi.fn();
+    vi.stubGlobal("location", {
+      ...window.location,
+      origin: "http://jukebox.example:7878",
+      host: "jukebox.example:7878",
+      assign,
+    });
+    render(Accounts);
+    await fireEvent.click(await screen.findByRole("button", { name: "Sign in The family's account" }));
+    expect(await screen.findByText(/this page is open at jukebox.example:7878/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Open Spotify's sign-in page" }).getAttribute("href")).toBe(open);
+    expect(screen.getByText(/relay page then shows the address to copy/)).toBeTruthy();
+    expect(screen.getByLabelText("Paste the address your browser ended at:")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(assign).not.toHaveBeenCalled();
+    expect(sent(fetch, "account.sign-in.begin")).toEqual([
+      { source: "music", account: "family", origin: "http://jukebox.example:7878" },
+      { source: "music", account: "family" },
+    ]);
   });
 
   it("names a signed-in account by its label when the sign-in completes before the accounts are read", async () => {
