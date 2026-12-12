@@ -46,8 +46,9 @@ own password stays signed in where it changed it. A session whose user may no lo
 for none, and its cookie away; signing in again says why. `session.status` says whom the node takes the caller for.
 
 Every command of a session sends the session's anti-forgery token, which `session.sign-in` and `session.status`
-answer, in the header `jukelet-anti-forgery`, and the node's own origin in `Origin`. A WebSocket of a session is
-opened from the node's own origin. Queries need the cookie only.
+answer, in the header `jukelet-anti-forgery`, and the node's own origin in `Origin`. `session.sign-in` and
+`setup.finish` send the origin only: a page may sign in while it does not know the session that another of its tabs
+began. A WebSocket of a session is opened from the node's own origin. Queries need the cookie only.
 
 A sign-in also sets the cookie `jukelet-device`, which names the browser as one the user signed in on: `HttpOnly`,
 `SameSite=Strict`, sent with `session.sign-in` only, for a year. The node keeps its hash with the names of the users

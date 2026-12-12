@@ -19,6 +19,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::session::{ANTI_FORGERY, COOKIE as SESSION_COOKIE, DEVICE_COOKIE, SessionSignIn};
+use jukelet_api::setup::FinishSetup;
 use jukelet_api::{Operation, VERSION};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -259,9 +260,13 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
     };
     if let (Some(token), Some(_)) = (&cookie, &session) {
         let upgrade = request.headers().contains_key(UPGRADE);
+        // A sign-in may come from a page that does not know the session the browser holds, as one another tab began,
+        // and so not its token: it comes from the node's own page all the same.
+        let signing_in = request.method() == Method::POST && signs_in(request.uri().path());
         // What a session sends of its own accord: a command with the token only its page reads, and the stream from
         // its page. Both name the page in `Origin`, which a browser always sends with them.
         let forged = match (request.method() == Method::POST, upgrade) {
+            (true, _) if signing_in => origin.is_none(),
             (true, _) => {
                 let sent =
                     (request.headers().get(ANTI_FORGERY)).and_then(|sent| sent.to_str().ok());
@@ -313,6 +318,13 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         }
     }
     response
+}
+
+/// Whether `path` is that of a command that signs a browser in: `session.sign-in`, or `setup.finish`, which signs in
+/// the first administrator.
+fn signs_in(path: &str) -> bool {
+    let command = |name| format!("/api/v{VERSION}/commands/{name}");
+    path == command(SessionSignIn::NAME) || path == command(FinishSetup::NAME)
 }
 
 /// The session of `token`, as the users have it now, read off the server's thread as it reads a file.
