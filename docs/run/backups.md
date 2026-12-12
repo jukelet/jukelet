@@ -55,9 +55,10 @@ deleted; while the disk has too little room for that copy (below), the older cop
 later. It does not replace the damaged files below.
 
 A copy needs as much space free on the disk as the parts of `state.db` that hold something, and 5 % of that and 10 MB
-more for the node's own writes; with less, the node takes none and tries again later. A copy that the node could not
-take is in its log and in `jukeletd query node.overview` under `snapshots-failed`, as `daily` or `after-deletion`, with
-why and since when, until a copy of that kind is taken.
+more for the node's own writes; with less, the node takes none and tries again later. A file system that does not say
+how much is free, as some served through FUSE, gets the copy tried. A copy that the node could not take is in its log
+and in `jukeletd query node.overview` under `snapshots-failed`, as `daily` or `after-deletion`, with why and since when,
+until a copy of that kind is taken.
 
 When the node starts and finds `state.db` damaged, it keeps the damaged file in the state folder as
 `state-damaged-<number>-<moment>.db`, with its log as `state-damaged-<number>-<moment>.db-wal` when it had one; when a

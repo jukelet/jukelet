@@ -96,12 +96,12 @@ history of a profile taken out of the configuration can be deleted the same way.
 - The node wipes the deleted plays from `state.db` once nothing plays and nobody has pressed a key for half a minute.
   Until then they may still be read from the file. A node that plays without a pause, or a `state.db` larger than
   256 MiB, waits for the next start. The wipe needs free space on the disk of the state folder for twice the data in
-  `state.db`; without it, or when a backup is being taken, the node tries again an hour later. While a wipe is owed,
-  `jukeletd query node.overview` says what it waits for under `purge-owed`. A node that could not keep SQLite's
-  temporary files in the state folder says so in its log when it starts, and does not wipe. If the system stopped the
-  node during a wipe, the next start does not wipe before the node is in use, but once it has run an hour and is idle.
-  Should the system stop it during that wipe too, the start after it waits in the same way; a start after a run that
-  made no wipe wipes before the node is in use.
+  `state.db`, where the file system says how much is free; without it, or when a backup is being taken, the node tries
+  again an hour later. While a wipe is owed, `jukeletd query node.overview` says what it waits for under `purge-owed`. A
+  node that could not keep SQLite's temporary files in the state folder says so in its log when it starts, and does not
+  wipe. If the system stopped the node during a wipe, the next start does not wipe before the node is in use, but once
+  it has run an hour and is idle. Should the system stop it during that wipe too, the start after it waits in the same
+  way; a start after a run that made no wipe wipes before the node is in use.
 
 A deletion does not reach these, which still say what the profile played; `jukelet history delete` lists them too:
 
