@@ -42,7 +42,8 @@
 
 <main>
   <header>
-    <h1>Jukelet</h1>
+    <!-- Focusable from the page's code, as where the focus goes when what had it is gone. -->
+    <h1 tabindex="-1">Jukelet</h1>
     {#if session?.caller === "user"}
       <p class="who">
         <span>Signed in as {session.user}</span>

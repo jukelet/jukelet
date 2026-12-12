@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
 import type { Described, FailedInstance } from "./api";
 import Health from "./Health.svelte";
-import { copySays, instanceSays, instanceTitle, momentIn, replacedSays, when } from "./health";
+import { copySays, instanceSays, instanceTitle, momentIn, refusalSays, replacedSays, when } from "./health";
 
 /** What a node with nothing wrong says of itself. */
 const quiet: Described = {
@@ -126,6 +127,44 @@ describe("what needs attention, in words for the household", () => {
   });
 });
 
+describe("what the page says when the node did not do what was asked", () => {
+  it("says what happened in words for the household, and keeps the node's words for details", () => {
+    const notAudited = new ApiError("unavailable", "the output 'kitchen' is not made anew: …", "not-audited");
+    expect(refusalSays("restart", notAudited)).toEqual({
+      says:
+        "Jukelet did not try it again, because it could not note down who asked. Try again in a while. If this " +
+        "stays, tell whoever set up the jukebox.",
+      details: "the output 'kitchen' is not made anew: …",
+      alert: true,
+    });
+    const notCleared = new ApiError("unavailable", "… cannot be cleared: the disk is full", "not-cleared");
+    expect(refusalSays("clear", notCleared)).toEqual({
+      says: "Jukelet did not remove the notice. Try again in a while. If this stays, tell whoever set up the jukebox.",
+      details: "… cannot be cleared: the disk is full",
+      alert: true,
+    });
+    expect(refusalSays("clear", new ApiError("permission", "not for a member", "not-allowed")).says).toBe(
+      "Jukelet did not remove the notice: only whoever looks after Jukelet may do this.",
+    );
+  });
+
+  it("says that the node could not be reached when the browser got no answer", () => {
+    expect(refusalSays("restart", new TypeError("Failed to fetch"))).toEqual({
+      says: "Jukelet could not be reached. Check that it is switched on and connected, then try again.",
+      details: "Failed to fetch",
+      alert: true,
+    });
+  });
+
+  it("says an instance that works again as news, not as a problem", () => {
+    const back = new ApiError("conflict", "the output 'kitchen' does not fail now", "not-failed");
+    expect(refusalSays("restart", back)).toEqual({
+      says: "It works again already: Jukelet started it by itself.",
+      alert: false,
+    });
+  });
+});
+
 describe("the notice of what needs attention", () => {
   it("shows nothing while the node says nothing is wrong", async () => {
     const fetch = node([quiet]);
@@ -192,7 +231,7 @@ describe("the notice of what needs attention", () => {
 
   const NOT_AUDITED = "nothing was cleared: the audit trail could not record it";
 
-  it("says nothing of an instance that came back by itself, and what the node says of another refusal", async () => {
+  it("says an instance that came back by itself as news, and another refusal in words for the household", async () => {
     node(
       [troubled],
       [
@@ -202,9 +241,59 @@ describe("the notice of what needs attention", () => {
     );
     render(Health);
     await fireEvent.click(await screen.findByRole("button", { name: "Try again: Speaker “kitchen”" }));
-    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect((await screen.findByRole("status")).textContent?.trim()).toBe(
+      "It works again already: Jukelet started it by itself.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
     await fireEvent.click(screen.getByRole("button", { name: "Remove notice" }));
-    expect((await screen.findByRole("alert")).textContent).toBe(NOT_AUDITED);
+    const alert = await screen.findByRole("alert");
+    expect(alert.querySelector("p")?.textContent).toBe(
+      "Jukelet did not remove the notice, because it could not note down who asked. Try again in a while. If " +
+        "this stays, tell whoever set up the jukebox.",
+    );
+    // The node's own words are behind "Details".
+    expect(alert.querySelector("details .said")?.textContent).toBe(NOT_AUDITED);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("does nothing more on a second press while the first runs", async () => {
+    let answer: (response: Response) => void = () => {};
+    const fetch = vi.fn(async (_address: string, request?: RequestInit) => {
+      if (request?.method === "POST") {
+        return new Promise<Response>((resolve) => (answer = resolve));
+      }
+      return new Response(JSON.stringify(troubled), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetch);
+    render(Health);
+    const button = await screen.findByRole("button", { name: "Try again: Speaker “kitchen”" });
+    await fireEvent.click(button);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    await fireEvent.click(button);
+    const restarts = () => fetch.mock.calls.filter(([address]) => address.endsWith("/plugin.restart"));
+    expect(restarts()).toHaveLength(1);
+    // The other buttons still work meanwhile.
+    expect(screen.getByRole("button", { name: "Remove notice" }).getAttribute("aria-disabled")).toBe("false");
+    answer(new Response(JSON.stringify(null), { status: 200 }));
+    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("false"));
+    await fireEvent.click(button);
+    expect(restarts()).toHaveLength(2);
+  });
+
+  it("moves the focus to the next notice, or to the box, once the notice of a repair is removed", async () => {
+    node([troubled, { ...troubled, "state-replaced": undefined }]);
+    render(Health);
+    (await screen.findByRole("button", { name: "Remove notice" })).focus();
+    await fireEvent.click(screen.getByRole("button", { name: "Remove notice" }));
+    const copies = screen.getByRole("heading", { name: "Jukelet cannot make copies of what it remembers" });
+    await waitFor(() => expect(document.activeElement).toBe(copies));
+    cleanup();
+
+    node([troubled, { ...troubled, "state-replaced": undefined, "snapshots-failed": [] }]);
+    render(Health);
+    await fireEvent.click(await screen.findByRole("button", { name: "Remove notice" }));
+    const box = screen.getByRole("heading", { name: "Needs attention" });
+    await waitFor(() => expect(document.activeElement).toBe(box));
   });
 
   it("asks the node again as time passes, and shows what changed", async () => {
