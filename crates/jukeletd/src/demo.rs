@@ -38,46 +38,7 @@ const TUNES: [(&str, f32, &str); 4] = [
 ];
 
 /// The configuration of the demo; `{media}` is replaced by the folder of the tunes.
-const CONFIGURATION: &str = r#"
-schema: 1
-
-sources:
-  files:
-    plugin: local-files
-    settings: { roots: ["{media}"] }
-
-outputs:
-  demo:
-    plugin: simulated-output
-
-stations:
-  demo:
-    surfaces:
-      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 96 } }
-    output: demo/browser
-    default-profile: everyone
-
-profiles:
-  everyone:
-    name: Everyone
-    home: tunes
-
-# What plays, at the bottom right of every screen.
-household: { layout-template: demo }
-templates:
-  demo:
-    slots:
-      now: { anchor: bottom-right, widget: now-playing }
-
-screens:
-  tunes:
-    name: Tunes
-    placements:
-      twinkle: { order: 10, item: { source: files, path: "Lullabies/Twinkle, Twinkle.wav" }, icon: { emoji: "⭐" } }
-      brother-john: { order: 20, item: { source: files, path: "Lullabies/Brother John.wav" }, icon: { emoji: "🔔" } }
-      ode-to-joy: { order: 30, item: { source: files, path: "Classics/Ode to Joy.wav" }, icon: { emoji: "🎻" } }
-      scale: { order: 40, item: { source: files, path: "Practice/Scale.wav" }, icon: { emoji: "🎹" } }
-"#;
+const CONFIGURATION: &str = include_str!("demo.yaml");
 
 /// The pages compiled into this program, if it was built with them (see `build.rs`).
 static EMBEDDED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/pages.rs"));
