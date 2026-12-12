@@ -83,7 +83,8 @@ plays without a day go only with the whole history. `--yes` says that you mean i
 history of a profile taken out of the configuration can be deleted the same way.
 
 - A play of the profile that is playing then, and is among what is deleted, is noted no further, not even its end.
-- The audit trail notes who deleted which history, and of which days.
+- The audit trail notes who deleted which history, and of which days, as the deletion begins. A deletion is made in
+  parts; one left half-way keeps its entry, and a part asked more than a minute after the one before has its own.
 - The node's own snapshots in `backups/` are replaced within seconds with one taken after the deletion, once the disk
   has room for that copy; until then, `jukeletd query node.overview` names it under `snapshots-failed`. Should the node
   find `state.db` damaged and start from an older snapshot, what was deleted after that snapshot is back, and

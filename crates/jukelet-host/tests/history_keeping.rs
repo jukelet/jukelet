@@ -925,6 +925,31 @@ fn every_part_is_audited_but_one_that_goes_on_from_an_audited_part() {
     assert!(store.positions("mia").is_empty());
 }
 
+/// A part asked more than a minute after the part it goes on from is audited anew: a deletion left half-way and taken up
+/// later is said again in the trail, with what was recorded since.
+#[test]
+fn a_part_asked_a_minute_after_the_last_is_audited_anew() {
+    let store = Shared::default();
+    let plays: Vec<Json> = (1..=1_600).flat_map(|number| play(number, None)).collect();
+    store.append("mia", &plays);
+    let mut home = start("audited-later", HOME, &store);
+    let first = deleted(&mut home.node, &delete("mia", None, None, None));
+    home.node.advance(Duration::from_secs(59));
+    let second = deleted(&mut home.node, &delete("mia", None, None, first.more_after));
+    assert_eq!(deletions(&mut home.node).len(), 1, "within a minute");
+    home.node.advance(Duration::from_secs(61));
+    let third = deleted(
+        &mut home.node,
+        &delete("mia", None, None, second.more_after),
+    );
+    assert_eq!(
+        deletions(&mut home.node).len(),
+        2,
+        "more than a minute later"
+    );
+    assert!(third.more_after.is_some());
+}
+
 /// A deletion whose batch the store does not take is not made, and the trail does not say it was.
 #[test]
 fn a_deletion_the_store_does_not_take_is_not_made() {

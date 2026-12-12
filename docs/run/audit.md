@@ -16,6 +16,7 @@ does, the trail says who asked for a change and what it changed.
 | A new setup code was made | The code was entered wrong five times, which made it void, and the node made a new one in its place. |
 | The node was set up | Its first administrator was made with the setup code. |
 | A user was made, given a role, given a new password or taken away | Someone changed the node's users, in the WebUI, through the API or with `jukeletd user password`. |
+| A profile's history was deleted | Someone deleted a profile's history, whole or of some days. The entry names the profile and the days, nothing of what was played. It marks where the deletion began: a deletion is made in parts, one left half-way keeps its entry, and a part asked more than a minute after the one before has an entry of its own. |
 
 Each entry says when, and who asked: the user who was signed in, or *this machine* for a program on the machine the
 node runs on that asked without signing in. A setup code is made by the node itself, and `jukeletd user password` is
