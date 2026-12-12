@@ -1304,9 +1304,11 @@ export interface components {
          *     date is the household date it started on, and a period of `from` and `to`, both household dates as ISO 8601 writes
          *     them and both in it, gives only the plays that started on those dates; a play from before the node first read a
          *     clock has no date and comes only without a period. `after` gives only the plays after a position an earlier answer
-         *     gave; at most a hundred come in one answer. Only a caller that may view the profile reads its history; anyone else
-         *     is answered `no-such-profile`, as for a profile the household does not have. A profile whose history is not kept
-         *     answers `not-recorded`, with what was recorded before it was switched off.
+         *     gave. One answer gives at most a hundred plays and reads at most a part of the history, so that it holds
+         *     the node for a short time whatever the period: it may give fewer plays, or none, and say where to read on. Only a
+         *     caller that may view the profile reads its history; anyone else is answered `no-such-profile`, as for a profile the
+         *     household does not have. A profile whose history is not kept answers `not-recorded`, with what was recorded before
+         *     it was switched off.
          */
         HistoryList: {
             /** Format: uint64 */
@@ -1346,7 +1348,8 @@ export interface components {
          * @description One play: its position in the profile's history; the item and its title as it was asked for; the speaker and the
          *     station; what started it; when it started, as the time service had it, in UTC as RFC 3339 writes it, with the
          *     confidence of that time and the household date; and, once it ended, when, how long it was heard and whether the
-         *     profile finished the item with it. A play without an end has not ended yet, or its end was lost, as to a power cut.
+         *     profile finished the item with it. A play without an end has not ended yet; or its end was lost, as to a power cut
+         *     or a write the store did not take; or its end comes so far on in the history that the answer did not read it.
          */
         HistoryPlay: {
             confidence?: components["schemas"]["Confidence"] | null;
