@@ -4,7 +4,7 @@
 
 use super::{Node, api};
 use crate::caller::Caller;
-use jukelet_api::account::{BeginSignIn, FinishSignIn, Notices, SignOut};
+use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::audit;
 use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
@@ -208,6 +208,9 @@ impl Node {
             }
             (Kind::Command, FinishSignIn::NAME) => {
                 self.finish_sign_in(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, CompleteSignIn::NAME) => {
+                self.complete_sign_in(caller, &read(input)?).map(json)
             }
             (Kind::Query, Screen::NAME) => self.screen(caller, &read(input)?).map(json),
             (Kind::Query, NowPlaying::NAME) => self.now_playing(caller, &read(input)?).map(json),

@@ -392,6 +392,7 @@ fn s_19_authorisation_expired() {
     let sign_in = |account: &str| BeginSignIn {
         source: "streaming".parse().unwrap(),
         account: account.into(),
+        origin: None,
     };
     let finish = |account: &str, answer: &str| FinishSignIn {
         source: "streaming".parse().unwrap(),
@@ -417,6 +418,7 @@ fn s_19_authorisation_expired() {
     let elsewhere = BeginSignIn {
         source: "catalogue".parse().unwrap(),
         account: "family".into(),
+        origin: None,
     };
     assert_eq!(
         refused(
@@ -627,6 +629,7 @@ fn a_sign_in_that_is_not_kept_or_is_due_is_given_notice_of() {
     let begin = BeginSignIn {
         source: "streaming".parse().unwrap(),
         account: "kids".into(),
+        origin: None,
     };
     node.begin_sign_in(&Caller::local(), &begin).unwrap();
     for _ in 0..2 {
@@ -1123,6 +1126,7 @@ fn the_listings_of_an_account_are_forgotten_when_it_is_signed_out_or_in() {
             &BeginSignIn {
                 source: "streaming".parse().unwrap(),
                 account: "kids".into(),
+                origin: None,
             },
         )
         .unwrap();

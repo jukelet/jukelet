@@ -101,6 +101,7 @@ fn table(name: &str) -> &'static str {
         | "account.notices"
         | "account.sign-in.begin"
         | "account.sign-in.finish"
+        | "account.sign-in.complete"
         | "account.sign-out"
         | "node.clear-state-replaced"
         | "plugin.restart"
@@ -224,6 +225,7 @@ fn example(name: &str) -> Value {
         "account.sign-in.finish" => {
             json!({ "source": "catalogue", "account": "main", "answer": "made-up" })
         }
+        "account.sign-in.complete" => json!({ "state": "made-up", "code": "made-up" }),
         "behaviour.explain" => json!({ "behaviour": "volume" }),
         "config.change" => {
             json!({ "edits": [{ "set": { "path": ["screens", "stories", "name"], "value": "Tales" } }] })
@@ -272,6 +274,7 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "account.notices" => done(node.account_notices(caller)),
         "account.sign-in.begin" => done(node.begin_sign_in(caller, &given(name))),
         "account.sign-in.finish" => done(node.finish_sign_in(caller, &given(name))),
+        "account.sign-in.complete" => done(node.complete_sign_in(caller, &given(name))),
         "account.sign-out" => done(node.sign_out(caller, &given(name))),
         "audit.log" => done(node.audit_log(caller, &given(name))),
         "behaviour.explain" => done(node.explain(caller, &given(name))),

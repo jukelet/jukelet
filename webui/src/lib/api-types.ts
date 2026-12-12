@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/account.sign-in.complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `account.sign-in.complete`: completes a sign-in with the service's answer as the node's page `/accounts/finish` was opened with it, by the project's relay page: the state the node gave the sign-in, with the code or the service's refusal
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
+        post: operations["account.sign-in.complete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/account.sign-in.finish": {
         parameters: {
             query?: never;
@@ -1154,12 +1174,23 @@ export interface components {
         };
         /**
          * @description `account.sign-in.begin`: begins the sign-in of an account at its source's service, in place of one begun before
-         *     for it. Refused with `validation` for a source or an account the configuration does not have (`unknown-source`,
-         *     `unknown-account`), and with `unavailable` for a source that has no sign-in (`not-supported`) or cannot begin one.
+         *     for it. What is brought back for it is taken for ten minutes. Refused with `validation` for a source or an
+         *     account the configuration does not have (`unknown-source`, `unknown-account`) and for an `origin` the node does
+         *     not send a browser back to (`origin-not-the-page`, `origin-not-local`), and with `unavailable` for a source that
+         *     has no sign-in (`not-supported`) or cannot begin one.
          */
         BeginSignIn: {
             /** @description The account's key in the configuration. */
             account: string;
+            /**
+             * @description The origin of the node's page that begins the sign-in, as the browser writes it (`location.origin`), for the
+             *     service's answer to come back to that page: the project's relay page sends the browser to
+             *     `<origin>/accounts/finish`, which completes the sign-in with `account.sign-in.complete`. Taken only from that
+             *     page itself, as the request's `Origin` says, and only on a local network: an address of loopback, of a private
+             *     network or of a link, a name of one label, or a name under `local`, `lan`, `home`, `home.arpa`, `internal` or
+             *     `localhost`, as the relay page takes. Without it, the relay page shows the address for the person to copy.
+             */
+            origin?: string | null;
             source: string;
         };
         /**
@@ -1255,6 +1286,29 @@ export interface components {
              *     `file-server` and `stream-proxy`.
              */
             transformers: string[];
+        };
+        /**
+         * @description `account.sign-in.complete`: completes a sign-in with the service's answer as the node's page `/accounts/finish`
+         *     was opened with it, by the project's relay page: the state the node gave the sign-in, with the code or the
+         *     service's refusal. The node finds the sign-in by its state, so the page need not know which account it is for.
+         *
+         *     Answered and refused as `account.sign-in.finish` is, and the source and the account are named in the answer. A
+         *     state of no sign-in that waits, or of one begun more than ten minutes before, is refused with `conflict`
+         *     (`not-begun`); a state that has been answered with another code is refused with `conflict` (`answered`), so that
+         *     the first answer is the one that counts; the service's refusal, as when the person did not agree, with
+         *     `permission` (`refused-by-service`). Refused with `validation` (`malformed`) unless it has exactly one of `code`
+         *     and `error`.
+         */
+        CompleteSignIn: {
+            /**
+             * @description The code the service sent back, when the person agreed. It is a secret for a few minutes: the node keeps it out
+             *     of its log.
+             */
+            code?: string | null;
+            /** @description The service's word for why it did not sign the account in, as `access_denied`. */
+            error?: string | null;
+            /** @description The state the service sent back. */
+            state: string;
         };
         /** @description How far a time can be relied on (ADR 0018). */
         Confidence: "trusted" | "uncertain";
@@ -2473,6 +2527,15 @@ export interface components {
             /** @description The address a person opens in a browser to sign in at the service. */
             open: string;
         };
+        /** @description What became of a sign-in that was to be completed, and whose it was. */
+        SignInCompleted: {
+            /** @description The account's key in the configuration. */
+            account: string;
+            source: string;
+            state: components["schemas"]["SignInState"];
+            /** @description What the service calls who signed in, as in [`SignInFinished`]. */
+            who?: string | null;
+        };
         /** @description What became of a sign-in that was to be finished. */
         SignInFinished: {
             state: components["schemas"]["SignInState"];
@@ -2741,6 +2804,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignInBegun"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "account.sign-in.complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteSignIn"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInCompleted"];
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */

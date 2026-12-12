@@ -101,6 +101,10 @@ pub const REFUSED: &[(&str, &str)] = &[
         "a person signs an account in, with `jukelet accounts sign-in`",
     ),
     (
+        "account.sign-in.complete",
+        "a person signs an account in, on the WebUI's page of accounts",
+    ),
+    (
         "account.sign-out",
         "a person signs an account out, with `jukelet accounts sign-out`",
     ),
@@ -561,6 +565,7 @@ mod tests {
             "counters.reset",
             "account.sign-in.begin",
             "account.sign-in.finish",
+            "account.sign-in.complete",
             "account.sign-out",
             "station.switch-profile",
             "station.start-mode",

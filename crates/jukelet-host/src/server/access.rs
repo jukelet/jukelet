@@ -156,6 +156,8 @@ pub(super) struct Asked {
     /// Whether the request is taken for a program of this machine when it carries no session, as the guard takes it:
     /// so a sign-out says whom the node takes the caller for afterwards.
     pub(super) this_machine: bool,
+    /// The origin of the page that asks, as its `Origin` says, which the guard found to be the node's own.
+    pub(super) origin: Option<String>,
 }
 
 /// How long a refusal of one sender is not said again in the log.
@@ -299,6 +301,7 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
     let secure = secure || session.as_ref().is_some_and(|session| session.secure);
     let stale = cookie.is_some() && needs_caller && session.is_none();
     let device = device_cookie_of(request.headers());
+    let origin = origin.map(str::to_owned);
     request.extensions_mut().insert(caller);
     request.extensions_mut().insert(Asked {
         from,
@@ -307,6 +310,7 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         device,
         secure,
         this_machine,
+        origin,
     });
     let mut response = next.run(request).await;
     // A session used a day after it was last is kept for its whole time again, in the browser as in the node; a

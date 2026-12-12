@@ -1156,6 +1156,7 @@ fn a_mark_kept_for_an_account_is_not_sent_after_a_new_sign_in() {
                 &jukelet_api::account::BeginSignIn {
                     source: "streaming".parse().unwrap(),
                     account: "home".into(),
+                    origin: None,
                 },
             )
             .expect("begun");

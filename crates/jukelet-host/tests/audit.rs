@@ -343,6 +343,7 @@ fn sign_ins_and_sign_outs_are_written_without_what_was_brought_or_who_the_servic
     let kids = |account: &str| BeginSignIn {
         source: "streaming".parse().unwrap(),
         account: account.into(),
+        origin: None,
     };
     let finish = |answer: &str| FinishSignIn {
         source: "streaming".parse().unwrap(),
@@ -415,6 +416,7 @@ fn a_sign_in_or_out_the_trail_cannot_record_is_answered_so() {
             &BeginSignIn {
                 source: source.clone(),
                 account: "kids".into(),
+                origin: None,
             },
         )
         .unwrap();
