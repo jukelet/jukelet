@@ -926,9 +926,10 @@ fn after_and_two_plays(folder: &Path) -> PathBuf {
 }
 
 /// A copy taken before a history was deleted is put back with the deletion made again in it (F-STAT-5, NF-PRIV-1): of a
-/// day and of a whole history, each with its entry of the audit trail as it was, with the moment of the deletion and who
-/// asked, and with the records that have the node wipe the database and replace its snapshots. Put back once more, the
-/// copy has the deletions made again in turn, as the restore before put their entries into the trail.
+/// day and of a whole history, with the totals and the day index of their days (ADR 0017), each with its entry of the
+/// audit trail as it was, with the moment of the deletion and who asked, and with the records that have the node wipe
+/// the database and replace its snapshots. Put back once more, the copy has the deletions made again in turn, as the
+/// restore before put their entries into the trail.
 #[test]
 fn a_restore_makes_again_the_deletions_made_after_the_copy() {
     let made = deletions();
@@ -948,11 +949,12 @@ fn a_restore_makes_again_the_deletions_made_after_the_copy() {
     let entries = deletions_audited(&made.after);
     assert_eq!(entries.len(), 2);
     let mia = format!(
-        "The history of mia from {0} to {0}, deleted after the copy was taken, is deleted again: 4 entries.",
+        "The history of mia from {0} to {0}, deleted after the copy was taken, is deleted again: 4 entries, and the \
+         totals of 1 day.",
         made.deleted_day
     );
-    let sam =
-        "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries.";
+    let sam = "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries, and the \
+               totals of 3 days.";
 
     for round in ["first", "second"] {
         let told = restored(state, &made.before);
@@ -971,6 +973,23 @@ fn a_restore_makes_again_the_deletions_made_after_the_copy() {
         let store = SqliteStore::open(&database).unwrap();
         assert!(store.get("history-profiles", "mia").unwrap().is_some());
         assert!(store.get("history-profiles", "sam").unwrap().is_none());
+        // The totals of the days deleted go with their plays, and so do their records in the day index; the whole
+        // history of sam goes with the record of its fold.
+        let keys = |collection: &str| -> Vec<String> {
+            (store.scan(collection, "", 100).unwrap())
+                .into_iter()
+                .map(|record| record.key)
+                .collect()
+        };
+        let days_left: Vec<String> = three_days(Some(&made.deleted_day))
+            .into_iter()
+            .step_by(2)
+            .collect();
+        assert_eq!(keys("history-totals/mia"), days_left, "{round}");
+        assert_eq!(keys("history-days/mia"), days_left, "{round}");
+        assert!(keys("history-totals/sam").is_empty(), "{round}");
+        assert!(keys("history-days/sam").is_empty(), "{round}");
+        assert!(store.get("history-folded", "sam").unwrap().is_none());
         assert!(store.get("purge-owed", "history").unwrap().is_some());
         assert!(!store.scan("snapshots-owed", "", 10).unwrap().is_empty());
         drop(store);
@@ -997,7 +1016,8 @@ fn a_restore_does_not_make_again_a_deletion_the_copy_holds() {
     let told = restored(&state, &made.between);
     assert!(
         told.contains(
-            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries."
+            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries, and the \
+             totals of 3 days."
         ),
         "{told}"
     );
@@ -1031,7 +1051,8 @@ fn a_newer_copy_put_back_after_an_older_one_keeps_the_plays_after_a_deletion() {
     let told = restored(&state, &older);
     assert!(
         told.contains(
-            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries."
+            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries, and the \
+             totals of 3 days."
         ),
         "{told}"
     );
@@ -1112,7 +1133,8 @@ fn a_deletion_at_a_position_where_the_copy_has_another_entry_is_made_again() {
     let told = restored(&state, &made.between);
     assert!(
         told.contains(
-            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries."
+            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries, and the \
+             totals of 3 days."
         ),
         "{told}"
     );

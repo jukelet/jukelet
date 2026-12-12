@@ -58,9 +58,10 @@ knew the time counts to no day. A day names at most 100 items, 100 artists and 1
 day counts as *other*. Nothing shows the totals yet.
 
 The node goes on from where its totals stopped, after a power cut too, so a play is never counted twice, and it erases
-no play before the play counts in them. Where it cannot read a profile's totals, it says so in its log and adds nothing
-more to them; the plays it erases meanwhile, as the household keeps them, are missing from them. Then, with the node
-stopped,
+no play before the play counts in them. A backup put back with `jukeletd restore` holds the totals of the plays it
+holds, and the node goes on from where they stopped in it. Where it cannot read a profile's totals, it says so in its
+log and adds nothing more to them; the plays it erases meanwhile, as the household keeps them, are missing from them.
+Then, with the node stopped,
 
 ```sh
 sudo -u jukelet jukeletd history rebuild --state /var/lib/jukelet
@@ -115,9 +116,9 @@ history of a profile taken out of the configuration can be deleted the same way.
 - A play of the profile that is playing then, and is among what is deleted, is noted no further, not even its end.
 - The audit trail notes who deleted which history, and of which days, as the deletion begins. A deletion is made in
   parts; one left half-way keeps its entry, and a part asked more than a minute after the one before has its own.
-- A backup taken before the deletion and put back with `jukeletd restore` has the history deleted again, while the
-  audit trail of the `state.db` it replaces notes the deletion: for 90 days. [Backups](backups.md#putting-a-copy-back)
-  says more.
+- A backup taken before the deletion and put back with `jukeletd restore` has the history deleted again, its totals
+  with it, while the audit trail of the `state.db` it replaces notes the deletion: for 90 days.
+  [Backups](backups.md#putting-a-copy-back) says more.
 - The node's own snapshots in `backups/` are replaced within seconds with one taken after the deletion, once the disk
   has room for that copy; until then, `jukeletd query node.overview` names it under `snapshots-failed`. Should the node
   find `state.db` damaged and start from an older snapshot, what was deleted after that snapshot is back, and
