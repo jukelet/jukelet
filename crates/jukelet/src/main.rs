@@ -8,13 +8,15 @@
 //! did (D104). `jukelet accounts` lists what the node has to say about the accounts of its sources, signs one in,
 //! and walks through the registration of a household's Spotify app. `jukelet pack check` reads a content pack in a
 //! folder and says whether it may be imported (F-COL-2).
-//! `jukelet audit log` prints who changed what on the node (ADR 0023). `jukelet mcp` serves the node's API to an AI
+//! `jukelet audit log` prints who changed what on the node (ADR 0023). `jukelet history list` prints what a profile
+//! listened to, and `jukelet history export` writes it as CSV or JSON (F-STAT-5). `jukelet mcp` serves the node's API to an AI
 //! assistant on the same machine over the Model Context Protocol (F-MCP-6).
 
 mod accounts;
 mod audit;
 mod config;
 mod counters;
+mod history;
 mod matrix;
 mod mcp;
 mod pack;
@@ -35,6 +37,9 @@ Usage: jukelet config check <configuration> [--managed <file>]
        jukelet counters reset <counter> --profile <profile> [--node <host:port>]
        jukelet rules log [--station <station>] [--rule <rule>] [--node <host:port>]
        jukelet audit log [--node <host:port>]
+       jukelet history list --profile <profile> [--from <date>] [--to <date>] [--node <host:port>]
+       jukelet history export --profile <profile> --format csv|json [--from <date>] [--to <date>]
+                              [--node <host:port>]
        jukelet accounts notices [--node <host:port>]
        jukelet accounts sign-in <source> <account> [--node <host:port>]
        jukelet accounts sign-out <source> <account> [--node <host:port>]
@@ -60,6 +65,11 @@ Usage: jukelet config check <configuration> [--managed <file>]
   audit log      Print the audit trail of a running node, oldest first: who changed its configuration, who
                  signed accounts of its sources in and out, and who set it up and made, changed and took away
                  its users; with what they changed but not the values, the passwords or the setup code.
+  history list   Print what a profile listened to on a running node, oldest first, a line a play: when,
+                 what, on which speaker, what started it and how long it was heard. With --from and --to,
+                 only the plays that started on those household dates (as 2026-12-03), both included.
+  history export Write what a profile listened to as CSV or JSON, every play of the period, to standard
+                 output, for a spreadsheet or another program.
   accounts notices
                  List what a running node has to say about the accounts of its sources: which are not signed
                  in, which sign-ins run out soon, which are not kept.
@@ -118,6 +128,8 @@ enum Command {
     AuditLog {
         node: String,
     },
+    HistoryList(history::Asked),
+    HistoryExport(history::Asked, history::Format),
     ResetCounter {
         counter: String,
         profile: String,
@@ -349,6 +361,55 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             }
             Ok(Command::AuditLog { node })
         }
+        Some("history") => {
+            let export = match arguments.next() {
+                Some("list") => false,
+                Some("export") => true,
+                Some(other) => return Err(format!("there is no command 'history {other}'")),
+                None => return Err("history needs one of: list, export".into()),
+            };
+            let command = if export {
+                "history export"
+            } else {
+                "history list"
+            };
+            let mut asked = history::Asked {
+                profile: String::new(),
+                from: None,
+                to: None,
+                node: "127.0.0.1:7878".into(),
+            };
+            let (mut profile, mut format) = (None, None);
+            while let Some(argument) = arguments.next() {
+                let mut value = || {
+                    (arguments.next())
+                        .map(String::from)
+                        .ok_or(format!("{argument} needs a value"))
+                };
+                match argument {
+                    "--node" => asked.node = value()?,
+                    "--profile" => profile = Some(value()?),
+                    "--from" => asked.from = Some(value()?),
+                    "--to" => asked.to = Some(value()?),
+                    "--format" if export => {
+                        format = Some(match value()?.as_str() {
+                            "csv" => history::Format::Csv,
+                            "json" => history::Format::Json,
+                            other => return Err(format!("--format is csv or json, not '{other}'")),
+                        })
+                    }
+                    other => return Err(format!("{command} has no argument '{other}'")),
+                }
+            }
+            asked.profile = profile.ok_or(format!("{command} needs --profile"))?;
+            match export {
+                true => Ok(Command::HistoryExport(
+                    asked,
+                    format.ok_or("history export needs --format csv or --format json")?,
+                )),
+                false => Ok(Command::HistoryList(asked)),
+            }
+        }
         Some("config") => {
             let action = arguments
                 .next()
@@ -439,6 +500,8 @@ fn main() -> ExitCode {
             node,
         }) => rules::log(&node, station.as_deref(), rule.as_deref()),
         Ok(Command::AuditLog { node }) => audit::log(&node),
+        Ok(Command::HistoryList(asked)) => history::list(&asked),
+        Ok(Command::HistoryExport(asked, format)) => history::export(&asked, format),
         Ok(Command::Notices { node }) => accounts::notices(&node),
         Ok(Command::SignIn {
             source,

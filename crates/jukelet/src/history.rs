@@ -1,0 +1,274 @@
+//! `jukelet history list` and `jukelet history export`: what a profile listened to on a running node (ADR 0017,
+//! F-STAT-5), read through the query `history.list` page by page, oldest first. `list` prints a line a play; `export`
+//! writes every play of the period as CSV or as JSON, the plays as the API writes them.
+
+use crate::Said;
+use crate::status::read;
+use jukelet_api::history::{Listened, Origin, Play, Recording};
+use jukelet_api::rules::Confidence;
+use std::fmt::Write;
+
+/// The form `export` writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Csv,
+    Json,
+}
+
+/// What `history list` and `history export` ask for: a profile and, if given, the first and last household dates of
+/// the period.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub profile: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub node: String,
+}
+
+pub fn list(asked: &Asked) -> Said {
+    said(read_all(asked).map(|(state, plays)| lines(&asked.profile, state, &plays)))
+}
+
+pub fn export(asked: &Asked, format: Format) -> Said {
+    said(read_all(asked).and_then(|(_, plays)| {
+        match format {
+            Format::Csv => Ok(csv(&plays)),
+            Format::Json => serde_json::to_string_pretty(&plays)
+                .map(|json| json + "\n")
+                .map_err(|error| format!("the plays cannot be written as JSON: {error}")),
+        }
+    }))
+}
+
+fn said(result: Result<String, String>) -> Said {
+    match result {
+        Ok(out) => Said {
+            out,
+            ..Said::default()
+        },
+        Err(problem) => Said {
+            problems: format!("jukelet: {problem}\n"),
+            ..Said::default()
+        },
+    }
+}
+
+/// Every play the node has of the period, page by page.
+fn read_all(asked: &Asked) -> Result<(Recording, Vec<Play>), String> {
+    let mut plays = Vec::new();
+    let mut after: Option<u64> = None;
+    loop {
+        let wanted = [
+            ("profile", Some(asked.profile.clone())),
+            ("from", asked.from.clone()),
+            ("to", asked.to.clone()),
+            ("after", after.map(|after| after.to_string())),
+        ];
+        let argument: Vec<String> = (wanted.into_iter())
+            .filter_map(|(name, value)| Some(format!("{name}={}", value?)))
+            .collect();
+        let listed: Listened = read(
+            &asked.node,
+            "history.list",
+            &format!("?{}", argument.join("&")),
+        )?;
+        plays.extend(listed.plays);
+        match listed.more_after {
+            // A node that answers a position it was already asked after would be asked the same for ever.
+            Some(more) if after.is_some_and(|after| more <= after) => {
+                let after = after.unwrap_or_default();
+                return Err(format!(
+                    "the node answered history.list after {after} with more after {more}, which does not read on"
+                ));
+            }
+            Some(more) => after = Some(more),
+            None => return Ok((listed.state, plays)),
+        }
+    }
+}
+
+fn lines(profile: &str, state: Recording, plays: &[Play]) -> String {
+    let mut out = String::new();
+    if state == Recording::NotRecorded {
+        let _ = writeln!(out, "The history of {profile} is not recorded now.");
+    }
+    for play in plays {
+        let _ = writeln!(out, "{}", line(play));
+    }
+    if plays.is_empty() {
+        let _ = writeln!(out, "The history of {profile} has no plays.");
+    }
+    out
+}
+
+/// One play as a line: its position; when it started and how sure that time is; what played, where and by whom; and
+/// how long it was heard.
+fn line(play: &Play) -> String {
+    let when = play
+        .started
+        .as_deref()
+        .unwrap_or("before the clock was read");
+    let sure = match play.confidence {
+        Some(Confidence::Uncertain) => " (time uncertain)",
+        _ => "",
+    };
+    let at = play
+        .station
+        .as_ref()
+        .map_or(String::new(), |station| format!(" at {station}"));
+    let heard = match &play.end {
+        Some(end) => format!(
+            "heard {}{}",
+            minutes(end.heard_ms),
+            if end.finished { ", finished" } else { "" }
+        ),
+        None => "no end recorded".into(),
+    };
+    format!(
+        "{}  {when}{sure}  {} on {}{at}, {}; {heard}",
+        play.position,
+        play.title,
+        play.output,
+        origin(&play.origin)
+    )
+}
+
+fn origin(origin: &Origin) -> String {
+    match origin {
+        Origin::Device => "pressed on the device".into(),
+        Origin::Remote => "played from the remote".into(),
+        Origin::Rule { rule } => format!("played by the rule {rule}"),
+        Origin::Queue => "went on by itself".into(),
+    }
+}
+
+/// Milliseconds as minutes and seconds, as `3:07`.
+fn minutes(millis: u64) -> String {
+    let seconds = millis / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The plays as CSV (RFC 4180): a header, then a line a play. A play without an end has its last three fields empty.
+fn csv(plays: &[Play]) -> String {
+    let mut out = String::from(
+        "position,session,started,confidence,date,item,title,output,station,origin,rule,ended,heard-ms,finished\r\n",
+    );
+    for play in plays {
+        let (origin, rule) = match &play.origin {
+            Origin::Device => ("device", String::new()),
+            Origin::Remote => ("remote", String::new()),
+            Origin::Rule { rule } => ("rule", rule.to_string()),
+            Origin::Queue => ("queue", String::new()),
+        };
+        let confidence = match play.confidence {
+            Some(Confidence::Trusted) => "trusted",
+            Some(Confidence::Uncertain) => "uncertain",
+            None => "",
+        };
+        let (ended, heard, finished) = match &play.end {
+            Some(end) => (
+                end.at.clone().unwrap_or_default(),
+                end.heard_ms.to_string(),
+                end.finished.to_string(),
+            ),
+            None => (String::new(), String::new(), String::new()),
+        };
+        let fields = [
+            play.position.to_string(),
+            play.session.clone(),
+            play.started.clone().unwrap_or_default(),
+            confidence.into(),
+            play.date.clone().unwrap_or_default(),
+            play.item.to_string(),
+            play.title.clone(),
+            play.output.to_string(),
+            (play.station.as_ref()).map_or(String::new(), ToString::to_string),
+            origin.into(),
+            rule,
+            ended,
+            heard,
+            finished,
+        ];
+        let fields: Vec<String> = fields.iter().map(|field| quoted(field)).collect();
+        out.push_str(&fields.join(","));
+        out.push_str("\r\n");
+    }
+    out
+}
+
+/// A field of CSV: in quotes, with its quotes doubled, where it holds a comma, a quote or a line break.
+fn quoted(field: &str) -> String {
+    match field.contains([',', '"', '\r', '\n']) {
+        true => format!("\"{}\"", field.replace('"', "\"\"")),
+        false => field.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use jukelet_api::history::End;
+
+    fn play() -> Play {
+        Play {
+            position: 3,
+            session: "ses_00000000000000000000000001".into(),
+            item: "itm_00000000000000000000000002".parse().unwrap(),
+            title: "The Story, \"Part 1\"".into(),
+            output: "living-room".parse().unwrap(),
+            station: Some("hall".parse().unwrap()),
+            origin: Origin::Device,
+            started: Some("2026-12-03T12:00:00Z".into()),
+            confidence: Some(Confidence::Trusted),
+            date: Some("2026-12-03".into()),
+            end: Some(End {
+                at: Some("2026-12-03T12:03:07Z".into()),
+                heard_ms: 187_000,
+                finished: true,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_play_says_when_what_where_and_how_long() {
+        assert_eq!(
+            line(&play()),
+            "3  2026-12-03T12:00:00Z  The Story, \"Part 1\" on living-room at hall, pressed on the device; heard 3:07, \
+             finished"
+        );
+        let play = Play {
+            station: None,
+            origin: Origin::Rule {
+                rule: "wake-up".parse().unwrap(),
+            },
+            started: None,
+            confidence: None,
+            end: None,
+            ..play()
+        };
+        assert_eq!(
+            line(&play),
+            "3  before the clock was read  The Story, \"Part 1\" on living-room, played by the rule wake-up; no end \
+             recorded"
+        );
+    }
+
+    #[test]
+    fn csv_quotes_what_needs_it_and_leaves_an_end_that_is_missing_empty() {
+        let unended = Play {
+            position: 4,
+            origin: Origin::Queue,
+            end: None,
+            title: "Plain".into(),
+            ..play()
+        };
+        assert_eq!(
+            csv(&[play(), unended]),
+            "position,session,started,confidence,date,item,title,output,station,origin,rule,ended,heard-ms,finished\r\n\
+             3,ses_00000000000000000000000001,2026-12-03T12:00:00Z,trusted,2026-12-03,itm_00000000000000000000000002,\
+             \"The Story, \"\"Part 1\"\"\",living-room,hall,device,,2026-12-03T12:03:07Z,187000,true\r\n\
+             4,ses_00000000000000000000000001,2026-12-03T12:00:00Z,trusted,2026-12-03,itm_00000000000000000000000002,\
+             Plain,living-room,hall,queue,,,,\r\n"
+        );
+    }
+}
