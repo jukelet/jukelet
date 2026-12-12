@@ -53,25 +53,28 @@ fn said(result: Result<String, String>) -> Said {
     }
 }
 
-/// Every play the node has of the period, page by page.
+/// The argument of `history.list` for what is asked and the position to read on after, its values encoded as a URL's
+/// query encodes them.
+fn argument(asked: &Asked, after: Option<u64>) -> String {
+    let wanted = [
+        ("profile", Some(asked.profile.clone())),
+        ("from", asked.from.clone()),
+        ("to", asked.to.clone()),
+        ("after", after.map(|after| after.to_string())),
+    ];
+    let given: Vec<(&str, String)> = (wanted.into_iter())
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect();
+    let encoded = serde_urlencoded::to_string(given).expect("names and texts encode");
+    format!("?{encoded}")
+}
+
+/// Every play the node has of the period, answer by answer.
 fn read_all(asked: &Asked) -> Result<(Recording, Vec<Play>), String> {
     let mut plays = Vec::new();
     let mut after: Option<u64> = None;
     loop {
-        let wanted = [
-            ("profile", Some(asked.profile.clone())),
-            ("from", asked.from.clone()),
-            ("to", asked.to.clone()),
-            ("after", after.map(|after| after.to_string())),
-        ];
-        let argument: Vec<String> = (wanted.into_iter())
-            .filter_map(|(name, value)| Some(format!("{name}={}", value?)))
-            .collect();
-        let listed: Listened = read(
-            &asked.node,
-            "history.list",
-            &format!("?{}", argument.join("&")),
-        )?;
+        let listed: Listened = read(&asked.node, "history.list", &argument(asked, after))?;
         plays.extend(listed.plays);
         match listed.more_after {
             // A node that answers a position it was already asked after would be asked the same for ever.
@@ -311,5 +314,25 @@ mod tests {
             csv(&[play]).contains(",'=cmd|' /C calc'!A0,"),
             "the title is text"
         );
+    }
+
+    /// The query's values are encoded, so that what a person typed is not taken for another field.
+    #[test]
+    fn the_query_encodes_what_it_is_asked() {
+        let asked = Asked {
+            profile: "mia".into(),
+            from: Some("2026-12-01&to=2027-01-01".into()),
+            to: None,
+            node: "127.0.0.1:7878".into(),
+        };
+        assert_eq!(
+            argument(&asked, Some(7)),
+            "?profile=mia&from=2026-12-01%26to%3D2027-01-01&after=7"
+        );
+        let asked = Asked {
+            from: None,
+            ..asked
+        };
+        assert_eq!(argument(&asked, None), "?profile=mia");
     }
 }
