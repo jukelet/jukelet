@@ -130,7 +130,6 @@ fn start(config: &Config) -> Core {
         finished_rule: config.finished_rule,
         gestures: config.gestures,
         rules: config.rules.clone(),
-        history: config.history,
         ..Default::default()
     });
     core.step(Input::OutputAttached {
@@ -507,9 +506,8 @@ fn entries(outputs: &[Output]) -> Vec<(String, Entry)> {
         .collect()
 }
 
-/// What a rule or a user plays goes into the history of the profile it belongs to (ADR 0017), with what started it. The
-/// household's profile that the node makes keeps what the household keeps, as a profile that says nothing of history
-/// does.
+/// What a rule or a user plays goes into the history of the profile it belongs to (ADR 0017), with what started it; the
+/// household's profile that the node makes keeps none (ADR 0014), also where the household keeps history.
 #[test]
 fn what_a_rule_or_a_user_plays_is_in_the_history_of_its_owner() {
     let mut written = document(json!({
@@ -533,13 +531,7 @@ fn what_a_rule_or_a_user_plays_is_in_the_history_of_its_owner() {
     let outputs = press(&mut core, UP_KEY);
     let (_, outputs) = heard(&mut core, outputs);
     assert_eq!(whose(&core).map(|(owner, _)| owner), Some(key("household")));
-    assert_eq!(
-        started(&entries(&outputs)),
-        [(
-            "history/household".to_string(),
-            history::Origin::Rule(key("song"))
-        )]
-    );
+    assert_eq!(started(&entries(&outputs)), []);
     let outputs = press(&mut core, DOWN_KEY);
     let (_, outputs) = heard(&mut core, outputs);
     assert_eq!(
