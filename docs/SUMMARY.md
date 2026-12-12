@@ -34,6 +34,7 @@
 
 - [Installing a node on Linux](install.md)
 - [Configuration](run/configuration.md)
+- [Importing a content pack](run/packs.md)
 - [Recipes]()
 - [Backups](run/backups.md)
 - [Updates]()

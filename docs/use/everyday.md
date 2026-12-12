@@ -54,6 +54,9 @@ The times below are the usual ones; the household may change them.
 - The previous key, in the first 5 seconds of an episode, goes to the one before; later, it starts the episode
   again.
 - Each profile has its own place in each series.
+- A content pack, such as a set of fairy tales someone shares, brings screens and series of its own. Importing one
+  needs a terminal for now, so it is for makers until the WebUI can do it: see
+  [Importing a content pack](../run/packs.md).
 
 ## Profiles
 
