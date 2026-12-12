@@ -51,4 +51,6 @@ plays as JSON.
 ## Who may read it
 
 The node answers only requests from the machine it runs on. Whoever uses that machine reads every profile's history,
-private profiles included, with the commands above. An AI assistant connected to the node does not read history.
+private profiles included, with the commands above. An [AI assistant](assistant.md) connected to the node reads the
+history of every profile that a station offers, and none of a private profile's: it is told the same as for a profile
+the household does not have.
