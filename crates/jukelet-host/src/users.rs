@@ -69,6 +69,9 @@ pub(crate) struct SessionRecord {
     pub(crate) user: String,
     /// When the session was last used, in seconds since 1970, to the day.
     used: u64,
+    /// Whether it was opened on a page loaded over HTTPS, so that its cookie is for HTTPS only whenever it is sent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    secure: bool,
 }
 
 /// A browser users signed in on, as the identity data keep it, by the hash of its token.
@@ -318,13 +321,14 @@ enum Kept {
     Memory(Arc<Mutex<(BTreeMap<String, Record>, Sessions)>>),
 }
 
-/// A session the node found for a token: the user it is of, the hash it is kept under, and whether its time was
-/// renewed now, so that the cookie is sent again with the time renewed.
+/// A session the node found for a token: the user it is of, the hash it is kept under, whether its time was renewed
+/// now, so that the cookie is sent again with the time renewed, and whether it was opened over HTTPS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub user: User,
     pub hash: String,
     pub renewed: bool,
+    pub secure: bool,
 }
 
 /// The hash a session is kept under: SHA-256 of its token, in hexadecimal digits.
@@ -666,12 +670,14 @@ impl Users {
     /// `device`, if it brought one, and returns the session's token, which only the one who signed in gets, and the
     /// browser's: the one it brought if the node knows it, else a new one. The browser is remembered for the user.
     /// Sessions that ended and browsers long unused are taken away meanwhile, and the user's oldest session and the
-    /// browser it signed in on longest ago when it has [`SESSIONS_PER_USER`] or [`DEVICES_PER_USER`] already.
+    /// browser it signed in on longest ago when it has [`SESSIONS_PER_USER`] or [`DEVICES_PER_USER`] already. `secure`
+    /// says that the page signed in on was loaded over HTTPS.
     pub fn open_session(
         &self,
         name: &str,
         now: u64,
         device: Option<&str>,
+        secure: bool,
     ) -> Result<Opened, Refused> {
         let token = new_token()?;
         let hash = session_hash(&token);
@@ -698,6 +704,7 @@ impl Users {
                 SessionRecord {
                     user: name.to_owned(),
                     used: now,
+                    secure,
                 },
             );
             // A browser the node does not know, as one whose token it forgot, gets a new token.
@@ -759,9 +766,9 @@ impl Users {
             let session = sessions.open.get(&hash)?;
             let record = users.get(&session.user)?;
             (now.saturating_sub(session.used) < SESSION_DAYS * DAY_SECONDS)
-                .then(|| (record.user(&session.user), session.used))
+                .then(|| (record.user(&session.user), session.used, session.secure))
         };
-        let Some((user, used)) = self.read_sessions(alive)? else {
+        let Some((user, used, secure)) = self.read_sessions(alive)? else {
             return Ok(None);
         };
         if now.saturating_sub(used) < DAY_SECONDS {
@@ -769,6 +776,7 @@ impl Users {
                 user,
                 hash,
                 renewed: false,
+                secure,
             }));
         }
         // Renewed as the file has it when held, as another program may have ended the session meanwhile.
@@ -780,12 +788,13 @@ impl Users {
                 session.used = now;
             }
             prune(users, sessions, now);
-            Ok((Some(found.0), true))
+            Ok((Some(found), true))
         })?;
-        Ok(renewed.map(|user| Session {
+        Ok(renewed.map(|(user, _, secure)| Session {
             user,
             hash,
             renewed: true,
+            secure,
         }))
     }
 
@@ -1164,12 +1173,12 @@ mod tests {
             .unwrap();
         assert_eq!(
             users
-                .open_session("eve", now, None)
+                .open_session("eve", now, None, false)
                 .map(|opened| opened.token),
             Err(Refused::NoSuchUser)
         );
 
-        let token = users.open_session("ada", now, None).unwrap().token;
+        let token = users.open_session("ada", now, None, false).unwrap().token;
         assert!(token_form(&token), "{token}");
         let found = users.session(&token, now + 60).unwrap().unwrap();
         assert_eq!(
@@ -1185,7 +1194,7 @@ mod tests {
             users.session(&token, now + DAY + SESSION_DAYS * DAY),
             Ok(None)
         );
-        let fresh = users.open_session("ada", now, None).unwrap().token;
+        let fresh = users.open_session("ada", now, None, false).unwrap().token;
         assert!(
             users
                 .session(&fresh, now + SESSION_DAYS * DAY - 1)
@@ -1193,7 +1202,7 @@ mod tests {
                 .is_some()
         );
         // A clock that went back ends nothing.
-        let token = users.open_session("ada", now, None).unwrap().token;
+        let token = users.open_session("ada", now, None, false).unwrap().token;
         assert!(users.session(&token, now - DAY).unwrap().is_some());
 
         // Signing out ends a session, once.
@@ -1203,9 +1212,9 @@ mod tests {
 
         // A new password ends the user's sessions but the one it was changed in; another role, and taking the user
         // away, end them all.
-        let kept = users.open_session("bob", now, None).unwrap().token;
-        let other = users.open_session("bob", now, None).unwrap().token;
-        let ada = users.open_session("ada", now, None).unwrap().token;
+        let kept = users.open_session("bob", now, None, false).unwrap().token;
+        let other = users.open_session("bob", now, None, false).unwrap().token;
+        let ada = users.open_session("ada", now, None, false).unwrap().token;
         users
             .set_password("bob", "a new made-up one", Some(&session_hash(&kept)))
             .unwrap();
@@ -1222,7 +1231,7 @@ mod tests {
         );
         users.set_role("bob", Role::Guest).unwrap();
         assert_eq!(users.session(&kept, now), Ok(None));
-        let again = users.open_session("bob", now, None).unwrap().token;
+        let again = users.open_session("bob", now, None, false).unwrap().token;
         assert_eq!(
             users.session(&again, now).unwrap().unwrap().user.role,
             Role::Guest
@@ -1235,9 +1244,17 @@ mod tests {
             .create("cat", Role::Guest, "made-up password")
             .unwrap();
         let tokens: Vec<String> = (0..SESSIONS_PER_USER as u64)
-            .map(|second| users.open_session("cat", now + second, None).unwrap().token)
+            .map(|second| {
+                users
+                    .open_session("cat", now + second, None, false)
+                    .unwrap()
+                    .token
+            })
             .collect();
-        let newest = users.open_session("cat", now + 100, None).unwrap().token;
+        let newest = users
+            .open_session("cat", now + 100, None, false)
+            .unwrap()
+            .token;
         assert_eq!(users.session(&tokens[0], now + 100), Ok(None));
         assert!(users.session(&tokens[1], now + 100).unwrap().is_some());
         assert!(users.session(&newest, now + 100).unwrap().is_some());
@@ -1250,7 +1267,9 @@ mod tests {
         keeps_sessions(&Users::in_folder(&folder));
         // The identity data keep a session by the hash of its token only.
         let users = Users::in_folder(&folder);
-        let opened = users.open_session("ada", 1_800_000_000, None).unwrap();
+        let opened = users
+            .open_session("ada", 1_800_000_000, None, false)
+            .unwrap();
         let text = std::fs::read_to_string(folder.join(IDENTITY)).unwrap();
         for token in [&opened.token, &opened.device] {
             assert!(!text.contains(token.as_str()), "{text}");
@@ -1269,10 +1288,13 @@ mod tests {
             .unwrap();
         // A browser that brings no token, or one the node does not know, gets a new one, and is known by it for the
         // user who signed in on it.
-        let first = users.open_session("ada", now, None).unwrap().device;
+        let first = users.open_session("ada", now, None, false).unwrap().device;
         assert!(token_form(&first), "{first}");
         let unknown = "0".repeat(64);
-        let other = (users.open_session("ada", now, Some(&unknown)).unwrap()).device;
+        let other = (users
+            .open_session("ada", now, Some(&unknown), false)
+            .unwrap())
+        .device;
         assert_ne!(other, unknown);
         assert_eq!(
             users.device_of(&first, "ada", now),
@@ -1282,7 +1304,7 @@ mod tests {
         assert_eq!(users.device_of("not a token", "ada", now), Ok(None));
         assert_eq!(users.device_of(&unknown, "ada", now), Ok(None));
         // Another user who signs in on it keeps its token, and is known on it too.
-        let again = users.open_session("bob", now, Some(&first)).unwrap();
+        let again = users.open_session("bob", now, Some(&first), false).unwrap();
         assert_eq!(again.device, first);
         assert!(users.device_of(&first, "bob", now).unwrap().is_some());
         // A browser is forgotten a year after a user last signed in on it, for a user with a new password, and for one
@@ -1302,12 +1324,15 @@ mod tests {
         let devices: Vec<String> = (0..DEVICES_PER_USER as u64)
             .map(|second| {
                 users
-                    .open_session("ada", now + second, None)
+                    .open_session("ada", now + second, None, false)
                     .unwrap()
                     .device
             })
             .collect();
-        let newest = users.open_session("ada", now + 100, None).unwrap().device;
+        let newest = users
+            .open_session("ada", now + 100, None, false)
+            .unwrap()
+            .device;
         assert_eq!(users.device_of(&devices[0], "ada", now + 100), Ok(None));
         assert!(
             users

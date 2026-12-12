@@ -80,7 +80,8 @@ pub(super) struct Asked {
     pub(super) user: Option<crate::users::User>,
     /// The token of the browser's cookie, which names it as one a user signed in on; sent with the sign-in only.
     pub(super) device: Option<String>,
-    /// Whether the page that asks was loaded over HTTPS, so that a cookie is set for HTTPS only.
+    /// Whether the page that asks was loaded over HTTPS, as its `Origin` or its session says, so that a cookie is set
+    /// for HTTPS only.
     pub(super) secure: bool,
 }
 
@@ -213,6 +214,8 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         }
     }
     let renewed = session.as_ref().is_some_and(|session| session.renewed);
+    // A request without `Origin`, as a page's own GET, does not say how its page was loaded: the session does.
+    let secure = secure || session.as_ref().is_some_and(|session| session.secure);
     let stale = cookie.is_some() && needs_caller && session.is_none();
     let device = device_cookie_of(request.headers());
     request.extensions_mut().insert(caller);
