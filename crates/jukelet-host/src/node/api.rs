@@ -292,6 +292,9 @@ impl Node {
                     "switches the profile before the last step, and every step of a key acts for one profile"
                 }
                 NotForAKey::Pin => "switches to a profile that asks for its PIN on a device",
+                NotForAKey::PlaysFor => {
+                    "plays for a profile it names, and a key plays for the station's active profile"
+                }
                 NotForAKey::Held => {
                     "switches the profile, and the station's active profile keeps its devices from switching"
                 }

@@ -2525,9 +2525,10 @@ rules:
   too: its steps are checked on a copy of the core for the station's active profile, and none runs if one would be
   refused (`step-refused`, naming the step). A scene a key would not run is refused before any step
   (`not-for-a-key`): one that starts or stops a mode, switches the profile before its last step, switches to a profile
-  that asks for its PIN, or switches while the station's active profile keeps its devices from switching. What it
-  plays goes to the history as asked from the remote, and it is not in the rule log. It acts on a fade and a sleep
-  timer as every call of the API does (above).
+  that asks for its PIN, switches while the station's active profile keeps its devices from switching, or plays for a
+  profile its `play` names. What it plays belongs to the station's active profile, whose limits hold it as they hold
+  what a key plays, also for an overrun; it goes to the history as asked from the remote, and it is not in the rule
+  log. It acts on a fade and a sleep timer as every call of the API does (above).
 
 ### Integrations as built
 

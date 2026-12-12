@@ -888,6 +888,50 @@ fn a_call_during_a_fade_puts_off_no_other_rule_of_inactivity() {
     assert_eq!(fired(&outputs), ["later"], "{outputs:?}");
 }
 
+/// A scene that a user of the remote runs on Mia's station acts as the station, as a key of it would: what it plays is
+/// hers and counts for her, her limit holds it as it holds her own press, so that it goes on only for the overrun and
+/// then fades out and stops, and once her minute is used up the scene is refused (ADR 0013).
+#[test]
+fn a_scene_the_api_runs_plays_no_further_than_the_station_s_profile_s_limit() {
+    let mut document = document(limit());
+    document["scenes"] =
+        json!({ "story": { "steps": [ { "do": "play", "with": { "item": WOLF } } ] } });
+    let config =
+        validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
+    let mut core = start(&config);
+    let run = |core: &mut Core| {
+        core.step(Input::RunScene {
+            station: key("hall"),
+            scene: key("story"),
+            user: Some("anna".into()),
+        })
+    };
+    let play = played(&run(&mut core)).expect("the story plays");
+    reported(&mut core, play, Transport::Playing);
+    let outputs = pass(&mut core, 60_000);
+    assert_eq!(counted(&outputs), [1], "a minute heard, of Mia's");
+    assert_eq!(core.counts(&mia())[0].count, 1);
+    assert!(
+        event(
+            &outputs,
+            |event| matches!(event, Event::OverrunStarted { deadline_ms, .. }
+            if *deadline_ms == NOON + 120_000)
+        ),
+        "her limit holds what the scene plays: {outputs:?}"
+    );
+    let outputs = clock(&mut core, NOON + 120_000, true);
+    assert!(fade_started(&outputs), "{outputs:?}");
+    assert!(stopped(&go_by(&mut core, 6_000)));
+    reported(&mut core, play, Transport::Stopped);
+    let outputs = run(&mut core);
+    assert!(refused(&outputs), "{outputs:?}");
+    assert!(event(&outputs, |event| matches!(
+        event,
+        Event::SceneRefused { .. }
+    )));
+    assert_eq!(played(&outputs), None);
+}
+
 /// What is wrong with a limit of time or a fade is said where it is written.
 #[test]
 fn what_is_wrong_with_a_time_limit_or_a_fade_is_said() {
