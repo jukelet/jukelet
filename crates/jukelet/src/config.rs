@@ -1,7 +1,7 @@
 //! `jukelet config`: a configuration on disk, read as a node reads it (ADR 0005).
 
 use crate::Said;
-use jukelet_host::config::{Diagnostic, Effect, Layers, Overridden, folder_of};
+use jukelet_host::config::{Diagnostic, Effect, Layers, LeftOut, Overridden, folder_of};
 use jukelet_host::pictures;
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -42,7 +42,38 @@ fn absent(managed: Option<&Path>) -> String {
     }
 }
 
-/// `config check`: whether a node would apply the configuration.
+/// What a node would do with a configuration whose only problems are packs that fail their checks.
+fn leaves_out(left_out: &[LeftOut]) -> (Vec<Diagnostic>, String) {
+    let named: Vec<String> = (left_out.iter())
+        .map(|left_out| format!("'{}'", left_out.namespace()))
+        .collect();
+    let which = match named.len() {
+        1 => format!("the pack {}", named[0]),
+        _ => format!("the packs {}", named.join(", ")),
+    };
+    let problems = (left_out.iter())
+        .flat_map(|left_out| left_out.problems.clone())
+        .collect();
+    (
+        problems,
+        format!("a node would leave out {which} and run the rest"),
+    )
+}
+
+/// What is wrong with the configuration, and what a node would do with it; nothing when it is valid.
+fn verdict(layers: &Layers) -> String {
+    match layers.running() {
+        Ok(running) if running.left_out.is_empty() => String::new(),
+        Ok(running) => {
+            let (diagnostics, what) = leaves_out(&running.left_out);
+            problems(&diagnostics, &what)
+        }
+        Err(diagnostics) => problems(&diagnostics, "a node would not apply this configuration"),
+    }
+}
+
+/// `config check`: whether a node would apply the configuration. A pack that fails its checks is a problem, which a
+/// node would leave out.
 pub fn check(files: &Path, managed: Option<&Path>, packs: Option<&Path>) -> Said {
     let layers = match Layers::read_with_packs(files, managed, packs) {
         Ok(layers) => layers,
@@ -54,8 +85,17 @@ pub fn check(files: &Path, managed: Option<&Path>, packs: Option<&Path>) -> Said
             };
         }
     };
-    match layers.config() {
-        Ok(config) => {
+    match layers.running() {
+        Ok(running) if !running.left_out.is_empty() => {
+            let (diagnostics, what) = leaves_out(&running.left_out);
+            Said {
+                problems: problems(&diagnostics, &what),
+                notes: notes(Some(&layers), managed),
+                ..Said::default()
+            }
+        }
+        Ok(running) => {
+            let config = running.config;
             let count = |count: usize, one: &str| match count {
                 1 => format!("1 {one}"),
                 count => format!("{count} {one}s"),
@@ -174,10 +214,7 @@ pub fn show(files: &Path, managed: Option<&Path>, packs: Option<&Path>, origins:
         let text = serde_json::to_string_pretty(&document).expect("a document is plain data");
         out = format!("{text}\n");
     }
-    let problems = match layers.config() {
-        Ok(_) => String::new(),
-        Err(diagnostics) => problems(&diagnostics, "a node would not apply this configuration"),
-    };
+    let problems = verdict(&layers);
     Said {
         out,
         problems,
@@ -253,10 +290,7 @@ pub fn diff(files: &Path, managed: &Path, packs: Option<&Path>) -> Said {
         (_, 1) => writeln!(out, "{count} in {name}; 1 of them changes nothing."),
         (_, idle) => writeln!(out, "{count} in {name}; {idle} of them change nothing."),
     };
-    let problems = match layers.config() {
-        Ok(_) => String::new(),
-        Err(diagnostics) => problems(&diagnostics, "a node would not apply this configuration"),
-    };
+    let problems = verdict(&layers);
     Said {
         out,
         problems,

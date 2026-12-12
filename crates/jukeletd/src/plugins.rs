@@ -585,12 +585,19 @@ fn changed(
     };
     match outcome {
         Err(problems) => with(KEPT, problems.iter().map(ToString::to_string).collect()),
-        Ok(config) => match node.apply(&config, plugins) {
-            Ok(true) => vec!["the configuration changed and was applied".into()],
-            // The files say again what runs: after a change that was not applied and was taken back.
-            Ok(false) => vec!["the configuration is the one that runs".into()],
-            Err(reasons) => with(REFUSED, reasons),
-        },
+        Ok(running) => {
+            let left_out = running
+                .left_out
+                .iter()
+                .flat_map(|left_out| left_out.lines());
+            let said: Vec<String> = match node.apply(&running.config, plugins) {
+                Ok(true) => vec!["the configuration changed and was applied".into()],
+                // The files say again what runs: after a change that was not applied and was taken back.
+                Ok(false) => vec!["the configuration is the one that runs".into()],
+                Err(reasons) => return with(REFUSED, reasons),
+            };
+            said.into_iter().chain(left_out).collect()
+        }
     }
 }
 

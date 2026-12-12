@@ -16,15 +16,15 @@
 //! its documents. So the walk is made at every [`WALK`]th look only, and at once when a document it knew
 //! cannot be read: a new document is seen a little later than an edit to a known one.
 
-use super::{Diagnostic, Layers};
-use jukelet_core::config::Config;
+use super::{Diagnostic, Layers, Running};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
 
-/// What the files say after a change: a configuration, or everything that is wrong with them.
-pub type Outcome = Result<Config, Vec<Diagnostic>>;
+/// What the files say after a change: the configuration a node runs, without the packs that fail their checks, or
+/// everything that is wrong with them.
+pub type Outcome = Result<Running, Vec<Diagnostic>>;
 
 /// What a look found: the documents, or why they cannot be read.
 type Found = Result<Layers, Vec<Diagnostic>>;
@@ -157,7 +157,7 @@ impl Watcher {
                     if !lost.is_empty() {
                         return Some(Err(lost));
                     }
-                    let outcome = handled.clone().and_then(|layers| layers.config());
+                    let outcome = handled.clone().and_then(|layers| layers.running());
                     if outcome.is_ok() {
                         passed_over = self::passed_over(&handled);
                     }
@@ -262,7 +262,7 @@ mod tests {
             let looked = *done.lock().unwrap();
             while let Some(outcome) = watcher.next() {
                 labels.push(match outcome {
-                    Ok(config) => config.screens.values().next().unwrap().placements()[0]
+                    Ok(running) => running.config.screens.values().next().unwrap().placements()[0]
                         .label
                         .clone(),
                     Err(problems) => format!("problem: {}", problems[0]),
