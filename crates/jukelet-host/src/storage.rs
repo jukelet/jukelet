@@ -17,6 +17,8 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::Path;
 use std::time::Duration;
 
+pub mod lock;
+
 /// The version of the tables below, kept in the database's `user_version`. A change to the tables raises it
 /// and adds a migration.
 pub const SCHEMA: i64 = 1;
