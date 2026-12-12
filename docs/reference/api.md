@@ -32,8 +32,9 @@ interfaces), only under the machine's address or a local name (one without a dot
 
 `session.sign-in` takes a name and a password and sets the cookie `jukelet-session`: `HttpOnly`, `SameSite=Strict`,
 `Path=/`, and `Secure` over HTTPS. A session lasts 30 days after it was last used. It ends when it signs out
-(`session.sign-out`), when its user is taken away, or when its user's role or password changes; a user who changes
-its own password stays signed in where it changed it. `session.status` says whom the node takes the caller for.
+(`session.sign-out`), when its user is taken away, or when its user's role or password changes; a user who changes its
+own password stays signed in where it changed it. A session whose user may no longer act as its acting profile is taken
+for none, and its cookie away; signing in again says why. `session.status` says whom the node takes the caller for.
 
 Every command of a session sends the session's anti-forgery token, which `session.sign-in` and `session.status`
 answer, in the header `jukelet-anti-forgery`, and the node's own origin in `Origin`. A WebSocket of a session is

@@ -865,6 +865,60 @@ fn a_browser_a_user_signed_in_on_signs_in_while_others_fail_for_its_name() {
 }
 
 #[test]
+fn a_session_whose_user_cannot_act_is_taken_for_none_and_its_cookie_away() {
+    let folder = std::env::temp_dir().join(format!("jukelet-stuck-session-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    let users = Users::in_folder(&folder);
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", Role::Member, "made-up password")
+        .unwrap();
+    // bob acts as his own profile; the identity data are changed as a person changes them by hand.
+    let identity = folder.join("identity.json");
+    let change = |change: &dyn Fn(&mut Value)| {
+        let mut data: Value = serde_json::from_slice(&std::fs::read(&identity).unwrap()).unwrap();
+        change(&mut data["users"]["bob"]);
+        std::fs::write(&identity, data.to_string()).unwrap();
+    };
+    change(&|bob| {
+        bob["acting_profile"] = json!("dad");
+        bob["own_profiles"] = json!(["dad"]);
+    });
+    let (server, _) = serve_signing_in(users);
+    let at = server.address();
+    let bob = signed_in(at, "bob");
+    // Then the profile is no longer his: his session is no one's, and its cookie is taken away.
+    change(&|bob| bob["own_profiles"] = json!([]));
+    let cookie = format!("Cookie: jukelet-session={}", bob.cookie);
+    let status = request(at, "GET", "/api/v1/queries/session.status", &[&cookie], "");
+    assert_eq!(
+        (status.status, status.json()["caller"].clone()),
+        (200, json!("nobody"))
+    );
+    assert_eq!(
+        set_cookie(&status).map(|(value, _)| value),
+        Some(String::new())
+    );
+    let origin = format!("Origin: http://{at}");
+    let out = request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-out",
+        &[&cookie, &origin, "Content-Type: application/json"],
+        "{}",
+    );
+    assert_eq!(out.status, 200, "{}", String::from_utf8_lossy(&out.body));
+    // Signing in again says why he cannot.
+    let again = sign_in(at, "bob", "made-up password");
+    assert_eq!(
+        (again.status, again.json()["reason"].clone()),
+        (403, json!("acting-profile-not-permitted"))
+    );
+    drop(server);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn a_name_no_user_can_have_fails_at_once_and_a_long_body_is_not_read() {
     let (server, _) = serve_signing_in(users_of_the_household());
     let at = server.address();

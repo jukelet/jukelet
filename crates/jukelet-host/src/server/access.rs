@@ -173,19 +173,16 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         },
         _ => None,
     };
-    let caller = match &session {
-        Some(session) => match session.user.caller() {
-            Ok(caller) => caller.in_session(session.hash.clone()),
-            Err(not) => {
-                return super::failure(
-                    ErrorKind::Permission,
-                    "acting-profile-not-permitted",
-                    &not.to_string(),
-                );
-            }
-        },
-        None if from.is_loopback() && access.local == Local::Trusted => Caller::local(),
-        None => Caller::anonymous(),
+    // A session whose user cannot act now, as one whose acting profile it may no longer act as, is taken for none: its
+    // cookie is taken away as a stale one is, and the user signs in again, which says why it cannot.
+    let session = session.and_then(|session| {
+        let caller = session.user.caller().ok()?;
+        Some((caller.in_session(session.hash.clone()), session))
+    });
+    let (caller, session) = match session {
+        Some((caller, session)) => (caller, Some(session)),
+        None if from.is_loopback() && access.local == Local::Trusted => (Caller::local(), None),
+        None => (Caller::anonymous(), None),
     };
     if let (Some(token), Some(_)) = (&cookie, &session) {
         let upgrade = request.headers().contains_key(UPGRADE);
