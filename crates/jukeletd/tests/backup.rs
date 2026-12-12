@@ -6,11 +6,12 @@
 use jukelet_core::storage::{Store, Write};
 use jukelet_host::identity::Identity;
 use jukelet_host::storage::SqliteStore;
-use std::io::{BufRead, BufReader, Write as _};
+use std::io::{BufRead, BufReader, Read as _, Write as _};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 const CONFIGURATION: &str = r#"
@@ -88,6 +89,11 @@ impl Drop for Running {
 
 /// Starts `jukeletd run` with the configuration `file` and the state folder `state`, and waits until it serves.
 fn start(file: &Path, state: &Path) -> Running {
+    serving(file, state).0
+}
+
+/// [`start`], with the address the node serves at.
+fn serving(file: &Path, state: &Path) -> (Running, String) {
     let mut program = Command::new(env!("CARGO_BIN_EXE_jukeletd"))
         .args(["run", "--loopback", "--port", "0", "--state"])
         .arg(state)
@@ -99,8 +105,10 @@ fn start(file: &Path, state: &Path) -> Running {
     let mut output = BufReader::new(program.stdout.take().unwrap());
     let program = Running(program);
     output.read_line(&mut line).unwrap();
-    assert!(line.starts_with("Jukelet is running at"), "{line:?}");
-    program
+    let address = (line.trim().strip_prefix("Jukelet is running at http://"))
+        .unwrap_or_else(|| panic!("unexpected first line: {line:?}"))
+        .to_owned();
+    (program, address)
 }
 
 fn put(collection: &str, key: &str, value: &[u8]) -> Write {
@@ -676,4 +684,406 @@ fn a_restore_refuses_a_copy_it_cannot_take_and_changes_nothing() {
         marker(&state.join("state.db")).as_deref(),
         Some(&b"good"[..])
     );
+}
+
+/// Asks the node at `address` the command `name` with `body`, and returns its answer, which must be a success.
+fn command(address: &str, name: &str, body: &str) -> String {
+    let mut stream = TcpStream::connect(address).expect("the node accepts connections");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let request = format!(
+        "POST /api/v1/commands/{name} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 2"), "{answer}");
+    answer
+        .split("\r\n\r\n")
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The household date, in UTC, `days` days before the present one, as `2026-12-03`, and a time in milliseconds on it.
+fn day(days: i64) -> (String, i64) {
+    let at = jiff::Timestamp::now().as_millisecond() - days * 24 * 60 * 60 * 1000;
+    let date = jiff::Timestamp::from_millisecond(at)
+        .unwrap()
+        .to_zoned_datetime(jiff::tz::TimeZone::UTC)
+        .date();
+    (date.to_string(), at)
+}
+
+/// The copies that the tests of deletions put back, and the state the node ended with, made once for them all by a node
+/// that ran on a made-up household: mia and sam each played two songs on each of the three days before the present
+/// one. `before` was taken first; then the plays of mia on the second day before the present one were deleted, `between`
+/// was taken, the whole history of sam was deleted, and `after` was taken, which is the state the node ended with.
+struct Deletions {
+    /// The state folder of the node, which was killed: one test alone puts a copy back into it.
+    state: PathBuf,
+    before: PathBuf,
+    between: PathBuf,
+    after: PathBuf,
+    /// The day whose plays of mia were deleted.
+    deleted_day: String,
+}
+
+/// The copies of [`Deletions`], made by the first test that asks.
+fn deletions() -> &'static Deletions {
+    static MADE: OnceLock<Deletions> = OnceLock::new();
+    MADE.get_or_init(|| {
+        let folder = folder("deletions");
+        let state = folder.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let file = folder.join("home.yaml");
+        let configuration = CONFIGURATION
+            .replace(
+                "schema: 1\n",
+                "schema: 1\nhousehold: { history: true, timezone: UTC }\n",
+            )
+            .replace(
+                "profiles:\n",
+                "profiles:\n  mia:\n    name: Mia\n    home: tunes\n  sam:\n    name: Sam\n    home: tunes\n",
+            );
+        std::fs::write(&file, configuration).unwrap();
+        let mut store = SqliteStore::open(state.join("state.db")).unwrap();
+        let mut batch = Vec::new();
+        for (number, profile) in ["mia", "sam"].into_iter().enumerate() {
+            batch.push(put("history-profiles", profile, b""));
+            for days in (1..=3).rev() {
+                let (date, at) = day(days);
+                for play in 0..2 {
+                    let session = format!("ses_{:0>26}", number * 100 + days as usize * 10 + play);
+                    let at = at + play as i64 * 60_000;
+                    let started = serde_json::json!({
+                        "version": 1, "session": session, "at": at, "confidence": "trusted", "date": date,
+                        "entry": "started", "item": "itm_00000000000000000000000002", "title": "A made-up song",
+                        "owner": profile, "output": "browser", "station": "study", "origin": "device",
+                    });
+                    let ended = serde_json::json!({
+                        "version": 1, "session": session, "at": at + 500, "confidence": "trusted",
+                        "entry": "ended", "heard-ms": 500, "finished": true,
+                    });
+                    for entry in [started, ended] {
+                        batch.push(Write::Append {
+                            journal: format!("history/{profile}"),
+                            entry: serde_json::to_vec(&entry).unwrap(),
+                        });
+                    }
+                }
+            }
+        }
+        store.apply(batch).unwrap();
+        drop(store);
+
+        let (node, address) = serving(&file, &state);
+        let back_up = |name: &str| {
+            let to = folder.join(name);
+            let taken = jukeletd(
+                &[
+                    "backup".as_ref(),
+                    "--state".as_ref(),
+                    state.as_os_str(),
+                    "--to".as_ref(),
+                    to.as_os_str(),
+                ],
+                "",
+            );
+            assert!(taken.status.success(), "{}", said(&taken));
+            to
+        };
+        let before = back_up("before.db");
+        let (deleted_day, _) = day(2);
+        let deleted = command(
+            &address,
+            "history.delete",
+            &format!(r#"{{"profile":"mia","from":"{deleted_day}","to":"{deleted_day}"}}"#),
+        );
+        assert_eq!(deleted, r#"{"entries":4}"#);
+        let between = back_up("between.db");
+        let deleted = command(&address, "history.delete", r#"{"profile":"sam"}"#);
+        assert_eq!(deleted, r#"{"entries":12}"#);
+        let after = back_up("after.db");
+        drop(node);
+        Deletions {
+            state,
+            before,
+            between,
+            after,
+            deleted_day,
+        }
+    })
+}
+
+/// A state folder of one test whose state database is a copy of `database`, as a node left it.
+fn state_of(name: &str, database: &Path) -> PathBuf {
+    let state = folder(name).join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::copy(database, state.join("state.db")).unwrap();
+    state
+}
+
+/// Puts the copy `from` back into the state folder `state`, which must succeed, and returns what the program said.
+fn restored(state: &Path, from: &Path) -> String {
+    let restore = jukeletd(
+        &[
+            "restore".as_ref(),
+            "--state".as_ref(),
+            state.as_os_str(),
+            "--from".as_ref(),
+            from.as_os_str(),
+        ],
+        "",
+    );
+    assert!(restore.status.success(), "{}", said(&restore));
+    said(&restore)
+}
+
+/// The household dates of the plays that the history of `profile` in the state database at `database` holds, one for
+/// each start, in order.
+fn played(database: &Path, profile: &str) -> Vec<String> {
+    let store = SqliteStore::open(database).unwrap();
+    (store.read(&format!("history/{profile}"), 0, 1_000).unwrap())
+        .into_iter()
+        .filter_map(|entry| {
+            let entry: serde_json::Value = serde_json::from_slice(&entry.entry).unwrap();
+            Some(entry["date"].as_str()?.to_owned())
+        })
+        .collect()
+}
+
+/// The entries `history-deleted` of the audit trail of the state database at `database`, each as who and what.
+fn deletions_audited(database: &Path) -> Vec<(serde_json::Value, serde_json::Value)> {
+    let store = SqliteStore::open(database).unwrap();
+    (store.read("audit", 0, 1_000).unwrap())
+        .into_iter()
+        .filter_map(|entry| {
+            let entry: serde_json::Value = serde_json::from_slice(&entry.entry).unwrap();
+            (entry["what"]["kind"] == "history-deleted")
+                .then(|| (entry["who"].clone(), entry["what"].clone()))
+        })
+        .collect()
+}
+
+/// A copy taken before a history was deleted is put back with the deletion made again in it (F-STAT-5, NF-PRIV-1): of a
+/// day and of a whole history, each with its entry in the audit trail, as done by this machine, and with the records
+/// that have the node wipe the database and replace its snapshots. Put back once more, the copy has the deletions made
+/// again in turn, as the restore before noted them.
+#[test]
+fn a_restore_makes_again_the_deletions_made_after_the_copy() {
+    let made = deletions();
+    let state = &made.state;
+    let database = state.join("state.db");
+    let three_days = |left_out: Option<&str>| -> Vec<String> {
+        (1..=3)
+            .rev()
+            .map(|days| day(days).0)
+            .filter(|date| Some(date.as_str()) != left_out)
+            .flat_map(|date| [date.clone(), date])
+            .collect()
+    };
+    assert_eq!(played(&made.before, "mia"), three_days(None));
+    assert_eq!(played(&made.before, "sam"), three_days(None));
+    let mia = format!(
+        "The history of mia from {0} to {0}, deleted after the copy was taken, is deleted again: 4 entries.",
+        made.deleted_day
+    );
+    let sam =
+        "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries.";
+
+    for round in ["first", "second"] {
+        let told = restored(state, &made.before);
+        assert!(told.contains(&mia), "{round}: {told}");
+        assert!(told.contains(sam), "{round}: {told}");
+        assert!(
+            told.contains("The node wipes what was deleted"),
+            "{round}: {told}"
+        );
+        assert_eq!(
+            played(&database, "mia"),
+            three_days(Some(&made.deleted_day)),
+            "{round}"
+        );
+        assert!(played(&database, "sam").is_empty(), "{round}");
+        let store = SqliteStore::open(&database).unwrap();
+        assert!(store.get("history-profiles", "mia").unwrap().is_some());
+        assert!(store.get("history-profiles", "sam").unwrap().is_none());
+        assert!(store.get("purge-owed", "history").unwrap().is_some());
+        assert!(!store.scan("snapshots-owed", "", 10).unwrap().is_empty());
+        drop(store);
+        let local = serde_json::json!({ "kind": "local" });
+        assert_eq!(
+            deletions_audited(&database),
+            [
+                (
+                    local.clone(),
+                    serde_json::json!({
+                        "kind": "history-deleted", "profile": "mia",
+                        "from": made.deleted_day, "to": made.deleted_day,
+                    })
+                ),
+                (
+                    local,
+                    serde_json::json!({ "kind": "history-deleted", "profile": "sam" })
+                ),
+            ],
+            "{round}: the copy's trail notes the deletions made again, and nothing more"
+        );
+    }
+}
+
+/// A deletion made before the copy was taken is not made again: the copy holds it, with its entry in the audit trail.
+#[test]
+fn a_restore_does_not_make_again_a_deletion_the_copy_holds() {
+    let made = deletions();
+    let state = state_of("deletions-between", &made.after);
+    let database = state.join("state.db");
+    let held = deletions_audited(&made.between);
+    assert_eq!(held.len(), 1, "the copy notes the deletion of mia's day");
+
+    let told = restored(&state, &made.between);
+    assert!(
+        told.contains(
+            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries."
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("history of mia"), "{told}");
+    assert_eq!(played(&database, "mia"), played(&made.between, "mia"));
+    assert!(played(&database, "sam").is_empty());
+    let audited = deletions_audited(&database);
+    assert_eq!(audited.len(), 2, "{audited:?}");
+    assert_eq!(audited[0], held[0]);
+}
+
+/// After a copy was put back, the audit trail gives positions anew from the copy's, so a database that descends from
+/// an older copy may note a deletion at a position where the copy put back holds another entry: the deletion is made
+/// again all the same, as that entry is not its own.
+#[test]
+fn a_deletion_at_a_position_where_the_copy_has_another_entry_is_made_again() {
+    let made = deletions();
+    // The state as it was after `before` was put back and the whole history of sam was then deleted.
+    let state = state_of("deletions-anew", &made.before);
+    let database = state.join("state.db");
+    let mut store = SqliteStore::open(&database).unwrap();
+    let position = jukelet_host::audit::write_local(
+        &mut store,
+        jukelet_api::audit::Audited::HistoryDeleted {
+            profile: "sam".parse().unwrap(),
+            from: None,
+            to: None,
+        },
+    )
+    .unwrap();
+    drop(store);
+    let between = SqliteStore::open(&made.between).unwrap();
+    let there = between.read("audit", position, 1).unwrap();
+    assert_eq!(there.first().map(|entry| entry.position), Some(position));
+    drop(between);
+    assert!(
+        String::from_utf8_lossy(&there[0].entry).contains(r#""profile":"mia""#),
+        "the copy holds the deletion of mia's day at that position"
+    );
+
+    let told = restored(&state, &made.between);
+    assert!(
+        told.contains(
+            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries."
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("history of mia"), "{told}");
+    assert!(played(&database, "sam").is_empty());
+}
+
+/// A copy of another node is put back with no deletion made again in it, which the restore says.
+#[test]
+fn a_restore_makes_no_deletion_again_in_a_copy_of_another_node() {
+    let made = deletions();
+    let state = state_of("deletions-another-node", &made.after);
+    let another = state.with_file_name("another.db");
+    std::fs::copy(&made.before, &another).unwrap();
+    let mut store = SqliteStore::open(&another).unwrap();
+    store
+        .apply(vec![put("node", "identifier", br#""nod_0000000000001""#)])
+        .unwrap();
+    drop(store);
+
+    let told = restored(&state, &another);
+    assert!(
+        told.contains(
+            "The copy was taken of another node than the state database it replaced, or one of them names no node, \
+             so the 2 deletions of history noted in that database's audit trail were not made again in it."
+        ),
+        "{told}"
+    );
+    let database = state.join("state.db");
+    assert_eq!(played(&database, "mia").len(), 6);
+    assert_eq!(played(&database, "sam").len(), 6);
+    assert!(deletions_audited(&database).is_empty());
+}
+
+/// A state database that cannot be read, as one that is not there or one of a schema this program does not know, does
+/// not keep the copy from being put back; the restore says that deletions could not be looked for.
+#[test]
+fn a_restore_goes_on_where_the_database_it_replaces_cannot_be_read() {
+    let made = deletions();
+    let missing = folder("deletions-missing").join("state");
+    std::fs::create_dir_all(&missing).unwrap();
+    let told = restored(&missing, &made.before);
+    assert!(
+        told.contains(
+            "Deletions of history made after the copy was taken could not be looked for: there was no state \
+             database in the folder. Delete again any history deleted since."
+        ),
+        "{told}"
+    );
+    assert_eq!(played(&missing.join("state.db"), "mia").len(), 6);
+
+    let newer = state_of("deletions-newer", &made.after);
+    let connection = rusqlite::Connection::open(newer.join("state.db")).unwrap();
+    connection.pragma_update(None, "user_version", 99).unwrap();
+    drop(connection);
+    let told = restored(&newer, &made.before);
+    assert!(
+        told.contains(
+            "Deletions of history made after the copy was taken could not be looked for: the state database it \
+             replaced could not be read:"
+        ) && told.contains("newer version"),
+        "{told}"
+    );
+    assert_eq!(played(&newer.join("state.db"), "sam").len(), 6);
+}
+
+/// The audit trail keeps the entries of the last 90 days, and older ones only while it has no more than a thousand: a
+/// deletion whose entry it no longer holds is not found, and its history comes back with the copy.
+#[test]
+fn a_deletion_the_audit_trail_no_longer_holds_is_not_made_again() {
+    let made = deletions();
+    let state = state_of("deletions-dropped", &made.after);
+    let database = state.join("state.db");
+    let mut store = SqliteStore::open(&database).unwrap();
+    let last = store.last("audit").unwrap();
+    store
+        .apply(vec![Write::Truncate {
+            journal: "audit".into(),
+            before: last + 1,
+        }])
+        .unwrap();
+    drop(store);
+
+    let told = restored(&state, &made.before);
+    assert!(
+        told.contains(
+            "No history was deleted after the copy was taken, as far as the audit trail of the state database it \
+             replaced tells; the trail keeps the last 90 days."
+        ),
+        "{told}"
+    );
+    assert_eq!(played(&database, "mia").len(), 6);
+    assert_eq!(played(&database, "sam").len(), 6);
 }

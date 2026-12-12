@@ -124,7 +124,10 @@ Nothing else of the folder is copied: `managed.yaml` is configuration, which the
 with the configuration; the cache and `speech` are made again. `jukeletd restore --state <folder> --from <file>` (and
 `--identity <file>`) checks the copies and puts them back; it is refused while a node runs on the folder, which the node
 holds through the lock of `state.lock`, and where that file cannot be locked (NFS without its lock manager), where a
-node runs without the lock and says so. `jukeletd export --state <folder> --to <file>` writes every collection and
+node runs without the lock and says so. Before it puts the state database back, it deletes again in the copy each
+deletion of history that the audit trail of the database it replaces notes and the copy's does not
+(`jukelet_host::history::redo` says how it tells them apart).
+`jukeletd export --state <folder> --to <file>` writes every collection and
 journal of `state.db` as JSON, also while a node runs, as they were at one moment, with the version of the schema and
 of the format, into a file readable by its owner only; it holds no identity data and no secret. The format is
 described in `crates/jukelet-host/src/export.rs`. A backup and an export are copies: what a person deletes from the
