@@ -977,11 +977,16 @@ impl Node {
     }
 
     /// `history.delete`: deletes a part of a profile's history, of a period or whole (F-STAT-5, NF-PRIV-1), in one batch
-    /// with what the deletion owes: the first part's entry in the audit trail, so that a deletion the trail does not
-    /// take is not made, a purge, and the replacement of the automatic snapshots taken before. The core is told, so
-    /// that a play of the profile that plays now is recorded no further. A profile the caller may not view is refused
-    /// as one the household does not have, as `history.list` refuses it; a caller narrowed as for a token is refused,
-    /// as a deletion cannot be undone.
+    /// with what the deletion owes: its entry in the audit trail, so that a deletion the trail does not take is not
+    /// made, a purge, and the replacement of the automatic snapshots taken before. The core is told, so that a play of
+    /// the profile that plays now is recorded no further. A profile the caller may not view is refused as one the
+    /// household does not have, as `history.list` refuses it; a caller narrowed as for a token is refused, as a
+    /// deletion cannot be undone.
+    ///
+    /// Every part has an entry in the trail but one that goes on from the deletion the node made last, in this run:
+    /// asked by the same caller, of the same profile and period, after the very position the node answered to an
+    /// audited part. Only the node hands out that position, and it keeps it in memory alone, so a part that asks after
+    /// any other position, or after a restart, is audited anew.
     pub fn history_delete(
         &mut self,
         caller: &Caller,
@@ -1019,7 +1024,17 @@ impl Node {
             .map_err(unavailable)?;
         let mut batch = Vec::new();
         let mut audited = None;
-        if delete.after.is_none() {
+        let goes_on = (delete.after).is_some_and(|after| {
+            self.keeping.deleting.as_ref()
+                == Some(&history_trim::Deleting {
+                    caller: caller.clone(),
+                    profile: profile.clone(),
+                    from: delete.from.clone(),
+                    to: delete.to.clone(),
+                    after,
+                })
+        });
+        if !goes_on {
             let what = Audited::HistoryDeleted {
                 profile: profile.clone(),
                 from: delete.from.clone(),
@@ -1053,6 +1068,7 @@ impl Node {
                 }
             }
             Err(error) => {
+                self.keeping.deleting = None;
                 self.log
                     .push(format!("a deletion of history was not made: {error}"));
                 self.step(Input::StoreFailed {
@@ -1071,6 +1087,13 @@ impl Node {
         if part.entries > 0 {
             self.owe_purge();
         }
+        self.keeping.deleting = (part.more_after).map(|after| history_trim::Deleting {
+            caller: caller.clone(),
+            profile: profile.clone(),
+            from: delete.from.clone(),
+            to: delete.to.clone(),
+            after,
+        });
         Ok(Deleted {
             entries: part.entries,
             more_after: part.more_after,
