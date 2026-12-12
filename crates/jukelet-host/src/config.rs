@@ -146,6 +146,8 @@ pub struct Running {
     /// What a node says of the packs it runs, line by line, with nothing being wrong: the household's source that each
     /// plays from, and what it names there; and what `packs` says of a pack or a plugin that nothing reads it for.
     pub notes: Vec<String>,
+    /// The household's source that each pack it runs plays from, by the pack's namespace and then by the plugin.
+    pub sources: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// The layer `defaults`: what the release brings.
@@ -205,6 +207,7 @@ type Contents = (Vec<Map<String, Value>>, Packs);
 struct Packs {
     left_out: Vec<LeftOut>,
     notes: Vec<String>,
+    sources: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Where a document cannot be read, if the reader says so, and why.
@@ -300,10 +303,45 @@ type Named = BTreeMap<String, BTreeSet<String>>;
 pub struct Walked {
     documents: Vec<PathBuf>,
     passed_over: Vec<String>,
-    /// Each pack's folder, and its manifest and documents by their paths inside it.
-    packs: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// Each pack, with its manifest and documents.
+    packs: Vec<Found>,
     /// What stands in the folder of packs and is no pack that can be read.
     left_out: Vec<LeftOut>,
+}
+
+/// A pack that a walk found: where it stands in the folder of packs, the folder its files are read from, which is the
+/// same but for a pack about to be imported ([`Walked::with_pack`]), and its manifest and documents by their paths
+/// inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Found {
+    at: PathBuf,
+    from: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+impl Walked {
+    /// The same walk with the pack in the folder `folder` standing in the folder of packs `packs` as a pack of the
+    /// namespace `namespace` would, in place of what stands there: the configuration a node would run once the pack is
+    /// imported. Its files are read from `folder`, and what is wrong with them is said there; the node's notes name it
+    /// where it would stand. A pack whose files cannot be found is an error.
+    pub fn with_pack(
+        mut self,
+        folder: &Path,
+        packs: &Path,
+        namespace: &Slug,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let files = pack::files(folder)?;
+        let at = packs.join(namespace.as_str());
+        self.packs.retain(|found| found.at != at);
+        self.left_out.retain(|left_out| left_out.path != at);
+        self.packs.push(Found {
+            at,
+            from: folder.to_path_buf(),
+            files,
+        });
+        self.packs.sort_by(|one, other| one.at.cmp(&other.at));
+        Ok(self)
+    }
 }
 
 impl Default for Layers {
@@ -452,7 +490,7 @@ impl Layers {
     /// The packs in the folder of packs, each with its files, as [`Layers::read_with_packs`] reads them, and what is
     /// left out: a pack whose files cannot be found, and whatever else stands there, a link or a file, but a name that
     /// starts with a dot.
-    fn find_packs(packs: &Path) -> (Vec<(PathBuf, Vec<PathBuf>)>, Vec<LeftOut>) {
+    fn find_packs(packs: &Path) -> (Vec<Found>, Vec<LeftOut>) {
         let entries = match std::fs::read_dir(packs) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return (Vec::new(), Vec::new());
@@ -500,7 +538,11 @@ impl Layers {
         folders.sort();
         for folder in folders {
             match pack::files(&folder) {
-                Ok(files) => found.push((folder, files)),
+                Ok(files) => found.push(Found {
+                    at: folder.clone(),
+                    from: folder,
+                    files,
+                }),
                 Err(problems) => {
                     let problems = (problems.into_iter())
                         .map(|problem| Diagnostic {
@@ -541,23 +583,21 @@ impl Layers {
                 Err(error) => problems.push(unreadable(Layer::Files, path, error)),
             }
         }
-        for (folder, files) in &walked.packs {
-            match Self::load_pack(folder, files) {
+        for Found { at, from, files } in &walked.packs {
+            match Self::load_pack(at, from, files) {
                 Ok((plugins, documents)) => {
                     if let Some(namespace) =
                         documents.first().and_then(|first| first.namespace.clone())
                     {
                         layers.packs.push(Installed {
                             namespace,
-                            folder: folder.clone(),
+                            folder: at.clone(),
                             plugins,
                         });
                     }
                     layers.documents.extend(documents);
                 }
-                Err(problems) => layers
-                    .left_out
-                    .push(LeftOut::pack(folder.clone(), problems)),
+                Err(problems) => layers.left_out.push(LeftOut::pack(at.clone(), problems)),
             }
         }
         if let Some(path) = managed {
@@ -574,9 +614,11 @@ impl Layers {
         }
     }
 
-    /// The documents of the pack in `folder`, whose files `files` are, in the layer `packs`: in the namespace its
-    /// manifest names, after which its folder is named. With them, the plugins the manifest requires.
+    /// The documents of the pack that stands at `at` in the folder of packs, whose files `files` are read from the
+    /// folder `folder`, in the layer `packs`: in the namespace its manifest names, after which the folder it stands in
+    /// is named. With them, the plugins the manifest requires.
     fn load_pack(
+        at: &Path,
         folder: &Path,
         files: &[PathBuf],
     ) -> Result<(Vec<Slug>, Vec<Written>), Vec<Diagnostic>> {
@@ -624,13 +666,13 @@ impl Layers {
                 return Err(diagnostics);
             }
         };
-        if folder.file_name() != Some(std::ffi::OsStr::new(namespace.as_str())) {
+        if at.file_name() != Some(std::ffi::OsStr::new(namespace.as_str())) {
             let message = format!(
                 "the folder of the pack '{namespace}' is named after its namespace: {namespace}"
             );
             diagnostics.push(in_layer(Diagnostic {
                 layer: None,
-                file: Some(folder.display().to_string()),
+                file: Some(at.display().to_string()),
                 position: None,
                 path: None,
                 message,
@@ -671,12 +713,18 @@ impl Layers {
     /// pack that is left out, in its message or in the keys that lead to it; it comes after what is wrong with those
     /// packs.
     pub fn running(&self) -> Result<Running, Vec<Diagnostic>> {
-        let (merged, expanded, Packs { left_out, notes }) = self.expanded()?;
+        let (merged, expanded, packs) = self.expanded()?;
+        let Packs {
+            left_out,
+            notes,
+            sources,
+        } = packs;
         match self.validated(&merged, &expanded) {
             Ok(config) => Ok(Running {
                 config,
                 left_out,
                 notes,
+                sources,
             }),
             Err(diagnostics) => {
                 let namespaces: Vec<String> =
@@ -791,6 +839,7 @@ impl Layers {
         };
         let mut left_out = self.left_out.clone();
         let mut notes = Vec::new();
+        let mut sources = BTreeMap::new();
         for namespace in namespaces {
             let numbers: Vec<usize> = (self.documents.iter().enumerate())
                 .filter(|(_, document)| document.namespace.as_ref() == Some(namespace))
@@ -835,6 +884,7 @@ impl Layers {
                         namespacing.apply(&mut contents[number]);
                         bind(&mut contents[number], &bound);
                     }
+                    sources.insert(namespace.to_string(), bound.clone());
                     for (plugin, source) in &bound {
                         let names = named.get(plugin).filter(|names| !names.is_empty());
                         notes.push(match names {
@@ -864,7 +914,14 @@ impl Layers {
         }
         self.leave_out_managed(&mut contents, &mut left_out);
         left_out.sort_by(|one, other| one.path.cmp(&other.path));
-        Ok((contents, Packs { left_out, notes }))
+        Ok((
+            contents,
+            Packs {
+                left_out,
+                notes,
+                sources,
+            },
+        ))
     }
 
     /// What the household's section `packs` says that nothing reads, as a person reads it: the sources it names for a
