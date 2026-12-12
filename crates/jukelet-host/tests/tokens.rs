@@ -564,7 +564,8 @@ rules:
 
 /// A token runs a scene of the household as its press would run it on a key of the station: for the station's active
 /// profile only where it may act as it, and to no profile it may not act as, no mode and no request that a person put
-/// on no key, as one that a rule sends at night. Nothing of a refused scene runs. A person runs each.
+/// on no key, as one that a rule sends at night. Nothing of a refused scene runs. A person runs each. The token's
+/// volume and stop of the output are not held to the station's active profile, as they play into no history.
 #[test]
 fn a_token_runs_no_scene_that_its_press_could_not() {
     use jukelet_api::playback::NowPlaying;
@@ -693,6 +694,17 @@ rules:
     // While Leo is active, Mia's token runs no scene there, as its press would play into Leo's history.
     let (reason, _) = run(&mut node, &mia, "story").unwrap_err();
     assert_eq!(reason, "token-cannot-act");
+    // It sets the volume and stops the output there, which plays nothing into Leo's history.
+    let set = jukelet_api::playback::SetVolume {
+        output: "browser/tab".parse().unwrap(),
+        percent: 30,
+    };
+    assert!(node.set_output_volume(&mia, &set).is_ok());
+    assert_eq!(volume(&mut node), Some(30));
+    let stop = jukelet_api::playback::Stop {
+        output: "browser/tab".parse().unwrap(),
+    };
+    assert_eq!(node.stop(&mia, &stop), Ok(()));
     // The token's user, signed in, runs the rule's scene.
     let user = Caller::user(
         "ada",
