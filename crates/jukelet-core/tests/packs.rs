@@ -888,6 +888,67 @@ fn a_value_a_pack_gives_a_template_takes_the_namespace_of_the_field_it_fills() {
 }
 
 #[test]
+fn a_pack_names_no_counter() {
+    let pack = gathered(&[json!({
+        "schema": 1,
+        "modes": {
+            "night": {
+                "name": "Night",
+                "rules": {
+                    "written": {
+                        "scope": "household",
+                        "if": { "not": { "counter": "stories", "at-least": 1 } },
+                        "then": [{ "restrict": { "play": "deny" } }],
+                    },
+                    "made": { "scope": "household", "template": "reads", "with": { "which": "stories" } },
+                },
+            },
+        },
+        "rule-templates": {
+            // The household's rule made from it keeps a counter named after that rule, and reads it.
+            "limit": {
+                "parameters": { "most": { "type": "number" } },
+                "rule": {
+                    "counter": { "name": "$rule", "window": "day" },
+                    "if": { "counter": "$rule", "at-least": "$most" },
+                    "then": [{ "restrict": { "play": "deny" } }],
+                },
+            },
+            "reads": {
+                "parameters": { "which": { "type": "key" } },
+                "rule": { "if": { "counter": "$which", "at-least": 1 }, "then": [{ "restrict": { "play": "deny" } }] },
+            },
+            "named": {
+                "parameters": { "which": { "type": "key", "default": "stories" } },
+                "rule": {
+                    "counter": { "name": "stories", "window": "day" },
+                    "if": { "all": [{ "counter": "stories", "at-least": 1 }, { "counter": "$which", "at-least": 2 }] },
+                    "then": [{ "restrict": { "play": "deny" } }],
+                },
+            },
+        },
+    })]);
+    let mode = "a pack's mode reads no counter: a counter is the household's, kept by its rules, and the rules of a \
+                mode keep none";
+    assert_eq!(
+        refused(&pack),
+        [
+            "0: rule-templates.named.rule.counter.name: a pack's template names the counter its rule keeps by a hole, \
+             as `$rule`, which the household's rule made from it fills: a counter is the household's"
+                .to_string(),
+            "0: rule-templates.named.parameters.which.default: `which` names a counter, which is the household's: in a \
+             pack's template it has no default"
+                .to_string(),
+            "0: rule-templates.named.rule.if.all.0.counter: a pack's template reads a counter by a hole, which the \
+             household's rule made from it fills: a counter is the household's"
+                .to_string(),
+            format!("0: modes.night.rules.made.if.counter: {mode}"),
+            format!("0: modes.night.rules.written.if.not.counter: {mode}"),
+        ]
+    );
+}
+
+#[test]
 fn a_pack_is_put_in_its_namespace_with_what_it_names_of_its_own() {
     let documents = [
         json!({
