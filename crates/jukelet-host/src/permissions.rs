@@ -170,8 +170,8 @@ pub fn token_cannot_press(station: &ConfigKey) -> Error {
 /// Whether `caller` may have a station do what a press or a scene would reach, asked before any of it runs, by a press
 /// and by a scene alike ([`Reach`]): any caller without a token. A token is refused a start or a stop of a mode
 /// (`confirmation-needed`), as `station.start-mode` and `station.stop-mode`, and a switch to a profile it may not act as
-/// (`token-cannot-act`, [`may_play_as`]), as `profile.switch`. The refusal does not name the profile, which may be one
-/// the token may not know of.
+/// or a rule's `play` for one by name (`token-cannot-act`, [`may_play_as`]), as `profile.switch`. The refusal does not
+/// name the profile, which may be one the token may not know of.
 pub fn may_reach(caller: &Caller, reach: &Reach) -> Result<(), Error> {
     if caller.token().is_none() {
         return Ok(());
@@ -183,7 +183,8 @@ pub fn may_reach(caller: &Caller, reach: &Reach) -> Result<(), Error> {
         true => Ok(()),
         false => Err(not_permitted(
             "token-cannot-act",
-            "the token may not act as a profile this would make active on the station".into(),
+            "the token may not act as a profile this would make active on the station or play for"
+                .into(),
         )),
     }
 }

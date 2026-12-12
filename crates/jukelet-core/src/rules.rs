@@ -185,8 +185,8 @@ pub enum Action {
 }
 
 /// What a press or a scene would do that a caller may be held back from, found before any of it runs: the profiles it
-/// would make a station's active one, whether it would start or stop a mode, and the household's HTTP requests that the
-/// actions of its rules or of the scene send.
+/// would make a station's active one or that a `play` of its rules names to play for, whether it would start or stop a
+/// mode, and the household's HTTP requests that the actions of its rules or of the scene send.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reach {
     pub profiles: Vec<ConfigKey>,
@@ -210,6 +210,13 @@ impl Reach {
                 Action::StartMode { .. } | Action::StopMode(_) => self.modes = true,
                 Action::Scene { steps, .. } => self.add(steps),
                 Action::Command(Command::Request(request)) => self.requests.push(request.clone()),
+                // A `play` for a profile it names plays into that profile's history, as a press would after a switch
+                // to it. One for the station's active profile plays where the press does, and one for the household's
+                // profile plays for the household, as the rules do that no press sets off.
+                Action::Play {
+                    profile: Some(PlayFor::Profile(profile)),
+                    ..
+                } => self.profiles.push(profile.clone()),
                 Action::VolumeSet(_)
                 | Action::VolumeStep(_)
                 | Action::Play { .. }
