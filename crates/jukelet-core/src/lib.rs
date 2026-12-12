@@ -9626,6 +9626,7 @@ fn refuses(output: &Output) -> bool {
             | Event::PlayPauseRefused { .. }
             | Event::SkipRefused { .. }
             | Event::ProfileSwitchRefused { .. }
+            | Event::SwitchHeld { .. }
             | Event::OopsRefused { .. }
             | Event::SayRefused { .. }
             | Event::TimerNotStarted { .. }

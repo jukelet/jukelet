@@ -13,7 +13,7 @@ use jukelet_domain::id::{ConfigKey, ItemId};
 use jukelet_domain::item::Item;
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
-use jukelet_domain::screen::{Action, Placement, Screen, ScreenId, Target};
+use jukelet_domain::screen::{Action, Gestures, Placement, Screen, ScreenId, Step, Target};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, OwnerMark, Tile, Widget};
 use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
@@ -119,7 +119,11 @@ fn setup(dad: Profile) -> Setup {
 }
 
 fn start(dad: Profile) -> Core {
-    let mut core = Core::new(setup(dad));
+    attached(Core::new(setup(dad)))
+}
+
+/// `core` with the deck and the speaker of its station attached.
+fn attached(mut core: Core) -> Core {
     core.step(Input::SurfaceAttached {
         surface: DECK,
         grid: Grid::new(2, 3).unwrap(),
@@ -269,6 +273,72 @@ fn a_private_profile_keeps_the_devices_from_switching_away_unless_it_lets_them()
         sent(&outputs).map(|(screen, _)| screen),
         Some(ScreenId::Profiles)
     );
+}
+
+/// Dad's home with a scene in place of "who is listening?": the key stands for the song, and a press plays it and
+/// switches to Mia.
+fn with_scene(dad: Profile) -> Core {
+    let mut setup = setup(dad);
+    let music = &setup.screens[&key("music")];
+    let mut placements = music.placements().to_vec();
+    placements[5] = Placement {
+        gestures: Gestures {
+            press: Some(Target::Steps(vec![
+                Step::Default,
+                Step::Do(Target::Profile(key("mia"))),
+            ])),
+            ..Gestures::default()
+        },
+        ..placement("scene", 5, Target::Item(song()))
+    };
+    let music = Screen::new(key("music"), "Music", placements).unwrap();
+    setup.screens.insert(key("music"), music);
+    attached(Core::new(setup))
+}
+
+/// A list of steps that would switch the station away from a private profile that keeps the devices from it is refused
+/// as a whole, as any list with a refused step is (ADR 0009): the song does not play either. Its key says so before it
+/// is pressed (F-PRF-3).
+#[test]
+fn a_scene_that_would_switch_away_from_a_private_profile_is_refused_whole() {
+    let mut core = with_scene(dad());
+    let outputs = core.step(switch("dad"));
+    let (_, tiles) = sent(&outputs).unwrap();
+    assert!(unavailable(&tiles[5]), "{tiles:?}");
+    assert!(!unavailable(&tiles[0]), "{tiles:?}");
+
+    let outputs = core.step(press(5));
+    assert_eq!(
+        events(&outputs),
+        [
+            &Event::SwitchHeld {
+                station: key("home"),
+                surface: DECK,
+            },
+            &Event::StepsRefused {
+                surface: DECK,
+                step: 1,
+            }
+        ],
+        "{outputs:?}"
+    );
+    assert!(
+        !(outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))),
+        "{outputs:?}"
+    );
+    assert_eq!(active(&core), key("dad"));
+
+    // A private profile that lets the devices switch away lets the scene do both.
+    let mut core = with_scene(dad().switching_back());
+    let outputs = core.step(switch("dad"));
+    let (_, tiles) = sent(&outputs).unwrap();
+    assert!(!unavailable(&tiles[5]), "{tiles:?}");
+    let outputs = core.step(press(5));
+    assert!(
+        (outputs.iter()).any(|output| matches!(output, Output::Effect(Effect::Play { .. }))),
+        "{outputs:?}"
+    );
+    assert_eq!(active(&core), key("mia"));
 }
 
 /// The active-profile widget and "who is listening?" name no private profile: the widget shows the neutral value

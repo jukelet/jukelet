@@ -990,7 +990,7 @@ impl Navigation {
                     };
                     let tiles = (page.cells.iter().enumerate())
                         .map(|(key, cell)| {
-                            let tile = compose(
+                            let mut tile = compose(
                                 &trail.at.screen,
                                 screen,
                                 cell,
@@ -998,6 +998,7 @@ impl Navigation {
                                 &lead,
                                 playback,
                             );
+                            held(&mut tile, screen, cell, lead.profile);
                             let double_press = match cell {
                                 Cell::Entry(index) => {
                                     screen.placements()[*index].gestures.double_press.is_some()
@@ -1039,6 +1040,52 @@ impl Navigation {
             }
         }
         effects
+    }
+}
+
+/// Marks unavailable a key whose press would switch the station to another profile while its active profile is a
+/// private one that keeps the devices from switching away (F-PRF-3): a press is refused, as it is on a key of a
+/// profile or the switcher, also where the switch is one step of a list that a scene or a gesture binds to the press,
+/// which refuses the whole list (ADR 0009).
+fn held(tile: &mut Tile, screen: &Screen, cell: &Cell, profile: &Profile) {
+    let unavailable = Badge {
+        kind: BadgeKind::Unavailable,
+        corner: Corner::TopRight,
+    };
+    if profile.lets_devices_switch() || tile.badges.contains(&unavailable) {
+        return;
+    }
+    let (own, press) = match cell {
+        Cell::Entry(index) => {
+            let placement = &screen.placements()[*index];
+            (placement.target.clone(), placement.gestures.press.clone())
+        }
+        Cell::Slot(index) => {
+            let slot = &screen.slots()[*index];
+            let own = match slot.content {
+                SlotContent::Action(action) => Some(Target::Action(action)),
+                SlotContent::Paging(_) | SlotContent::Widget(_) => None,
+            };
+            (own, slot.gestures.press.clone())
+        }
+        _ => return,
+    };
+    let switches = |target: Option<&Target>| {
+        matches!(
+            target,
+            Some(Target::Profile(_) | Target::Action(Action::Switcher))
+        )
+    };
+    let pressed = press.or_else(|| own.clone());
+    let held = match &pressed {
+        Some(Target::Steps(steps)) => steps.iter().any(|step| match step {
+            Step::Do(target) => switches(Some(target)),
+            Step::Default => switches(own.as_ref()),
+        }),
+        target => switches(target.as_ref()),
+    };
+    if held {
+        tile.badges.push(unavailable);
     }
 }
 
