@@ -772,6 +772,19 @@ impl Snapshot {
         self.schema
     }
 
+    /// The value of the record `key` of `collection`, none where there is no such record.
+    pub fn get(&self, collection: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        (self.connection)
+            .query_row(
+                // Keys are kept as bytes, as `apply` writes them.
+                "SELECT value FROM records WHERE collection = ?1 AND key = ?2",
+                params![collection, key.as_bytes()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failed)
+    }
+
     /// Hands every record to `each`, as its collection, its key and its value, in the order of their collections and,
     /// in each, of their keys, both by their bytes. Stops at the first error `each` returns.
     pub fn records<E: From<StoreError>>(

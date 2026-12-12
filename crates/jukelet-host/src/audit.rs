@@ -30,6 +30,16 @@ pub(crate) struct Journaled {
 /// `jukeletd user password` does, while the node runs or not. The node keeps the trail to its length when it next
 /// writes to it. Returns the entry's position.
 pub fn write_local(store: &mut dyn Store, what: Audited) -> Result<u64, StoreError> {
+    let positions = store.apply(vec![local(what)])?;
+    positions
+        .first()
+        .copied()
+        .ok_or_else(|| StoreError::Failed("the store gave the entry no position".into()))
+}
+
+/// The write of an entry saying that this machine did `what`, at the system's time and with no confidence in it, as
+/// [`write_local`] writes it, for a batch of other writes that it goes with.
+pub(crate) fn local(what: Audited) -> Write {
     let at = web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64);
@@ -39,15 +49,10 @@ pub fn write_local(store: &mut dyn Store, what: Audited) -> Result<u64, StoreErr
         who: Who::Local,
         what,
     };
-    let entry = serde_json::to_vec(&journaled).expect("an entry is written as JSON");
-    let positions = store.apply(vec![Write::Append {
+    Write::Append {
         journal: JOURNAL.into(),
-        entry,
-    }])?;
-    positions
-        .first()
-        .copied()
-        .ok_or_else(|| StoreError::Failed("the store gave the entry no position".into()))
+        entry: serde_json::to_vec(&journaled).expect("an entry is written as JSON"),
+    }
 }
 
 /// A change of the managed layer that a caller asked for, while the configuration makes it. Its entry is written when
