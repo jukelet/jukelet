@@ -1,8 +1,9 @@
 # Jukelet – Configuration schema (draft)
 
 > Version 0.1 (draft, 2026-11-29). Schema version `1`. Decisions: ADR 0005 (layers and change sets), ADR 0020
-> (keys), ADR 0009 to 0016 (the entities). The normative form will be a JSON Schema generated from the types in
-> `jukelet-api` and published with each release (F-CFG-2); this document describes its shape with examples.
+> (keys), ADR 0009 to 0016 (the entities). The normative form is a JSON Schema generated from the types in
+> `jukelet-core` that a document is read into, `schemas/config.json` (F-CFG-2), to be published with each release;
+> this document describes its shape with examples.
 
 ## 1. Documents and layers
 

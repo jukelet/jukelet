@@ -1078,6 +1078,7 @@ name = "jukelet-core"
 version = "0.0.0"
 dependencies = [
  "jukelet-domain",
+ "schemars",
  "semver",
  "serde",
  "serde_json",

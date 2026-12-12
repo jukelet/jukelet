@@ -57,6 +57,17 @@ what `jukelet mcp` offers. After a change to either, write it again and commit i
 JUKELET_UPDATE_MCP_TOOLS=1 cargo test -p jukelet --bin jukelet page_of_the_tools
 ```
 
+The JSON Schema of the configuration, `schemas/config.json`, is generated from the types in `crates/jukelet-core`
+that a configuration document is read into, with the core's feature `schema`. After a change to them, regenerate it
+and commit it with the change:
+
+```sh
+JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test schema
+```
+
+The descriptions in it are the doc comments of those types and their fields, so these comments are written for a
+person who writes configuration; a note for developers goes into a `//` comment beside them.
+
 `cargo test -p jukeletd --test power_cut` kills a running node with SIGKILL at random moments during playback and
 checks that its state database opens and lost at most one interval of progress (NF-REL-2); it prints its seed,
 which `JUKELET_POWER_CUT_SEED` sets again. On Linux CI runs it a second time with the state on

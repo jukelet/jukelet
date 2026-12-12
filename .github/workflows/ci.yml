@@ -53,6 +53,8 @@ jobs:
           cargo check --locked --target riscv32imafc-unknown-none-elf
           -p jukelet-domain -p jukelet-core -p jukelet-render -p jukelet-api -p jukelet-plugin-api
           -p jukelet-plugin-streamdeck-protocol -p jukelet-firmware
+      # The core's JSON Schema of the configuration, which a device leaves out, builds for it too.
+      - run: cargo check --locked --target riscv32imafc-unknown-none-elf -p jukelet-core --features schema
       # The demo's node for a web browser (ADR 0037): the host without its native parts, built for WebAssembly.
       - run: cargo clippy --locked --target wasm32-unknown-unknown -p jukelet-web --all-targets -- -D warnings
       - uses: EmbarkStudios/cargo-deny-action@v2
