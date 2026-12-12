@@ -2755,13 +2755,17 @@ The import (row B4), `jukelet pack import <folder> <configuration> --state <fold
   folder keeps it in its own, and the pack is taken out again, as the API does not say which folder a node runs on.
   Until the change comes, a node may read the pack and leave it out for want of a source, which its log says, and the
   node says what the change makes of the pack when it applies it. Where the lock is taken and no node answers at
-  `--node` (`node.overview`), the import is refused, as a restore of a backup holds the lock too, before the question
-  and again where the lock was taken while it was asked. Where the lock is free, no node runs, `--source` and an
-  `--attach` that changes a profile are refused, as only a node writes its managed file, and the import holds the lock
-  while it copies, so that no node starts meanwhile. Where the system cannot lock the file, the import is refused, as
-  whether a node runs cannot be told. The other option was for the import to write the managed file itself under the
-  lock, refused while a node runs: two programs would write one file, and the change would not be in the audit trail.
-  The folder of packs is written by imports only.
+  `--node` (`node.overview`), the import is refused, as a restore of a backup holds the lock too. Where the lock is
+  free, or there is no `state.lock` as no node ran yet, no node runs, and `--source` and an `--attach` that changes a
+  profile are refused, as only a node writes its managed file. Whether a node runs is asked before the question and
+  again after it, as a node may have started or stopped meanwhile. The import takes no lock of the state folder and
+  makes no `state.lock`: a node that starts while it copies reads the pack once it is in place, as no node reads a name
+  in the folder of packs that starts with a dot, `.import.lock` and `.import-<id>` among them. Where the system cannot
+  lock the file, the import is refused, as whether a node runs cannot be told. A pack in place that is the one imported
+  file for file, as an import stopped before it gave the node the change leaves it, is not copied again, and the import
+  goes on to the change; where the node refuses it, that pack stays, as this import did not put it there. The other
+  option was for the import to write the managed file itself under the lock, refused while a node runs: two programs
+  would write one file, and the change would not be in the audit trail. The folder of packs is written by imports only.
 - The copy (D477, put to the owner, built as recommended): the pack is copied into `.import-<id>` in the folder of
   packs, a name with a dot that no node reads, made durable, checked again, and renamed to `<id>` in one step, so a node
   that watches the folder sees the pack whole or not at all. Only what a node reads is copied: files and folders whose

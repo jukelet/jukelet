@@ -44,7 +44,9 @@ Should the node give no answer, the pack stays in place, and the node's log says
 
 ## What the import does not do
 
-- It imports nothing that the node would leave out, and does not replace a pack that is there already.
+- It imports nothing that the node would leave out, and does not replace a pack that is there already. A pack that is
+  there already as this one, file for file, as an import stopped on the way leaves it, is not copied again: the
+  command goes on to give the node the choices above.
 - It makes no state folder: one that is not there is likely mistyped. It does not import while a program other than a
   node holds the state folder, as while a backup is put back, nor while another import puts a pack in place.
 - It copies only what a node reads of a pack: files and folders whose names start with a dot stay behind. A link, a
@@ -56,4 +58,6 @@ Should the node give no answer, the pack stays in place, and the node's log says
 - It does not yet say whether the services have the items, nor whether the node has the capabilities a pack asks for.
 
 When the node's API does not listen on `127.0.0.1:7878`, name it with `--node <host:port>`; when the node is started
-with `--managed <file>`, give the import the same.
+with `--managed <file>`, give the import the same. A node reads no name in
+`packs/` that starts with a dot, so what an import keeps there while it copies, `.import.lock` and `.import-<id>`,
+never stops a node, and a node reads none of it.

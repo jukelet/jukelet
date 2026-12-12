@@ -157,8 +157,11 @@ const PACKS: &str = "packs";
 /// the state folder does not hold it, as a node that runs on another folder does, the pack is taken out again; where no
 /// answer comes, the pack stays, as the node may have taken the change; and where no node runs, they are refused. A
 /// profile without a list of screens has every screen, and is left so. The folder of packs is written by imports only,
-/// and the copy is put in place in one step ([`pack::install`]). Where no node runs, the import holds the lock of the
-/// state folder while it copies, so that none starts meanwhile.
+/// and the copy is put in place in one step ([`pack::install`]). The import takes no lock of the state folder, and
+/// makes no lock file there: a node that starts while it copies reads the pack once it is in place. A pack in place
+/// that is this one file for file, as an import stopped before it gave the node its change leaves it, is not copied
+/// again, and the import goes on to the change; it is not taken out where the node refuses the change, as this import
+/// did not put it there. Any other pack in place is not replaced.
 pub fn import(
     asked: &Import,
     typed: &mut dyn BufRead,
@@ -190,12 +193,25 @@ pub fn import(
     let packs = asked.state.join(PACKS);
     let managed = (asked.managed.clone()).unwrap_or_else(|| asked.state.join("managed.yaml"));
     let at = packs.join(namespace.as_str());
-    if std::fs::symlink_metadata(&at).is_ok() {
-        return refused(format!(
-            "the household has the pack '{namespace}' already, at {}: an import does not replace it",
-            at.display()
-        ));
-    }
+    // A pack in place that is this one file for file, as an import stopped after it put the pack in place leaves it,
+    // is not copied again: the import goes on to what it gives the node. Any other is not replaced.
+    let in_place = match std::fs::symlink_metadata(&at) {
+        Err(_) => false,
+        Ok(_)
+            if pack::same(&asked.folder, &at).unwrap_or(false)
+                && pack::check(&at).is_ok_and(|there| there == checked) =>
+        {
+            true
+        }
+        Ok(_) => {
+            return refused(format!(
+                "the household has the pack '{namespace}' already, at {}, and not as it is in {}: an import does \
+                 not replace it",
+                at.display(),
+                asked.folder.display()
+            ));
+        }
+    };
     let required: Vec<String> = (checked.manifest.plugins.iter())
         .map(|required| required.plugin.to_string())
         .collect();
@@ -370,23 +386,39 @@ pub fn import(
         }
         None => preview.push_str("A node would run it.\n"),
     }
+    if in_place {
+        let _ = writeln!(
+            preview,
+            "It is in place already, at {}, file for file, and is not copied again.",
+            at.display()
+        );
+    }
     let _ = out.write_all(preview.as_bytes());
     if left_out.is_some() {
         return refused("a node would leave the pack out; nothing is imported".into());
+    }
+    let edits_sent = !edits.is_empty();
+    if in_place && !edits_sent {
+        return Said {
+            out: format!("Nothing is left to import: the pack {namespace} is in place.\n"),
+            ..Said::default()
+        };
     }
     // Whether the import can be made is said before it is asked for, and by a dry run.
     let node_ran = match node_runs(asked) {
         Ok(runs) => runs,
         Err(problem) => return refused(format!("{problem}; nothing is imported")),
     };
-    let edits_sent = !edits.is_empty();
-    if edits_sent && !node_ran {
-        return refused(format!(
+    let no_node = || {
+        refused(format!(
             "no node runs on {}, and {} are kept by the node that runs: start it and import again, or write them in \
              the household's files and import without them; nothing is imported",
             asked.state.display(),
             kept(asked)
-        ));
+        ))
+    };
+    if edits_sent && !node_ran {
+        return no_node();
     }
     match asked.confirm {
         Confirm::DryRun => return Said::default(),
@@ -402,38 +434,33 @@ pub fn import(
         Confirm::Ask => {}
     }
 
-    // Where no node ran, the import holds the lock of the state folder while it copies, so that none starts
-    // meanwhile; one that started while the import asked is the one that reads the pack.
-    let held = match node_ran {
-        true => None,
-        false => match lock::hold(&asked.state) {
-            Ok(held) => Some(held),
-            // Taken since the question: by a node that started, or by a restore, which does not answer.
-            Err(NotHeld::Taken) => match answers(asked) {
-                Ok(()) => None,
-                Err(problem) => return refused(format!("{problem}; nothing is imported")),
-            },
-            Err(NotHeld::CannotLock(error)) => {
-                return refused(format!(
-                    "{}; nothing is imported",
-                    unlockable(asked, &error)
-                ));
-            }
-            Err(NotHeld::Failed(reason)) => return refused(reason),
-        },
+    // A node may have started or stopped while the import asked, or a restore begun. The import takes no lock of the
+    // state folder: a node that starts while it copies reads the pack once it is in place, as no node reads a name in
+    // the folder of packs that starts with a dot, which the copy and the import's own lock have.
+    let node_runs = match node_runs(asked) {
+        Ok(runs) => runs,
+        Err(problem) => return refused(format!("{problem}; nothing is imported")),
     };
-    let node_runs = held.is_none();
-    let installed = pack::install(&asked.folder, &packs, &checked);
-    drop(held);
+    if edits_sent && !node_runs {
+        return no_node();
+    }
+    let installed = match in_place {
+        true => Ok(at.clone()),
+        false => pack::install(&asked.folder, &packs, &checked),
+    };
     // One change, which the node takes whole or not at all, and checks with the pack in place.
     if let (Ok(_), true) = (&installed, edits_sent) {
         let change = serde_json::to_value(Change {
             edits: edits.clone(),
         })
         .expect("a change is data");
-        let withdrawn = || match pack::withdraw(&packs, &namespace) {
-            Ok(()) => "so the pack is taken out again and nothing is imported".to_string(),
-            Err(trouble) => format!("and {trouble}: take it out by hand"),
+        // Only a pack this import put in place is taken out again.
+        let withdrawn = || match in_place {
+            true => "and the pack stays in place, as it was before this import".to_string(),
+            false => match pack::withdraw(&packs, &namespace) {
+                Ok(()) => "so the pack is taken out again and nothing is imported".to_string(),
+                Err(trouble) => format!("and {trouble}: take it out by hand"),
+            },
         };
         match command_or_reason(&asked.node, "config.change", &change) {
             // The node that runs on the state folder keeps the change in its managed file.
@@ -493,11 +520,14 @@ pub fn import(
                 false => String::new(),
                 true => format!(" The node keeps {} in its managed layer.", kept(asked)),
             };
+            let placed = match in_place {
+                true => format!("is in place already, at {}.", at.display()),
+                false => format!("is imported into {}: {reads}.", at.display()),
+            };
             Said {
                 out: format!(
-                    "The pack {namespace} {} is imported into {}: {reads}.{chosen}\n",
-                    checked.manifest.version,
-                    at.display()
+                    "The pack {namespace} {} {placed}{chosen}\n",
+                    checked.manifest.version
                 ),
                 ..Said::default()
             }
