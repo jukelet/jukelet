@@ -127,7 +127,7 @@ integrations:
 Then `jukeletd secret mqtt-password --state /var/lib/jukelet` asks for the broker's password. The broker gets the
 profile active on each station and what each speaker plays, under the topic `jukelet`; while a private profile listens,
 it gets `private` in their place, as above. The connection is not encrypted, so the broker belongs on the household's
-own network.
+own network. The node's log says when it reaches the broker, and why it cannot, as for a password the broker refuses.
 
 ## The state folder
 
