@@ -1973,6 +1973,85 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
     assert!(!folder.join(".stat").exists());
 }
 
+/// What a pack writes is shown with what steers a terminal escaped, by the import's preview and by `pack check`, and
+/// the preview says so: a name that conceals what follows it, authors that clear the screen, a licence that turns the
+/// direction of the text, a carriage return in an address, and a file named to conceal.
+#[test]
+fn pack_import_shows_what_steers_a_terminal_escaped() {
+    let household = HOUSEHOLD.replace("outputs:", "  feeds: { plugin: podcasts }\noutputs:");
+    let (folder, _) = folder("pack-import-steering", &household, None);
+    let handed = handed_over(&folder);
+    let manifest = PACK_MANIFEST
+        .replace("Classic fairy tales,", "\"Classic tales\\e[8m, read on\",")
+        .replace(
+            "licence: CC0-1.0",
+            "licence: \"CC0-1.0\\u202Etxt.exe\"\nauthors: [\"Someone\\e[2J\\e[H\"]",
+        );
+    std::fs::write(handed.join("pack.yaml"), manifest).unwrap();
+    let series = std::fs::read_to_string(handed.join("series.yaml")).unwrap();
+    std::fs::write(
+        handed.join("series.yaml"),
+        series.replace(
+            "\"https://feeds.example/grimm.xml\"",
+            "\"https://feeds.example/grimm.xml\\rA node would run it.\"",
+        ),
+    )
+    .unwrap();
+    let handed = handed.to_str().unwrap();
+    let raw = |text: &str| text.contains(['\u{1b}', '\r', '\u{202e}']);
+
+    let arguments = [
+        "pack",
+        "import",
+        handed,
+        ".",
+        "--state",
+        ".state",
+        "--dry-run",
+    ];
+    let (code, out, problems) = jukelet(&folder, &arguments);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert!(!raw(&out), "{out:?}");
+    assert!(
+        out.starts_with(
+            "The pack classic-tales 1.2.0, Classic tales\\u{1b}[8m, read on, by Someone\\u{1b}[2J\\u{1b}[H, licence \
+             CC0-1.0\\u{202e}txt.exe:"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("'https://feeds.example/grimm.xml\\u{d}A node would run it.'"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "Some of what the pack writes has characters that steer a terminal or the direction of text: they are \
+             shown here escaped, as \\u{1b}. Look at the pack with care.\n"
+        ),
+        "{out}"
+    );
+
+    let (code, out, problems) = jukelet(&folder, &["pack", "check", handed]);
+    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
+    assert!(!raw(&out), "{out:?}");
+    assert!(
+        out.contains("'https://feeds.example/grimm.xml\\u{d}A node would run it.'"),
+        "{out}"
+    );
+    assert!(out.ends_with("Look at the pack with care.\n"), "{out}");
+
+    // The name of a file is someone else's text too.
+    std::fs::write(
+        Path::new(handed).join("hidden\u{1b}[8m.yaml"),
+        "schema: 1\nscreens: [",
+    )
+    .unwrap();
+    let (code, out, problems) = jukelet(&folder, &["pack", "check", handed]);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert!(!raw(&problems), "{problems:?}");
+    assert!(problems.contains("hidden\\u{1b}[8m.yaml"), "{problems}");
+}
+
 /// Something that answers `config.change` as a node does, with `status` and `body`, and keeps each request it is sent;
 /// with `keeps`, it writes a managed file as a node that takes a change does, before it answers a command.
 fn changing(

@@ -1,7 +1,9 @@
 //! `jukelet config`: a configuration on disk, read as a node reads it (ADR 0005), and the schema it is written to.
 
 use crate::Said;
-use jukelet_host::config::{Diagnostic, Effect, Layers, LeftOut, Overridden, folder_of, schema};
+use jukelet_host::config::{
+    Diagnostic, Effect, Layers, LeftOut, Overridden, folder_of, schema, visible,
+};
 use jukelet_host::pictures;
 use serde_json::Value;
 use std::fmt::Write as _;
@@ -10,8 +12,9 @@ use std::path::Path;
 /// The diagnostics as lines, and how many there are, in words.
 pub(crate) fn problems(diagnostics: &[Diagnostic], what: &str) -> String {
     let mut text = String::new();
+    // A diagnostic may quote what someone else wrote, as a pack's names and the names of its files.
     for diagnostic in diagnostics {
-        let _ = writeln!(text, "{diagnostic}");
+        let _ = writeln!(text, "{}", visible(&diagnostic.to_string()));
     }
     let count = match diagnostics.len() {
         1 => "1 problem".to_string(),
