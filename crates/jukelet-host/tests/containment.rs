@@ -1792,6 +1792,26 @@ fn a_surface_on_its_thread_that_panics_is_set_aside_as_before() {
     assert_eq!(text(&node, "hall", 1), "Radio");
 }
 
+/// A surface that failed on its thread and panics there as it is let go is said to have, after its failure.
+#[test]
+fn a_surface_that_panics_as_it_is_let_go_after_it_failed_is_said_to() {
+    let plugins = Distant::default();
+    let mut node = start_distant(&plugins);
+    let deck = plugins.faults("deck");
+    deck.arm("surface.set-key-image", Fault::Panic);
+    deck.arm("drop", Fault::Panic);
+    press(&mut node, "hall", 0);
+    let failed = "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') panicked in \
+                  surface.set-key-image: made to panic in surface.set-key-image. It is made anew in 1 s; until \
+                  then its devices count as gone";
+    let dropped = "surface 'virtual-surface/0' of station 'demo' (plugin 'virtual-surface') panicked as it was let \
+                   go after it failed: made to panic in drop";
+    let log = node.take_log();
+    let at = |line: &str| log.iter().position(|said| said == line);
+    assert!(at(failed).is_some() && at(failed) < at(dropped), "{log:#?}");
+    assert_eq!(said(&log, dropped), 1);
+}
+
 /// Through the server: a press that meets a surface which does not answer is answered once the node has set the
 /// surface aside, within the time a request waits, and the API goes on answering.
 #[test]
