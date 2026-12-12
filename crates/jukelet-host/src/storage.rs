@@ -123,11 +123,22 @@ fn system_free_space(folder: &Path) -> Option<u64> {
     let found = nix::sys::statvfs::statvfs(folder).ok()?;
     // The types of these counts differ from one system to another; on some they are already of 64 bits.
     #[allow(clippy::useless_conversion)]
-    let (blocks, size) = (
+    said_free(
+        u64::from(found.blocks()),
         u64::from(found.blocks_available()),
         u64::from(found.fragment_size()),
-    );
-    blocks.checked_mul(size)
+    )
+}
+
+/// How many bytes are free, from a file system's count of its `blocks`, of those `available` to this program, and of
+/// the `size` of one. A file system that counts no blocks at all, or blocks of no size, does not say how much is free,
+/// as one served through FUSE that gives no counts of its own: what is free there is not known, and the checks of room
+/// try what they would refuse on a full disk.
+fn said_free(blocks: u64, available: u64, size: u64) -> Option<u64> {
+    if blocks == 0 || size == 0 {
+        return None;
+    }
+    available.checked_mul(size)
 }
 
 #[cfg(not(unix))]
@@ -834,6 +845,16 @@ fn read_only(path: &Path) -> Result<Connection, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_system_that_counts_no_blocks_does_not_say_what_is_free() {
+        assert_eq!(said_free(0, 0, 0), None);
+        assert_eq!(said_free(0, 0, 4096), None);
+        assert_eq!(said_free(1_000, 0, 0), None);
+        assert_eq!(said_free(1_000, 0, 4096), Some(0));
+        assert_eq!(said_free(1_000, 10, 4096), Some(40_960));
+        assert_eq!(said_free(1_000, u64::MAX, 4096), None);
+    }
     use std::cell::Cell;
 
     thread_local! {
