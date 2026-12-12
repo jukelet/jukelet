@@ -1063,6 +1063,24 @@
       ],
       "type": "object"
     },
+    "PackSettingsDocument": {
+      "additionalProperties": false,
+      "description": "What the household says of a content pack it has.",
+      "properties": {
+        "sources": {
+          "additionalProperties": false,
+          "default": {},
+          "description": "The household's source that the pack's items and series of a plugin play from, by the plugin's id. A plugin\nnot named here plays from the household's only source of it.",
+          "patternProperties": {
+            "^[a-z0-9][a-z0-9-]*$": {
+              "$ref": "#/$defs/ConfigKey"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "ParameterType": {
       "description": "What the parameter takes: `number`, a whole number; `duration`, a time as `90s`, `20m` or `2h`; `time`, a time of day as `HH:MM`; an item, a list of items, item types or days; a profile's key, another key, or words by language.",
       "enum": [
@@ -2953,6 +2971,16 @@
       "patternProperties": {
         "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
           "$ref": "#/$defs/OutputDocument"
+        }
+      },
+      "type": "object"
+    },
+    "packs": {
+      "additionalProperties": false,
+      "description": "What the household says of the content packs it has, by their ids (F-COL-3).",
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9-]*$": {
+          "$ref": "#/$defs/PackSettingsDocument"
         }
       },
       "type": "object"

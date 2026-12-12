@@ -14,14 +14,16 @@ pub use jukelet_core::config::SourceInstance;
 pub use jukelet_core::config::layers::{Effect, Layer, Override};
 
 use jukelet_core::config::layers::{Merged, Sheet, merge, overrides};
-use jukelet_core::config::pack::{Misfit, Namespacing, Written as PackDocument, defined, gather};
+use jukelet_core::config::pack::{
+    Misfit, Namespacing, Written as PackDocument, bind, defined, gather, named,
+};
 use jukelet_core::config::templates::{self, Expanded};
 use jukelet_core::config::{Document, Problem, SCHEMA, validate};
 use jukelet_domain::id::Slug;
 use serde_json::{Map, Value};
 use serde_path_to_error::Segment;
 use serde_saphyr::granit_parser::{Event, Marker, Parser};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -256,8 +258,25 @@ pub struct Layers {
     passed_over: Vec<String>,
     /// The packs that could not be read, which a node leaves out.
     left_out: Vec<LeftOut>,
-    /// The folder of each pack that was read, by its namespace.
-    packs: Vec<(Slug, PathBuf)>,
+    /// Each pack that was read.
+    packs: Vec<Installed>,
+}
+
+/// A pack that was read: its namespace, its folder and the plugins its manifest requires.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Installed {
+    namespace: Slug,
+    folder: PathBuf,
+    plugins: Vec<Slug>,
+}
+
+/// What the household's own documents say that the packs are read with: the keys of its sources and trees, which
+/// `explore` names the nodes of, with the word for each; the plugin of each source; and the sources it names for the
+/// plugins of each pack (`packs.<namespace>.sources`).
+struct Household {
+    explored: BTreeMap<String, &'static str>,
+    plugins: BTreeMap<String, String>,
+    named: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// The documents of the layers `files` and `packs` as a walk found them, for [`Layers::load`].
@@ -508,11 +527,15 @@ impl Layers {
         }
         for (folder, files) in &walked.packs {
             match Self::load_pack(folder, files) {
-                Ok(documents) => {
+                Ok((plugins, documents)) => {
                     if let Some(namespace) =
                         documents.first().and_then(|first| first.namespace.clone())
                     {
-                        layers.packs.push((namespace, folder.clone()));
+                        layers.packs.push(Installed {
+                            namespace,
+                            folder: folder.clone(),
+                            plugins,
+                        });
                     }
                     layers.documents.extend(documents);
                 }
@@ -536,8 +559,11 @@ impl Layers {
     }
 
     /// The documents of the pack in `folder`, whose files `files` are, in the layer `packs`: in the namespace its
-    /// manifest names, after which its folder is named.
-    fn load_pack(folder: &Path, files: &[PathBuf]) -> Result<Vec<Written>, Vec<Diagnostic>> {
+    /// manifest names, after which its folder is named. With them, the plugins the manifest requires.
+    fn load_pack(
+        folder: &Path,
+        files: &[PathBuf],
+    ) -> Result<(Vec<Slug>, Vec<Written>), Vec<Diagnostic>> {
         let in_layer = |diagnostic: Diagnostic| Diagnostic {
             layer: Some(Layer::Packs),
             ..diagnostic
@@ -570,8 +596,13 @@ impl Layers {
         };
         let manifest = pack::manifest(&shown, &manifest)
             .map_err(|problems| problems.into_iter().map(in_layer).collect::<Vec<_>>());
-        let namespace = match manifest {
-            Ok(manifest) => manifest.namespace,
+        let (namespace, plugins) = match manifest {
+            Ok(manifest) => (
+                manifest.namespace,
+                (manifest.plugins.into_iter())
+                    .map(|required| required.plugin)
+                    .collect(),
+            ),
             Err(problems) => {
                 diagnostics.extend(problems);
                 return Err(diagnostics);
@@ -592,14 +623,15 @@ impl Layers {
         if !diagnostics.is_empty() {
             return Err(diagnostics);
         }
-        Ok((texts.into_iter())
+        let documents = (texts.into_iter())
             .map(|(name, text)| Written {
                 layer: Layer::Packs,
                 name,
                 text,
                 namespace: Some(namespace.clone()),
             })
-            .collect())
+            .collect();
+        Ok((plugins, documents))
     }
 
     /// Merges the layers, and reads and validates the result as a whole.
@@ -702,13 +734,14 @@ impl Layers {
         Err(diagnostics)
     }
 
-    /// The documents as data, in their order, a pack's in its namespace, and the packs left out because they fail
-    /// their checks: a pack that cannot be read, one with a document that is not valid YAML, one that `jukelet pack
-    /// check` would refuse, and one whose namespace is also the key of a source or a tree of the household's, as
-    /// `explore: <namespace>/…` would name a node of both. A pack is left out whole: its documents stand as documents
-    /// that say nothing, and the entities of its namespace in the layer `managed`, which the panel changed, are left
-    /// out with it. A document of the household's that is not valid YAML gives one diagnostic, and nothing further is
-    /// looked at.
+    /// The documents as data, in their order, a pack's in its namespace and bound to the household's sources, and the
+    /// packs left out because they fail their checks: a pack that cannot be read, one with a document that is not
+    /// valid YAML, one that `jukelet pack check` would refuse, one whose namespace is also the key of a source or a
+    /// tree of the household's, as `explore: <namespace>/…` would name a node of both, and one that plays from a plugin
+    /// whose source of the household's cannot be told ([`Layers::bound`]). A pack is left out whole: its documents stand
+    /// as documents that say nothing, and the entities of its namespace in the layer `managed`, which the panel
+    /// changed, are left out with it. A document of the household's that is not valid YAML gives one diagnostic, and
+    /// nothing further is looked at.
     fn contents(&self) -> Result<Contents, Vec<Diagnostic>> {
         let mut diagnostics = Vec::new();
         let mut contents = Vec::new();
@@ -730,8 +763,8 @@ impl Layers {
             .filter_map(|document| document.namespace.as_ref())
             .collect();
         let household = match namespaces.is_empty() {
-            true => BTreeMap::new(),
-            false => self.explored(&contents),
+            true => None,
+            false => Some(self.household(&contents)),
         };
         let mut left_out = self.left_out.clone();
         for namespace in namespaces {
@@ -739,17 +772,20 @@ impl Layers {
                 .filter(|(_, document)| document.namespace.as_ref() == Some(namespace))
                 .map(|(number, _)| number)
                 .collect();
-            let folder = (self.packs.iter())
-                .find(|(pack, _)| pack == namespace)
-                .map_or_else(
-                    || PathBuf::from(namespace.as_str()),
-                    |(_, folder)| folder.clone(),
-                );
+            let installed = self.packs.iter().find(|pack| pack.namespace == *namespace);
+            let folder = installed.map_or_else(
+                || PathBuf::from(namespace.as_str()),
+                |pack| pack.folder.clone(),
+            );
+            let plugins = installed.map_or(&[][..], |pack| &pack.plugins);
             let mut checked = match unreadable.remove(namespace) {
                 Some(problems) => Err(problems),
-                None => self.pack(&numbers, &contents),
+                None => self.pack(&numbers, &contents, plugins),
             };
-            if let Some(what) = household.get(namespace.as_str()) {
+            let household = household
+                .as_ref()
+                .expect("a pack is read with the household");
+            if let Some(what) = household.explored.get(namespace.as_str()) {
                 let message = format!(
                     "the namespace of the pack, '{namespace}', is also the key of a {what} of the household's, and \
                      `explore: {namespace}/…` would name a node of both"
@@ -760,10 +796,20 @@ impl Layers {
                     Err(problems) => Err(problems.into_iter().chain(clash).collect()),
                 };
             }
+            let checked = checked.and_then(|(namespacing, named)| {
+                let bound = Self::bound(namespace, &named, household).map_err(|messages| {
+                    (messages.into_iter())
+                        .flat_map(|message| LeftOut::because(&folder, message).problems)
+                        .collect::<Vec<_>>()
+                })?;
+                Ok((namespacing, bound))
+            });
             match checked {
-                Ok(namespacing) => {
+                Ok((namespacing, bound)) => {
                     for &number in &numbers {
+                        // After the namespace, which puts the rules a pack's mode makes from its templates in place.
                         namespacing.apply(&mut contents[number]);
+                        bind(&mut contents[number], &bound);
                     }
                 }
                 Err(problems) => {
@@ -820,8 +866,8 @@ impl Layers {
         }
     }
 
-    /// The keys of the household's own sources and trees, which `explore` names the nodes of, with the word for each.
-    fn explored(&self, contents: &[Map<String, Value>]) -> BTreeMap<String, &'static str> {
+    /// What the household's own documents say that the packs are read with.
+    fn household(&self, contents: &[Map<String, Value>]) -> Household {
         let sheets: Vec<Sheet<'_>> = (self.documents.iter().zip(contents))
             .filter(|(document, _)| document.namespace.is_none())
             .map(|(document, content)| Sheet {
@@ -831,25 +877,102 @@ impl Layers {
             })
             .collect();
         let merged = merge(&sheets).document;
-        let mut keys = BTreeMap::new();
-        for (section, what) in [("trees", "tree"), ("sources", "source")] {
-            for key in
-                (merged.get(section).and_then(Value::as_object).into_iter()).flat_map(Map::keys)
-            {
-                keys.insert(key.clone(), what);
+        let section =
+            |section: &str| (merged.get(section).and_then(Value::as_object).into_iter()).flatten();
+        let mut explored = BTreeMap::new();
+        for (section_of, what) in [("trees", "tree"), ("sources", "source")] {
+            for (key, _) in section(section_of) {
+                explored.insert(key.clone(), what);
             }
         }
-        keys
+        let text = |value: &Value| value.as_str().map(String::from);
+        let plugins = (section("sources"))
+            .filter_map(|(key, source)| Some((key.clone(), text(source.get("plugin")?)?)))
+            .collect();
+        let named = (section("packs"))
+            .map(|(namespace, pack)| {
+                let sources = (pack.get("sources").and_then(Value::as_object).into_iter())
+                    .flatten()
+                    .filter_map(|(plugin, source)| Some((plugin.clone(), text(source)?)))
+                    .collect();
+                (namespace.clone(), sources)
+            })
+            .collect();
+        Household {
+            explored,
+            plugins,
+            named,
+        }
     }
 
-    /// The pack whose documents have the numbers `numbers`, checked as `jukelet pack check` checks one: what a pack may
-    /// not say, and what it defines read and validated on its own, so that it refers only to itself. What puts it in
-    /// its namespace, or what is wrong with it.
+    /// The household's source that the items and the containers of the pack `namespace` play from, for each plugin of
+    /// `named`, the plugins they name: the source the household names for the plugin in `packs.<namespace>.sources`, or
+    /// else its only source of the plugin. Where there is none, what the household should write, as a person reads it.
+    fn bound(
+        namespace: &Slug,
+        named: &BTreeSet<String>,
+        household: &Household,
+    ) -> Result<BTreeMap<String, String>, Vec<String>> {
+        let mut bound = BTreeMap::new();
+        let mut unbound = Vec::new();
+        for plugin in named {
+            let of_plugin: Vec<&String> = (household.plugins.iter())
+                .filter(|(_, of)| *of == plugin)
+                .map(|(key, _)| key)
+                .collect();
+            let setting = format!("packs.{namespace}.sources.{plugin}");
+            let has = match of_plugin.as_slice() {
+                [] => "the household has none: add one".to_owned(),
+                some => format!("the household has {}", listed(some)),
+            };
+            let named = household.named.get(namespace.as_str());
+            let source = match named.and_then(|named| named.get(plugin)) {
+                Some(key) => match household.plugins.get(key) {
+                    Some(of) if of == plugin => Ok(key.clone()),
+                    Some(of) => Err(format!(
+                        "`{setting}` names '{key}', a source of the plugin '{of}': name the source of the plugin \
+                         '{plugin}' that the pack plays from; {has}"
+                    )),
+                    None => Err(format!(
+                        "`{setting}` names '{key}', which is no source of the household's: name the source of the \
+                         plugin '{plugin}' that the pack plays from; {has}"
+                    )),
+                },
+                None => match of_plugin.as_slice() {
+                    [only] => Ok((*only).clone()),
+                    [] => Err(format!(
+                        "the pack plays from a source of the plugin '{plugin}', and the household has none: add one"
+                    )),
+                    several => Err(format!(
+                        "the pack plays from a source of the plugin '{plugin}', and the household has several, {}: \
+                         name the one in `{setting}`",
+                        listed(several)
+                    )),
+                },
+            };
+            match source {
+                Ok(source) => {
+                    bound.insert(plugin.clone(), source);
+                }
+                Err(message) => unbound.push(message),
+            }
+        }
+        match unbound.is_empty() {
+            true => Ok(bound),
+            false => Err(unbound),
+        }
+    }
+
+    /// The pack whose documents have the numbers `numbers`, and which requires the plugins `plugins`, checked as
+    /// `jukelet pack check` checks one: what a pack may not say, and what it defines read and validated on its own, so
+    /// that it refers only to itself. What puts it in its namespace and the plugins its items and containers name, or
+    /// what is wrong with it.
     fn pack(
         &self,
         numbers: &[usize],
         contents: &[Map<String, Value>],
-    ) -> Result<Namespacing, Vec<Diagnostic>> {
+        plugins: &[Slug],
+    ) -> Result<(Namespacing, BTreeSet<String>), Vec<Diagnostic>> {
         let written: Vec<PackDocument<'_>> = (numbers.iter())
             .map(|&number| PackDocument {
                 name: &self.documents[number].name,
@@ -876,7 +999,7 @@ impl Layers {
             })
             .collect();
         if diagnostics.is_empty() {
-            let problems = defined(gathered.document.clone(), &[], |document| {
+            let problems = defined(gathered.document.clone(), plugins, |document| {
                 serde_path_to_error::deserialize::<_, Document>(document).map_err(|error| Misfit {
                     keys: segments(error.path()),
                     message: error.inner().to_string(),
@@ -898,7 +1021,10 @@ impl Layers {
         let namespace = (self.documents[numbers[0]].namespace.clone())
             .expect("a document of a pack has the pack's namespace");
         match diagnostics.is_empty() {
-            true => Ok(Namespacing::new(namespace, &gathered.document)),
+            true => Ok((
+                Namespacing::new(namespace, &gathered.document),
+                named(&gathered.document),
+            )),
             false => Err(diagnostics),
         }
     }
@@ -1048,6 +1174,16 @@ impl Effective<'_> {
 /// Whether a managed file at this path is, or would be once it is written, a document of the layer `files`.
 /// It is decided from the path and not from what is on disk, so that a managed file which does not exist yet
 /// is refused before the program writes it where the layer of files reads.
+/// Keys quoted, as `'a', 'b' and 'c'`.
+fn listed(keys: &[&String]) -> String {
+    let keys: Vec<String> = keys.iter().map(|key| format!("'{key}'")).collect();
+    match keys.split_last() {
+        None => String::new(),
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 fn among_documents(files: &Path, managed: &Path) -> bool {
     /// The path with its nearest part that exists made canonical, and the rest as it is written.
     fn resolved(path: &Path) -> PathBuf {

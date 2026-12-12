@@ -150,6 +150,20 @@ pub struct Document {
     /// Modes (F-PRF-13): overlays that rules and the API start on a station.
     #[serde(default)]
     pub modes: BTreeMap<ConfigKey, ModeDocument>,
+    /// What the household says of the content packs it has, by their ids (F-COL-3).
+    #[serde(default)]
+    pub packs: BTreeMap<Slug, PackSettingsDocument>,
+}
+
+/// What the household says of a content pack it has.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PackSettingsDocument {
+    /// The household's source that the pack's items and series of a plugin play from, by the plugin's id. A plugin
+    /// not named here plays from the household's only source of it.
+    #[serde(default)]
+    pub sources: BTreeMap<Slug, ConfigKey>,
 }
 
 /// A mode as written: its name, the screens a station shows while it is active there, the first of them its
