@@ -240,12 +240,15 @@ pub fn restore(
     }
     if let (Some(identity), Some(copy)) = (identity, copy) {
         Identity::put_back(state, copy).map_err(|reason| {
-            // What was put back before is said too, with the deletions made again in it: the folder is not as it was.
-            let done = match said.is_empty() {
-                true => String::new(),
-                false => format!("{}, but ", said.join(" ").trim_end_matches('.')),
-            };
-            format!("{done}the identity data cannot be put back: {reason}")
+            // What was put back before is said first, with the deletions made again in it: the folder is not as it
+            // was.
+            match said.is_empty() {
+                true => format!("the identity data cannot be put back: {reason}"),
+                false => format!(
+                    "{} The identity data cannot be put back: {reason}",
+                    said.join(" ")
+                ),
+            }
         })?;
         said.push(format!(
             "The identity data of '{}' are now those of '{}'.",
