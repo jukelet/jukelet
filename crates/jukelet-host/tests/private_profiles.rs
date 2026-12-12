@@ -11,6 +11,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, Favourites, SetFavourite};
 use jukelet_api::playback::NowPlaying;
 use jukelet_api::rules::Reset;
+use jukelet_api::rules::{Log, Outcome, RefusedBecause, RuleDid};
 use jukelet_api::search::Search;
 use jukelet_api::series::Finish;
 use jukelet_api::station::{Named, Profile, SwitchProfile};
@@ -424,5 +425,65 @@ rules:
     assert_eq!(
         asked.map_err(reason),
         Err((ErrorKind::Permission, "not-shown".into()))
+    );
+}
+
+/// A rule written for a private profile that switches the station to another profile and then plays is refused at the
+/// play: the node's log and the rule log say why, and neither names the profile.
+#[test]
+fn a_private_profile_s_rule_that_switched_away_does_not_play_for_it() {
+    let written = document(true)
+        + r#"rules:
+  dad-leaves:
+    scope: { profile: dad }
+    when: { profile: switched, to: dad }
+    then:
+      - { do: profile.switch, with: { profile: mia } }
+      - { do: play, with: { item: { source: catalogue, path: trojka } } }
+"#;
+    let mut home = household(&written);
+    let dad = SwitchProfile {
+        station: key("demo"),
+        profile: key("dad"),
+    };
+    home.node.switch_profile(&Caller::local(), &dad).unwrap();
+    home.tick();
+    let output = NowPlaying {
+        output: key("browser/tab"),
+    };
+    let playing = home.node.now_playing(&Caller::local(), &output).unwrap();
+    assert_eq!(playing.now, None, "nothing plays");
+    let log = home.node.take_log().join("\n");
+    assert!(
+        log.contains(
+            "a rule's action did not play 'Trójka': it plays for a private profile that is no longer active on \
+             the station"
+        ),
+        "{log}"
+    );
+    let logged = home
+        .node
+        .rules_log(&Caller::local(), &Log::default())
+        .unwrap();
+    let refused: Vec<&Outcome> = (logged.entries.iter())
+        .filter_map(|entry| match &entry.what {
+            RuleDid::Acted {
+                action, outcome, ..
+            } if action == "play" => Some(outcome),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        refused,
+        [&Outcome::Refused {
+            reason: RefusedBecause::OwnerNotActive,
+            rule: None,
+        }],
+        "{:?}",
+        logged.entries
+    );
+    assert_eq!(
+        serde_json::to_value(RefusedBecause::OwnerNotActive).unwrap(),
+        serde_json::json!("owner-not-active")
     );
 }
