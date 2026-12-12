@@ -1319,7 +1319,7 @@
           "description": "What the profile may do in exploration (F-EXP-6)."
         },
         "history": {
-          "description": "Whether the node keeps the profile's history (F-STAT-6), where the household keeps history: on without it.",
+          "description": "Whether the node keeps the profile's history (F-STAT-6), where the household keeps history: on without it,\nexcept for a private profile, which keeps none unless it says `true`. A profile that keeps no history still\nkeeps its progress, its counts and its favourites.",
           "type": [
             "boolean",
             "null"

@@ -679,6 +679,35 @@ fn profiles_keep_what_the_household_keeps_unless_they_say_otherwise() {
     assert_eq!(keeps(&config, "dad"), (true, false));
 }
 
+/// A private profile keeps no history and no statistics unless it switches its history on (F-STAT-6, threat model
+/// 4.8); then it keeps what the household keeps, as any other.
+#[test]
+fn a_private_profile_keeps_no_history_unless_it_says_so() {
+    for (history, kept) in [
+        (None, (false, false)),
+        (Some(false), (false, false)),
+        (Some(true), (true, true)),
+    ] {
+        let mut document = household(json!({ "history": true, "statistics": true }));
+        document["profiles"]["guest"]["visibility"] = json!("private");
+        if let Some(history) = history {
+            document["profiles"]["guest"]["history"] = json!(history);
+        }
+        let config = validated(document);
+        assert_eq!(
+            config.profiles[&key("guest")].history,
+            kept.0,
+            "{history:?}"
+        );
+        assert_eq!(
+            config.profiles[&key("guest")].statistics,
+            kept.1,
+            "{history:?}"
+        );
+        assert_eq!(keeps(&config, "mia"), (true, true));
+    }
+}
+
 /// The household's periods, in days or in years (F-STAT-5).
 #[test]
 fn the_household_sets_how_long_history_is_kept() {

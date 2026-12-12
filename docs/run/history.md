@@ -2,7 +2,8 @@
 
 Where the household switched history on, the node notes what each profile listens to: what played, when, on which
 speaker, what started it and how long it was heard. [Configuration](configuration.md) says how to switch it on and
-how to leave a profile out.
+how to leave a profile out. A private profile is left out unless its settings ask for its history; it still goes on
+where it left each story.
 
 ## Reading it
 

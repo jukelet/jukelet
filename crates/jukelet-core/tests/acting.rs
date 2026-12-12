@@ -686,6 +686,48 @@ fn what_a_rule_or_a_user_plays_is_in_the_history_of_its_owner() {
     );
 }
 
+/// A private profile keeps no history unless it says `history: true` (F-STAT-6, threat model 4.8): what plays for it
+/// adds no entry to its history, while where it was in the item is kept, so that it goes on from there.
+#[test]
+fn a_private_profile_keeps_its_progress_and_no_history_unless_it_asks() {
+    for (history, recorded) in [(None, false), (Some(true), true)] {
+        let mut written = document(json!({ "song": on_up(json!("household"), SONG, json!({})) }));
+        written["household"] = json!({ "history": true });
+        if let Some(history) = history {
+            written["profiles"]["secret"]["history"] = json!(history);
+        }
+        let mut core = start(&validated(written));
+        core.step(Input::SwitchProfile {
+            station: key("hall"),
+            profile: key("secret"),
+        });
+        let outputs = press(&mut core, UP_KEY);
+        let (play, outputs) = heard(&mut core, outputs);
+        assert_eq!(whose(&core).map(|(owner, _)| owner), Some(key("secret")));
+        let mut written = entries(&outputs);
+        written.extend(entries(&core.step(Input::PositionChanged {
+            output: output(),
+            play,
+            elapsed_ms: 100_000,
+            duration_ms: Some(600_000),
+        })));
+        stop(&mut core, play);
+        let journals: Vec<&str> = (written.iter())
+            .map(|(journal, _)| journal.as_str())
+            .collect();
+        assert_eq!(
+            journals.contains(&"history/secret"),
+            recorded,
+            "{history:?} {journals:?}"
+        );
+        let progress = core.progress(&key("secret"), id(SONG));
+        assert!(
+            progress.is_some_and(|progress| progress.position_ms > 0),
+            "{history:?} {progress:?}"
+        );
+    }
+}
+
 /// The now-playing widget as last sent to the deck in these outputs.
 fn widget(outputs: &[Output]) -> Option<Tile> {
     outputs.iter().rev().find_map(|output| match output {

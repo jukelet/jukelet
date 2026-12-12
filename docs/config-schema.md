@@ -1305,12 +1305,16 @@ profiles:
 ```
 
 - `household.history` switches history on for the whole household; without it nothing is recorded for anyone
-  (NF-PRIV-1). Once it is on, every profile's history is kept unless the profile says `history: false`.
+  (NF-PRIV-1). Once it is on, every profile's history is kept unless the profile says `history: false`. A private
+  profile (`visibility: private`) is the exception: its history is kept only where it says `history: true` (F-STAT-6,
+  threat model 4.8; milestone 0.5, row P13).
 - `household.statistics` switches on the records of interactions as well (presses, blocked attempts and the like,
   F-STAT-2), for the profiles whose history is kept and that do not say `statistics: false`. Without history there are
   no statistics, whatever `statistics` says; it is not refused, so that one layer can switch history off without
   touching the statistics another one switched on.
-- A profile without history keeps its progress and the counters of its limits all the same (C-06).
+- A profile without history keeps its progress, the counters of its limits and its favourites all the same (C-06):
+  where it left each item, which it finished and where it is in a series. Only the record of what it listened to, and
+  the statistics made of it, are not kept.
 - Switching history off, for the household or for a profile, records nothing more from then on: what plays for the
   profile at that moment ends in its history then, with the time it was heard until then. What was recorded before
   stays. Switching it on records from the next item on; what plays at that moment is not recorded.

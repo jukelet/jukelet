@@ -1560,7 +1560,9 @@ pub struct ProfileDocument {
     // Of the schema draft's keys only `pin-items` is read.
     #[serde(default)]
     pub exploration: Option<ExplorationDocument>,
-    /// Whether the node keeps the profile's history (F-STAT-6), where the household keeps history: on without it.
+    /// Whether the node keeps the profile's history (F-STAT-6), where the household keeps history: on without it,
+    /// except for a private profile, which keeps none unless it says `true`. A profile that keeps no history still
+    /// keeps its progress, its counts and its favourites.
     #[serde(default)]
     pub history: Option<bool>,
     /// Whether the node records the profile's interactions for statistics, where the household records them and the
@@ -4176,8 +4178,13 @@ pub fn validate_with(
             (household, &templates),
             &mut problem,
         ));
-        // A profile keeps what the household keeps, unless it switches it off.
-        if history.history && profile.history != Some(false) {
+        // A profile keeps what the household keeps, unless it switches it off; a private one only where it switches it
+        // on (F-STAT-6, threat model 4.8).
+        let keeps = match profile.history {
+            Some(keeps) => keeps,
+            None => profile.visibility != Visibility::Private,
+        };
+        if history.history && keeps {
             known = known.keeping_history(history.statistics && profile.statistics != Some(false));
         }
         profiles.insert(key.clone(), known);
