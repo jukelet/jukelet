@@ -38,7 +38,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 mod tokens;
 
 pub(crate) use tokens::TokenRecord;
-pub use tokens::{Carried, TOKENS_PER_USER, TokenTime, Wanted, secret_form, valid_token_name};
+pub use tokens::{
+    Carried, Hashed, TOKENS_PER_USER, TokenTime, Wanted, secret_form, valid_token_name,
+};
 
 /// The most characters a user's name has.
 pub const NAME_LENGTH: usize = 32;
