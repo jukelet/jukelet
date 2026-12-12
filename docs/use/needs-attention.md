@@ -11,6 +11,9 @@ administrator; everyone else is told who can do it.
 
 ## A speaker, a music source, a button panel or a link stopped working
 
+It stopped when it failed, or when it did not answer Jukelet for five seconds. A part that does not answer holds
+Jukelet for those five seconds, and then Jukelet goes on without it.
+
 | What stopped | Meanwhile |
 |---|---|
 | a speaker | Jukelet cannot play on it, and what it was playing may go on |

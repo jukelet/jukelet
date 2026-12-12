@@ -135,6 +135,18 @@ Notes:
   8.8 MB file, most of it erased, took 2.8 to 2.9 ms at the median and at most 23 ms. A purge writes again what the
   database holds, so it takes longer the more the database keeps; how long it takes on a Raspberry Pi, which sets the
   size above which a node purges only when it starts, was not measured.
+- Since milestone 0.5 the native program makes each plugin instance on a thread of its own and calls it there with a
+  deadline (ADR 0042), and the press-feedback benchmark does the same with its surface and output; the key event is
+  timed as it leaves the surface on the surface's thread. `crates/jukelet-host/benches/plugin_calls.rs` measures one
+  call through such a thread against a direct call, and against a bare round trip to a thread over two channels; it
+  has no budget and CI does not run it. On an Apple M3 Pro on 2026-12-12, while other programs kept it busy (load
+  average 25 to 58 on 11 cores), three runs of 100,000 calls each: 3.1 to 4.2 µs at the median, 9.9 to 14 µs at the
+  95th percentile and 17 to 87 µs at the 99th through the thread, against 2.4 to 3.6, 8.0 to 14 and 31 to 66 µs for
+  the bare round trip and 0.04 µs directly. Single calls took up to 110 ms, which is the scheduler of a machine that
+  busy. In the press-feedback benchmark, run before and after in turn three times, every 95th percentile stayed
+  within its budget; a warm screen transition on 32 keys, 32 calls to the surface, went from 0.06 to 0.73 ms at the
+  95th percentile (medians of the runs), warm press feedback on 32 keys from 0.065 to 0.089 ms, and the largest 95th
+  percentile of any run, a cold transition to 31 pictures, was 13.7 ms. Nothing was measured on a Raspberry Pi.
 - It takes its own timestamps where the image and the play request are handed to the simulated devices. Spans
   per effect (NF-OBS-1) do not exist yet.
 - It runs on every pull request on a hosted x86_64 runner and fails if a 95th percentile exceeds the Full budget.
