@@ -293,3 +293,35 @@ fn someone_elses_playback_said_again_adds_no_line_to_the_log() {
         "the end of it is said, and so is its return: {log:?}"
     );
 }
+
+/// An output that goes and comes back, as a speaker that drops off the network does, starts again with nothing said
+/// of it: the log says what it reports of someone else's playback after it is back, also when it is what it said
+/// before it went.
+#[test]
+fn someone_elses_playback_is_said_again_after_the_output_comes_back() {
+    let household = HOUSEHOLD.replace("plugin: simulated-output", "plugin: fickle-output");
+    let config = parse(&household, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    state.borrow_mut().elsewhere(Some("Blue in Green"));
+    node.pump();
+    node.take_lines();
+    let said = |log: &[String]| {
+        log.iter()
+            .filter(|line| line.contains("someone else's playback is"))
+            .count()
+    };
+    state.borrow_mut().unplugged = true;
+    state.borrow_mut().declare(&[]);
+    node.pump();
+    state.borrow_mut().unplugged = false;
+    state.borrow_mut().declare(&[]);
+    node.pump();
+    node.take_lines();
+    state.borrow_mut().elsewhere(Some("Blue in Green"));
+    node.pump();
+    let log = node.take_lines();
+    assert_eq!(said(&log), 1, "said again once it is back: {log:?}");
+}

@@ -3766,11 +3766,13 @@ impl Node {
             self.tell_accounts();
         }
         // What someone else plays on an output is remembered as the core keeps it, so that a report the core passed
-        // over is not told to it again after a start that failed; an output that attaches or goes starts with none.
+        // over is not told to it again after a start that failed; an output that attaches or goes starts with none,
+        // and the log says again what it reports of someone else's playback after it comes back.
         let foreign = match &input {
             Input::ForeignChanged { output, .. } => Some(output.clone()),
             Input::OutputAttached { output, .. } | Input::OutputDetached { output } => {
                 self.elsewhere.remove(output);
+                self.foreign_said.remove(output);
                 None
             }
             _ => None,
