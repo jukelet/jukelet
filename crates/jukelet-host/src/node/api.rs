@@ -531,21 +531,19 @@ impl Node {
         overridden
     }
 
-    /// `config.schema`: the JSON Schema of the configuration as this program reads it, whole or one section. It is
-    /// the program's, the same whatever the household's configuration says, and also without a managed layer.
+    /// `config.schema`: the JSON Schema of the configuration as this program reads it, whole or one section, with the
+    /// program's version. It is the program's, the same whatever the household's configuration says, and also without
+    /// a managed layer.
     pub fn config_schema(
         &self,
         _caller: &Caller,
         query: &ConfigSchema,
     ) -> Result<serde_json::Value, Error> {
-        match &query.section {
-            None => Ok(schema::whole().clone()),
-            Some(section) => schema::section(section).map_err(|refused| Error {
-                kind: ErrorKind::Validation,
-                message: refused.to_string(),
-                reason: Some("no-such-section".into()),
-            }),
-        }
+        schema::answer(query.section.as_deref()).map_err(|refused| Error {
+            kind: ErrorKind::Validation,
+            message: refused.to_string(),
+            reason: Some("no-such-section".into()),
+        })
     }
 
     /// `station.profile`: the active profile of a station, and those that can be chosen there.
