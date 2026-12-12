@@ -360,7 +360,8 @@ pub fn present(now: SystemTime) -> Date {
 
 /// Makes the totals of `profile`'s history, its day index and the record of its fold again from its journal, as the
 /// node's fold makes them, in a store that no node uses meanwhile, and names the profile among those with a history
-/// where anything of it is left.
+/// where anything of it is left. None, and nothing written, where nothing of the history is left: no entry, no totals
+/// and no day index, as after the deletion of all of it.
 ///
 /// The household's retention erases a beginning of the journal, up to its first start of a date the household keeps,
 /// so that every play of a date from that start's on is still there, but plays of earlier dates may be gone. The
@@ -373,7 +374,7 @@ pub fn rebuild(
     store: &mut dyn Store,
     profile: &ConfigKey,
     present: Date,
-) -> Result<Rebuilt, StoreError> {
+) -> Result<Option<Rebuilt>, StoreError> {
     let journal = recorded::journal(profile);
     let through = store.last(&journal)?;
     let trimmed = (store.get(TRIMMED, TRIMMED_KEY)?)
@@ -426,6 +427,9 @@ pub fn rebuild(
     }
     let totals_kept = keys(store, &totals(profile))?;
     let index_kept = keys(store, &days(profile))?;
+    if rebuilt.entries == 0 && totals_kept.is_empty() && index_kept.is_empty() {
+        return Ok(None);
+    }
     folded.version = TOTALS_VERSION;
     folded.position = folded.position.max(through);
 
@@ -487,7 +491,7 @@ pub fn rebuild(
         });
     }
     store.apply(batch)?;
-    Ok(rebuilt)
+    Ok(Some(rebuilt))
 }
 
 /// The keys of every record of `collection`, in their order.

@@ -79,7 +79,10 @@ pub fn rebuild(state: &Path) -> Result<Vec<String>, String> {
                 "{done}the totals of {profile} cannot be made again: {error}; they are as they were"
             )
         })?;
-        said.push(told(&profile, &rebuilt));
+        said.push(match rebuilt {
+            Some(rebuilt) => told(&profile, &rebuilt),
+            None => format!("The history of {profile} holds nothing: there are no totals to make."),
+        });
     }
     Ok(said)
 }

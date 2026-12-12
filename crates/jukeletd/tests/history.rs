@@ -63,7 +63,7 @@ fn plays() -> Vec<Write> {
 
 /// While the folder is held, as a node that runs on it holds it, the rebuild is refused and changes nothing; once it is
 /// not, it makes the totals of a record that could not be read, names the profile as one with a history, so that the
-/// node folds and trims it, and made again it says and makes the same.
+/// node folds and trims it, writes nothing for a history deleted whole, and made again it says and makes the same.
 #[test]
 fn a_rebuild_is_refused_while_the_folder_is_held_and_makes_the_totals_after() {
     let folder = folder("rebuild");
@@ -77,7 +77,19 @@ fn a_rebuild_is_refused_while_the_folder_is_held_and_makes_the_totals_after() {
         key: "mia".into(),
         value: b"not a record".to_vec(),
     });
+    // Leo's history, deleted whole: its journal is left with no entry.
+    batch.push(Write::Append {
+        journal: "history/leo".into(),
+        entry: b"{}".to_vec(),
+    });
     store.apply(batch).unwrap();
+    store
+        .apply(vec![Write::Erase {
+            journal: "history/leo".into(),
+            from: 0,
+            before: 2,
+        }])
+        .unwrap();
     drop(store);
 
     let held = hold(&state).ok().expect("the test holds the folder");
@@ -100,7 +112,8 @@ fn a_rebuild_is_refused_while_the_folder_is_held_and_makes_the_totals_after() {
     assert!(made.status.success(), "{}", said(&made));
     assert_eq!(
         String::from_utf8_lossy(&made.stdout),
-        "The totals of mia were made again from its history of 6 entries: 1 day from 2026-12-03 on.\n"
+        "The history of leo holds nothing: there are no totals to make.\n\
+         The totals of mia were made again from its history of 6 entries: 1 day from 2026-12-03 on.\n"
     );
     let totals = |database: &Path| {
         let store = SqliteStore::open(database).unwrap();
@@ -120,6 +133,8 @@ fn a_rebuild_is_refused_while_the_folder_is_held_and_makes_the_totals_after() {
     assert_eq!((folded.position, folded.open.len()), (6, 0));
     let store = SqliteStore::open(&database).unwrap();
     assert!(store.get("history-profiles", "mia").unwrap().is_some());
+    assert_eq!(store.get("history-folded", "leo").unwrap(), None);
+    assert_eq!(store.get("history-profiles", "leo").unwrap(), None);
     drop(store);
 
     let again = rebuild(&state);
