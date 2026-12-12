@@ -524,6 +524,39 @@ fn a_damaged_database_is_told_from_a_whole_one() {
     assert!(!missing.exists());
 }
 
+/// The size that a copy is said to take leaves out the free pages that deleted records left, which a copy leaves out
+/// too, and is not less than what a copy writes.
+#[test]
+fn a_copy_takes_the_pages_that_hold_something() {
+    let folder = folder("copied-size");
+    let database = folder.join("state.db");
+    many_pages(&database);
+    let full = storage::copied_size(&database).unwrap();
+    let mut store = SqliteStore::open(&database).unwrap();
+    store
+        .apply(
+            (0..400)
+                .step_by(2)
+                .map(|number| Write::Delete {
+                    collection: "made-up".into(),
+                    key: format!("{number:04}"),
+                })
+                .collect(),
+        )
+        .unwrap();
+    drop(store);
+    let file = fs::metadata(&database).unwrap().len();
+    let needed = storage::copied_size(&database).unwrap();
+    assert!(
+        needed < file && needed < full,
+        "{needed} of {file}, {full} before"
+    );
+    let copy = folder.join("copy.db");
+    storage::copy(&database, &copy).unwrap();
+    let written = fs::metadata(&copy).unwrap().len();
+    assert!(written <= needed, "{written} written, {needed} said");
+}
+
 /// A database in WAL mode, as a node keeps its state, whose last commit `change` stays in its `-wal` file, which is
 /// then cut short at the first frame of a page that `kept` refuses. The connection that wrote it is returned, open:
 /// the index of the WAL that it keeps still names the frames cut off, so that SQLite fails to read their pages from
