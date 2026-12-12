@@ -2,6 +2,7 @@
 // (F-PLG-4), what the node remembers that it found damaged and replaced as it started, and the copies of it that the
 // node could not make. Each says what happened and what to do, without the words of the node's own files.
 
+import { ApiError } from "./api";
 import type { Described, FailedInstance, SnapshotFailed, StateReplaced } from "./api";
 
 /** Whether the node says anything that needs someone's attention. */
@@ -90,4 +91,38 @@ export function copySays(failed: SnapshotFailed): string {
     ? `The daily copy has failed${from}.`
     : `After something was deleted, a new copy has not replaced the older ones${from}, and they still hold what ` +
         `was deleted.`;
+}
+
+/** What the page says of something the household asked that the node did not do. */
+export interface Told {
+  /** In words for the household: what happened and what to do. */
+  says: string;
+  /** What the node or the browser said, for whoever set up the jukebox. */
+  details?: string;
+  /** Whether it is a problem, or only news. */
+  alert: boolean;
+}
+
+/** What the page says when the node did not try an instance again, or did not remove the notice of a repair. */
+export function refusalSays(asked: "restart" | "clear", error: unknown): Told {
+  const details = error instanceof Error ? error.message : String(error);
+  if (!(error instanceof ApiError)) {
+    return {
+      says: "Jukelet could not be reached. Check that it is switched on and connected, then try again.",
+      details,
+      alert: true,
+    };
+  }
+  if (error.reason === "not-failed") {
+    return { says: "It works again already: Jukelet started it by itself.", alert: false };
+  }
+  const not = asked === "restart" ? "Jukelet did not try it again" : "Jukelet did not remove the notice";
+  const later = "Try again in a while. If this stays, tell whoever set up the jukebox.";
+  if (error.reason === "not-audited") {
+    return { says: `${not}, because it could not note down who asked. ${later}`, details, alert: true };
+  }
+  if (error.kind === "permission") {
+    return { says: `${not}: only whoever looks after Jukelet may do this.`, details, alert: true };
+  }
+  return { says: `${not}. ${later}`, details, alert: true };
 }

@@ -3,9 +3,12 @@
   // working, with a way to try it again; what the node remembers, found damaged and replaced as it started, with a
   // way to remove the notice; and the copies of it that the node cannot make. With nothing to say, nothing is shown:
   // the page knows of nothing that is wrong. The node is asked again every `every` milliseconds, and after each action.
+  // A button does nothing more while what it asked runs; what the node did not do is said in the household's words.
+  import { tick } from "svelte";
   import * as api from "./api";
   import type { Described, FailedInstance } from "./api";
-  import { copySays, instanceSays, instanceTitle, needsAttention, replacedSays } from "./health";
+  import type { Told } from "./health";
+  import { copySays, instanceSays, instanceTitle, needsAttention, refusalSays, replacedSays } from "./health";
 
   interface Props {
     /** How often the node is asked again, in milliseconds. */
@@ -18,55 +21,91 @@
   const AFTER_RESTART = 2_000;
 
   let node: Described | undefined = $state();
-  let problem: string | undefined = $state();
+  let told: Told | undefined = $state();
+  /** What runs now, by the action's key: its button does nothing until it is done and the node was read again. */
+  let running: Record<string, true> = $state({});
+  let box: HTMLElement | undefined = $state();
   let soon: ReturnType<typeof setTimeout> | undefined;
 
   const failed = $derived(node?.failed ?? []);
   const replaced = $derived(node?.["state-replaced"] ?? undefined);
   const copies = $derived(node?.["snapshots-failed"] ?? []);
 
-  function read(): void {
+  function read(): Promise<void> {
     // A node that does not answer is said by the page's own status line; what was shown stays until it answers.
-    api.overview().then(
-      (answer) => (node = answer),
+    return api.overview().then(
+      (answer) => {
+        node = answer;
+      },
       () => {},
     );
   }
 
   $effect(() => {
     read();
-    const timer = setInterval(read, every);
+    // News, as that an instance works again already, is said until the node is next asked by itself; a problem stays
+    // until the next action.
+    const timer = setInterval(() => {
+      if (told && !told.alert) {
+        told = undefined;
+      }
+      read();
+    }, every);
     return () => {
       clearInterval(timer);
       clearTimeout(soon);
     };
   });
 
-  function act(doing: Promise<void>, again = false): void {
-    problem = undefined;
-    doing.then(
-      () => {
-        read();
-        if (again) {
-          clearTimeout(soon);
-          soon = setTimeout(read, AFTER_RESTART);
-        }
-      },
-      (error: unknown) => {
-        // An instance that came back by itself meanwhile is no problem: the list is read again without it.
-        const back = error instanceof api.ApiError && error.reason === "not-failed";
-        problem = back ? undefined : error instanceof Error ? error.message : String(error);
-        read();
-      },
-    );
+  /** Asks the node for `asked` under `key`, unless that runs already, and reads it again; whether it was done. */
+  async function act(key: string, asked: "restart" | "clear", doing: () => Promise<void>): Promise<boolean> {
+    if (running[key]) {
+      return false;
+    }
+    running[key] = true;
+    told = undefined;
+    let done = false;
+    try {
+      await doing();
+      done = true;
+    } catch (error) {
+      told = refusalSays(asked, error);
+    }
+    await read();
+    delete running[key];
+    return done;
+  }
+
+  async function restart(instance: FailedInstance): Promise<void> {
+    if (await act(`restart ${named(instance)}`, "restart", () => api.restartPlugin(instance))) {
+      // The node makes it anew at its next step: the page asks again once that is done.
+      clearTimeout(soon);
+      soon = setTimeout(read, AFTER_RESTART);
+    }
+  }
+
+  async function clear(): Promise<void> {
+    if (!(await act("clear", "clear", api.clearStateReplaced)) || replaced) {
+      return;
+    }
+    // Its notice is gone with the button that had the focus: the focus goes to the next notice, to the box, or, when
+    // nothing else needs attention, to the page's heading.
+    await tick();
+    const inside = box?.isConnected ? box : undefined;
+    const next =
+      inside?.querySelector<HTMLElement>("#health-copies") ??
+      inside?.querySelector<HTMLElement>("#health-title") ??
+      document.querySelector<HTMLElement>("h1");
+    next?.focus();
   }
 
   const named = (instance: FailedInstance): string => `${instance.kind} ${instance.station ?? ""} ${instance.name}`;
+  const busy = (key: string): boolean => running[key] === true;
 </script>
 
-{#if needsAttention(node) || problem}
-  <section class="health" aria-labelledby="health-title">
-    <h2 id="health-title">Needs attention</h2>
+{#if needsAttention(node) || told}
+  <section class="health" aria-labelledby="health-title" bind:this={box}>
+    <h2 id="health-title" tabindex="-1">Needs attention</h2>
 
     {#each failed as instance (named(instance))}
       <article>
@@ -78,8 +117,9 @@
         </details>
         <button
           type="button"
-          onclick={() => act(api.restartPlugin(instance), true)}
+          onclick={() => restart(instance)}
           aria-label="Try again: {instanceTitle(instance)}"
+          aria-disabled={busy(`restart ${named(instance)}`)}
         >
           Try again
         </button>
@@ -97,13 +137,13 @@
           <summary>Details</summary>
           <p class="said">What the check found: {replaced.damage}</p>
         </details>
-        <button type="button" onclick={() => act(api.clearStateReplaced())}>Remove notice</button>
+        <button type="button" onclick={clear} aria-disabled={busy("clear")}>Remove notice</button>
       </article>
     {/if}
 
     {#if copies.length > 0}
       <article>
-        <h3>Jukelet cannot make copies of what it remembers</h3>
+        <h3 id="health-copies" tabindex="-1">Jukelet cannot make copies of what it remembers</h3>
         {#each copies as copy (copy.kind)}
           <p>{copySays(copy)}</p>
         {/each}
@@ -117,8 +157,16 @@
       </article>
     {/if}
 
-    {#if problem}
-      <p class="problem" role="alert">{problem}</p>
+    {#if told}
+      <div class="told" role={told.alert ? "alert" : "status"}>
+        <p>{told.says}</p>
+        {#if told.details}
+          <details>
+            <summary>Details</summary>
+            <p class="said">{told.details}</p>
+          </details>
+        {/if}
+      </div>
     {/if}
   </section>
 {/if}
@@ -185,7 +233,12 @@
     cursor: pointer;
   }
 
-  .problem {
+  button[aria-disabled="true"] {
+    cursor: progress;
+    opacity: 0.6;
+  }
+
+  .told {
     margin-top: 0.5rem;
   }
 </style>

@@ -73,7 +73,7 @@ test("the notice says what needs attention and sends what the household asks for
     await notice.screenshot({ path: PICTURE, animations: "disabled" });
   }
 
-  // The demo's output runs: the node answers that it does not fail now, which the page takes for news, not a problem.
+  // The demo's output runs: the node answers that it does not fail now, which the page says as news, not a problem.
   const restarted = page.waitForResponse("**/api/v1/commands/plugin.restart");
   await notice.getByRole("button", { name: "Try again: Speaker “demo”" }).click();
   const restart = await restarted;
@@ -81,6 +81,7 @@ test("the notice says what needs attention and sends what the household asks for
   expect(restart.request().postDataJSON()).toEqual({ kind: "output", name: "demo" });
   expect((await restart.json()).reason).toBe("not-failed");
   await expect(notice.getByRole("alert")).toHaveCount(0);
+  await expect(notice.getByRole("status")).toHaveText("It works again already: Jukelet started it by itself.");
 
   // The demo replaced no state: clearing changes nothing there, and is done.
   const clearing = page.waitForResponse("**/api/v1/commands/node.clear-state-replaced");
@@ -89,4 +90,6 @@ test("the notice says what needs attention and sends what the household asks for
   expect((await clearing).status()).toBe(200);
   await expect(notice.getByRole("heading", { name: "Jukelet repaired what it remembers" })).toHaveCount(0);
   await expect(notice.getByRole("heading", { name: "Speaker “demo”" })).toBeVisible();
+  // The focus, on the button of the notice that is gone, goes on to the next notice.
+  await expect(notice.getByRole("heading", { name: "Jukelet cannot make copies of what it remembers" })).toBeFocused();
 });
