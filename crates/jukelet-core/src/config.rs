@@ -2082,11 +2082,12 @@ fn period_text(period: Period) -> String {
 }
 
 /// The pattern of a period as [`period`] reads it, for the configuration's JSON Schema: a whole number above 0, and
-/// `d` or `y`. How long a period may be is not in it.
-pub const PERIOD_PATTERN: &str = "^[0-9]*[1-9][0-9]*[dy]$";
+/// `d` or `y`. How long a period may be is not in it. The zeros in front come first, as in
+/// [`SPAN_ABOVE_ZERO_PATTERN`], so that it takes linear time.
+pub const PERIOD_PATTERN: &str = "^0*[1-9][0-9]*[dy]$";
 
 /// The pattern of how long detail is kept: a period, as [`PERIOD_PATTERN`], or `none`.
-pub const DETAIL_PATTERN: &str = "^(none|[0-9]*[1-9][0-9]*[dy])$";
+pub const DETAIL_PATTERN: &str = "^(none|0*[1-9][0-9]*[dy])$";
 
 /// Reads a period as `90d` or `3y`: a whole number above 0, and `d` for days or `y` for years, up to a hundred
 /// years.
@@ -2899,8 +2900,9 @@ pub(crate) fn language(
 /// or `h`. The range of each span, and that the seconds fit 32 bits, are not in it.
 pub const SPAN_PATTERN: &str = "^[0-9]+[smh]$";
 
-/// The pattern of a time span above 0, as [`SPAN_PATTERN`] with a digit other than 0.
-pub const SPAN_ABOVE_ZERO_PATTERN: &str = "^[0-9]*[1-9][0-9]*[smh]$";
+/// The pattern of a time span above 0, as [`SPAN_PATTERN`] with a digit other than 0. Written with the zeros in front
+/// first, so that a regular expression that backtracks takes linear time over a long text.
+pub const SPAN_ABOVE_ZERO_PATTERN: &str = "^0*[1-9][0-9]*[smh]$";
 
 /// A time span as configuration writes it, in seconds: a whole number and `s`, `m` or `h`.
 fn seconds(written: &str) -> Option<u32> {
