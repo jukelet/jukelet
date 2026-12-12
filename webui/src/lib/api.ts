@@ -31,6 +31,7 @@ export type Account = Schemas["AccountDetails"];
 export type Notice = Schemas["Notice"];
 export type SignInBegun = Schemas["SignInBegun"];
 export type SignInCompleted = Schemas["SignInCompleted"];
+export type SignInFinished = Schemas["SignInFinished"];
 export type CompleteSignIn = Schemas["CompleteSignIn"];
 
 /** An error the node answered with: its kind decides what to do, the message is for a person. */
@@ -220,14 +221,21 @@ export const tileUrl = (hash: string): string => `${BASE}/tiles/${hash}`;
 export const notices = (): Promise<Notice[]> =>
   query<Schemas["Noticed"]>("account.notices").then((answer) => answer.notices);
 /**
- * Begins signing an account in at its service, for the service's answer to come back to this page's `origin`: the
- * address to open at the service comes back.
+ * Begins signing an account in at its service, for the service's answer to come back to this page's `origin`, or,
+ * without one, for the person to bring back the address the browser ended at: the address to open at the service
+ * comes back.
  */
-export const beginSignIn = (source: string, account: string, origin: string): Promise<SignInBegun> =>
-  command<SignInBegun>("account.sign-in.begin", { source, account, origin });
+export const beginSignIn = (source: string, account: string, origin?: string): Promise<SignInBegun> =>
+  command<SignInBegun>(
+    "account.sign-in.begin",
+    origin === undefined ? { source, account } : { source, account, origin },
+  );
 /** Completes a sign-in with what the service sent back to `/accounts/finish`. */
 export const completeSignIn = (answer: CompleteSignIn): Promise<SignInCompleted> =>
   command<SignInCompleted>("account.sign-in.complete", answer);
+/** Finishes the sign-in begun for an account with the whole address the browser ended at after the service. */
+export const finishSignIn = (source: string, account: string, answer: string): Promise<SignInFinished> =>
+  command<SignInFinished>("account.sign-in.finish", { source, account, answer });
 
 /** The node's users, for an administrator. */
 export const users = (): Promise<User[]> =>
