@@ -123,6 +123,7 @@ fn start(config: &Config) -> Core {
             output(),
         )],
         profiles: config.profiles.clone(),
+        household_profile: config.household_profile.clone(),
         screens: config.screens.clone(),
         items: vec![item(SONG, "Song"), item(STORY, "Story")],
         behaviours: config.behaviours.clone(),
@@ -511,6 +512,21 @@ fn a_rule_plays_for_a_private_profile_only_while_it_is_active() {
     let asked = press(&mut core, UP_KEY);
     heard(&mut core, asked);
     assert_eq!(whose(&core).map(|(owner, _)| owner), Some(key("dad")));
+}
+
+/// The household's own profile may be private: a rule that names no profile still plays for it on a station where
+/// another profile is active, as it never is active anywhere.
+#[test]
+fn a_rule_plays_for_a_private_household_profile_where_another_is_active() {
+    let mut written = document(json!({ "song": on_up(json!("household"), SONG, json!({})) }));
+    written["household"] = json!({ "profile": "secret" });
+    let mut core = start(&validated(written));
+    let asked = press(&mut core, UP_KEY);
+    heard(&mut core, asked);
+    assert_eq!(
+        whose(&core),
+        Some((key("secret"), SessionOrigin::Rule { rule: key("song") }))
+    );
 }
 
 /// A limit with an overrun holds what plays as whoever started it is held: a user's play only by the output's and the

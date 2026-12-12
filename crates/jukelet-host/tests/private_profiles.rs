@@ -16,7 +16,10 @@ use jukelet_api::series::Finish;
 use jukelet_api::station::{Named, Profile, SwitchProfile};
 use jukelet_domain::id::ConfigKey;
 use jukelet_host::caller::{Caller, Role};
+use jukelet_host::clock::{Clock, WallClock};
+use jukelet_host::node::READ_CLOCK_EVERY;
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 
 fn key(text: &str) -> ConfigKey {
     text.parse().unwrap()
@@ -362,4 +365,64 @@ fn a_rule_s_play_for_a_private_profile_is_told_as_its_station_s_play_is() {
     assert_eq!(owner(&home, &member(&[])), Some(key("household")));
     let shown = integration(&mut home).expect("an integration is shown the household's session");
     assert_eq!(shown["now"]["owner"], "household", "{shown}");
+}
+
+/// A clock the test sets, synchronised.
+#[derive(Clone)]
+struct SetClock(Arc<Mutex<u64>>);
+
+impl Clock for SetClock {
+    fn read(&self) -> WallClock {
+        WallClock {
+            unix_ms: *self.0.lock().unwrap(),
+            synchronised: true,
+        }
+    }
+}
+
+/// 20:00 in Warsaw on a day of December, an hour ahead of UTC.
+const EIGHT_PM: u64 = 1_796_324_400_000;
+
+/// The household's own profile may be private. What a rule that names no profile plays belongs to it on every station,
+/// where it is never active (ADR 0014), so the rule plays all the same, and its session is told as a private profile's
+/// is: `private` to a caller that may not see it, nothing to an integration (C-04).
+#[test]
+fn a_rule_plays_for_a_private_household_profile_where_it_is_not_active() {
+    let written = document(true)
+        + r#"household: { timezone: Europe/Warsaw, profile: dad }
+rules:
+  evening-radio:
+    scope: household
+    when: { time: "20:00" }
+    then:
+      - { do: play, with: { item: { source: catalogue, path: trojka } } }
+"#;
+    let mut home = household(&written);
+    let clock = SetClock(Arc::new(Mutex::new(EIGHT_PM - 60_000)));
+    home.node.use_clock(Box::new(clock.clone()));
+    home.node.advance(READ_CLOCK_EVERY);
+    *clock.0.lock().unwrap() = EIGHT_PM;
+    home.node.advance(READ_CLOCK_EVERY);
+    home.tick();
+    let output = NowPlaying {
+        output: key("browser/tab"),
+    };
+    let owner = |home: &Household, caller: &Caller| {
+        let playing = home.node.now_playing(caller, &output).unwrap();
+        let now = playing.now.expect("the rule plays the radio");
+        assert_eq!(now.title, "Trójka");
+        now.owner
+    };
+    assert_eq!(owner(&home, &member(&[])), Some(key("private")));
+    assert_eq!(owner(&home, &Caller::local()), Some(key("dad")));
+    let asked = home.node.operate_for_integration(
+        &key("bridge"),
+        Kind::Query,
+        "playback.now-playing",
+        r#"{"output":"browser/tab"}"#,
+    );
+    assert_eq!(
+        asked.map_err(reason),
+        Err((ErrorKind::Permission, "not-shown".into()))
+    );
 }
