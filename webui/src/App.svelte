@@ -1,9 +1,9 @@
 <script lang="ts">
   // The page of the node: whom the node takes the browser for decides what it shows. A node without users is set up
   // first; on the local network a person signs in; a signed-in person, or a browser of the node's own machine where
-  // nobody needs to sign in, sees the jukebox, and an administrator also the accounts at music services. What needs
-  // someone's attention on the node is shown above each view. A service's sign-in comes back to `/accounts/finish`,
-  // which completes it once an administrator is signed in: the address is kept until then.
+  // nobody needs to sign in, sees the jukebox, and an administrator also the accounts at music services and the people
+  // who sign in. What needs someone's attention on the node is shown above each view. A service's sign-in comes back
+  // to `/accounts/finish`, which completes it once an administrator is signed in: the address is kept until then.
   import { onMount } from "svelte";
   import Accounts from "./lib/Accounts.svelte";
   import * as api from "./lib/api";
@@ -11,12 +11,15 @@
   import { answerAt } from "./lib/finish";
   import Health from "./lib/Health.svelte";
   import Home from "./lib/Home.svelte";
+  import Password from "./lib/Password.svelte";
+  import People from "./lib/People.svelte";
   import Setup from "./lib/Setup.svelte";
   import SignIn from "./lib/SignIn.svelte";
 
-  type View = "jukebox" | "accounts";
+  type View = "jukebox" | "accounts" | "people" | "password";
 
-  const viewOf = (hash: string): View => (hash === "#accounts" ? "accounts" : "jukebox");
+  const viewOf = (hash: string): View =>
+    hash === "#accounts" || hash === "#people" || hash === "#password" ? (hash.slice(1) as View) : "jukebox";
 
   let session: Session | undefined = $state();
   let problem: string | undefined = $state();
@@ -74,6 +77,8 @@
     [
       { view: "jukebox", name: "Jukebox", shown: true },
       { view: "accounts", name: "Accounts", shown: administrator },
+      { view: "people", name: "People", shown: administrator },
+      { view: "password", name: "Your password", shown: session?.caller === "user" && !administrator },
     ].filter((each) => each.shown),
   );
 </script>
@@ -119,6 +124,13 @@
     <Health administers={administrator} />
     {#if view === "accounts" && administrator}
       <Accounts {answer} />
+    {:else if view === "people" && administrator}
+      <People me={session.user ?? undefined} />
+    {:else if view === "password" && session.user}
+      <section aria-labelledby="password-title">
+        <h2 id="password-title">Your password</h2>
+        <Password name={session.user} own={true} />
+      </section>
     {:else}
       <Home />
     {/if}
@@ -144,6 +156,11 @@
   h1 {
     margin: 0;
     font-size: 1.5rem;
+  }
+
+  h2 {
+    margin: 0 0 0.5rem;
+    font-size: 1.25rem;
   }
 
   nav {
