@@ -26,6 +26,10 @@ YAML 1.1 takes `20:00` written without quotes for the number 1200, so an editor 
 the node reads. Times of day are best written in quotes, as `"20:00"`. The schema's own `description` says so too,
 for a tool that reads only the schema.
 
+The programs carry `config.json` as it is generated: a node answers it to the query `config.schema`, whole or one
+section, and `jukelet config schema` prints it, the program's own or, with `--node`, the node's. A test holds what
+they carry to what the core generates.
+
 A test fails when a file is not what the code generates. The WebUI's types of the API are generated from
 `openapi.json` in turn (`npm run api` in `webui/`), and CI checks that they are up to date. The API is not
 frozen before 1.0.

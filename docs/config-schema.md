@@ -5,7 +5,8 @@
 > `jukelet-core` that a document is read into, `schemas/config.json` (F-CFG-2), to be published with each release.
 > This document is the draft of the whole schema, with examples, and describes features that are not built: where the
 > two differ, `config.json` holds. Section 10 says what of the draft is built and what is not, and what the node
-> checks beyond the shape that `config.json` gives.
+> checks beyond the shape that `config.json` gives. A node answers its own build's `config.json` to the query
+> `config.schema`, whole or one section, and `jukelet config schema` prints it.
 
 ## 1. Documents and layers
 

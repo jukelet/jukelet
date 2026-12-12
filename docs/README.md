@@ -70,8 +70,8 @@ To be merged into the next revision of `requirements.md`.
    into; it describes the merge of the layers, not yet a document that overrides or removes part of an entity, with
    the patterns of times and the ranges of numbers the node reads, but not how long a time may be or the references
    between entities the node checks, nor the settings of plugins and the values of behaviours, which are free-form in
-   it. The OpenAPI and AsyncAPI documents in `schemas/` are
-   generated from the API's types. `openapi.json` is read by the generator of the
+   it. A node answers it to `config.schema`, and `jukelet config schema` prints it. The OpenAPI and AsyncAPI
+   documents in `schemas/` are generated from the API's types. `openapi.json` is read by the generator of the
    WebUI's types. CI validates both whenever they change (`.github/workflows/schemas.yml`): `@asyncapi/cli`
    finds `asyncapi.json` valid, and `@redocly/cli` finds `openapi.json` valid under its recommended rules less
    three that the API does not meet: no `security` and no explicit `4XX` answer until users can sign in, and no
