@@ -929,33 +929,18 @@
     "NamedScopeDocument": {
       "additionalProperties": false,
       "description": "A scope that names a profile, a station or an output: exactly one of them.",
+      "maxProperties": 1,
+      "minProperties": 1,
       "properties": {
         "output": {
           "description": "`<output instance>/<device>`, as a station names its output.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string"
         },
         "profile": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ConfigKey"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/ConfigKey"
         },
         "station": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ConfigKey"
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "#/$defs/ConfigKey"
         }
       },
       "type": "object"
@@ -1736,13 +1721,16 @@
       "properties": {
         "parameters": {
           "additionalProperties": false,
-          "description": "The parameters, by their names, which are not `rule`.",
+          "description": "The parameters, by their names, which are not `rule`; none without it, or with nothing under it.",
           "patternProperties": {
             "^[a-z0-9][a-z0-9-]*$": {
               "$ref": "#/$defs/TemplateParameter"
             }
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "rule": {
           "additionalProperties": true,
@@ -1917,6 +1905,7 @@
     "ScopeDocument": {
       "anyOf": [
         {
+          "const": "household",
           "description": "`household`.",
           "type": "string"
         },
@@ -2471,20 +2460,29 @@
       "description": "A parameter of a rule template.",
       "properties": {
         "default": {
-          "description": "The value a rule that gives none fills the holes with."
+          "description": "The value a rule that gives none fills the holes with, of the kind `type` says.",
+          "not": {
+            "type": "null"
+          }
         },
         "max": {
-          "description": "For a number and a duration: the greatest value a rule may give."
+          "description": "For a number and a duration: the greatest value a rule may give, a whole number or a time as `90s`.",
+          "type": [
+            "integer",
+            "string"
+          ]
         },
         "min": {
-          "description": "For a number and a duration: the least value a rule may give."
+          "description": "For a number and a duration: the least value a rule may give, a whole number or a time as `90s`.",
+          "type": [
+            "integer",
+            "string"
+          ]
         },
         "optional": {
+          "default": false,
           "description": "Whether a rule may leave the parameter out: a field or an entry of a list that is its hole is then left out of\nthe rule made. An optional parameter has no default.",
-          "type": [
-            "boolean",
-            "null"
-          ]
+          "type": "boolean"
         },
         "type": {
           "$ref": "#/$defs/ParameterType",
@@ -2510,9 +2508,11 @@
         },
         "with": {
           "additionalProperties": true,
-          "default": {},
-          "description": "The values of the template's parameters, by their names.",
-          "type": "object"
+          "description": "The values of the template's parameters, by their names; none without it, or with nothing under it.",
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [

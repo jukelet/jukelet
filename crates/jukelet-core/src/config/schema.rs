@@ -125,9 +125,9 @@ struct TemplatedRule {
     scope: ScopeDocument,
     /// The name of the template, a key of `rule-templates`.
     template: ConfigKey,
-    /// The values of the template's parameters, by their names.
+    /// The values of the template's parameters, by their names; none without it, or with nothing under it.
     #[serde(default)]
-    with: Map<String, Value>,
+    with: Option<Map<String, Value>>,
 }
 
 /// A rule template: a rule with holes, and the parameters whose values fill them. A hole is a whole value of the rule
@@ -137,9 +137,9 @@ struct TemplatedRule {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[allow(dead_code, reason = "a shape for the schema, never made")]
 pub(super) struct RuleTemplate {
-    /// The parameters, by their names, which are not `rule`.
+    /// The parameters, by their names, which are not `rule`; none without it, or with nothing under it.
     #[serde(default)]
-    parameters: BTreeMap<Slug, TemplateParameter>,
+    parameters: Option<BTreeMap<Slug, TemplateParameter>>,
     /// A rule as `rules` writes one, without `scope`, whose values may be holes.
     rule: Map<String, Value>,
 }
@@ -153,19 +153,56 @@ struct TemplateParameter {
     /// What the parameter takes.
     #[serde(rename = "type")]
     kind: ParameterType,
-    /// The value a rule that gives none fills the holes with.
+    /// The value a rule that gives none fills the holes with, of the kind `type` says.
     #[serde(default)]
-    default: Option<Value>,
+    #[schemars(with = "Given")]
+    default: Option<Given>,
     /// Whether a rule may leave the parameter out: a field or an entry of a list that is its hole is then left out of
     /// the rule made. An optional parameter has no default.
     #[serde(default)]
-    optional: Option<bool>,
-    /// For a number and a duration: the least value a rule may give.
+    optional: bool,
+    /// For a number and a duration: the least value a rule may give, a whole number or a time as `90s`.
     #[serde(default)]
-    min: Option<Value>,
-    /// For a number and a duration: the greatest value a rule may give.
+    #[schemars(with = "Bound")]
+    min: Option<Bound>,
+    /// For a number and a duration: the greatest value a rule may give, a whole number or a time as `90s`.
     #[serde(default)]
-    max: Option<Value>,
+    #[schemars(with = "Bound")]
+    max: Option<Bound>,
+}
+
+/// A value of a parameter, of the kind its `type` says: any value but null, which no kind takes.
+struct Given;
+
+impl JsonSchema for Given {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Given".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "not": { "type": "null" } })
+    }
+}
+
+/// A bound of a parameter: a whole number for a number, a time as text for a duration.
+struct Bound;
+
+impl JsonSchema for Bound {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        "Bound".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({ "type": ["integer", "string"] })
+    }
 }
 
 /// What a parameter of a rule template takes, as its `type` says.
