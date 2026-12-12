@@ -62,8 +62,10 @@ household:
 
 Once it knows the date, and then each time the date changes, it erases the plays that started before. A play without a
 day goes with the next play that has one, and stays while none follows it; so does a play dated after today, noted
-while the clock was ahead. With `detail: none` the node keeps the plays of the present day only: it is meant to keep
-nothing but totals made of them, and the node makes no totals yet. The history of a profile taken out of the
+while the clock was ahead. A play dated ahead is never erased as old: where the next play with a day comes more than a
+thousand entries later (about 500 plays), the node keeps it, and the plays after it, until its date is past. With
+`detail: none` the node keeps the plays of the present day only: it is meant to keep nothing but totals made of them,
+and the node makes no totals yet. The history of a profile taken out of the
 configuration is erased the same way, until nothing is left of it.
 
 When the date has moved on by more than a day since the node last erased, and the node did not run all that time, as
