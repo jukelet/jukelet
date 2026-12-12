@@ -2009,9 +2009,12 @@ rules:
     private one; `active`, the station's active profile when the rule plays; or `household`, the household's profile
     (`household.profile`). A profile keyed `active` or `household` is not named there by its key. Without `profile`, a
     rule written for a profile (`scope: { profile }`) plays for that profile. A rule written for none plays for the
-    station's active profile where a press on a key of the station set it off, or a rule that such a press set off, a
-    switch of profile the press made included. Any other rule written for none plays for the household's profile: one
-    set off by the clock, a timer, a webhook, what plays or inactivity.
+    station's active profile where a person's press on a key of the station set it off, directly or through what the
+    press did: a switch of profile it made, also one that waited for its PIN to be checked; what it played or stopped,
+    also an entry it waited for and what a queue plays by itself after that; or a rule that such a press set off, and
+    what that rule played or stopped. Any other rule written for none plays for the household's profile: one set off by
+    the clock, a timer, a webhook, inactivity, a switch of profile through the API, or what plays where no press
+    started it, such as what one of those rules, a user of the remote or a scene that the API runs plays.
   - What a rule plays starts where its owner left the item, streams with the owner's account, counts for the owner's
     counters and goes into the owner's history; the station shows whose it is with the owner badge. Where that account
     streams on another output, the play is refused as `account-busy`, as a press of that profile's would be. A rule

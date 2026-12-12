@@ -465,8 +465,9 @@ pub struct RuleWithDocument {
     /// The profile `profile.switch` makes active, or the one that what a rule's `play` plays belongs to (F-SES-9): a
     /// public profile, `active` for the station's active profile or `household` for the household's profile, whatever
     /// set the rule off. Without it, what a rule written for a profile plays is that profile's; what a rule set off by
-    /// a press, or by a rule a press set off, plays is the station's active profile's; and what any other rule plays
-    /// is the household's profile's.
+    /// a person's press plays, directly or through what the press switched, played or stopped, or through a rule such
+    /// a press set off, is the station's active profile's; and what any other rule plays is the household's
+    /// profile's.
     #[serde(default)]
     pub profile: Option<ConfigKey>,
     /// The timer `timer.start` and `timer.cancel` act on.

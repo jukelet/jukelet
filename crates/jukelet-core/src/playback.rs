@@ -153,6 +153,10 @@ pub(crate) struct Following {
     /// Whose the session is, which the next item's session is too.
     pub(crate) whose: Whose,
     pub(crate) queue: Queue,
+    /// Whether what plays it carries the mark of a person's press (ADR 0043): a queue that goes on by itself carries on
+    /// that of the item before it, which the press started directly or through the rules it set off, and a press on
+    /// next or previous is a press.
+    pub(crate) pressed: bool,
 }
 
 /// How far into an item `playback.previous` plays it again from its start rather than the item before it, as players
@@ -239,8 +243,9 @@ impl LeftPaused {
 
 /// What led to something the core does: how many rules in a row (D100); whether the first of them was set off by
 /// the clock, a time of day or a timer that ran out, so that nothing in the chain plays an item that may not play by
-/// itself at a set time (`no-alarm`, D204); and whether a press on a key of a station set it off, so that what the
-/// chain plays where a rule names no profile belongs to the station's active profile (ADR 0043).
+/// itself at a set time (`no-alarm`, D204); and whether a person's press on a key of a station led to it, directly or
+/// through the rules it set off, so that what a rule it sets off plays where the rule names no profile belongs to the
+/// station's active profile (ADR 0043).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Cause {
     pub(crate) depth: u8,
@@ -271,8 +276,8 @@ pub(crate) struct Lived {
     pub(crate) output: ConfigKey,
     pub(crate) item: ItemId,
     pub(crate) event: PlaybackEvent,
-    /// What led to it: how many rules in a row, none for what a press, the API or the output itself did, and whether
-    /// the clock set them off.
+    /// What led to it: how many rules in a row, none for what a press, the API or the output itself did, whether the
+    /// clock set them off, and whether a person's press led to it.
     pub(crate) cause: Cause,
 }
 
@@ -1222,6 +1227,7 @@ impl Playback {
                     surface: current.surface,
                     whose: current.whose.clone(),
                     queue,
+                    pressed: current.cause.pressed,
                 });
             }
             // What the output let go of by itself while it held it paused was left there, also when someone else took
@@ -1364,6 +1370,7 @@ impl Playback {
             surface: session.surface,
             whose: session.whose.clone(),
             queue,
+            pressed: true,
         };
         let played = (session.position_ms).map(|at| at.saturating_sub(session.from_ms));
         Some((following, played))
