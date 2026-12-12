@@ -1368,10 +1368,10 @@ const NO_PAGES: &str = "<!doctype html>
 <code>npm ci &amp;&amp; npm run build</code> in the folder <code>webui</code> and start the node again.</p>
 ";
 
-/// Serves a file of the WebUI. Only files below the folder are served, and none whose name starts with a dot.
 /// The path of the WebUI's page that finishes a sign-in, without its first `/`.
 const FINISH_SIGN_IN: &str = "accounts/finish";
 
+/// Serves a file of the WebUI. Only files below the folder are served, and none whose name starts with a dot.
 async fn page(pages: Pages, uri: Uri, headers: HeaderMap) -> Response {
     let nothing = || {
         let error = Error {
