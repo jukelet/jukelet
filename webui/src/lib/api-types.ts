@@ -234,7 +234,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `session.sign-in`: signs a user in with its name and its password, and sets the session's cookie
+         * `session.sign-in`: signs a user in with its name and its password, and sets the session's cookie and the cookie [`DEVICE_COOKIE`], which names the browser as one the user signed in on
          * @description Who may call it: Anyone, also a caller who has not signed in.
          */
         post: operations["session.sign-in"];
@@ -2196,10 +2196,12 @@ export interface components {
         /** @description Whom the node takes a caller for. */
         SessionCaller: "user" | "local" | "nobody";
         /**
-         * @description `session.sign-in`: signs a user in with its name and its password, and sets the session's cookie. Refused with
-         *     `authentication` when the name or the password is wrong (`sign-in-failed`, which does not say which), and with
-         *     `throttled` after too many failed tries for the name or from the sender (`too-many-attempts`), with the seconds
-         *     to wait in the header `Retry-After`.
+         * @description `session.sign-in`: signs a user in with its name and its password, and sets the session's cookie and the cookie
+         *     [`DEVICE_COOKIE`], which names the browser as one the user signed in on. Refused with `authentication` when the name
+         *     or the password is wrong (`sign-in-failed`, which does not say which), and with `throttled` after too many failed
+         *     tries (`too-many-attempts`), with the seconds to wait in the header `Retry-After`. Failed tries are counted for the
+         *     browser where it brings the cookie of a user it signed in on, and only for it; else for the name and for the
+         *     sender, so that the tries of strangers keep no one from signing in where it signed in before.
          */
         SessionSignIn: {
             name: string;

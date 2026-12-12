@@ -5,9 +5,9 @@
 //! finds the caller: a signed-in user by the cookie of its session, a program of this machine that did not sign in, or
 //! nobody. What the caller may do is decided by the operation (`crate::permissions`).
 //!
-//! Failed sign-ins and failed entries of the setup code are counted in memory, by the name and by the sender
-//! ([`Throttle`]): after a few, more tries are refused for a time that grows with each failure, without the node or
-//! the server waiting for anything.
+//! Failed sign-ins and failed entries of the setup code are counted in memory ([`Throttle`]): by the browser, where it
+//! brings the token of one the user signed in on before, else by the name and by the sender. After a few, more tries
+//! are refused for a time that grows with each failure, without the node or the server waiting for anything.
 
 use super::{Api, Ask};
 use crate::caller::Caller;
@@ -18,7 +18,8 @@ use axum::http::{HeaderMap, HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use jukelet_api::error::{Error, ErrorKind};
-use jukelet_api::session::{ANTI_FORGERY, COOKIE as SESSION_COOKIE};
+use jukelet_api::session::{ANTI_FORGERY, COOKIE as SESSION_COOKIE, DEVICE_COOKIE, SessionSignIn};
+use jukelet_api::{Operation, VERSION};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
@@ -77,6 +78,8 @@ pub(super) struct Asked {
     pub(super) token: Option<String>,
     /// The user of that session.
     pub(super) user: Option<crate::users::User>,
+    /// The token of the browser's cookie, which names it as one a user signed in on; sent with the sign-in only.
+    pub(super) device: Option<String>,
     /// Whether the page that asks was loaded over HTTPS, so that a cookie is set for HTTPS only.
     pub(super) secure: bool,
 }
@@ -214,11 +217,13 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
     }
     let renewed = session.as_ref().is_some_and(|session| session.renewed);
     let stale = cookie.is_some() && needs_caller && session.is_none();
+    let device = device_cookie_of(request.headers());
     request.extensions_mut().insert(caller);
     request.extensions_mut().insert(Asked {
         from,
         token: session.as_ref().and(cookie.clone()),
         user: session.map(|session| session.user),
+        device,
         secure,
     });
     let mut response = next.run(request).await;
@@ -402,11 +407,20 @@ pub(super) fn same_origin(origin: &str, host: &str) -> Option<bool> {
 
 /// The token of the session cookie a request carries, if it carries one.
 pub(super) fn cookie(headers: &HeaderMap) -> Option<String> {
+    cookie_named(headers, SESSION_COOKIE)
+}
+
+/// The token of the browser's cookie a request carries, if it carries one.
+pub(super) fn device_cookie_of(headers: &HeaderMap) -> Option<String> {
+    cookie_named(headers, DEVICE_COOKIE)
+}
+
+fn cookie_named(headers: &HeaderMap, named: &str) -> Option<String> {
     (headers.get_all(COOKIE).iter())
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find(|(name, _)| *name == SESSION_COOKIE)
+        .find(|(name, _)| *name == named)
         .map(|(_, token)| token.trim().to_owned())
 }
 
@@ -417,6 +431,18 @@ pub(super) fn session_cookie(token: &str, secure: bool) -> String {
     let lasts = crate::users::SESSION_DAYS * 24 * 60 * 60;
     let secure = if secure { "; Secure" } else { "" };
     format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={lasts}{secure}")
+}
+
+/// The cookie that names the browser a user signed in on: HTTP-only and `SameSite=Strict` as the session's, sent with
+/// the sign-in only, kept for as long as the node remembers the browser, and for HTTPS only when the page was loaded
+/// over HTTPS.
+pub(super) fn device_cookie(token: &str, secure: bool) -> String {
+    let lasts = crate::users::DEVICE_DAYS * 24 * 60 * 60;
+    let path = format!("/api/v{VERSION}/commands/{}", SessionSignIn::NAME);
+    let secure = if secure { "; Secure" } else { "" };
+    format!(
+        "{DEVICE_COOKIE}={token}; HttpOnly; SameSite=Strict; Path={path}; Max-Age={lasts}{secure}"
+    )
 }
 
 /// The cookie that takes a session's cookie away from the browser.
@@ -580,7 +606,7 @@ fn read_subnets() -> Vec<Subnet> {
 /// wait is refused and not counted, so that waiting is all it takes. A name or a sender is checked one try at a time: a
 /// try for one being checked waits for that check to end, so that tries made at once wait as tries made one after
 /// another would. A name or a sender is forgotten
-/// [`FORGOTTEN`] after its last failure, and a name when it signs in. A sender is counted by its whole address, of
+/// [`FORGOTTEN`] after its last failure, and a name or a browser when it signs in. A sender is counted by its whole address, of
 /// IPv6 too: every sender the API answers is on the local network, where the devices of a household share one IPv6
 /// network, so that counting by the network would make one person's mistakes keep everyone waiting. A sender that
 /// changes its address to try again is held back by the name it tries.
@@ -594,6 +620,8 @@ pub(super) struct Throttle {
 /// What failed tries are counted by.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Tried {
+    /// A browser a user signed in on before, by the hash of its token, for the tries of that user on it.
+    Device(String),
     Name(String),
     Sender(IpAddr),
 }
@@ -675,7 +703,7 @@ impl Throttle {
         }
     }
 
-    /// Forgets the failures of `tried`, as when the name signed in.
+    /// Forgets the failures of `tried`, as when the name or the browser signed in.
     pub(super) fn succeeded(&mut self, tried: &Tried) {
         self.failures.remove(tried);
     }
@@ -875,6 +903,18 @@ mod tests {
             no_session_cookie(false),
             "jukelet-session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
         );
+        // The browser's cookie is found beside the session's, and sent with the sign-in only.
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_static("jukelet-session=abc123; jukelet-device=def456"),
+        );
+        assert_eq!(device_cookie_of(&headers).as_deref(), Some("def456"));
+        assert_eq!(
+            device_cookie("def456", false),
+            "jukelet-device=def456; HttpOnly; SameSite=Strict; Path=/api/v1/commands/session.sign-in; \
+             Max-Age=31536000"
+        );
+        assert!(device_cookie("def456", true).ends_with("; Secure"));
     }
 
     #[test]

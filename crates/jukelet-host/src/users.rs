@@ -16,6 +16,12 @@
 //! away, gets another role or a new password; a user who changes its own password keeps the session it changed it
 //! in. When a session was last used is written at most once a day, so that a session in use does not write the file
 //! at each request.
+//!
+//! The browser a user signs in on is remembered too: it gets a token of its own, which it sends with each sign-in only,
+//! and the node keeps the hash of the token with the names of the users who signed in on it. A browser a user signed in
+//! on before tries again under its own count of failures, apart from the tries of strangers (see the server's
+//! throttle). It is forgotten for a user that is taken away or gets a new password, and [`DEVICE_DAYS`] days after a
+//! user last signed in on it; a user is remembered on [`DEVICES_PER_USER`] browsers at most.
 
 pub use crate::caller::Role;
 use crate::caller::{Caller, NotPermittedToAct};
@@ -47,6 +53,12 @@ pub const SESSION_DAYS: u64 = 30;
 /// How many sessions a user has at most: signing in once more ends the one used longest ago.
 pub const SESSIONS_PER_USER: usize = 16;
 
+/// How many days after a user last signed in on a browser the browser is forgotten.
+pub const DEVICE_DAYS: u64 = 365;
+
+/// On how many browsers a user is remembered at most: signing in on one more forgets the one signed in on longest ago.
+pub const DEVICES_PER_USER: usize = 16;
+
 const DAY_SECONDS: u64 = 24 * 60 * 60;
 
 /// A session as the identity data keep it, by the hash of its token.
@@ -59,8 +71,31 @@ pub(crate) struct SessionRecord {
     used: u64,
 }
 
-/// The users and their sessions, as one place keeps them.
-type Sessions = BTreeMap<String, SessionRecord>;
+/// A browser users signed in on, as the identity data keep it, by the hash of its token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeviceRecord {
+    /// The names of the users who signed in on it.
+    pub(crate) users: BTreeSet<String>,
+    /// When a user last signed in on it, in seconds since 1970.
+    used: u64,
+}
+
+/// The sessions of the users and the browsers they signed in on, as one place keeps them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Sessions {
+    /// Each session, by the hash of its token.
+    pub(crate) open: BTreeMap<String, SessionRecord>,
+    /// Each browser users signed in on, by the hash of its token.
+    pub(crate) devices: BTreeMap<String, DeviceRecord>,
+}
+
+/// What a sign-in opened: the token of the session, and the token of the browser it was made on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub token: String,
+    pub device: String,
+}
 
 /// A user as the identity data keep it, by its name.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +342,13 @@ pub fn anti_forgery(token: &str) -> String {
     hex(&digest.finalize())
 }
 
+/// A new token of [`TOKEN_BYTES`] random bytes, in hexadecimal digits.
+fn new_token() -> Result<String, Refused> {
+    let mut bytes = [0; TOKEN_BYTES];
+    crate::identity::random(&mut bytes).map_err(Refused::NotKept)?;
+    Ok(hex(&bytes))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -317,22 +359,31 @@ fn token_form(token: &str) -> bool {
         && (token.bytes()).all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-/// Takes away the sessions that ended: those of a name that is no user's, and those not used for [`SESSION_DAYS`]
-/// days. A clock that went back ends none. Returns whether it took any away.
-fn prune(users: &BTreeMap<String, Record>, sessions: &mut Sessions, now: u64) -> bool {
-    let before = sessions.len();
-    sessions.retain(|_, session| {
+/// Takes away the sessions that ended, those of a name that is no user's and those not used for [`SESSION_DAYS`] days,
+/// and forgets the browsers no user signed in on for [`DEVICE_DAYS`] days, and on each the names that are no user's. A
+/// clock that went back ends none.
+fn prune(users: &BTreeMap<String, Record>, sessions: &mut Sessions, now: u64) {
+    sessions.open.retain(|_, session| {
         users.contains_key(&session.user)
             && now.saturating_sub(session.used) < SESSION_DAYS * DAY_SECONDS
     });
-    sessions.len() != before
+    sessions.devices.retain(|_, device| {
+        device.users.retain(|user| users.contains_key(user));
+        !device.users.is_empty() && now.saturating_sub(device.used) < DEVICE_DAYS * DAY_SECONDS
+    });
 }
 
-/// Ends every session of the user `name` but the one kept under `keep`. Returns whether it ended any.
-fn end_sessions_of(sessions: &mut Sessions, name: &str, keep: Option<&str>) -> bool {
-    let before = sessions.len();
-    sessions.retain(|hash, session| session.user != name || keep == Some(hash.as_str()));
-    sessions.len() != before
+/// Ends every session of the user `name` but the one kept under `keep`.
+fn end_sessions_of(sessions: &mut Sessions, name: &str, keep: Option<&str>) {
+    (sessions.open).retain(|hash, session| session.user != name || keep == Some(hash.as_str()));
+}
+
+/// Forgets every browser the user `name` signed in on, for that user.
+fn forget_devices_of(sessions: &mut Sessions, name: &str) {
+    sessions.devices.retain(|_, device| {
+        device.users.remove(name);
+        !device.users.is_empty()
+    });
 }
 
 impl Default for Users {
@@ -528,7 +579,8 @@ impl Users {
         Ok(user)
     }
 
-    /// Takes a user away, and ends its sessions. The last administrator is not taken away.
+    /// Takes a user away, ends its sessions and forgets the browsers it signed in on. The last administrator is not taken
+    /// away.
     pub fn remove(&self, name: &str) -> Result<(), Refused> {
         self.remove_traced(name, &mut untraced)
     }
@@ -542,6 +594,7 @@ impl Users {
             }
             users.remove(name);
             end_sessions_of(sessions, name, None);
+            forget_devices_of(sessions, name);
             Ok(((), true))
         })
     }
@@ -574,8 +627,8 @@ impl Users {
         })
     }
 
-    /// Gives a user a new password, in place of the one it had, and ends the user's sessions but the one kept under the
-    /// hash `keep`: the session a user changes its own password in.
+    /// Gives a user a new password, in place of the one it had, ends the user's sessions but the one kept under the hash
+    /// `keep`, the session a user changes its own password in, and forgets the browsers it signed in on.
     pub fn set_password(
         &self,
         name: &str,
@@ -604,24 +657,32 @@ impl Users {
             let record = users.get_mut(name).ok_or(Refused::NoSuchUser)?;
             record.password = hash;
             end_sessions_of(sessions, name, keep);
+            forget_devices_of(sessions, name);
             Ok(((), true))
         })
     }
 
-    /// Opens a session for the user `name`, who signed in at `now` (seconds since 1970), and returns its token, which
-    /// only the one who signed in gets. Sessions that ended are taken away meanwhile, and the user's oldest when it has
-    /// [`SESSIONS_PER_USER`] already.
-    pub fn open_session(&self, name: &str, now: u64) -> Result<String, Refused> {
-        let mut bytes = [0; TOKEN_BYTES];
-        crate::identity::random(&mut bytes).map_err(Refused::NotKept)?;
-        let token = hex(&bytes);
+    /// Opens a session for the user `name`, who signed in at `now` (seconds since 1970), on the browser whose token is
+    /// `device`, if it brought one, and returns the session's token, which only the one who signed in gets, and the
+    /// browser's: the one it brought if the node knows it, else a new one. The browser is remembered for the user.
+    /// Sessions that ended and browsers long unused are taken away meanwhile, and the user's oldest session and the
+    /// browser it signed in on longest ago when it has [`SESSIONS_PER_USER`] or [`DEVICES_PER_USER`] already.
+    pub fn open_session(
+        &self,
+        name: &str,
+        now: u64,
+        device: Option<&str>,
+    ) -> Result<Opened, Refused> {
+        let token = new_token()?;
         let hash = session_hash(&token);
-        self.change_sessions(&mut untraced, |users, sessions| {
+        let brought = device.filter(|device| token_form(device));
+        let made = new_token()?;
+        let device = self.change_sessions(&mut untraced, |users, sessions| {
             if !users.contains_key(name) {
                 return Err(Refused::NoSuchUser);
             }
             prune(users, sessions, now);
-            let mut own: Vec<(u64, String)> = (sessions.iter())
+            let mut own: Vec<(u64, String)> = (sessions.open.iter())
                 .filter(|(_, session)| session.user == name)
                 .map(|(hash, session)| (session.used, hash.clone()))
                 .collect();
@@ -630,18 +691,61 @@ impl Users {
                 .iter()
                 .take((own.len() + 1).saturating_sub(SESSIONS_PER_USER))
             {
-                sessions.remove(oldest);
+                sessions.open.remove(oldest);
             }
-            sessions.insert(
+            sessions.open.insert(
                 hash,
                 SessionRecord {
                     user: name.to_owned(),
                     used: now,
                 },
             );
-            Ok(((), true))
+            // A browser the node does not know, as one whose token it forgot, gets a new token.
+            let known =
+                brought.filter(|device| sessions.devices.contains_key(&session_hash(device)));
+            let device = known.map_or_else(|| made.clone(), ToOwned::to_owned);
+            let device_hash = session_hash(&device);
+            let mut on: Vec<(u64, String)> = (sessions.devices.iter())
+                .filter(|(hash, record)| record.users.contains(name) && **hash != device_hash)
+                .map(|(hash, record)| (record.used, hash.clone()))
+                .collect();
+            on.sort();
+            for (_, oldest) in on
+                .iter()
+                .take((on.len() + 1).saturating_sub(DEVICES_PER_USER))
+            {
+                if let Some(record) = sessions.devices.get_mut(oldest) {
+                    record.users.remove(name);
+                }
+            }
+            sessions
+                .devices
+                .retain(|_, record| !record.users.is_empty());
+            let record = sessions.devices.entry(device_hash).or_insert(DeviceRecord {
+                users: BTreeSet::new(),
+                used: now,
+            });
+            record.users.insert(name.to_owned());
+            record.used = now;
+            Ok((device, true))
         })?;
-        Ok(token)
+        Ok(Opened { token, device })
+    }
+
+    /// Whether the browser whose token is `device` is one the user `name` signed in on, and not long ago, at `now`; the
+    /// hash its token is kept under if it is.
+    pub fn device_of(&self, device: &str, name: &str, now: u64) -> Result<Option<String>, Refused> {
+        if !token_form(device) {
+            return Ok(None);
+        }
+        let hash = session_hash(device);
+        self.read_sessions(|users, sessions| {
+            let record = sessions.devices.get(&hash)?;
+            (users.contains_key(name)
+                && record.users.contains(name)
+                && now.saturating_sub(record.used) < DEVICE_DAYS * DAY_SECONDS)
+                .then(|| hash.clone())
+        })
     }
 
     /// The session of `token` at `now`, if it has not ended, with its user as the user is now. When it was last used
@@ -652,7 +756,7 @@ impl Users {
         }
         let hash = session_hash(token);
         let alive = |users: &BTreeMap<String, Record>, sessions: &Sessions| {
-            let session = sessions.get(&hash)?;
+            let session = sessions.open.get(&hash)?;
             let record = users.get(&session.user)?;
             (now.saturating_sub(session.used) < SESSION_DAYS * DAY_SECONDS)
                 .then(|| (record.user(&session.user), session.used))
@@ -672,7 +776,7 @@ impl Users {
             let Some(found) = alive(users, sessions) else {
                 return Ok((None, false));
             };
-            if let Some(session) = sessions.get_mut(&hash) {
+            if let Some(session) = sessions.open.get_mut(&hash) {
                 session.used = now;
             }
             prune(users, sessions, now);
@@ -692,7 +796,7 @@ impl Users {
         }
         let hash = session_hash(token);
         self.change_sessions(&mut untraced, |_, sessions| {
-            let ended = sessions.remove(&hash).is_some();
+            let ended = sessions.open.remove(&hash).is_some();
             Ok((ended, ended))
         })
     }
@@ -1058,9 +1162,14 @@ mod tests {
         users
             .create("bob", Role::Member, "made-up password")
             .unwrap();
-        assert_eq!(users.open_session("eve", now), Err(Refused::NoSuchUser));
+        assert_eq!(
+            users
+                .open_session("eve", now, None)
+                .map(|opened| opened.token),
+            Err(Refused::NoSuchUser)
+        );
 
-        let token = users.open_session("ada", now).unwrap();
+        let token = users.open_session("ada", now, None).unwrap().token;
         assert!(token_form(&token), "{token}");
         let found = users.session(&token, now + 60).unwrap().unwrap();
         assert_eq!(
@@ -1076,7 +1185,7 @@ mod tests {
             users.session(&token, now + DAY + SESSION_DAYS * DAY),
             Ok(None)
         );
-        let fresh = users.open_session("ada", now).unwrap();
+        let fresh = users.open_session("ada", now, None).unwrap().token;
         assert!(
             users
                 .session(&fresh, now + SESSION_DAYS * DAY - 1)
@@ -1084,7 +1193,7 @@ mod tests {
                 .is_some()
         );
         // A clock that went back ends nothing.
-        let token = users.open_session("ada", now).unwrap();
+        let token = users.open_session("ada", now, None).unwrap().token;
         assert!(users.session(&token, now - DAY).unwrap().is_some());
 
         // Signing out ends a session, once.
@@ -1094,9 +1203,9 @@ mod tests {
 
         // A new password ends the user's sessions but the one it was changed in; another role, and taking the user
         // away, end them all.
-        let kept = users.open_session("bob", now).unwrap();
-        let other = users.open_session("bob", now).unwrap();
-        let ada = users.open_session("ada", now).unwrap();
+        let kept = users.open_session("bob", now, None).unwrap().token;
+        let other = users.open_session("bob", now, None).unwrap().token;
+        let ada = users.open_session("ada", now, None).unwrap().token;
         users
             .set_password("bob", "a new made-up one", Some(&session_hash(&kept)))
             .unwrap();
@@ -1113,7 +1222,7 @@ mod tests {
         );
         users.set_role("bob", Role::Guest).unwrap();
         assert_eq!(users.session(&kept, now), Ok(None));
-        let again = users.open_session("bob", now).unwrap();
+        let again = users.open_session("bob", now, None).unwrap().token;
         assert_eq!(
             users.session(&again, now).unwrap().unwrap().user.role,
             Role::Guest
@@ -1126,9 +1235,9 @@ mod tests {
             .create("cat", Role::Guest, "made-up password")
             .unwrap();
         let tokens: Vec<String> = (0..SESSIONS_PER_USER as u64)
-            .map(|second| users.open_session("cat", now + second).unwrap())
+            .map(|second| users.open_session("cat", now + second, None).unwrap().token)
             .collect();
-        let newest = users.open_session("cat", now + 100).unwrap();
+        let newest = users.open_session("cat", now + 100, None).unwrap().token;
         assert_eq!(users.session(&tokens[0], now + 100), Ok(None));
         assert!(users.session(&tokens[1], now + 100).unwrap().is_some());
         assert!(users.session(&newest, now + 100).unwrap().is_some());
@@ -1141,10 +1250,84 @@ mod tests {
         keeps_sessions(&Users::in_folder(&folder));
         // The identity data keep a session by the hash of its token only.
         let users = Users::in_folder(&folder);
-        let token = users.open_session("ada", 1_800_000_000).unwrap();
+        let opened = users.open_session("ada", 1_800_000_000, None).unwrap();
         let text = std::fs::read_to_string(folder.join(IDENTITY)).unwrap();
-        assert!(!text.contains(&token), "{text}");
-        assert!(text.contains(&session_hash(&token)), "{text}");
+        for token in [&opened.token, &opened.device] {
+            assert!(!text.contains(token.as_str()), "{text}");
+            assert!(text.contains(&session_hash(token)), "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// What a place for users does with the browsers they sign in on, whichever it is.
+    fn keeps_devices(users: &Users) {
+        const DAY: u64 = 24 * 60 * 60;
+        let now = 1_800_000_000;
+        users.create_first("ada", "made-up password").unwrap();
+        users
+            .create("bob", Role::Member, "made-up password")
+            .unwrap();
+        // A browser that brings no token, or one the node does not know, gets a new one, and is known by it for the
+        // user who signed in on it.
+        let first = users.open_session("ada", now, None).unwrap().device;
+        assert!(token_form(&first), "{first}");
+        let unknown = "0".repeat(64);
+        let other = (users.open_session("ada", now, Some(&unknown)).unwrap()).device;
+        assert_ne!(other, unknown);
+        assert_eq!(
+            users.device_of(&first, "ada", now),
+            Ok(Some(session_hash(&first)))
+        );
+        assert_eq!(users.device_of(&first, "bob", now), Ok(None));
+        assert_eq!(users.device_of("not a token", "ada", now), Ok(None));
+        assert_eq!(users.device_of(&unknown, "ada", now), Ok(None));
+        // Another user who signs in on it keeps its token, and is known on it too.
+        let again = users.open_session("bob", now, Some(&first)).unwrap();
+        assert_eq!(again.device, first);
+        assert!(users.device_of(&first, "bob", now).unwrap().is_some());
+        // A browser is forgotten a year after a user last signed in on it, for a user with a new password, and for one
+        // taken away.
+        let late = now + DEVICE_DAYS * DAY;
+        assert!(users.device_of(&first, "ada", late - 1).unwrap().is_some());
+        assert_eq!(users.device_of(&first, "ada", late), Ok(None));
+        users
+            .set_password("ada", "a new made-up one", None)
+            .unwrap();
+        assert_eq!(users.device_of(&first, "ada", now), Ok(None));
+        assert_eq!(users.device_of(&other, "ada", now), Ok(None));
+        assert!(users.device_of(&first, "bob", now).unwrap().is_some());
+        users.remove("bob").unwrap();
+        assert_eq!(users.device_of(&first, "bob", now), Ok(None));
+        // A user is remembered on so many browsers at most: one more forgets the one signed in on longest ago.
+        let devices: Vec<String> = (0..DEVICES_PER_USER as u64)
+            .map(|second| {
+                users
+                    .open_session("ada", now + second, None)
+                    .unwrap()
+                    .device
+            })
+            .collect();
+        let newest = users.open_session("ada", now + 100, None).unwrap().device;
+        assert_eq!(users.device_of(&devices[0], "ada", now + 100), Ok(None));
+        assert!(
+            users
+                .device_of(&devices[1], "ada", now + 100)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            users
+                .device_of(&newest, "ada", now + 100)
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn browsers_are_remembered_in_memory_and_in_the_identity_data_alike() {
+        keeps_devices(&Users::in_memory());
+        let folder = folder("devices");
+        keeps_devices(&Users::in_folder(&folder));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

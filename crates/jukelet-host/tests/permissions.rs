@@ -541,6 +541,27 @@ fn sign_in(at: SocketAddr, name: &str, password: &str) -> Reply {
     )
 }
 
+/// Signs in from the browser that has the browser's cookie `device`.
+fn sign_in_on(at: SocketAddr, device: &str, name: &str, password: &str) -> Reply {
+    let body = json!({ "name": name, "password": password }).to_string();
+    let cookie = format!("Cookie: jukelet-device={device}");
+    request(
+        at,
+        "POST",
+        "/api/v1/commands/session.sign-in",
+        &["Content-Type: application/json", &cookie],
+        &body,
+    )
+}
+
+/// The value of the browser's cookie that `reply` sets, with what the header says of it.
+fn device_cookie(reply: &Reply) -> Option<(String, String)> {
+    let line =
+        (reply.head.lines()).find_map(|line| line.strip_prefix("set-cookie: jukelet-device="))?;
+    let (value, attributes) = line.split_once(';').unwrap_or((line, ""));
+    Some((value.to_owned(), attributes.trim().to_owned()))
+}
+
 fn signed_in(at: SocketAddr, name: &str) -> Browser {
     let reply = sign_in(at, name, "made-up password");
     assert_eq!(
@@ -794,6 +815,53 @@ fn a_name_that_fails_to_sign_in_again_and_again_waits_longer_each_time() {
     std::thread::sleep(Duration::from_millis(1100));
     assert_eq!(sign_in(at, "ada", "made-up password").status, 200);
     assert_eq!(sign_in(at, "bob", "made-up password").status, 200);
+}
+
+#[test]
+fn a_browser_a_user_signed_in_on_signs_in_while_others_fail_for_its_name() {
+    let (server, _) = serve_signing_in(users_of_the_household());
+    let at = server.address();
+    let first = sign_in(at, "ada", "made-up password");
+    assert_eq!(first.status, 200);
+    let (device, attributes) = device_cookie(&first).expect("the browser's cookie");
+    assert_eq!(
+        attributes.to_ascii_lowercase(),
+        "httponly; samesite=strict; path=/api/v1/commands/session.sign-in; max-age=31536000"
+    );
+    // Someone else fails for ada's name until the name and the sender wait.
+    for _ in 0..6 {
+        assert_eq!(sign_in(at, "ada", "not the password").status, 401);
+    }
+    assert_eq!(sign_in(at, "ada", "made-up password").status, 429);
+    // The browser is known for ada only: bob's try on it is counted for his name and the sender, which waits.
+    assert_eq!(
+        sign_in_on(at, &device, "bob", "made-up password").status,
+        429
+    );
+    // Ada signs in on her browser all the same, and it keeps its cookie.
+    let again = sign_in_on(at, &device, "ada", "made-up password");
+    assert_eq!(
+        again.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&again.body)
+    );
+    assert_eq!(
+        device_cookie(&again).map(|(value, _)| value),
+        Some(device.clone())
+    );
+    // Its own failures make it wait as any other's.
+    for _ in 0..6 {
+        assert_eq!(
+            sign_in_on(at, &device, "ada", "not the password").status,
+            401
+        );
+    }
+    let throttled = sign_in_on(at, &device, "ada", "made-up password");
+    assert_eq!(
+        (throttled.status, throttled.json()["reason"].clone()),
+        (429, json!("too-many-attempts"))
+    );
 }
 
 #[test]
