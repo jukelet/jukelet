@@ -4,13 +4,15 @@
 //!
 //! Whoever reaches the integration's service reaches what it asks, so the node allows an integration only these
 //! operations, and performs them as the household's profile (ADR 0013): `surface.press` on a surface that does not ask
-//! for a PIN, `playback.stop`, `station.switch-profile` to a profile that is neither private nor asks for a PIN, and
-//! the queries `node.overview`, `station.mode`, `station.profile` and `playback.now-playing`. The last two are refused
-//! while a private profile is active on the station or on a station of the output. Every other operation of the API,
-//! also one added later, is answered `permission` with the reason `not-for-integrations`; a name the API does not have,
-//! or not of that kind, `validation` with the reason `no-such-operation`; an input that is not the operation's,
-//! `validation` with the reason `malformed`. A request made while as many of the instance's requests wait as the host
-//! keeps is answered `unavailable` with the reason `too-many-requests`.
+//! for a PIN, `playback.stop`, `station.switch-profile` between public profiles that ask for no PIN, and the queries
+//! `node.overview`, `station.mode`, `station.profile` and `playback.now-playing`. Every other name, an operation of the
+//! API or not, also one added later, is answered `permission` with the reason `not-for-integrations`; a switch to a
+//! profile that asks for its PIN is answered so too. A private profile is not shown: a switch to one is answered as one
+//! to a profile the household does not have (`validation`, `not-selectable`), and `station.profile` of a station whose
+//! active profile is private, `playback.now-playing` of an output that plays a private profile's session or has such a
+//! station, and a switch of such a station are all answered the same, `permission` with the reason `not-shown`. An
+//! input that is not the operation's is answered `validation` with the reason `malformed`. A request made while as many
+//! of the instance's requests wait as the host keeps is answered `unavailable` with the reason `too-many-requests`.
 
 use alloc::string::String;
 

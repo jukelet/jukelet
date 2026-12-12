@@ -833,14 +833,7 @@ impl Node {
             });
         }
         if !offered && !private {
-            return Err(Error {
-                kind: ErrorKind::Validation,
-                message: format!(
-                    "the profile '{}' cannot be chosen on the station '{}'",
-                    switch.profile, switch.station
-                ),
-                reason: Some("not-selectable".into()),
-            });
+            return Err(not_selectable(switch));
         }
         self.step(Input::SwitchProfile {
             station: switch.station.clone(),
@@ -1683,7 +1676,7 @@ impl Node {
     }
 
     /// The node's station, by its key, or the error that it has none of that name.
-    fn station(&self, name: &ConfigKey) -> Result<(), Error> {
+    pub(super) fn station(&self, name: &ConfigKey) -> Result<(), Error> {
         match self.core.profiles(name).is_some() {
             true => Ok(()),
             false => Err(Error {
@@ -1817,6 +1810,18 @@ impl Node {
         if let Some(Some(now)) = self.playing.get_mut(output) {
             now.stream = Some(stream);
         }
+    }
+}
+
+/// The refusal of a switch to a profile that the station does not offer, or that the household does not have.
+pub(super) fn not_selectable(switch: &SwitchProfile) -> Error {
+    Error {
+        kind: ErrorKind::Validation,
+        message: format!(
+            "the profile '{}' cannot be chosen on the station '{}'",
+            switch.profile, switch.station
+        ),
+        reason: Some("not-selectable".into()),
     }
 }
 
