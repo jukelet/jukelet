@@ -1705,7 +1705,9 @@ fn accounts_are_signed_in_through_a_running_node() {
         "{out}"
     );
     assert!(
-        out.contains("The address: that is not what the sign-in waits for: it is not the address"),
+        out.contains(
+            "The address: that is not what the sign-in waits for: it has no state of a sign-in"
+        ),
         "{out}"
     );
     assert!(

@@ -5,9 +5,9 @@
 //! of the sign-in can answer it.
 //!
 //! The node keeps, for each account, the sign-in begun last, for [`WAITS`], and for as long again at most while its
-//! source asks its service about an answer. An answer given with a state is taken once: the first answer is the one
-//! handed to the source, and another one with the same state is refused until the source found the first not to be the
-//! answer or could not ask its service about it.
+//! source asks its service about an answer. An answer given with a state is taken once, from the node's page and from
+//! the command line alike: the first answer is the one handed to the source, and another one with the same state is
+//! refused until the source found the first not to be the answer or could not ask its service about it.
 
 use jukelet_domain::id::ConfigKey;
 use std::time::Duration;
@@ -224,13 +224,15 @@ impl SignIns {
         (self.waiting.iter_mut()).find(|waiting| waiting.of(source, account) && waiting.live(now))
     }
 
-    /// The sign-in that waits for an answer with `state`, which takes `answer` from now on. Every state the node
-    /// keeps is compared whole, in a time that does not say how much of one was guessed right.
+    /// The sign-in that waits for an answer with `state`, which takes `answer` from now on; with `of`, only that
+    /// account's, so that an answer brought for one account is never taken for another. Every state the node keeps
+    /// is compared whole, in a time that does not say how much of one was guessed right.
     pub(super) fn answered(
         &mut self,
         state: &str,
         answer: &str,
         now: Duration,
+        of: Option<(&ConfigKey, &str)>,
     ) -> Result<&mut Waiting, NotTaken> {
         let found = (self.waiting.iter())
             .enumerate()
@@ -243,6 +245,7 @@ impl SignIns {
         let waiting = found
             .map(|at| &mut self.waiting[at])
             .filter(|waiting| waiting.live(now))
+            .filter(|waiting| of.is_none_or(|(source, account)| waiting.of(source, account)))
             .ok_or(NotTaken::NotBegun)?;
         match &waiting.answer {
             Some(taken) if !crate::identity::same(taken.as_bytes(), answer.as_bytes()) => {
@@ -429,29 +432,50 @@ mod tests {
             "check-3.origin",
         ] {
             assert_eq!(
-                sign_ins.answered(state, "code=a", now).err(),
+                sign_ins.answered(state, "code=a", now, None).err(),
                 Some(NotTaken::NotBegun),
                 "{state}"
             );
         }
-        let waiting = sign_ins.answered("check-1.origin", "code=a", now).unwrap();
+        // An answer brought for another account is not taken for this one, and leaves it as it was.
+        assert_eq!(
+            sign_ins
+                .answered("check-1.origin", "code=z", now, Some((&music, "kids")))
+                .err(),
+            Some(NotTaken::NotBegun)
+        );
+        let waiting = sign_ins
+            .answered("check-1.origin", "code=a", now, Some((&music, "family")))
+            .unwrap();
         assert_eq!(waiting.account, "family");
         // The same answer again finds it; another is refused, until the one taken is found not to be the answer.
-        assert!(sign_ins.answered("check-1.origin", "code=a", now).is_ok());
+        assert!(
+            sign_ins
+                .answered("check-1.origin", "code=a", now, None)
+                .is_ok()
+        );
         assert_eq!(
-            sign_ins.answered("check-1.origin", "code=b", now).err(),
+            sign_ins
+                .answered("check-1.origin", "code=b", now, None)
+                .err(),
             Some(NotTaken::Answered)
         );
         sign_ins
-            .answered("check-1.origin", "code=a", now)
+            .answered("check-1.origin", "code=a", now, None)
             .unwrap()
             .take_another();
-        assert!(sign_ins.answered("check-1.origin", "code=b", now).is_ok());
+        assert!(
+            sign_ins
+                .answered("check-1.origin", "code=b", now, None)
+                .is_ok()
+        );
 
         // A sign-in begun again for the account takes the place of the one before.
         sign_ins.begun((&music, "family"), "check-4".into(), now);
         assert_eq!(
-            sign_ins.answered("check-1.origin", "code=b", now).err(),
+            sign_ins
+                .answered("check-1.origin", "code=b", now, None)
+                .err(),
             Some(NotTaken::NotBegun)
         );
         assert!(sign_ins.of_account((&music, "family"), now).is_some());
@@ -465,11 +489,16 @@ mod tests {
         let later = now + WAITS;
         assert!(sign_ins.of_account((&music, "family"), later).is_none());
         assert_eq!(
-            sign_ins.answered("check-2.origin", "code=c", later).err(),
+            sign_ins
+                .answered("check-2.origin", "code=c", later, None)
+                .err(),
             Some(NotTaken::NotBegun)
         );
-        sign_ins.answered("check-4", "code=d", now).unwrap().asking = true;
-        assert!(sign_ins.answered("check-4", "code=d", later).is_ok());
+        sign_ins
+            .answered("check-4", "code=d", now, None)
+            .unwrap()
+            .asking = true;
+        assert!(sign_ins.answered("check-4", "code=d", later, None).is_ok());
         assert!(sign_ins.of_account((&music, "family"), later).is_some());
         // For as long again at most: a service that has not answered by then will not.
         let last = later + WAITS - Duration::from_secs(1);
@@ -480,7 +509,9 @@ mod tests {
                 .is_none()
         );
         assert_eq!(
-            sign_ins.answered("check-4", "code=d", later + WAITS).err(),
+            sign_ins
+                .answered("check-4", "code=d", later + WAITS, None)
+                .err(),
             Some(NotTaken::NotBegun)
         );
 

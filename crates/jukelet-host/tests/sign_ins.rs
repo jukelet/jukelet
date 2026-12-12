@@ -367,6 +367,87 @@ fn finish(account: &str, answer: &str) -> FinishSignIn {
 }
 
 #[test]
+fn the_first_answer_counts_whether_the_page_or_the_command_line_brought_it() {
+    let (mut node, plugins) = node();
+    let local = Caller::local();
+    let begun = node
+        .begin_sign_in_from(&local, &begin("kids", Some(PAGE)), Some(PAGE))
+        .unwrap();
+    let state = state_of(&begun.open);
+    // The source asks its service about the page's answer.
+    plugins.accounts.answer_after(2);
+    let completed = node
+        .complete_sign_in(&local, &code(&state, &Accounts::code("kids")))
+        .unwrap();
+    assert_eq!(completed.state, SignInState::Pending);
+    // Meanwhile another answer with the same state, pasted on the command line, is refused; so is a code alone,
+    // which leaves the first answer as the one that counts.
+    let another = format!("https://sign-in.example/back?code=signed-in-family&state={state}");
+    for (answer, refused) in [
+        (another.as_str(), (ErrorKind::Conflict, "answered")),
+        ("signed-in-kids", (ErrorKind::Validation, "not-the-answer")),
+        (another.as_str(), (ErrorKind::Conflict, "answered")),
+    ] {
+        assert_eq!(
+            reason(node.finish_sign_in(&local, &finish("kids", answer))),
+            (refused.0, refused.1.into()),
+            "{answer}"
+        );
+    }
+    // The same answer, whole or as its query, goes on until the source has its service's answer.
+    let same = Accounts::answer(&begun.open);
+    let finished = (0..10)
+        .map(|_| node.finish_sign_in(&local, &finish("kids", &same)).unwrap())
+        .find(|finished| finished.state != SignInState::Pending)
+        .expect("the source answers once its service has");
+    assert_eq!(finished.who.as_deref(), Some("simulated kids"));
+
+    // The other way round: an answer brought on the command line first counts for the page as well.
+    plugins.accounts.answer_after(1);
+    let begun = node.begin_sign_in(&local, &begin("family", None)).unwrap();
+    let state = state_of(&begun.open);
+    let first = node
+        .finish_sign_in(&local, &finish("family", &Accounts::answer(&begun.open)))
+        .unwrap();
+    assert_eq!(first.state, SignInState::Pending);
+    assert_eq!(
+        reason(node.complete_sign_in(&local, &code(&state, "signed-in-kids"))),
+        (ErrorKind::Conflict, "answered".into())
+    );
+    // An address of another account's sign-in is not this one's answer, and is not taken for that one either.
+    let kids = node.begin_sign_in(&local, &begin("kids", None)).unwrap();
+    let theirs = format!(
+        "https://sign-in.example/back?code=signed-in-family&state={}",
+        state_of(&kids.open)
+    );
+    assert_eq!(
+        reason(node.finish_sign_in(&local, &finish("family", &theirs))),
+        (ErrorKind::Validation, "not-the-answer".into())
+    );
+    plugins.accounts.answer_after(0);
+    let kids = node
+        .finish_sign_in(&local, &finish("kids", &Accounts::answer(&kids.open)))
+        .unwrap();
+    assert_eq!(kids.state, SignInState::SignedIn);
+    // What is no answer of a sign-in is refused before the source is asked.
+    let state = state_of(&begun.open);
+    for answer in [
+        format!("?code=a&code=b&state={state}"),
+        format!("?code=a&state={state}&state={state}"),
+        format!("?code=a&error=access_denied&state={state}"),
+        format!("?state={state}"),
+        format!("?code=%ZZ&state={state}"),
+        "https://sign-in.example/back".to_owned(),
+    ] {
+        assert_eq!(
+            reason(node.finish_sign_in(&local, &finish("family", &answer))),
+            (ErrorKind::Validation, "not-the-answer".into()),
+            "{answer}"
+        );
+    }
+}
+
+#[test]
 fn an_answer_the_source_could_not_ask_its_service_about_leaves_room_for_another() {
     let (mut node, plugins) = node();
     let local = Caller::local();
