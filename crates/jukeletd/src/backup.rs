@@ -257,10 +257,14 @@ pub fn restore(
             identity.display()
         ));
         // A copy may be older than the tokens revoked since: none is put back, and the users make them again.
-        if tokens > 0 {
+        let copied = match tokens {
+            0 => None,
+            1 => Some("The token of a program in the copy was".to_string()),
+            _ => Some(format!("The {tokens} tokens of programs in the copy were")),
+        };
+        if let Some(copied) = copied {
             said.push(format!(
-                "The {tokens} tokens of programs in the copy were not put back: each user makes its programs' tokens \
-                 again."
+                "{copied} not put back: each user makes its programs' tokens again."
             ));
         }
     }
