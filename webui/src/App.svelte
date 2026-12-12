@@ -17,14 +17,15 @@
   };
 
   onMount(() => {
-    // A session that ended, as when its user was taken away or the password changed, brings the sign-in back.
-    api.onSignedOut(() => {
-      session = { caller: "nobody", "setup-needed": session?.["setup-needed"] ?? false };
+    // A session that ended, as when its user was taken away or the password changed, brings the sign-in back; one
+    // another tab signed in to is shown as it is.
+    api.onSessionChanged((now) => {
+      session = now ?? { caller: "nobody", "setup-needed": session?.["setup-needed"] ?? false };
     });
     api.sessionStatus().then((found) => {
       session = found;
     }, say);
-    return () => api.onSignedOut(undefined);
+    return () => api.onSessionChanged(undefined);
   });
 
   function signedIn(next: Session): void {

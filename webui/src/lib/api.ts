@@ -37,21 +37,36 @@ export class ApiError extends Error {
 
 const BASE = "/api/v1";
 
-// The session this page signed in with lives in a cookie that its scripts cannot read; what they keep is the session's
-// anti-forgery token, which every command of the session sends, and whom to tell when the node no longer knows the
-// session.
+// The session this page signed in with lives in a cookie that its scripts cannot read, and that every tab of the
+// browser shares; what they keep is the session's user and its anti-forgery token, which every command of the session
+// sends, and whom to tell when the browser's session is no longer the one the page knew.
 let antiForgery: string | undefined;
-let signedOut: (() => void) | undefined;
+let user: string | undefined;
+let changed: ((session?: Session) => void) | undefined;
 
-/** Has `listener` told when the node answers that the page is not signed in, as when its session ended. */
-export function onSignedOut(listener: (() => void) | undefined): void {
-  signedOut = listener;
+/**
+ * Has `listener` told when the browser's session is no longer the one the page knew: with nothing when the node answers
+ * that the page is not signed in, as when its session ended, and with the session the browser has now when another tab
+ * signed in as someone else.
+ */
+export function onSessionChanged(
+  listener: ((session?: Session) => void) | undefined,
+): void {
+  changed = listener;
 }
 
 /** Keeps what the page needs of a session the node answered with. */
 function remember(session: Session): Session {
   antiForgery = session["anti-forgery"] ?? undefined;
+  user = session.user ?? undefined;
   return session;
+}
+
+/** Forgets the session, and tells the page that it has none. */
+function forget(): void {
+  antiForgery = undefined;
+  user = undefined;
+  changed?.();
 }
 
 async function answer<T>(response: Response): Promise<T> {
@@ -62,8 +77,7 @@ async function answer<T>(response: Response): Promise<T> {
   const error = body as
     { kind?: string; message?: string; reason?: string } | undefined;
   if (response.status === 401 && error?.reason === "not-signed-in") {
-    antiForgery = undefined;
-    signedOut?.();
+    forget();
   }
   throw new ApiError(
     error?.kind ?? "unavailable",
@@ -82,7 +96,7 @@ function query<T>(
   );
 }
 
-function command<T = void>(name: string, body: unknown): Promise<T> {
+function send<T>(name: string, body: unknown): Promise<T> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (antiForgery) {
     headers["jukelet-anti-forgery"] = antiForgery;
@@ -92,6 +106,40 @@ function command<T = void>(name: string, body: unknown): Promise<T> {
     headers,
     body: JSON.stringify(body),
   }).then((response) => answer<T>(response));
+}
+
+const staleToken = (error: unknown): boolean =>
+  error instanceof ApiError && error.reason === "anti-forgery";
+
+/**
+ * Sends a command of the page's session. When another tab of the browser signed in again meanwhile, the browser's
+ * cookie is that new session's and the page's token is the old one's, which the node refuses: the page asks for the
+ * session the browser has now and, if it is still its user's, sends the command once more with its token. If it is
+ * someone else's or nobody's, the command is not sent again and the page is told; if the node refuses it again, the
+ * page is told that it has no session, and shows the sign-in.
+ */
+async function command<T = void>(name: string, body: unknown): Promise<T> {
+  try {
+    return await send<T>(name, body);
+  } catch (error) {
+    if (!staleToken(error) || user === undefined) {
+      throw error;
+    }
+    const had = user;
+    const now = await query<Session>("session.status").then(remember);
+    if (now.user !== had) {
+      changed?.(now);
+      throw error;
+    }
+    try {
+      return await send<T>(name, body);
+    } catch (again) {
+      if (staleToken(again)) {
+        forget();
+      }
+      throw again;
+    }
+  }
 }
 
 /** Whom the node takes this page for, and whether it waits for its first administrator. */
