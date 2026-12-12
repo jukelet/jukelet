@@ -67,7 +67,6 @@ must wait is answered 429 with the seconds in `Retry-After`. `setup.finish` is c
 | 403 | `foreign-origin` | The `Host` is not the node's, or `Origin` is another site. |
 | 403 | `anti-forgery` | A command or a stream of a session without the token or the node's origin. |
 | 403 | `…-needed` | The caller's role does not grant what the operation needs, as `administration-needed`. |
-| 403 | `profile-not-permitted` | The caller may not act as the profile it names. |
 | 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
 
 ## Permissions
@@ -89,6 +88,11 @@ What each permission takes, by role.
 `edit-configuration` is checked for each edit by the section it changes: screens, templates, series, collections,
 trees, items, behaviours and cards need edit-screens; rules, rule templates, modes and scenes need edit-rules;
 profiles need the permission to manage them; everything else needs administer.
+
+`view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
+not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell
+which keys are profiles the caller may not see. `rules.explain` without a profile explains the station's active one; if
+the caller may not view it, it is refused with `history-needed`, which does not name it.
 
 | Operation | Permission |
 |---|---|

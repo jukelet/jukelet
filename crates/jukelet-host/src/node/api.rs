@@ -151,15 +151,12 @@ impl Node {
     pub fn series_entries(&self, caller: &Caller, query: &Entries) -> Result<Series, Error> {
         crate::permissions::check::<Entries>(caller, None)?;
         // The list of a series is what any screen shows; how far a profile got is that profile's history.
-        if let Some(profile) = &query.profile {
-            crate::permissions::may_view(caller, profile)?;
-        }
         let series = self
             .core
             .series(&query.series)
             .ok_or_else(|| no_series(&query.series))?;
         if let Some(profile) = &query.profile {
-            self.known_profile(profile)?;
+            self.seen_profile(profile, crate::permissions::may_view(caller, profile))?;
         }
         let progress = |item| {
             let profile = query.profile.as_ref()?;
@@ -214,8 +211,8 @@ impl Node {
     /// private profile, who may activate it.
     pub fn favourites(&self, caller: &Caller, query: &Favourites) -> Result<FavouriteList, Error> {
         crate::permissions::check::<Favourites>(caller, None)?;
-        crate::permissions::may_act_as(caller, &query.profile)?;
-        self.known_profile(&query.profile)?;
+        let seen = crate::permissions::may_act_as(caller, &query.profile);
+        self.seen_profile(&query.profile, seen)?;
         Ok(FavouriteList {
             profile: query.profile.clone(),
             favourites: (self.core.favourites(&query.profile).into_iter())
@@ -232,8 +229,8 @@ impl Node {
     /// key shows; a mark is taken away also from one it no longer knows.
     pub fn set_favourite(&mut self, caller: &Caller, set: &SetFavourite) -> Result<(), Error> {
         crate::permissions::check::<SetFavourite>(caller, None)?;
-        crate::permissions::may_act_as(caller, &set.profile)?;
-        self.known_profile(&set.profile)?;
+        let seen = crate::permissions::may_act_as(caller, &set.profile);
+        self.seen_profile(&set.profile, seen)?;
         if set.favourite && !self.core.knows(set.item) && !self.core.in_series(set.item) {
             return Err(Error {
                 kind: ErrorKind::Validation,
@@ -295,7 +292,14 @@ impl Node {
     }
 
     fn known_profile(&self, profile: &ConfigKey) -> Result<(), Error> {
-        match self.core.knows_profile(profile) {
+        self.seen_profile(profile, true)
+    }
+
+    /// That the node knows `profile`, and that the caller may see it (`seen`). A profile the caller may not see is
+    /// answered as one the node does not know, in the same words, so that no caller learns that a key it may not see
+    /// is a profile (threat model 4.8).
+    fn seen_profile(&self, profile: &ConfigKey, seen: bool) -> Result<(), Error> {
+        match seen && self.core.knows_profile(profile) {
             true => Ok(()),
             false => Err(Error {
                 kind: ErrorKind::Validation,
@@ -324,8 +328,13 @@ impl Node {
             .map(|active| &active.key)
             .expect("the core has an active profile for each station it runs");
         let profile = query.profile.as_ref().unwrap_or(active);
-        // The explanation holds the profile's counters, which are its statistics.
-        crate::permissions::may_view(caller, profile)?;
+        // The explanation holds the profile's counters, which are its statistics. A profile the call names that the
+        // caller may not view is answered below as one the station does not offer; the station's active one, which
+        // the call did not name, is refused without naming it.
+        let seen = crate::permissions::may_view(caller, profile);
+        if !seen && query.profile.is_none() {
+            return Err(crate::permissions::active_profile_not_viewable(station));
+        }
         if let Some(item) = query.item
             && !self.core.knows(item)
         {
@@ -334,8 +343,9 @@ impl Node {
                 format!("the node knows no item '{item}'"),
             ));
         }
-        let explained =
-            (self.core.explain_rules(station, profile, query.item)).ok_or_else(|| {
+        let explained = (seen.then(|| self.core.explain_rules(station, profile, query.item)))
+            .flatten()
+            .ok_or_else(|| {
                 invalid(
                     "no-such-profile",
                     format!("the profile '{profile}' cannot be chosen on the station '{station}'"),
