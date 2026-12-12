@@ -873,10 +873,10 @@ read at these places:
     the press was refused nothing is shown. An artist's entries are its albums, so an artist that plays is asked for
     tracks, not for all its albums. Of an album only the tracks its source keeps inside the artist are taken: a
     service lists under an artist albums the artist shares, as a recital of several composers, whose other tracks are
-    not the artist's; a source that keeps no track inside the artist has all of them taken. The press is answered by
-    its first tracks: the albums its source lists for it are listed in order until they hold 10 tracks, and the first
-    of them plays, or one drawn at the press where `core.next` says `shuffle` for the artist; the key is busy for as
-    long as 30 seconds while the source answers.
+    not the artist's; an album none of whose tracks its source keeps inside the artist has all of them taken. The
+    press is answered by its first tracks: the albums its source lists for it are listed in order until they hold 10
+    tracks, and the first of them plays, or one drawn at the press where `core.next` says `shuffle` for the artist;
+    the key is busy for as long as 30 seconds while the source answers.
     Where `core.next` says `container`, `shuffle` or `artist` for the artist, the tracks of its first 10 albums are
     asked for once a track plays, as `core.next: artist` asks, and follow what played when they come, in that order
     or in one drawn then; a source that does not list them within 30 seconds leaves the queue at the first tracks.

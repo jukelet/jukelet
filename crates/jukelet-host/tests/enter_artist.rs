@@ -14,8 +14,9 @@ use jukelet_plugin_api::types::ItemKind;
 use jukelet_plugin_simulators::{Node as Entry, SimulatedSource};
 
 /// A catalogue with an artist of two albums, an artist whose only album holds nothing, an artist whose first release
-/// is one track, a composer whose recital holds a track of another composer, and an artist whose source keeps its
-/// tracks inside their albums only. Every identifier is made up.
+/// is one track, a composer whose recital holds a track of another composer and whose other album names the composer
+/// by another identifier, and an artist whose source keeps its tracks inside their albums only. Every identifier is
+/// made up.
 fn with_artists() -> SimulatedSource {
     let track = |id: &str| Entry::track(id, id, stream(&format!("https://files.example/{id}")));
     SimulatedSource::new(vec![
@@ -55,15 +56,25 @@ fn with_artists() -> SimulatedSource {
         Entry::folder(
             "composer",
             "The Composer",
-            vec![Entry::folder(
-                "composer/recital",
-                "Recital",
-                vec![
-                    track("composer/recital/other")
-                        .kept_in(&["composer/recital", "another-composer"]),
-                    track("composer/recital/own"),
-                ],
-            )],
+            vec![
+                Entry::folder(
+                    "composer/recital",
+                    "Recital",
+                    vec![
+                        track("composer/recital/other")
+                            .kept_in(&["composer/recital", "another-composer"]),
+                        track("composer/recital/own"),
+                    ],
+                ),
+                Entry::folder(
+                    "composer/again",
+                    "Again",
+                    vec![
+                        track("composer/again/1")
+                            .kept_in(&["composer/again", "the-composer-again"]),
+                    ],
+                ),
+            ],
         )
         .with_kind(Some(ItemKind::Artist)),
         Entry::folder(
@@ -203,11 +214,9 @@ fn an_artist_plays_only_its_own_tracks_of_an_album_it_shares() {
         [item("composer/recital/own")],
         "{events:?}"
     );
-    assert_eq!(
-        next(&mut node, &plugins),
-        None,
-        "the other composer's track does not follow"
-    );
+    // The other composer's track does not follow; the album that names none of its tracks by the composer plays whole.
+    assert_eq!(next(&mut node, &plugins), Some(item("composer/again/1")));
+    assert_eq!(next(&mut node, &plugins), None, "the last");
 }
 
 #[test]

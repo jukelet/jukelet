@@ -8590,7 +8590,9 @@ struct ArtistAwaited {
 /// entries that hold entries, as the source lists them, and their entries are listed as a press to play lists a
 /// container's. Of an album the entries are those inside the artist, as its source keeps them: a service lists under
 /// an artist albums the artist only shares, as a recital of several composers, whose other tracks are not the
-/// artist's. A source that keeps no entry inside the artist has all of them listed. With `first`, those albums are
+/// artist's. An album none of whose entries is kept inside the artist has all of them listed: its source keeps no
+/// entry inside an artist, or names the artist otherwise there, as a service that has one composer under two
+/// identifiers does. With `first`, those albums are
 /// listed only until they hold [`ARTIST_FIRST_TRACKS`] entries. None if no ancestor is an artist.
 fn artist_albums(
     instance: &mut SourceInstance,
@@ -8610,15 +8612,16 @@ fn artist_albums(
     let of_the_artist = |entry: &Listed| entry.item.ancestors.contains(&artist);
     // An album that cannot be listed is said and left out: the others still play. An answer on its way is waited
     // for, and with no album listed the artist was not.
-    let (mut listed, mut all) = (Vec::new(), Vec::new());
+    let mut listed = Vec::new();
     let (mut any, mut failed) = (false, None);
     for album in albums {
         match children(instance, &album, account, said, false, true) {
             Ok(entries) => {
                 any = true;
-                let (own, others): (Vec<_>, Vec<_>) = entries.into_iter().partition(of_the_artist);
-                listed.extend(own);
-                all.extend(others);
+                match entries.iter().any(of_the_artist) {
+                    true => listed.extend(entries.into_iter().filter(of_the_artist)),
+                    false => listed.extend(entries),
+                }
                 if first && listed.len() >= ARTIST_FIRST_TRACKS {
                     break;
                 }
@@ -8629,10 +8632,6 @@ fn artist_albums(
                 failed.get_or_insert(why);
             }
         }
-    }
-    // A source that keeps no entry inside the artist, as one that keeps a track only inside its album, plays all.
-    if listed.is_empty() {
-        listed = all;
     }
     match failed {
         Some(why) if !any => Err(Listing::Failed(why)),
