@@ -56,6 +56,20 @@ pub(crate) struct Keeping {
     pub(crate) owed: Option<Owed>,
     /// The time the node had run when a key last moved.
     pub(crate) key_moved_at: Duration,
+    /// The deletion that a further part may go on from without a new entry in the audit trail: the last one the node
+    /// made in this run, if it answered that more may follow.
+    pub(crate) deleting: Option<Deleting>,
+}
+
+/// A deletion of history that the audit trail has, and that a further part goes on from: who asked for it, what it
+/// deletes, and the position the node answered to go on after. A part that asks for anything else is audited anew.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Deleting {
+    pub(crate) caller: crate::caller::Caller,
+    pub(crate) profile: ConfigKey,
+    pub(crate) from: Option<String>,
+    pub(crate) to: Option<String>,
+    pub(crate) after: u64,
 }
 
 /// A purge that the node owes.

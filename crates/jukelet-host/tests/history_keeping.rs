@@ -602,6 +602,45 @@ fn a_deletion_is_refused_to_whom_may_not_make_it() {
     assert!(deletions(&mut home.node).is_empty());
 }
 
+/// Every part of a deletion is in the audit trail but one that goes on from the part the node made last, for the same
+/// caller, profile and period, after the position it answered: a part asked after a position of the caller's own
+/// choosing, by another caller, or after a part of something else, is audited anew, so that no deletion goes unsaid.
+#[test]
+fn every_part_is_audited_but_one_that_goes_on_from_an_audited_part() {
+    let store = Shared::default();
+    let plays = |numbers: std::ops::RangeInclusive<u64>| -> Vec<Json> {
+        (numbers)
+            .flat_map(|number| play(number, Some("2026-12-01")))
+            .collect()
+    };
+    store.append("mia", &plays(1..=1_250));
+    let mut home = start("audited-parts", HOME, &store);
+    let first = deleted(&mut home.node, &delete("mia", None, None, Some(0)));
+    assert_eq!(deletions(&mut home.node).len(), 1, "after a position the caller chose");
+    let second = deleted(&mut home.node, &delete("mia", None, None, first.more_after));
+    assert_eq!(deletions(&mut home.node).len(), 1, "goes on from the first");
+    assert!(second.more_after.is_some());
+    let administrator =
+        Caller::user("ada", Role::Administrator, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    (home.node)
+        .history_delete(&administrator, &delete("mia", None, None, second.more_after))
+        .expect("an administrator deletes");
+    assert_eq!(deletions(&mut home.node).len(), 2, "another caller");
+    assert!(store.positions("mia").is_empty());
+
+    store.append("mia", &plays(2_000..=2_001));
+    deleted(&mut home.node, &delete("mia", None, None, Some(0)));
+    store.append("mia", &plays(2_002..=2_003));
+    deleted(&mut home.node, &delete("mia", None, None, Some(0)));
+    store.append("mia", &plays(2_004..=2_005));
+    deleted(
+        &mut home.node,
+        &delete("mia", Some("2026-12-01"), Some("2026-12-01"), Some(0)),
+    );
+    assert_eq!(deletions(&mut home.node).len(), 5, "each asked after 0 again");
+    assert!(store.positions("mia").is_empty());
+}
+
 /// A deletion whose batch the store does not take is not made, and the trail does not say it was.
 #[test]
 fn a_deletion_the_store_does_not_take_is_not_made() {

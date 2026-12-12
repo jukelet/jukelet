@@ -50,10 +50,12 @@ impl Operation for List {
 ///
 /// One call deletes a bounded part, so that it holds the node for a short time: a call that leaves more to delete
 /// answers where to go on, and the next call asks with `after`. Each part is written to the store in one batch, with
-/// the first part's entry in the audit trail (the profile and the period, never what was deleted), that a purge is
-/// owed, and that the automatic snapshots taken before it are to be replaced. The node purges once it is idle, or at
-/// its next start for a large database; until then what was deleted may be read back from the database file. Backups
-/// and exports made before keep what they hold: whoever deletes a history deletes those too.
+/// its entry in the audit trail (the profile and the period, never what was deleted), that a purge is owed, and that
+/// the automatic snapshots taken before it are to be replaced. A part that goes on from the call before it, by the same
+/// caller, after the position that call answered, needs no entry of its own; every other call has one. The node
+/// purges once it is idle, or at its next start for a large database; until then what was deleted may be read back
+/// from the database file. Backups and exports made before keep what they hold: whoever deletes a history deletes
+/// those too.
 ///
 /// Whoever may correct the profile's progress and counters may delete its history: today, whoever uses the node's
 /// machine. A caller that is not told of the profile is answered `no-such-profile`, as for one the household does not
