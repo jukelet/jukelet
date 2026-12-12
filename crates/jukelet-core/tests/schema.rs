@@ -8,6 +8,7 @@
 //! JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test schema
 //! ```
 
+use jukelet_core::config::templates::{MADE_RULE_FIELDS, PARAMETER_FIELDS, TEMPLATE_FIELDS};
 use jukelet_core::config::{SCHEMA, schema};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -120,6 +121,30 @@ fn an_object_with_fields_allows_no_others() {
         open.is_empty(),
         "objects that allow unknown fields: {open:?}"
     );
+}
+
+/// A template, its parameters and a rule made from one are read by hand before the types read the document. The
+/// schema's shapes of them have the fields the reader takes, and no others.
+#[test]
+fn the_shapes_of_templates_have_the_fields_their_reader_takes() {
+    let schema = schema();
+    for (definition, fields) in [
+        ("RuleTemplate", &TEMPLATE_FIELDS[..]),
+        ("TemplateParameter", &PARAMETER_FIELDS[..]),
+        ("TemplatedRule", &MADE_RULE_FIELDS[..]),
+    ] {
+        let shape = &schema["$defs"][definition];
+        let mut properties: Vec<&str> = (shape["properties"].as_object())
+            .unwrap_or_else(|| panic!("the schema has the shape {definition}"))
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut fields = fields.to_vec();
+        properties.sort_unstable();
+        fields.sort_unstable();
+        assert_eq!(properties, fields, "the fields of {definition}");
+        assert_eq!(shape["additionalProperties"], false, "{definition}");
+    }
 }
 
 /// The descriptions are written for people who write configuration: they may name a requirement, but nothing of how
