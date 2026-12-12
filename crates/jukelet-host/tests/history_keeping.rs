@@ -379,6 +379,19 @@ fn a_play_dated_ahead_does_not_keep_the_plays_after_it() {
     assert_eq!(titles(&mut home.node, "mia"), ["Song 3"]);
 }
 
+/// A play dated ahead that only old plays follow goes with them: the trim does not stop at it.
+#[test]
+fn a_play_dated_ahead_that_old_plays_follow_goes_with_them() {
+    let store = Shared::default();
+    store.append(
+        "mia",
+        &[play(1, Some("2027-06-01")), play(2, Some("2026-11-01"))].concat(),
+    );
+    let (mut home, _) = started_at("ahead-then-old", HOME, &store, NOON);
+    home.node.advance(TICK);
+    assert!(store.positions("mia").is_empty());
+}
+
 /// A run of plays dated ahead, longer than a step of the trim reads, is never erased as old: the trim erases the old
 /// plays before it and stops at it, and keeps it and the plays after it until its dates are past. A node that started
 /// with its clock a year ahead noted these plays recently.
@@ -862,6 +875,28 @@ fn the_name_of_a_history_goes_once_it_is_empty_and_its_profile_is_gone() {
     assert!(store.positions("leo").is_empty());
     assert!(store.positions("nana").is_empty());
     assert_eq!(store.keys("history-profiles"), ["leo", "nana"]);
+}
+
+/// The name of a history whose profile is gone goes with its last play, not before: a play dated ahead that an old play
+/// follows goes with it, and then the name.
+#[test]
+fn the_name_of_a_history_goes_with_a_play_dated_ahead_that_old_plays_follow() {
+    let store = Shared::default();
+    store.append(
+        "ghost",
+        &[play(1, Some("2027-06-01")), play(2, Some("2026-11-01"))].concat(),
+    );
+    store.put("history-profiles", "ghost");
+    let (mut home, _) = started_at("ghost-ahead", HOME, &store, NOON);
+    for _ in 0..4 {
+        home.node.advance(TICK);
+    }
+    assert!(store.positions("ghost").is_empty());
+    assert!(
+        !store
+            .keys("history-profiles")
+            .contains(&"ghost".to_string())
+    );
 }
 
 /// A whole history goes in one part, with its name; the trail says who deleted it, and the batch owes a purge and new

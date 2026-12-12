@@ -292,10 +292,13 @@ pub(crate) fn trim(
             }
             None => undecided.filter(|_| to_end).map(|(position, _)| *position),
         };
-    // Where nothing read decides, with the journal going on: the first play dated ahead, which is not taken as old.
+    // Where nothing read decides, with the journal going on: the first play dated ahead, which is not taken as old. A
+    // play dated ahead that a play dated by today follows goes with that play, as old as it is.
+    let dated = starts.iter().any(|(_, date)| date.is_some());
     let ahead = (days.iter())
         .find(|(_, day)| *day == Day::Ahead)
-        .map(|(position, _)| *position);
+        .map(|(position, _)| *position)
+        .filter(|_| !dated);
     let before = match (kept, undecided) {
         (Some(kept), _) => kept,
         (None, Some((undecided, _))) => *undecided,
@@ -319,7 +322,10 @@ pub(crate) fn trim(
     // A trim that stops at a play dated ahead waits for its date to be past.
     let stopped = kept.is_none() && undecided.is_none() && ahead.is_some();
     trimmed.done = kept.is_some() || to_end || stopped;
-    if kept.is_none() && to_end {
+    // Only a journal the erasure leaves empty takes the record naming the profile away: a profile no longer named is
+    // trimmed no more.
+    let emptied = to_end && (entries.last()).is_some_and(|last| before > last.position);
+    if emptied {
         let left = gone(profile, configured);
         trimmed.writes.extend(left.writes);
         trimmed.gone = left.gone;
