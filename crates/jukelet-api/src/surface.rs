@@ -12,7 +12,9 @@ use jukelet_domain::screen::ScreenId;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `surface.press`: a key of a surface was pressed.
+/// `surface.press`: a key of a surface was pressed, by someone who sees its screen elsewhere. The key does what it does
+/// on the device, but a sleep timer is treated as `playback.set-volume` treats it, since whoever pressed is not at the
+/// station's devices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Press {

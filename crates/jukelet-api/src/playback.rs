@@ -71,12 +71,13 @@ impl Operation for Stop {
 }
 
 /// `playback.set-volume`: set an output's volume, in per cent from 0 to 100, as a key of the station that plays on it
-/// does with `volume.set`: a fade that yields to a press ends, a timer that every press starts again starts again, and
-/// a volume above the ceiling of the station's active profile, or of a rule that binds the station, is set to that
-/// ceiling. The answer is the volume the output was asked for, below the one asked where a ceiling held it; what the
-/// output reports it took is told in `playback.now-playing` and in the stream. An output that is not attached is
-/// refused with `no-such-output`, one on which no station plays with `no-station`, and a volume above 100 with
-/// `malformed`.
+/// does with `volume.set`: a volume above the ceiling of the station's active profile, or of a rule that binds the
+/// station, is set to that ceiling. A fade that a press would end ends. A sleep timer counts the time since someone was
+/// at the station's devices, so a call does not put it off; one whose fade the call ended counts again from the call,
+/// and stops what plays after its time. The answer is the volume the output was asked for, below the one asked where a
+/// ceiling held it; what the output reports it took is told in `playback.now-playing` and in the stream. An output that
+/// is not attached is refused with `no-such-output`, one on which no station plays with `no-station`, and a volume
+/// above 100 with `malformed`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct SetVolume {
