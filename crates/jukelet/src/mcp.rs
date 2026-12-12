@@ -906,6 +906,53 @@ mod tests {
         assert_eq!(modern["result"]["resultType"], "complete");
     }
 
+    /// An assistant reads what a profile a station offers listened to (F-STAT-4); of a private profile, or of a key that
+    /// is no profile, it is told the same, and the node is not asked.
+    #[test]
+    fn history_is_read_only_of_a_profile_a_station_offers() {
+        let (mut server, asked) = serving(|asked| {
+            offering(asked).unwrap_or_else(|| Ok(json!({ "state": "recording", "plays": [] })))
+        });
+        let history = |server: &mut Server, id: u32, profile: &str| {
+            let called = server
+                .answer(&modern(
+                    id,
+                    "tools/call",
+                    json!({ "name": "history_list", "arguments": { "profile": profile } }),
+                ))
+                .unwrap();
+            let result = &called["result"];
+            (
+                result["isError"].clone(),
+                result["content"][0]["text"].clone(),
+            )
+        };
+        let private = history(&mut server, 1, "dad");
+        assert_eq!(private, (json!(true), json!(private::NOT_OFFERED)));
+        assert_eq!(history(&mut server, 2, "nobody"), private);
+        let [overview, profiles] = offer_asked();
+        assert_eq!(
+            asked.borrow()[..],
+            [
+                overview.clone(),
+                profiles.clone(),
+                overview.clone(),
+                profiles.clone()
+            ]
+        );
+        asked.borrow_mut().clear();
+        let (failed, _) = history(&mut server, 3, "mia");
+        assert_eq!(failed, json!(false));
+        assert_eq!(
+            asked.borrow()[..],
+            [
+                overview,
+                profiles,
+                Asked::Query("history.list".into(), "?profile=mia".into())
+            ]
+        );
+    }
+
     #[test]
     fn a_reading_tool_asks_the_query_with_its_fields_in_the_address() {
         let (mut server, asked) = serving(|asked| {

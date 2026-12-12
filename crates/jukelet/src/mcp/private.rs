@@ -61,6 +61,7 @@ pub const RULES: &[(&str, Rule)] = &[
         Rule::NamesNone("accounts of sources, by the configuration's keys"),
     ),
     ("behaviour.explain", Rule::AboutProfile),
+    ("history.list", Rule::AboutProfile),
     (
         "node.compatibility",
         Rule::NamesNone("outputs and the forms of items they play"),

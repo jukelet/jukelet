@@ -660,6 +660,8 @@ fn an_assistant_is_not_told_about_a_private_profile() {
             call(5, "profile_favourites", json!({ "profile": "dad" })),
             call(6, "profile_favourites", json!({ "profile": "nobody" })),
             call(7, "profile_favourites", json!({ "profile": "mia" })),
+            call(9, "history_list", json!({ "profile": "dad" })),
+            call(10, "history_list", json!({ "profile": "nobody" })),
             modern(
                 8,
                 "resources/read",
@@ -697,6 +699,10 @@ fn an_assistant_is_not_told_about_a_private_profile() {
     assert_eq!(spoken.tool(6), (dads.clone(), true));
     assert!(!dads.contains("dad") && !dads.contains("Dad"), "{dads}");
     assert_eq!(answer(7)["profile"], "mia");
+    // Nor is its history, which is answered as that of a key that is no profile.
+    let (history, failed) = spoken.tool(9);
+    assert!(failed, "{history}");
+    assert_eq!(spoken.tool(10), (history, true));
     let read = &spoken.to(8)["result"]["contents"][0]["text"];
     let read: Value = serde_json::from_str(read.as_str().unwrap()).unwrap();
     assert_eq!(read["active"]["key"], "private");

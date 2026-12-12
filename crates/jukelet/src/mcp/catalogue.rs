@@ -24,6 +24,10 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
         "behaviour.explain",
         "the value of a behaviour and where it comes from",
     ),
+    (
+        "history.list",
+        "what a profile listened to, for a profile a station offers: never a private profile's",
+    ),
     ("node.compatibility", "which outputs play which items"),
     (
         "node.overview",
@@ -102,11 +106,6 @@ pub const REFUSED: &[(&str, &str)] = &[
     (
         "counters.reset",
         "resetting a count lifts a limit, which waits for a confirmation outside the conversation",
-    ),
-    (
-        "history.list",
-        "the bridge asks as whoever uses this machine, who views every profile, so it would give an assistant the \
-         history of a private profile too",
     ),
     (
         "progress.finish",
