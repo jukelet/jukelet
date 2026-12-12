@@ -130,6 +130,7 @@
   - [0039. The sign-in relay page has a repository and a name of its own](adr/0039-sign-in-relay-page-of-its-own.md)
   - [0040. The storage port erases a range of a journal, reads its last position and purges](adr/0040-journal-erasure-and-purge.md)
   - [0041. The documentation site](adr/0041-documentation-site.md)
+  - [0042. How the host calls a plugin with a deadline](adr/0042-plugin-calls-with-deadlines.md)
 - [Governance]()
 - [Security policy]()
 - [Releases and support]()
