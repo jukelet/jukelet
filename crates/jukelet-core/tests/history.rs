@@ -506,3 +506,37 @@ fn what_plays_when_history_is_switched_on_is_not_recorded() {
     let entries = record(&mut core, [reported(play, Transport::Playing)]);
     assert_eq!(entries.len(), 1, "{entries:?}");
 }
+
+/// A start whose batch the store did not keep is written again at the next step, with an identifier of its own, so
+/// that the history never has an end without its start.
+#[test]
+fn a_start_the_store_did_not_keep_is_written_again() {
+    let mut core = node(true);
+    let play = press(&mut core, STORY);
+    let lost = record(&mut core, [reported(play, Transport::Playing)]);
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    let entries = record(
+        &mut core,
+        [
+            Input::StoreFailed {
+                reason: "disk full".into(),
+            },
+            pass(1_000),
+            reported(play, Transport::Stopped),
+        ],
+    );
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert!(
+        matches!(entries[0].1.what, What::Started { .. }),
+        "{entries:?}"
+    );
+    assert_ne!(entries[0].1.session, lost[0].1.session);
+    assert_eq!(entries[1].1.session, entries[0].1.session);
+    assert_eq!(
+        entries[1].1.what,
+        What::Ended {
+            heard_ms: 1_000,
+            finished: false
+        }
+    );
+}
