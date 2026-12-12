@@ -36,21 +36,37 @@ pub(crate) struct Period {
     pub(crate) to: Option<Date>,
 }
 
+/// Why two household dates as a query writes them are no period.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotAPeriod<'a> {
+    /// The field of this name is not a date: what it says.
+    NotADate(&'static str, &'a str),
+    /// `from` comes after `to`.
+    Reversed { from: &'a str, to: &'a str },
+}
+
 impl Period {
-    /// The period between two household dates as a query writes them (`2026-12-03`), either left out; the name of the
-    /// first that is not a date otherwise, with what it says.
+    /// The period between two household dates as a query writes them (`2026-12-03`), either left out.
     pub(crate) fn of<'a>(
         from: Option<&'a str>,
         to: Option<&'a str>,
-    ) -> Result<Self, (&'static str, &'a str)> {
+    ) -> Result<Self, NotAPeriod<'a>> {
         let date = |name, written: Option<&'a str>| match written {
             None => Ok(None),
-            Some(written) => written.parse().map(Some).map_err(|()| (name, written)),
+            Some(written) => (written.parse())
+                .map(Some)
+                .map_err(|()| NotAPeriod::NotADate(name, written)),
         };
-        Ok(Self {
+        let period = Self {
             from: date("from", from)?,
             to: date("to", to)?,
-        })
+        };
+        match (period.from, period.to, from, to) {
+            (Some(first), Some(last), Some(from), Some(to)) if last < first => {
+                Err(NotAPeriod::Reversed { from, to })
+            }
+            _ => Ok(period),
+        }
     }
 
     /// Whether the period is of every date.
@@ -77,6 +93,8 @@ pub(crate) struct Plays {
     pub(crate) plays: Vec<Play>,
     /// The position to read on after, where the history may have more.
     pub(crate) more_after: Option<u64>,
+    /// How many plays without a date were left out of the period.
+    pub(crate) undated: u64,
     /// The entries that could not be read, by their position, with why, for the node's log.
     pub(crate) unreadable: Vec<(u64, String)>,
 }
@@ -185,6 +203,9 @@ fn take(
             }
             let dated = date.as_deref().and_then(|date| date.parse::<Date>().ok());
             if !period.holds(dated.as_ref()) {
+                if dated.is_none() {
+                    found.undated += 1;
+                }
                 return;
             }
             open.insert(entry.session, found.plays.len());

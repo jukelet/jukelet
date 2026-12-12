@@ -1302,9 +1302,10 @@ export interface components {
          * @description `history.list`: what a profile listened to, oldest first, a play to an entry. A play starts when its item was first
          *     heard and ends when it stopped, was replaced, the profile's history was switched off or the node shut down. Its
          *     date is the household date it started on, and a period of `from` and `to`, both household dates as ISO 8601 writes
-         *     them and both in it, gives only the plays that started on those dates; a play from before the node first read a
-         *     clock has no date and comes only without a period. `after` gives only the plays after a position an earlier answer
-         *     gave. One answer gives at most a hundred plays and reads at most a part of the history, so that it holds
+         *     them and both in it, gives only the plays that started on those dates; `from` after `to` is refused. A play from
+         *     before the node first read a clock has no date: it is left out of every period, and the answer counts those it
+         *     left out, while it comes in an answer without a period. `after` gives only the plays after a position an earlier
+         *     answer gave. One answer gives at most a hundred plays and reads at most a part of the history, so that it holds
          *     the node for a short time whatever the period: it may give fewer plays, or none, and say where to read on. Only a
          *     caller that may view the profile reads its history; anyone else is answered `no-such-profile`, as for a profile the
          *     household does not have. A profile whose history is not kept answers `not-recorded`, with what was recorded before
@@ -1328,6 +1329,12 @@ export interface components {
             plays: components["schemas"]["HistoryPlay"][];
             /** @description Whether the node records the profile's history now. */
             state: components["schemas"]["HistoryRecording"];
+            /**
+             * Format: uint64
+             * @description How many plays without a date this answer left out of the period asked for, of the part of the history it read;
+             *     missing when it left none out. An answer without a period gives them.
+             */
+            undated?: number | null;
         };
         /** @description What started a play (F-STAT-2). */
         HistoryOrigin: {

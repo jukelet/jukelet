@@ -11,7 +11,7 @@
 use super::Node;
 use crate::audit;
 use crate::caller::Caller;
-use crate::history::read::{self as history_read, Period};
+use crate::history::read::{self as history_read, NotAPeriod, Period};
 use jukelet_api::account::{
     BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
     SignInState, SignOut,
@@ -748,14 +748,23 @@ impl Node {
                 message: format!("the household has no profile '{profile}'"),
                 reason: Some("no-such-profile".into()),
             })?;
-        let period =
-            Period::of(query.from.as_deref(), query.to.as_deref()).map_err(|(name, written)| {
-                Error {
-                    kind: ErrorKind::Validation,
-                    message: format!("'{name}' is a date as in 2026-12-03, not '{written}'"),
-                    reason: Some("not-a-date".into()),
-                }
-            })?;
+        let period = Period::of(query.from.as_deref(), query.to.as_deref()).map_err(|not| {
+            let (message, reason) = match not {
+                NotAPeriod::NotADate(name, written) => (
+                    format!("'{name}' is a date as in 2026-12-03, not '{written}'"),
+                    "not-a-date",
+                ),
+                NotAPeriod::Reversed { from, to } => (
+                    format!("the period from {from} to {to} ends before it begins"),
+                    "not-a-period",
+                ),
+            };
+            Error {
+                kind: ErrorKind::Validation,
+                message,
+                reason: Some(reason.into()),
+            }
+        })?;
         let read = history_read::plays(&*self.store, profile, period, query.after, utc).map_err(
             |error| Error {
                 kind: ErrorKind::Unavailable,
@@ -775,6 +784,7 @@ impl Node {
             state,
             plays: read.plays,
             more_after: read.more_after,
+            undated: (read.undated > 0).then_some(read.undated),
         })
     }
 
