@@ -2473,13 +2473,14 @@ integrations:
       password: { secret: mqtt-password }
 ```
 
-- The program links `mqtt` (row A4 of 0.6), and `simulated-integration`, which has no settings, for tests. The
-  settings of `mqtt`:
+- The program links `mqtt` (F-ACT-12), and `simulated-integration`, which has no settings, for tests. The settings of
+  `mqtt`:
   - `broker`: `mqtt://<host>` or `mqtt://<host>:<port>`, port 1883 if none; MQTT 3.1.1 over TCP, without TLS.
   - `user` and `password`, only with a user; none for a broker that lets anyone in.
   - `base`: the topic its state begins with, `jukelet` if none. It is also the client's identifier at the broker, so
-    two nodes on one broker need two.
-  - `discovery`: the prefix Home Assistant reads discovery at, `homeassistant` if none; not used before row A5.
+    two nodes on one broker, or two `mqtt` integrations of one node, need two: with one, the broker turns each away
+    for the other in turn.
+  - `discovery`: the prefix Home Assistant reads discovery at, `homeassistant` if none; not used yet.
 - What `mqtt` keeps on the broker, retained, as JSON:
   - `<base>/status`: `online` while the node is connected, `offline` otherwise.
   - `<base>/station/<station>`: `{"profile":{"key":…,"name":…},"selectable":[…]}`, the active profile and those
@@ -2488,9 +2489,15 @@ integrations:
     `playing` or `paused` and the profile whose session it is, or `{"state":"idle"}` while it plays nothing of the
     node's.
 
-  Each is what the node hands the integration, as it hands it (D366): while a private profile listens, the profile,
-  and the title and the owner of what its session plays, are `private`, and the item is
-  `itm_00000000000000000000000000`, which names none (NF-PRIV-1, S-08, D425). Volume and mode wait for row A2.
+  Each is what the node hands the integration, as it hands it: while a private profile listens, the profile, and the
+  title and the owner of what its session plays, are `private`, and the item is `itm_00000000000000000000000000`,
+  which names none (NF-PRIV-1, S-08). A message larger than the client sends (256 KiB), as one with a very long
+  title, takes away what the broker kept for its topic. A station or an output that the configuration takes away
+  stays on the broker with its last message until something takes it away there. Volume and mode are not published
+  yet.
+- The log says when the client connects to the broker, why a connection broke or could not be made, as a password
+  the broker refuses, once for each reason until it changes or a connection is made, and a message too large to
+  send.
 - The settings are the plugin's. A value `{ secret: <name> }` at any depth is the secret of that name from the
   node's state folder, set with `jukeletd secret <name> --state <folder>`; the plugin gets the secret, never the
   name.
