@@ -28,9 +28,11 @@
 
 use crate::backup::{self, PARTIAL};
 use crate::run::STATE_DATABASE;
-use jukelet_api::node::StateReplaced;
+use jukelet_api::node::{SnapshotFailed, SnapshotKind, StateReplaced};
+use jukelet_host::node::SnapshotsFailed;
 use jukelet_host::storage::{self, SqliteStore, Store, Write};
 use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -755,10 +757,14 @@ pub struct Keeper {
 
 impl Keeper {
     /// Starts to keep the snapshots of the state folder `state`, whose database the node has opened. With `at_once`, as
-    /// after a damaged database was replaced, it takes one at its first look.
-    pub fn start(state: &Path, at_once: bool) -> Self {
+    /// after a damaged database was replaced, it takes one at its first look. What it could not take it says in
+    /// `failed`, for the node, besides the log.
+    pub fn start(state: &Path, at_once: bool, failed: SnapshotsFailed) -> Self {
         let (stop, stopped) = mpsc::channel::<()>();
-        let mut keeping = Keeping::new(state, at_once);
+        let mut keeping = Keeping {
+            told: failed,
+            ..Keeping::new(state, at_once)
+        };
         let thread = std::thread::Builder::new()
             .name("snapshots".into())
             .spawn(move || {
@@ -793,6 +799,14 @@ impl Drop for Keeper {
     }
 }
 
+/// The moment `at` as RFC 3339 writes it in UTC, to the second.
+fn utc(at: SystemTime) -> String {
+    let at = jiff::Timestamp::try_from(at).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    (jiff::Timestamp::from_second(at.as_second()))
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .to_string()
+}
+
 /// What the thread of a [`Keeper`] keeps.
 struct Keeping {
     state: PathBuf,
@@ -806,6 +820,8 @@ struct Keeping {
     /// cannot be taken does not hold back a replacement, which is looked for at every look.
     owed: Retry,
     daily: Retry,
+    /// The snapshots that could not be taken the last time they were tried, for the node.
+    told: SnapshotsFailed,
 }
 
 /// What went wrong the last time something was tried, and when it is tried again.
@@ -858,6 +874,7 @@ impl Keeping {
             at_once,
             owed: Retry::default(),
             daily: Retry::default(),
+            told: SnapshotsFailed::default(),
         }
     }
 
@@ -866,13 +883,37 @@ impl Keeping {
     fn look(&mut self, now: SystemTime, instant: Instant) {
         if self.owed.due(instant) {
             let done = self.replace_owed(now);
+            self.tell(SnapshotKind::AfterDeletion, done.as_ref().err(), now);
             let waiting = "in a minute, and then less often, at least once an hour";
             self.owed.after(done, instant, (OWED_AGAIN, AGAIN), waiting);
         }
         if self.daily.due(instant) {
             let done = self.take_due(now);
+            self.tell(SnapshotKind::Daily, done.as_ref().err(), now);
             self.daily
                 .after(done, instant, (AGAIN, AGAIN), "in an hour");
+        }
+    }
+
+    /// Says for the node whether the snapshot of the kind `kind`, tried at the moment `now`, could not be taken, and
+    /// why: since when it could not, as the first time after one was taken, and what went wrong the last time.
+    fn tell(&self, kind: SnapshotKind, failed: Option<&String>, now: SystemTime) {
+        let mut told = (self.told.lock()).unwrap_or_else(PoisonError::into_inner);
+        let before = told.iter().position(|said| said.kind == kind);
+        match (failed, before) {
+            (None, Some(at)) => {
+                told.remove(at);
+            }
+            (None, None) => {}
+            (Some(reason), Some(at)) => told[at].reason.clone_from(reason),
+            (Some(reason), None) => {
+                told.push(SnapshotFailed {
+                    kind,
+                    reason: reason.clone(),
+                    since: utc(now),
+                });
+                told.sort_by_key(|said| said.kind);
+            }
         }
     }
 
@@ -1662,6 +1703,47 @@ mod tests {
         assert_eq!(taken(&state.join(FOLDER)).unwrap().len(), 2);
         keeping.look(day(1) + LOOK + LOOK, Instant::now());
         assert_eq!(taken(&state.join(FOLDER)).unwrap().len(), 2);
+    }
+
+    /// A snapshot that cannot be taken is said for the node with why and since when, each kind once, and no longer once
+    /// one is taken.
+    #[test]
+    fn a_snapshot_that_cannot_be_taken_is_said_until_one_is() {
+        let state = folder("told");
+        let database_path = state.join(STATE_DATABASE);
+        database(&database_path, b"before");
+        (SqliteStore::open(&database_path).unwrap())
+            .apply(vec![Write::Put {
+                collection: storage::SNAPSHOTS_OWED.into(),
+                key: "made-up-deletion".into(),
+                value: Vec::new(),
+            }])
+            .unwrap();
+        // A file where the folder of the snapshots would be.
+        std::fs::write(state.join(FOLDER), "in the way").unwrap();
+        let mut keeping = Keeping::new(&state, false);
+        let told = keeping.told.clone();
+        let instant = Instant::now();
+        keeping.look(day(1), instant);
+        let said = told.lock().unwrap().clone();
+        assert_eq!(
+            said.iter().map(|said| said.kind).collect::<Vec<_>>(),
+            [SnapshotKind::Daily, SnapshotKind::AfterDeletion]
+        );
+        assert!(said.iter().all(|said| said.since == "2026-12-02T00:00:00Z"));
+        assert!(
+            said.iter()
+                .all(|said| said.reason.contains("cannot be listed")),
+            "{said:?}"
+        );
+
+        keeping.look(day(1) + AGAIN, instant + AGAIN);
+        assert_eq!(*told.lock().unwrap(), said, "since the first time");
+
+        std::fs::remove_file(state.join(FOLDER)).unwrap();
+        keeping.look(day(1) + AGAIN + AGAIN, instant + AGAIN + AGAIN);
+        assert_eq!(*told.lock().unwrap(), []);
+        assert_eq!(utc(SystemTime::UNIX_EPOCH), "1970-01-01T00:00:00Z");
     }
 
     /// A replacement that a deletion owes and that cannot be made is tried again after a minute, and then after twice as

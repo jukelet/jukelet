@@ -1059,6 +1059,13 @@ impl Node {
             keeps_changes: self.configuration.is_some(),
             failed: self.failed_instances(),
             state_replaced: self.state_replaced.clone(),
+            snapshots_failed: (self.snapshots_failed.as_ref())
+                .map(|failed| {
+                    (failed.lock())
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone()
+                })
+                .unwrap_or_default(),
             requests: (self.sources.iter())
                 .map(|(key, source)| SourceRequests {
                     source: key.clone(),

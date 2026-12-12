@@ -199,6 +199,26 @@ fn a_running_node_takes_a_snapshot_and_replaces_those_a_deletion_owes() {
     assert_eq!(marked(&new).as_deref(), Some(&b"after the deletion"[..]));
 }
 
+/// A snapshot that a running node cannot take is said in `node.overview`, besides the log: why, and since when.
+#[test]
+fn a_snapshot_a_running_node_cannot_take_is_said_in_its_overview() {
+    let (file, state) = folder("failed");
+    // A file where the folder of the snapshots would be.
+    std::fs::write(state.join("backups"), "in the way").unwrap();
+    let (_node, address, _) = start(&file, &state);
+    let failed = || overview(&address)["snapshots-failed"].clone();
+    assert!(within(20, || failed().is_array()), "{}", overview(&address));
+    let failed = failed();
+    assert_eq!(failed[0]["kind"], "daily", "{failed}");
+    let reason = failed[0]["reason"].as_str().unwrap();
+    assert!(reason.contains("backups"), "{reason}");
+    assert!(
+        failed[0]["since"]
+            .as_str()
+            .is_some_and(|since| since.ends_with('Z'))
+    );
+}
+
 /// A state database of many pages with the marker `value`, closed, and the size of its pages.
 fn with_pages(path: &Path, value: &[u8]) -> u64 {
     let mut store = SqliteStore::open(path).unwrap();

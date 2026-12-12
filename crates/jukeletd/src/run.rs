@@ -9,7 +9,7 @@ use jukelet_host::config::managed::Managed;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Layers, LeftOut, folder_of};
 use jukelet_host::identity::Identity;
-use jukelet_host::node::Node;
+use jukelet_host::node::{Node, SnapshotsFailed};
 use jukelet_host::server::Server;
 use jukelet_host::storage::{MemoryStore, SqliteStore, Store};
 use jukelet_host::users::Users;
@@ -43,6 +43,8 @@ pub fn run(
         .map_err(|reason| vec![reason])?
         .flatten();
     let replaced = state.and_then(crate::snapshots::replaced);
+    // What the thread of the snapshots says of those it could not take, and the node says to whoever asks.
+    let failed = SnapshotsFailed::default();
     let ending = crate::listen_for_the_end();
     let (server, console) = start(
         files,
@@ -51,11 +53,12 @@ pub fn run(
         port,
         (media, hooks),
         untrusted_clock,
-        replaced,
+        (replaced, state.map(|_| failed.clone())),
     )?;
     // Stopped when this function ends, after the node and before the lock is let go.
-    let _snapshots =
-        state.map(|state| crate::snapshots::Keeper::start(state, replaced_now.is_some()));
+    let _snapshots = state.map(|state| {
+        crate::snapshots::Keeper::start(state, replaced_now.is_some(), failed.clone())
+    });
     ending.serving();
     let media = server.media_address().map(|media| media.to_string());
     let hooks = server.hooks_address().map(|hooks| hooks.to_string());
@@ -125,7 +128,8 @@ fn banner(
 /// `state`, or in memory. The packs the household imported are read from the folder `packs` in `state`, each in its
 /// folder, as the layer of packs. What the node had to say on the console when it started comes with the server, for whoever
 /// started the program: the setup code of a node without users. `replaced` says how the state database was last
-/// replaced, when it was found damaged, for `node.overview`.
+/// replaced, when it was found damaged, and `snapshots` what the program says of the automatic snapshots of the state
+/// it could not take, both for `node.overview`.
 pub fn start(
     files: &Path,
     state: Option<&Path>,
@@ -133,7 +137,7 @@ pub fn start(
     port: u16,
     (media, hooks): (Option<SocketAddr>, Option<SocketAddr>),
     untrusted_clock: bool,
-    replaced: Option<StateReplaced>,
+    (replaced, snapshots): (Option<StateReplaced>, Option<SnapshotsFailed>),
 ) -> Result<(Server, Vec<String>), Vec<String>> {
     let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
     let packs = state.map(|folder| folder.join(PACKS_FOLDER));
@@ -224,6 +228,9 @@ pub fn start(
         node.use_users(users);
         if let Some(replaced) = replaced {
             node.say_state_replaced(replaced);
+        }
+        if let Some(failed) = snapshots {
+            node.watch_snapshots(failed);
         }
         *told.lock().unwrap_or_else(PoisonError::into_inner) = node.take_console();
         if let Some(folder) = speech {

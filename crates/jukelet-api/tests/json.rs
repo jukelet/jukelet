@@ -494,6 +494,13 @@ fn the_overview_of_a_node() {
             kept_as: "state-damaged-2026-12-01T03-00-00Z.db".into(),
             snapshot: Some("state-2026-11-30T03-00-00Z.db".into()),
         }),
+        snapshots_failed: vec![jukelet_api::node::SnapshotFailed {
+            kind: jukelet_api::node::SnapshotKind::AfterDeletion,
+            reason: "a snapshot of the state is not taken into '/made-up/backups': the disk has 0.5 MB free, and the \
+                     copy takes about 2.1 MB"
+                .into(),
+            since: "2026-12-01T03:00:00Z".into(),
+        }],
     };
     is_written_as(
         &described,
@@ -533,6 +540,12 @@ fn the_overview_of_a_node() {
                 "kept-as": "state-damaged-2026-12-01T03-00-00Z.db",
                 "snapshot": "state-2026-11-30T03-00-00Z.db",
             },
+            "snapshots-failed": [{
+                "kind": "after-deletion",
+                "reason": "a snapshot of the state is not taken into '/made-up/backups': the disk has 0.5 MB free, \
+                           and the copy takes about 2.1 MB",
+                "since": "2026-12-01T03:00:00Z",
+            }],
         }),
     );
     // A state replaced with no snapshot names none.
@@ -549,6 +562,7 @@ fn the_overview_of_a_node() {
     assert!(older.requests.is_empty());
     assert!(older.failed.is_empty());
     assert!(older.state_replaced.is_none());
+    assert!(older.snapshots_failed.is_empty());
 }
 
 #[test]

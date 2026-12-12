@@ -1035,6 +1035,11 @@ export interface components {
              */
             requests: components["schemas"]["SourceRequests"][];
             /**
+             * @description The automatic snapshots of the node's state that it could not take the last time it tried, each kind once, until
+             *     it takes one again; none on a node that keeps its state in memory.
+             */
+            "snapshots-failed"?: components["schemas"]["SnapshotFailed"][];
+            /**
              * @description The sources whose services ask for a sign-in, in the order of their names: those that the configuration gives
              *     accounts, each with its accounts and whether they are signed in (F-SRC-9, F-SRC-10), and those that refuse
              *     for want of a sign-in without any, so that a client says which sign-in is missing.
@@ -2070,6 +2075,16 @@ export interface components {
          * @enum {string}
          */
         Skipped: "uncertain" | "late";
+        /** @description An automatic snapshot of the node's state that it could not take, as `node.overview` says it. */
+        SnapshotFailed: {
+            kind: components["schemas"]["SnapshotKind"];
+            /** @description Why it could not be taken the last time, as the node's log says it. */
+            reason: string;
+            /** @description When it could not be taken the first time since one was taken, as RFC 3339 writes it in UTC, to the second. */
+            since: string;
+        };
+        /** @description What an automatic snapshot of the node's state is for. */
+        SnapshotKind: "daily" | "after-deletion";
         /** @description A source whose service asks for a sign-in, as `node.overview` describes it. */
         SourceDetails: {
             /** @description Its accounts, in the order of their keys. */

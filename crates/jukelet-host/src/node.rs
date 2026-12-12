@@ -1224,7 +1224,13 @@ pub struct Node {
     console: Vec<String>,
     /// How the program last replaced the state database it found damaged at a start, for `node.overview`.
     state_replaced: Option<jukelet_api::node::StateReplaced>,
+    /// What the program says of the automatic snapshots it could not take, for `node.overview`.
+    snapshots_failed: Option<SnapshotsFailed>,
 }
+
+/// The automatic snapshots of a node's state that the program could not take the last time it tried, each kind once,
+/// in the order of their kinds: written by whatever takes them, on a thread of its own, and read by the node.
+pub type SnapshotsFailed = Arc<std::sync::Mutex<Vec<jukelet_api::node::SnapshotFailed>>>;
 
 impl Node {
     /// Starts a node from a configuration: creates the plugin instances, asks the sources for the items the
@@ -1529,6 +1535,7 @@ impl Node {
             setup: users::Setup::default(),
             console: Vec::new(),
             state_replaced: None,
+            snapshots_failed: None,
         };
         node.pictures.use_only(named::in_config(config));
         if let Some(cache) = node.cache.clone() {
@@ -1818,6 +1825,12 @@ impl Node {
     /// (ADR 0006), so that `node.overview` says so to whoever looks after the node.
     pub fn say_state_replaced(&mut self, replaced: jukelet_api::node::StateReplaced) {
         self.state_replaced = Some(replaced);
+    }
+
+    /// Gives the node what the program says of the automatic snapshots of its state that it could not take, so that
+    /// `node.overview` says it, as it is when someone asks.
+    pub fn watch_snapshots(&mut self, failed: SnapshotsFailed) {
+        self.snapshots_failed = Some(failed);
     }
 
     /// Keeps the sounds of what the node says in `folder`, the node's state folder's own, so that what was said once is
