@@ -2129,6 +2129,35 @@ mod callers {
     }
 
     #[test]
+    fn a_session_opened_over_https_is_renewed_for_https_only() {
+        let users = Users::in_memory();
+        users.create_first("ada", "made-up password").unwrap();
+        let two_days_ago = super::access::now() - 2 * 24 * 60 * 60;
+        for secure in [true, false] {
+            let token = (users
+                .open_session("ada", two_days_ago, None, secure)
+                .unwrap())
+            .token;
+            let cookie = format!("jukelet-session={token}");
+            // A page's own GET sends no `Origin`: the session says how the page was loaded.
+            let request = sent_from(
+                "192.0.2.20:50000",
+                "GET",
+                "/api/v1/queries/node.overview",
+                &[("host", "jukebox.lan:4000"), ("cookie", &cookie)],
+                "",
+            );
+            let (_, _, headers) = answered_with_headers(Local::Trusted, users.clone(), request);
+            let renewed = headers
+                .get(axum::http::header::SET_COOKIE)
+                .and_then(|value| value.to_str().ok())
+                .expect("the renewed session's cookie");
+            assert!(renewed.starts_with(&cookie), "{renewed}");
+            assert_eq!(renewed.ends_with("; Secure"), secure, "{renewed}");
+        }
+    }
+
+    #[test]
     fn a_signed_in_user_asks_as_itself_and_its_commands_carry_the_anti_forgery_token() {
         let users = Users::in_memory();
         users.create_first("ada", "made-up password").unwrap();
@@ -2136,7 +2165,7 @@ mod callers {
             .create("bob", Role::Guest, "made-up password")
             .unwrap();
         let token = (users
-            .open_session("bob", super::access::now(), None)
+            .open_session("bob", super::access::now(), None, false)
             .unwrap())
         .token;
         let hash = crate::users::session_hash(&token);

@@ -58,6 +58,7 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
     let users = api.access.users.clone();
     let ending = asked.token.clone();
     let brought = asked.device.clone();
+    let secure = asked.secure;
     let checked = tokio::task::spawn_blocking(move || -> Result<Signed, Refused> {
         // The try is counted and ends here, with the check, so that one whose asker went away counts all the same and
         // the next waits for it.
@@ -69,7 +70,7 @@ pub(super) async fn sign_in(api: &Api, asked: &Asked, body: &Bytes) -> Response 
         if let Err(not) = user.caller() {
             return Ok(Signed::CannotAct(not.to_string()));
         }
-        let opened = users.open_session(&user.name, access::now(), brought.as_deref())?;
+        let opened = users.open_session(&user.name, access::now(), brought.as_deref(), secure)?;
         if let Some(ending) = ending {
             users.end_session(&ending)?;
         }
@@ -313,9 +314,9 @@ pub(super) async fn finish_setup(
         Ok(user) => {
             drop(checking);
             let users = api.access.users.clone();
-            let brought = asked.device.clone();
+            let (brought, secure) = (asked.device.clone(), asked.secure);
             let opened = tokio::task::spawn_blocking(move || {
-                users.open_session(&name, access::now(), brought.as_deref())
+                users.open_session(&name, access::now(), brought.as_deref(), secure)
             })
             .await;
             let response = Json(user).into_response();
