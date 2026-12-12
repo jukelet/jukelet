@@ -1,7 +1,7 @@
-//! The totals of each profile's history and its day index (ADR 0017, F-STAT-3, NF-REL-2): the node folds its
-//! histories at the start, every quarter of an hour and as it shuts down, a bounded step at a tick, and keeps the totals with the
-//! record of how far they go in one batch, so that each entry counts once; `history.list` begins a period where the
-//! day index says, with the same plays; a rebuild makes the totals again from the history.
+//! The totals of each profile's history and its day index (ADR 0017, F-STAT-3, NF-REL-2): the node folds its histories
+//! at the start, every quarter of an hour and as it shuts down, a bounded step at a tick, and keeps the totals with the
+//! record of how far they go in one batch, so that each entry counts once; `history.list` begins a period where the day
+//! index says, with the same plays; a rebuild makes the totals again from the history.
 
 mod common;
 
@@ -219,9 +219,9 @@ fn node_on(name: &str, store: &Watched) -> Node {
     .expect("the node starts")
 }
 
-/// The node folds at its start a step of a thousand entries, and a step at each tick until the history is folded;
-/// then every quarter of an hour what was recorded since, and as it shuts down what was recorded after that. The totals are those
-/// that a fold of the whole history at once gives.
+/// The node folds at its start a step of a thousand entries, and a step at each tick until the history is folded; then
+/// every quarter of an hour what was recorded since, and as it shuts down what was recorded after that. The totals are
+/// those that a fold of the whole history at once gives.
 #[test]
 fn the_node_folds_at_its_start_every_quarter_of_an_hour_and_as_it_shuts_down() {
     let store = Watched::default();
@@ -495,7 +495,7 @@ fn a_rebuild_makes_the_totals_of_the_days_the_history_holds() {
     };
     (store.kept.borrow_mut())
         .apply(vec![
-            // A day whose plays retention erased, a day the history holds with other totals, and one it has no plays of.
+            // A day whose plays retention erased, one the history holds with other totals, and one it has no plays of.
             put("2026-11-01", &old),
             put("2026-12-03", &wrong),
             put("2026-12-05", &wrong),
@@ -667,8 +667,8 @@ fn a_rebuild_passes_over_plays_dated_ahead_of_the_present() {
     assert_eq!(after, before);
 }
 
-/// A history deleted whole leaves its journal with no entry, no totals and no day index: a rebuild writes nothing for it,
-/// and does not make a record of its fold again.
+/// A history deleted whole leaves its journal with no entry, no totals and no day index: a rebuild writes nothing for
+/// it, and does not make a record of its fold again.
 #[test]
 fn a_rebuild_writes_nothing_for_a_history_that_holds_nothing() {
     let mut store = Watched::default();

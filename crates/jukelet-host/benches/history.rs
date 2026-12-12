@@ -951,8 +951,8 @@ fn main() -> ExitCode {
     let (answers, took, plays) = walk(&mut node, query("mia", Some(&last_day), None));
     let quarters = quarters(&mut node, &mut reader);
     println!(
-        "\nThe totals of the year, folded {CATCH_UPS} times from the start, and {FOLDS} quarters of an hour of ten plays \
-         each; in milliseconds.\n"
+        "\nThe totals of the year, folded {CATCH_UPS} times from the start, and {FOLDS} quarters of an hour of ten \
+         plays each; in milliseconds.\n"
     );
     println!("| Measured | Times | p50 | p95 | max | Budget (p95) |");
     println!("|---|---|---|---|---|---|");
