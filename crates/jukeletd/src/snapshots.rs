@@ -216,8 +216,8 @@ fn tidy(path: &Path) {
 /// it is not there, at the moment `at`, numbered past the others, and deletes the snapshots there but it and the
 /// newest [`KEPT`] - 1 of the others. Returns its path.
 ///
-/// No snapshot is taken while the disk has less space free than the state database and its log take: the copy would
-/// fill it, and the node, which writes to the same disk, could then keep nothing.
+/// No snapshot is taken while the disk has less space free than the copy takes, the pages of the database that hold
+/// something: the copy would fill it, and the node, which writes to the same disk, could then keep nothing.
 pub fn take(state: &Path, at: SystemTime, why: Option<&str>) -> Result<PathBuf, String> {
     let database = state.join(STATE_DATABASE);
     let folder = state.join(FOLDER);
@@ -242,13 +242,13 @@ pub fn take(state: &Path, at: SystemTime, why: Option<&str>) -> Result<PathBuf, 
             backup::remove(&entry.path()).map_err(|error| cannot(error.to_string()))?;
         }
     }
-    if !room(free_space(&folder), size(&database)) {
-        return Err(format!(
-            "a snapshot of the state is not taken into '{}': the disk has less space free than the state database \
-             takes",
+    let needed = storage::copied_size(&database).map_err(|error| cannot(error.to_string()))?;
+    room(free_space(&folder), needed).map_err(|reason| {
+        format!(
+            "a snapshot of the state is not taken into '{}': {reason}",
             folder.display()
-        ));
-    }
+        )
+    })?;
     let number = next_number(state).map_err(cannot)?;
     let path = folder.join(name(number, at, why));
     backup::write_new(&path, |partial| {
@@ -268,24 +268,38 @@ pub fn take(state: &Path, at: SystemTime, why: Option<&str>) -> Result<PathBuf, 
     Ok(path)
 }
 
-/// How many bytes the state database `database` and its log take on the disk, as far as they can be read.
-fn size(database: &Path) -> u64 {
-    [database.to_owned(), backup::beside(database, "-wal")]
-        .iter()
-        .filter_map(|path| std::fs::metadata(path).ok())
-        .map(|file| file.len())
-        .sum()
+/// Whether a disk with `free` bytes free, when the system says how many, has room for a copy of `needed` bytes, and
+/// how much it lacks when it has not. Where the system does not say, the copy is tried.
+fn room(free: Option<u64>, needed: u64) -> Result<(), String> {
+    match free {
+        Some(free) if free < needed => Err(format!(
+            "the disk has {} free, and the copy takes about {}",
+            megabytes(free),
+            megabytes(needed)
+        )),
+        _ => Ok(()),
+    }
 }
 
-/// Whether a disk with `free` bytes free, when the system says how many, has room for a copy of `needed` bytes. Where
-/// the system does not say, the copy is tried.
-fn room(free: Option<u64>, needed: u64) -> bool {
-    free.is_none_or(|free| free >= needed)
+/// `bytes` in megabytes of a million bytes, rounded up to a tenth, for the log.
+fn megabytes(bytes: u64) -> String {
+    let tenths = bytes.div_ceil(100_000);
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+/// How many bytes are free for this program on the disk of the folder `folder`, as the system says, or as a test of
+/// this thread says in [`tests::FREE`].
+fn free_space(folder: &Path) -> Option<u64> {
+    #[cfg(test)]
+    if let Some(free) = tests::FREE.get() {
+        return Some(free);
+    }
+    system_free_space(folder)
 }
 
 /// How many bytes are free for this program on the disk of the folder `folder`, as the system says.
 #[cfg(unix)]
-fn free_space(folder: &Path) -> Option<u64> {
+fn system_free_space(folder: &Path) -> Option<u64> {
     let found = nix::sys::statvfs::statvfs(folder).ok()?;
     // The types of these counts differ from one system to another; on some they are already of 64 bits.
     #[allow(clippy::useless_conversion)]
@@ -298,7 +312,7 @@ fn free_space(folder: &Path) -> Option<u64> {
 
 /// How many bytes are free on the disk of a folder: the system is not asked here, and the copy is tried.
 #[cfg(not(unix))]
-fn free_space(_folder: &Path) -> Option<u64> {
+fn system_free_space(_folder: &Path) -> Option<u64> {
     None
 }
 
@@ -903,6 +917,11 @@ impl Keeping {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// The bytes free on every disk, as the tests of this thread make it, in place of what the system says.
+        pub(super) static FREE: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    }
+
     /// A folder of one test, made empty.
     fn folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir()
@@ -1132,22 +1151,45 @@ mod tests {
         storage::check(&again).unwrap();
     }
 
-    /// A disk with less space free than the state database takes gets no snapshot; where the system does not say how
-    /// much is free, the snapshot is tried.
+    /// A disk with less space free than a copy of the state database takes gets no snapshot, and the log says how much
+    /// it has and needs; where the system does not say how much is free, the snapshot is tried.
     #[test]
-    fn a_snapshot_needs_room_for_the_state_database_and_its_log() {
+    fn a_snapshot_needs_room_for_its_copy() {
         let state = folder("room");
         let database_path = state.join(STATE_DATABASE);
         database(&database_path, b"one");
-        let file = std::fs::metadata(&database_path).unwrap().len();
-        let log =
-            std::fs::metadata(backup::beside(&database_path, "-wal")).map_or(0, |log| log.len());
-        assert_eq!(size(&database_path), file + log);
-        assert!(!room(Some(file + log - 1), file + log));
-        assert!(room(Some(file + log), file + log));
-        assert!(room(None, file + log));
+        let needed = storage::copied_size(&database_path).unwrap();
+        assert!(needed > 0);
+        assert_eq!(
+            room(Some(needed - 1), needed),
+            Err(format!(
+                "the disk has {} free, and the copy takes about {}",
+                megabytes(needed - 1),
+                megabytes(needed)
+            ))
+        );
+        assert_eq!(room(Some(needed), needed), Ok(()));
+        assert_eq!(room(None, needed), Ok(()));
+        assert_eq!(megabytes(0), "0.0 MB");
+        assert_eq!(megabytes(1), "0.1 MB");
+        assert_eq!(megabytes(12_300_000), "12.3 MB");
+        assert_eq!(megabytes(12_300_001), "12.4 MB");
         #[cfg(unix)]
         assert!(free_space(&state).is_some_and(|free| free > 0));
+
+        FREE.set(Some(needed - 1));
+        let refused = take(&state, day(1), None);
+        FREE.set(Some(needed));
+        let taken_with_room = take(&state, day(1), None);
+        FREE.set(None);
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|reason| reason.contains(&megabytes(needed))),
+            "{refused:?}"
+        );
+        assert!(taken_with_room.is_ok(), "{taken_with_room:?}");
+        assert_eq!(names(&state.join(FOLDER)).len(), 1);
     }
 
     #[test]

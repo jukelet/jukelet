@@ -484,6 +484,24 @@ fn not_read(line: &str) -> bool {
     line.contains("failed to get page ") || line.contains("Failed to read ptrmap key=")
 }
 
+/// How many bytes a [`copy`] of the database at `path` takes, about: its pages that hold something, as the database
+/// is seen with what its log holds, without the free pages that a copy leaves out. The file is opened only to be read.
+pub fn copied_size(path: &Path) -> Result<u64, StoreError> {
+    let connection = read_only(path)?;
+    let pragma = |name: &str| {
+        connection
+            .query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, i64>(0))
+            .map_err(failed)
+            .map(|count| u64::try_from(count).unwrap_or(0))
+    };
+    let (pages, free, size) = (
+        pragma("page_count")?,
+        pragma("freelist_count")?,
+        pragma("page_size")?,
+    );
+    Ok(pages.saturating_sub(free).saturating_mul(size))
+}
+
 /// The version of the schema of the state database at `path`, which is there; 0 for a database without tables. The
 /// file is opened only to be read.
 pub fn schema(path: &Path) -> Result<i64, StoreError> {
