@@ -5951,13 +5951,25 @@ impl Node {
     #[must_use = "a change the trail could not record is answered as such"]
     pub(crate) fn audit(&mut self, caller: &Caller, what: Audited) -> Option<u64> {
         let (at, confidence) = self.stamp();
-        self.audit_stamped(caller, what, at, confidence)
+        self.audit_stamped(caller, what, at, confidence, true)
+    }
+
+    /// [`Node::audit`], saying a failure in the log and to the core only when `say`: for an entry tried again at each
+    /// call until the trail takes it, whose failure is said once.
+    pub(crate) fn audit_saying(
+        &mut self,
+        caller: &Caller,
+        what: Audited,
+        say: bool,
+    ) -> Option<u64> {
+        let (at, confidence) = self.stamp();
+        self.audit_stamped(caller, what, at, confidence, say)
     }
 
     /// [`Node::audit`] at the time `at`, in milliseconds since 1970 in UTC, with no confidence.
     #[cfg(test)]
     fn audit_at(&mut self, caller: &Caller, what: Audited, at: u64) -> Option<u64> {
-        self.audit_stamped(caller, what, at, None)
+        self.audit_stamped(caller, what, at, None, true)
     }
 
     /// [`Node::audit`] at the time `at` with its confidence.
@@ -5967,6 +5979,7 @@ impl Node {
         what: Audited,
         at: u64,
         confidence: Option<Confidence>,
+        say: bool,
     ) -> Option<u64> {
         let journaled = audit::Journaled {
             at,
@@ -5988,12 +6001,14 @@ impl Node {
                 position
             }
             Err(error) => {
-                self.log.push(format!(
-                    "an entry of the audit trail was not written: {error}"
-                ));
-                self.step(Input::StoreFailed {
-                    reason: error.to_string(),
-                });
+                if say {
+                    self.log.push(format!(
+                        "an entry of the audit trail was not written: {error}"
+                    ));
+                    self.step(Input::StoreFailed {
+                        reason: error.to_string(),
+                    });
+                }
                 None
             }
         }
