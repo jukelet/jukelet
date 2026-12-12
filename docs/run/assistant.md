@@ -37,15 +37,18 @@ On another computer, the assistant starts that computer's `jukelet`, say `/opt/j
 ## What it may do
 
 It reads what the node can tell: what each output plays, what each surface shows, the rules and their log,
-favourites, series, and searches of the sources. It presses keys, stops what an output plays, and marks favourites.
+favourites, series, searches of the sources, and the [history](history.md) of what each profile listened to where
+the household keeps it, so that it can answer "what did Mia listen to this week?". What it reads goes to the
+assistant's model, wherever that runs. It presses keys, stops what an output plays, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's. A PIN is for a person: while a surface shows the screen
 that asks for a profile's PIN, the command presses none of its keys and tells the assistant why. It looks at the
 screen just before each press, so a person who opens the PIN screen in that moment is not seen.
 
 A private profile stays private: the command calls it `private` where the node names it, says of what it plays only
-that it plays or is paused, and answers nothing about a profile that no station offers, in the same words whether the
-profile is private or the household has none of that name. A surface still shows what its device shows.
+that it plays or is paused, and answers nothing about a profile that no station offers, its history included, in the
+same words whether the profile is private or the household has none of that name. A surface still shows what its
+device shows.
 
 The rest is not offered: changing the configuration, reading what it overrides, setting the node up, managing or
 listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit. An assistant that
