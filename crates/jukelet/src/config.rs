@@ -42,21 +42,32 @@ fn absent(managed: Option<&Path>) -> String {
     }
 }
 
-/// What a node would do with a configuration whose only problems are packs that fail their checks.
+/// What a node would do with a configuration whose only problems are packs that fail their checks, and what is no pack
+/// in their folder.
 fn leaves_out(left_out: &[LeftOut]) -> (Vec<Diagnostic>, String) {
-    let named: Vec<String> = (left_out.iter())
-        .map(|left_out| format!("'{}'", left_out.namespace()))
+    let packs: Vec<String> = (left_out.iter())
+        .filter_map(LeftOut::namespace)
+        .map(|namespace| format!("'{namespace}'"))
         .collect();
-    let which = match named.len() {
-        1 => format!("the pack {}", named[0]),
-        _ => format!("the packs {}", named.join(", ")),
-    };
+    let others: Vec<String> = (left_out.iter())
+        .filter(|left_out| !left_out.pack)
+        .map(|left_out| format!("'{}'", left_out.path.display()))
+        .collect();
+    let mut what = Vec::new();
+    match packs.len() {
+        0 => {}
+        1 => what.push(format!("leave out the pack {}", packs[0])),
+        _ => what.push(format!("leave out the packs {}", packs.join(", "))),
+    }
+    if !others.is_empty() {
+        what.push(format!("read no pack from {}", others.join(", ")));
+    }
     let problems = (left_out.iter())
         .flat_map(|left_out| left_out.problems.clone())
         .collect();
     (
         problems,
-        format!("a node would leave out {which} and run the rest"),
+        format!("a node would {} and run the rest", what.join(", ")),
     )
 }
 

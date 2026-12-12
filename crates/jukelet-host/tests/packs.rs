@@ -246,7 +246,7 @@ fn a_pack_that_fails_its_checks_is_left_out_whole_and_the_rest_runs() {
     let broken = folder.join("state/packs/broken");
     assert_eq!(running.left_out.len(), 1);
     assert_eq!(running.left_out[0].path, broken);
-    assert_eq!(running.left_out[0].namespace(), "broken");
+    assert_eq!(running.left_out[0].namespace().as_deref(), Some("broken"));
     assert_eq!(
         running.left_out[0].lines(),
         [
@@ -337,6 +337,19 @@ fn what_is_no_pack_in_the_folder_of_packs_is_left_out_and_said() {
         assert!(message.contains(expected_message.as_str()), "{message}");
     }
     assert_eq!(layers.config().unwrap_err().len(), expected.len());
+    // What is no pack is not said to be one.
+    let notes = (running.left_out.iter())
+        .find(|left_out| left_out.path == packs.join("notes.txt"))
+        .unwrap();
+    assert!(!notes.pack);
+    assert_eq!(notes.namespace(), None);
+    assert_eq!(
+        notes.lines()[0],
+        format!(
+            "No pack is read from {}:",
+            packs.join("notes.txt").display()
+        )
+    );
 }
 
 /// `explore: files/music` would name the node `music` of the household's source `files` and the tree `music` of the
