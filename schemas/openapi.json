@@ -2662,7 +2662,7 @@
             "type": "string"
           },
           "station": {
-            "description": "The station of a surface; none for a source or an output.",
+            "description": "The station of a surface; none for a source, an output or an integration.",
             "type": [
               "string",
               "null"
