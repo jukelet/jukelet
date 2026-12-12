@@ -319,6 +319,74 @@ fn a_rule_set_off_by_what_a_press_s_queue_plays_plays_for_the_active_profile() {
     }
 }
 
+/// A press on next that waits for the node to describe the entry it goes on to is a press all the same (ADR 0043): a
+/// rule of the household that the entry sets off once it plays, and that names no profile, plays for the station's
+/// active profile.
+#[test]
+fn a_press_on_next_that_waits_for_its_entry_carries_its_mark() {
+    let config = with_keys(json!({
+        "screens": { "home": {
+            "behaviours": { "core.next": "group" },
+            "placements": { "mango": { "order": 4, "item": MANGO } }
+        } },
+        "rules": { "after-mango": {
+            "scope": "household",
+            "when": { "playback": "started", "items": [MANGO] },
+            "then": [ { "do": "play", "with": { "item": TRACK } } ]
+        } }
+    }));
+    let mut core = Core::new(setup(&config));
+    let home = core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(3, 5).unwrap(),
+        name: "deck".into(),
+        station: "home".parse().unwrap(),
+    });
+    core.step(Input::OutputAttached {
+        output: key("speaker"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    let (play, item_asked, _) = asked(&core.step(press(key_of(&home, "Track")))).unwrap();
+    assert_eq!(item_asked, id(TRACK));
+    report(&mut core, play, Transport::Playing);
+    // Mango, placed on the screen out of the node's sight, is not known yet: next waits for it.
+    let waits = core.step(press(key_of(&home, "⏭")));
+    assert!(
+        effects(&waits).contains(&&Effect::DescribeNext {
+            output: key("speaker"),
+            item: id(MANGO),
+        }),
+        "{waits:?}"
+    );
+    assert_eq!(asked(&waits), None);
+    core.step(Input::ItemsDescribed {
+        items: vec![item(
+            MANGO,
+            "Mango",
+            Some(ItemType::File),
+            false,
+            stream("mango"),
+        )],
+        gone: Vec::new(),
+    });
+    let went_on = core.step(Input::NextDescribed {
+        output: key("speaker"),
+        item: id(MANGO),
+        refused: None,
+    });
+    let (mango, item_asked, _) = asked(&went_on).expect("next plays the entry once it is known");
+    assert_eq!(item_asked, id(MANGO));
+    let reported = report(&mut core, mango, Transport::Playing);
+    let (track, item_asked, _) = asked(&reported).expect("the rule plays the track");
+    assert_eq!(item_asked, id(TRACK));
+    report(&mut core, track, Transport::Playing);
+    let session = core.session(&key("speaker")).expect("the track plays");
+    assert_eq!(session.owner, key("family"));
+}
+
 /// The entries a step adds to the history of the family.
 fn recorded(outputs: &[Output]) -> Vec<history::Entry> {
     (outputs.iter())
