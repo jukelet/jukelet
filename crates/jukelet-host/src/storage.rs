@@ -420,7 +420,10 @@ pub fn damage(path: &Path) -> Result<Option<String>, StoreError> {
     let checked = connection.query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0));
     match checked {
         Ok(checked) if checked == "ok" => Ok(None),
-        Ok(problem) => Ok(Some(problem)),
+        // SQLite writes some problems over two lines; a log takes one.
+        Ok(problem) => Ok(Some(
+            problem.lines().map(str::trim).collect::<Vec<_>>().join(" "),
+        )),
         Err(error)
             if matches!(
                 error.sqlite_error_code(),
