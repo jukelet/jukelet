@@ -587,6 +587,30 @@ fn a_private_profile_cannot_stay_and_a_public_one_takes_no_switch_back() {
     );
 }
 
+/// No profile is keyed `private`, the word that answers and devices say in place of a private profile they do not name:
+/// it would read as that profile. A pack's profile of that name has another key.
+#[test]
+fn no_profile_is_keyed_as_a_private_one_is_said() {
+    let mut document = household(json!({ "name": "Dad", "home": "home" }));
+    document["profiles"]["private"] = json!({ "name": "Private", "home": "home" });
+    assert_eq!(
+        problems(document),
+        [(
+            "profiles.private".to_owned(),
+            "the key 'private' is what answers and devices say in place of a private profile they do not name, so \
+             no profile is keyed so"
+                .to_owned()
+        )]
+    );
+    let mut document = household(json!({ "name": "Dad", "home": "home" }));
+    document["profiles"]["toys/private"] = json!({ "name": "Private", "home": "home" });
+    assert!(
+        validated(document)
+            .profiles
+            .contains_key(&key("toys/private"))
+    );
+}
+
 /// A private profile takes no PIN, which a device would ask for when it switches to the profile: none does.
 #[test]
 fn a_private_profile_takes_no_pin() {

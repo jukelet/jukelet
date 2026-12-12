@@ -2959,9 +2959,15 @@
     },
     "profiles": {
       "additionalProperties": false,
+      "description": "The profiles, by their keys; none is keyed `private`, the word that answers and devices say in place of a\nprivate profile they do not name.",
       "patternProperties": {
         "^([a-z0-9][a-z0-9-]*/)?[a-z0-9][a-z0-9-]*$": {
           "$ref": "#/$defs/ProfileDocument"
+        }
+      },
+      "propertyNames": {
+        "not": {
+          "const": "private"
         }
       },
       "type": "object"
