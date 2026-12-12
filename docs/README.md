@@ -82,7 +82,7 @@ To be merged into the next revision of `requirements.md`.
    - the repository is public since 2026-12-04, but no issue carries the "good first issue" label yet (the third
      exit criterion);
    - the documentation site is built in CI with mdBook; it is published at `jukelet.org/docs/` by the website's own
-     build, from a revision set there by hand. ADR 0041 proposes `docs.jukelet.org`, built here;
+     build, from a revision set there by hand. ADR 0041 moves it to `docs.jukelet.org`, built here, not set up yet;
    - the demo plays generated tunes; a demo pack with real public-domain content is not chosen;
    - the API listens on the node's own machine only until sign-in exists (ADR 0023), which is narrower than
      NF-SEC-8; since milestone 0.1 a network speaker fetches local files from a second listener,
