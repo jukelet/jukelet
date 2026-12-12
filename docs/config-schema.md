@@ -1974,11 +1974,14 @@ rules:
     previous, oops and favourites need someone at the keys and are refused.
   - What `play` plays belongs to a profile (F-SES-9, ADR 0014; milestone 0.5, row P13): the one its `profile` names,
     without it the profile the rule is written for (`scope: { profile }`), and otherwise the household's profile
-    (`household.profile`). It starts where that profile left the item, streams with that profile's account, counts
-    for its counters and goes into its history; the station shows whose it is with the owner badge. `profile` names a
-    profile of the household, offered on a station or not, and not a private one: a rule plays for a private profile
-    only as a rule written for it, on a station where it is active. A press plays for the station's active profile,
-    so a `play` with `profile` is refused where a key does it, and so is a scene with one that a key runs.
+    (`household.profile`), whichever profile is active on the station. It starts where that profile left the item,
+    streams with that profile's account, counts for its counters and goes into its history; the station shows whose it
+    is with the owner badge. Where that account streams on another output, the play is refused as `account-busy`, as a
+    press of that profile's would be. `profile` names a profile of the household, offered on a station or not, and not a
+    private one: a rule plays for a private profile only as a rule written for it, and only while that profile is active
+    on the station, so a `play` after the rule's own `profile.switch` to another profile is refused, and the rule log
+    says `owner-not-active`. A press plays for the station's active profile, so a `play` with `profile` is refused where
+    a key does it, and so is a scene with one that a key runs.
   - A rule fires on each station it binds (every station for `household`, the station, the station of the output, the
     stations where the profile is active) where its `if` holds, and its actions run there in order, for the station's
     active profile, through the same gate as a press: a ceiling holds `volume.set`, a `play: deny` refuses `play`, and

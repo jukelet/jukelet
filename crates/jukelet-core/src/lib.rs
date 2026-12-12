@@ -1289,6 +1289,10 @@ pub enum Refusal {
         account: Slug,
         output: ConfigKey,
     },
+    /// A rule plays for a private profile only on a station where that profile is active (F-PRF-3), and another is
+    /// active there now: an action of the rule before it switched the station to another profile. The profile is not
+    /// named.
+    OwnerNotActive,
 }
 
 /// A side effect for the host to execute.
@@ -9130,6 +9134,16 @@ impl Core {
             }
             rules::Action::Play { item, profile } => {
                 let owner = profile.clone().unwrap_or_else(|| owner.clone());
+                let active = self.stations[s].active.clone();
+                // A rule written for a private profile fires only where that profile is active, and it plays for the
+                // profile only while it still is: an action before this one may have switched the station.
+                if owner != active && self.profiles.get(&owner).is_some_and(|known| known.private) {
+                    return vec![Output::Event(Event::PlayRefused {
+                        surface: None,
+                        item: *item,
+                        reason: Refusal::OwnerNotActive,
+                    })];
+                }
                 // An item the output already plays for the owner goes on from where it is, as after a press.
                 let output = self.stations[s].output.clone();
                 let start_ms = (self.playback.here(&output, *item, &owner))
@@ -9137,7 +9151,6 @@ impl Core {
                 // The session is the rule's and belongs to its owner, while the rules that bind it are those of the
                 // profile active on the station: that profile's limits and counts decide whether it starts, and
                 // what it plays counts for the owner.
-                let active = self.stations[s].active.clone();
                 let origin = SessionOrigin::Rule { rule: rule.clone() };
                 let whose = Whose::new(owner, origin);
                 self.play(s, None, *item, None, &active, whose, start_ms, None)
@@ -9408,6 +9421,7 @@ fn outcome(outputs: &[Output]) -> rule_log::Outcome {
                     // The item's policy refuses it, not a rule: the entry names the rule that fired.
                     Refusal::NoAlarm { .. } => (Reason::NoAlarm, None),
                     Refusal::AccountBusy { .. } => (Reason::AccountBusy, None),
+                    Refusal::OwnerNotActive => (Reason::OwnerNotActive, None),
                 };
                 return Outcome::Refused { reason, rule };
             }

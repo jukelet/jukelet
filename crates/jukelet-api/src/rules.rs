@@ -366,6 +366,9 @@ pub enum RefusedBecause {
     /// The item would stream with an account of its source that streams on another output, and one account of a
     /// service streams in one place at a time (F-OUT-6).
     AccountBusy,
+    /// The rule plays for a private profile, and plays for one only on a station where it is active, which it no
+    /// longer is (F-PRF-3).
+    OwnerNotActive,
 }
 
 /// What a press asked for that a rule restricted.

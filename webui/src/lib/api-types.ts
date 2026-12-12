@@ -1703,7 +1703,7 @@ export interface components {
             series: string;
         };
         /** @description Why an action was not done. */
-        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked" | "no-alarm" | "account-busy";
+        RefusedBecause: "restricted" | "unknown-item" | "output-unavailable" | "not-playable" | "offline" | "authorisation-needed" | "at-ceiling" | "silent" | "volume-unknown" | "no-clock" | "not-running" | "unselectable" | "locked" | "no-alarm" | "account-busy" | "owner-not-active";
         /**
          * @description `user.remove`: takes a user away. Refused with `validation` for a name that is no user's (`no-such-user`), and
          *     with `conflict` for the node's last administrator (`last-administrator`).

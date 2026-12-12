@@ -2030,6 +2030,7 @@ pub(super) fn key_refusal(refusal: &jukelet_core::Refusal) -> KeyRefusal {
             said.output = Some(output.clone());
             rules::RefusedBecause::AccountBusy
         }
+        Refusal::OwnerNotActive => rules::RefusedBecause::OwnerNotActive,
     };
     said
 }
