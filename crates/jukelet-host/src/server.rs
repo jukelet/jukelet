@@ -1950,7 +1950,7 @@ async fn stream(
     // Taken before the stream is answered, so that no move of a held clock after the answer is missed.
     let looked_at = LookedAt {
         session: asked.token,
-        bearer: asked.bearer,
+        bearer: asked.bearer.as_deref().map(crate::users::Hashed::of),
         moves: api.access.clock.moves(),
     };
     upgrade.on_upgrade(move |socket| follow(api, caller, looked_at, socket))
@@ -1959,10 +1959,11 @@ async fn stream(
 /// How often the stream of a session or a token asks whether it may go on.
 const SESSION_LOOKED_AT: Duration = Duration::from_secs(60);
 
-/// What a stream asks about now and then: the session it was opened in, and the secret of the token it was opened with.
+/// What a stream asks about now and then: the session it was opened in, and the token it was opened with, by the hash
+/// of its secret: a stream may be open for days, and keeps no secret of a program for so long.
 struct LookedAt {
     session: Option<String>,
-    bearer: Option<String>,
+    bearer: Option<crate::users::Hashed>,
     /// Each move of a held clock, at which it looks at once; none for the system's.
     moves: Option<tokio::sync::watch::Receiver<u64>>,
 }
@@ -2059,7 +2060,7 @@ async fn may_go_on(api: &Api, caller: &Caller, looked_at: &LookedAt) -> bool {
     let looked = tokio::task::spawn_blocking(move || {
         let session_on =
             session.is_none_or(|token| matches!(users.session(&token, now), Ok(Some(_))));
-        let token_on = bearer.is_none_or(|secret| match users.token(&secret, token_now) {
+        let token_on = bearer.is_none_or(|hashed| match users.token_hashed(&hashed, token_now) {
             Ok(Some(carried)) => (carried.user.caller())
                 .and_then(|made| made.with_token(&carried.name, &carried.limit))
                 .is_ok_and(|made| made == caller),

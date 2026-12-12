@@ -23,6 +23,24 @@ use std::collections::BTreeSet;
 /// How many tokens a user has at most.
 pub const TOKENS_PER_USER: usize = 32;
 
+/// The hash a token is kept under, SHA-256 of its secret, for what keeps asking about the token without keeping its
+/// secret.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Hashed(String);
+
+impl Hashed {
+    pub fn of(secret: &str) -> Self {
+        Self(session_hash(secret))
+    }
+}
+
+/// Not the hash itself, which a log has no use for.
+impl core::fmt::Debug for Hashed {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Hashed(..)")
+    }
+}
+
 /// The time a token is judged by: the node's, in seconds since 1970, and whether the node trusts it. While the node's
 /// time is uncertain it is the last trusted time moved on by the time the node ran, where the node had one, as the
 /// time the node reports may be ahead of it then.
@@ -244,12 +262,15 @@ impl Users {
         if !secret_form(secret) {
             return Ok(None);
         }
-        let hash = session_hash(secret);
+        self.token_hashed(&Hashed::of(secret), now)
+    }
+
+    /// [`Users::token`] by the hash of the secret, for what asks about a token for longer than a request and keeps no
+    /// secret, as a stream.
+    pub fn token_hashed(&self, hashed: &Hashed, now: u64) -> Result<Option<Carried>, Refused> {
+        let hash = &hashed.0;
         let found = |users: &super::BTreeMap<String, super::Record>, sessions: &Sessions| {
-            let token = sessions
-                .tokens
-                .get(&hash)
-                .filter(|token| token.alive(now))?;
+            let token = sessions.tokens.get(hash).filter(|token| token.alive(now))?;
             let record = users.get(&token.user)?;
             let scopes: Vec<Scope> = token.scopes.iter().copied().collect();
             let carried = Carried {
@@ -270,7 +291,7 @@ impl Users {
             let Some((carried, _)) = found(users, sessions) else {
                 return Ok((None, false));
             };
-            if let Some(token) = sessions.tokens.get_mut(&hash) {
+            if let Some(token) = sessions.tokens.get_mut(hash) {
                 token.used = Some(now);
             }
             Ok((Some(carried), true))

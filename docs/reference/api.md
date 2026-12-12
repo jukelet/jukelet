@@ -134,8 +134,9 @@ most. The audit trail has each token made and revoked, and the commands a token 
 `token-used` for each token and command, with the number of calls since the first, written an hour after the first call,
 when the trail is read, and when the node stops.
 
-A stream opened with a token is closed within a minute once the token ends or is revoked, once its user is taken away,
-and once its user's role or acting profile changes: the program opens it again, and is sent what it may see now.
+A stream opened with a token is closed within a minute, also while nothing else happens on the node, once the token ends
+or is revoked, once its user is taken away, and once its user's role or acting profile changes: the program opens it
+again, and is sent what it may see now.
 
 ## Refusals
 
