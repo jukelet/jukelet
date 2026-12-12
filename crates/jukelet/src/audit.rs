@@ -140,7 +140,14 @@ fn what(what: &Audited) -> String {
             )
         }
         Audited::TokenRevoked { user, name } => format!("revoked the token {name} of {user}"),
-        Audited::TokenUsed { operation } => format!("called {operation}"),
+        Audited::TokenUsed {
+            operation,
+            calls,
+            since,
+        } => match calls {
+            1 => format!("called {operation} at {since}"),
+            calls => format!("called {operation} {calls} times since {since}"),
+        },
         Audited::UsersNotChanged { entry } => {
             format!("the change of the users of entry {entry} was not made after all")
         }

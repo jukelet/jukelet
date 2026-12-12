@@ -20,7 +20,8 @@
 //! A signed-in user makes, lists and revokes its own tokens, and one that may administer the node lists and revokes
 //! every user's; making or revoking one with a token is refused until a person can confirm it
 //! ([`jukelet_api::ByToken::Confirmed`]). A token's making and revoking are traced as a change of the users is,
-//! never with its secret, and each command a token calls is written before the node checks it ([`Node::token_used`]).
+//! never with its secret, and each command a token calls is counted before the node checks it, and written with the
+//! others of its token and command once an hour ([`Node::token_used`]).
 //!
 //! What changes the users is written to the audit trail with who asked: the user's name, and its role where it got one,
 //! never a password or the setup code. The entry is written once the change is found possible and before the users are
@@ -40,7 +41,24 @@ use jukelet_api::token::{
 };
 use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole, UserList};
 use jukelet_core::{Input, Notice};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+/// How long after the first of them the calls of one token to one command are written to the audit trail as one entry.
+pub(crate) const TOKEN_USES_FOR: Duration = Duration::from_secs(60 * 60);
+
+/// The calls made with tokens that the audit trail does not have yet, by user, token and command.
+pub(crate) type TokenUses = BTreeMap<(String, String, String), Uses>;
+
+/// The calls of one token to one command that the audit trail does not have yet.
+#[derive(Debug)]
+pub(crate) struct Uses {
+    calls: u64,
+    /// When the first was made, in milliseconds since 1970 in UTC.
+    since: u64,
+    /// How long the node had run when they are next written.
+    due: Duration,
+}
 
 /// How long the control surfaces show the setup code when the page of the setup asks.
 pub const SHOWN_FOR_MILLIS: u64 = 120_000;
@@ -460,26 +478,59 @@ impl Node {
         Ok(())
     }
 
-    /// Writes to the audit trail that `caller` calls the command `operation` with its token, before the command is
-    /// checked and read; nothing for a caller without a token. A command the trail cannot record is refused
-    /// (`not-audited`).
-    pub fn token_used(&mut self, caller: &Caller, operation: &str) -> Result<(), Error> {
-        if caller.token().is_none() {
-            return Ok(());
-        }
-        let used = Audited::TokenUsed {
-            operation: operation.into(),
+    /// Counts that `caller` calls the command `operation` with its token, before the command is checked and read;
+    /// nothing for a caller without a token. The calls of one token to one command are written to the audit trail as
+    /// one entry with their count, [`TOKEN_USES_FOR`] after the first of them, when the trail is read and when the node
+    /// stops ([`Node::write_token_uses`]): a program that calls a command each second writes one entry an hour, not
+    /// thousands.
+    pub fn token_used(&mut self, caller: &Caller, operation: &str) {
+        let (Some(user), Some(token)) = (caller.user_name(), caller.token()) else {
+            return;
         };
-        match self.audit(caller, used) {
-            Some(_) => Ok(()),
-            None => Err(Error {
-                kind: ErrorKind::Unavailable,
-                message: format!(
-                    "'{operation}' was not made: the audit trail could not record that a token called it; the node's \
-                     log says why"
-                ),
-                reason: Some("not-audited".into()),
-            }),
+        let since = self.stamp().0;
+        let due = self.running + TOKEN_USES_FOR;
+        let key = (user.to_owned(), token.to_owned(), operation.to_owned());
+        let uses = (self.token_uses.entry(key)).or_insert(Uses {
+            calls: 0,
+            since,
+            due,
+        });
+        uses.calls = uses.calls.saturating_add(1);
+    }
+
+    /// Writes to the audit trail the calls made with tokens that are due, or all of them when `all`, one entry for each
+    /// token and command. Calls the trail does not take stay counted, with the next made, and are tried again after
+    /// another [`TOKEN_USES_FOR`]; the log says it once each time.
+    pub(crate) fn write_token_uses(&mut self, all: bool) {
+        let running = self.running;
+        let due: Vec<_> = (self.token_uses.iter())
+            .filter(|(_, uses)| all || uses.due <= running)
+            .map(|(key, _)| key.clone())
+            .collect();
+        let mut said = false;
+        for key in due {
+            let Some(uses) = self.token_uses.get(&key) else {
+                continue;
+            };
+            let (user, token, operation) = key.clone();
+            let used = Audited::TokenUsed {
+                operation,
+                calls: uses.calls,
+                since: super::api::utc(uses.since),
+            };
+            let who = jukelet_api::audit::Who::User {
+                name: user,
+                token: Some(token),
+            };
+            match self.audit_by(who, used, !said) {
+                Some(_) => drop(self.token_uses.remove(&key)),
+                None => {
+                    said = true;
+                    if let Some(uses) = self.token_uses.get_mut(&key) {
+                        uses.due = running + TOKEN_USES_FOR;
+                    }
+                }
+            }
         }
     }
 

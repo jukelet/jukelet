@@ -1286,6 +1286,8 @@ pub struct Node {
     left_playing: BTreeMap<ConfigKey, contain::LeftPlaying>,
     /// Whether the node shuts down: it makes no failed instance anew.
     shutting_down: bool,
+    /// The calls made with tokens that the audit trail does not have yet, by user, token and command.
+    token_uses: users::TokenUses,
     /// What the clients of the stream were last told about each output's playback.
     published: BTreeMap<ConfigKey, Option<Now>>,
     /// Each station's profiles as clients of the stream were last told them.
@@ -1631,6 +1633,7 @@ impl Node {
             restarts: BTreeMap::new(),
             left_playing: BTreeMap::new(),
             shutting_down: false,
+            token_uses: users::TokenUses::new(),
             published: BTreeMap::new(),
             published_profiles: BTreeMap::new(),
             published_volumes: BTreeMap::new(),
@@ -2792,6 +2795,7 @@ impl Node {
         }
         self.heed_sources();
         self.keep_history();
+        self.write_token_uses(false);
         match self.accounts_in.checked_sub(elapsed) {
             Some(left) if !left.is_zero() && !self.accounts_now => self.accounts_in = left,
             _ => self.read_accounts(),
@@ -3621,6 +3625,7 @@ impl Node {
     pub fn shut_down(&mut self) {
         self.shutting_down = true;
         self.keep_waiting_at_stop();
+        self.write_token_uses(true);
         self.step(Input::ShuttingDown);
         // The ends that shutting down wrote, and what came before them, go into the totals.
         self.fold_at_stop();
@@ -6220,7 +6225,18 @@ impl Node {
     #[must_use = "a change the trail could not record is answered as such"]
     pub(crate) fn audit(&mut self, caller: &Caller, what: Audited) -> Option<u64> {
         let (at, confidence) = self.stamp();
-        self.audit_stamped(caller, what, at, confidence, true)
+        self.audit_stamped(audit::who(caller), what, at, confidence, true)
+    }
+
+    /// [`Node::audit_saying`] for `who`, named without a caller.
+    pub(crate) fn audit_by(
+        &mut self,
+        who: jukelet_api::audit::Who,
+        what: Audited,
+        say: bool,
+    ) -> Option<u64> {
+        let (at, confidence) = self.stamp();
+        self.audit_stamped(who, what, at, confidence, say)
     }
 
     /// An entry of the audit trail of what `caller` did, as [`Node::audit`] writes it, for a batch that keeps it with
@@ -6255,19 +6271,19 @@ impl Node {
         say: bool,
     ) -> Option<u64> {
         let (at, confidence) = self.stamp();
-        self.audit_stamped(caller, what, at, confidence, say)
+        self.audit_stamped(audit::who(caller), what, at, confidence, say)
     }
 
     /// [`Node::audit`] at the time `at`, in milliseconds since 1970 in UTC, with no confidence.
     #[cfg(test)]
     fn audit_at(&mut self, caller: &Caller, what: Audited, at: u64) -> Option<u64> {
-        self.audit_stamped(caller, what, at, None, true)
+        self.audit_stamped(audit::who(caller), what, at, None, true)
     }
 
     /// [`Node::audit`] at the time `at` with its confidence.
     fn audit_stamped(
         &mut self,
-        caller: &Caller,
+        who: jukelet_api::audit::Who,
         what: Audited,
         at: u64,
         confidence: Option<Confidence>,
@@ -6276,7 +6292,7 @@ impl Node {
         let journaled = audit::Journaled {
             at,
             confidence,
-            who: audit::who(caller),
+            who,
             what,
         };
         let entry = serde_json::to_vec(&journaled).expect("an entry is written as JSON");

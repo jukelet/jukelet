@@ -110,8 +110,9 @@ node's. The user makes these signed in.
 
 `token.list` gives the caller's own tokens, or every user's to one that may administer the node; `token.revoke` ends
 one at once. A token ends when it expires, when it is revoked, and when its user is taken away; a new password or role
-leaves it. A user has 32 tokens at most. The audit trail has each token made and revoked, and each command a token
-calls, before the node checks it.
+leaves it. A user has 32 tokens at most. The audit trail has each token made and revoked, and the commands a token
+calls, refused ones too: one entry `token-used` for each token and command, with the number of calls since the first,
+written an hour after the first call, when the trail is read, and when the node stops.
 
 A stream opened with a token is closed within a minute once the token ends or is revoked, once its user is taken away,
 and once its user's role or acting profile changes: the program opens it again, and is sent what it may see now.

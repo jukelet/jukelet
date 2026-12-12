@@ -630,7 +630,8 @@ fn a_program_calls_with_its_token_as_its_user_and_each_command_is_traced() {
         (401, json!("token-not-valid"))
     );
 
-    // The trail has the token's making, without its secret, and every command it called, by the token.
+    // The trail has the token's making, without its secret, and every command it called, refused or not, by the token,
+    // with the number of its calls.
     let trail = query(at, &token, "audit.log").json();
     let entries = trail["entries"].as_array().unwrap();
     assert!(!trail.to_string().contains(&secret));
@@ -642,17 +643,21 @@ fn a_program_calls_with_its_token_as_its_user_and_each_command_is_traced() {
         made_entry["what"]["scopes"],
         json!(["read", "control", "administration"])
     );
-    let used: Vec<&Value> = (entries.iter())
+    let used: BTreeSet<(String, u64)> = (entries.iter())
         .filter(|entry| entry["what"]["kind"] == json!("token-used"))
-        .map(|entry| &entry["what"]["operation"])
+        .map(|entry| {
+            let operation = entry["what"]["operation"].as_str().unwrap().to_owned();
+            (operation, entry["what"]["calls"].as_u64().unwrap())
+        })
         .collect();
+    let once = |operation: &str| (operation.to_owned(), 1);
     assert_eq!(
         used,
-        [
-            &json!("playback.stop"),
-            &json!("user.create"),
-            &json!("token.make")
-        ]
+        BTreeSet::from([
+            once("playback.stop"),
+            once("user.create"),
+            once("token.make")
+        ])
     );
     let by_token = (entries.iter())
         .find(|entry| entry["what"]["kind"] == json!("token-used"))

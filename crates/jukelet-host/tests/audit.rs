@@ -26,6 +26,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 const RADIO: [&str; 5] = ["screens", "stories", "placements", "radio", "label"];
 
@@ -754,7 +755,7 @@ fn a_change_of_users_the_trail_cannot_record_is_not_made() {
 }
 
 #[test]
-fn a_token_the_trail_cannot_record_is_not_made_revoked_or_used() {
+fn a_token_the_trail_cannot_record_is_not_made_or_revoked_and_its_calls_wait() {
     let store = Refusing::default();
     let refusing = store.refusing.clone();
     let config = parse(HOUSEHOLD, "home.yaml").unwrap();
@@ -794,12 +795,25 @@ fn a_token_the_trail_cannot_record_is_not_made_revoked_or_used() {
     let revoke = serde_json::from_value(json!({ "name": "assistant" })).unwrap();
     not_audited(node.revoke_token(&ada, &revoke).unwrap_err());
     assert_eq!(users.tokens(None, 0).unwrap().len(), 1);
-    not_audited(node.token_used(&with_token, "playback.stop").unwrap_err());
-    // A caller without a token writes nothing for its commands.
-    node.token_used(&ada, "playback.stop").unwrap();
+    // A call made with a token is counted, and its entry waits until the trail takes it; a caller without a token
+    // writes nothing for its commands.
+    node.token_used(&with_token, "playback.stop");
+    node.token_used(&ada, "playback.stop");
+    let log_lines = |node: &mut Node| {
+        (node.take_log().into_iter())
+            .filter(|line| line.contains("an entry of the audit trail was not written"))
+            .count()
+    };
+    node.take_log();
+    assert_eq!(
+        said(&mut node).len(),
+        1,
+        "only the token's making is written"
+    );
+    assert_eq!(log_lines(&mut node), 1, "the failure is said once");
 
     refusing.set(false);
-    node.token_used(&with_token, "playback.stop").unwrap();
+    node.token_used(&with_token, "playback.stop");
     node.revoke_token(&ada, &revoke).unwrap();
     let written = said(&mut node);
     let by_ada = Who::User {
@@ -824,18 +838,95 @@ fn a_token_the_trail_cannot_record_is_not_made_revoked_or_used() {
                 }
             ),
             (
-                with_it,
-                Audited::TokenUsed {
-                    operation: "playback.stop".into()
-                }
-            ),
-            (
                 by_ada,
                 Audited::TokenRevoked {
                     user: "ada".into(),
                     name: "assistant".into()
                 }
             ),
+            (
+                with_it,
+                Audited::TokenUsed {
+                    operation: "playback.stop".into(),
+                    calls: 2,
+                    since: since(&written),
+                }
+            ),
+        ]
+    );
+}
+
+/// When the calls of the entry `token-used` in `written` began, as it says.
+fn since(written: &[(Who, Audited)]) -> String {
+    (written.iter())
+        .find_map(|(_, what)| match what {
+            Audited::TokenUsed { since, .. } => Some(since.clone()),
+            _ => None,
+        })
+        .expect("the trail has an entry token-used")
+}
+
+#[test]
+fn the_calls_of_a_token_are_written_once_an_hour_with_their_count() {
+    let mut node = managed("token-uses");
+    let users = Users::in_memory();
+    users.create_first("ada", PASSWORDS[0]).unwrap();
+    node.use_users(users.clone());
+    let ada = user("ada", Role::Administrator);
+    let make: jukelet_api::token::MakeToken =
+        serde_json::from_value(json!({ "name": "assistant", "scopes": ["control"] })).unwrap();
+    let made = node.make_token(&ada, &make).unwrap();
+    let carried = users.token(&made.secret, 0).unwrap().unwrap();
+    let with_token = ada
+        .clone()
+        .with_token(&carried.name, &carried.limit)
+        .unwrap();
+    let uses = |written: Vec<(Who, Audited)>| -> Vec<(String, u64)> {
+        (written.into_iter())
+            .filter_map(|(_, what)| match what {
+                Audited::TokenUsed {
+                    operation, calls, ..
+                } => Some((operation, calls)),
+                _ => None,
+            })
+            .collect()
+    };
+    let start = said(&mut node).len();
+
+    // A program that calls a command a thousand times, refused or not, writes one entry for it.
+    for _ in 0..1000 {
+        node.token_used(&with_token, "playback.stop");
+    }
+    for _ in 0..3 {
+        node.token_used(&with_token, "surface.press");
+    }
+    let written = said(&mut node);
+    assert_eq!(written.len(), start + 2);
+    assert_eq!(
+        uses(written),
+        [
+            ("playback.stop".to_owned(), 1000),
+            ("surface.press".to_owned(), 3)
+        ]
+    );
+
+    // Calls an hour apart are two entries; reading the trail in between is not needed.
+    for _ in 0..5 {
+        node.token_used(&with_token, "playback.stop");
+    }
+    node.advance(Duration::from_secs(59 * 60));
+    node.token_used(&with_token, "playback.stop");
+    node.advance(Duration::from_secs(60));
+    for _ in 0..4 {
+        node.token_used(&with_token, "playback.stop");
+    }
+    let written = said(&mut node);
+    assert_eq!(written.len(), start + 4);
+    assert_eq!(
+        uses(written)[2..],
+        [
+            ("playback.stop".to_owned(), 6),
+            ("playback.stop".to_owned(), 4)
         ]
     );
 }

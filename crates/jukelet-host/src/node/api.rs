@@ -1218,6 +1218,8 @@ impl Node {
     /// and with a token its administration scope). An entry the node cannot read is passed over and said in the log.
     pub fn audit_log(&mut self, caller: &Caller, query: &AuditLog) -> Result<Trail, Error> {
         crate::permissions::check::<AuditLog>(caller, None)?;
+        // The calls made with tokens are counted until they are written: whoever reads the trail reads them too.
+        self.write_token_uses(true);
         let from = query.after.map_or(1, |after| after.saturating_add(1));
         let read =
             (self.store.read(audit::JOURNAL, from, AUDITED_AT_ONCE)).map_err(|error| Error {
