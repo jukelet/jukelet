@@ -22,9 +22,10 @@
 //! Then it keeps the history as the household says (ADR 0017, F-STAT-5, NF-PRIV-1), each also on the node's thread:
 //!
 //! - **a step of trimming**: the node's clock on the year's last day, which keeps the last 90 days of its plays and the
-//!   last 180 of its totals, the node folds the year into its totals, which a trim waits for, and then trims the rest
-//!   a step at each tick, the plays and the totals of the days before; this measures every tick of the trim until it
-//!   is done;
+//!   last 180 of its totals, the node folds the year into its totals, which a trim waits for, and finds 1,200 days of
+//!   totals, each the largest record of a day: one that names a hundred items, artists and series. It then trims the
+//!   rest a step at each tick, the plays and the totals of the days before; this measures every tick of the trim until
+//!   it is done;
 //! - **a part of a deletion of a day**: `history.delete` of a day half-way through what is kept, part by part from
 //!   the start, each part reading as many entries as a part reads, with the day's totals;
 //! - **a part of a deletion of a whole history**: `history.delete` of what is left, part by part, with its totals;
@@ -43,6 +44,15 @@
 //! The run fails as well if the 95th percentile of a tick that folds exceeds the budget of press feedback. It reports
 //! how long `jukeletd history rebuild` takes to make the year's totals again, which runs only while no node does.
 //!
+//! Last it measures **what an hour of playing writes** to the state store, against the budget of state writes while
+//! playing: from noon on the year's last day, one profile or three at once, each two plays a minute, as a child who
+//! skips from one track to the next, after a morning of playing as long, so that the day's totals are as large as such
+//! a day makes them; once of a varied day and once of plays of more items, artists and series than a day names. A
+//! reader keeps SQLite's write-ahead log from being copied into the database during the hour, so that the log holds all
+//! the hour wrote: what the batches of the fold added to it, what the history's entries did, a batch each as the
+//! recorder writes them, and all of it; and, from the pages it holds, what copying it into the database writes there,
+//! as SQLite copies it each time it is a thousand frames long. These figures have no check.
+//!
 //! The run fails if the 95th percentile of one answer, or the longest step or part, exceeds the budget of press
 //! feedback for the Full variant, which a press waiting behind it would spend. The purge has no such budget: the node
 //! purges only when nothing sounds and no key moved for 30 seconds, and the table says how long a press that came then
@@ -56,8 +66,9 @@
 
 use jukelet_api::history::Delete;
 use jukelet_api::history::{List, Listened};
-use jukelet_core::history::Folded;
-use jukelet_core::storage::{Store, Write};
+use jukelet_core::history::{Count, Day, Folded, Other};
+use jukelet_core::storage::{Entry as Stored, Purge, Record, Store, StoreError, Write};
+use jukelet_core::time::Date;
 use jukelet_domain::id::{ConfigKey, Slug};
 use jukelet_host::caller::Caller;
 use jukelet_host::clock::{Clock, WallClock};
@@ -71,8 +82,11 @@ use jukelet_plugin_api::source::Source;
 use jukelet_plugin_api::surface::Surface;
 use jukelet_plugin_simulators::SimulatedOutput;
 use serde_json::json;
-use std::path::Path;
+use std::cell::Cell;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 /// Press feedback of the Full variant, 95th percentile.
@@ -347,10 +361,11 @@ fn keeping(folder: &Path, config: &jukelet_host::config::Config, kept: &mut Kept
         synchronised: true,
     })));
     // The fold goes first, which the other measures time.
-    let reader = SqliteStore::open(folder.join("state.db")).expect("the store opens again");
+    let mut reader = SqliteStore::open(folder.join("state.db")).expect("the store opens again");
     while !(folded(&reader, "mia") && folded(&reader, "leo")) {
         node.advance(TICK);
     }
+    full_days(&mut reader, "mia");
     let mut trimmed = None;
     let mut ticks = 0;
     while trimmed.is_none() {
@@ -386,6 +401,67 @@ fn keeping(folder: &Path, config: &jukelet_host::config::Config, kept: &mut Kept
     let purged = (node.take_log().into_iter())
         .any(|line| line.contains("is purged from the state database"));
     assert!(purged, "the idle node purges what was deleted");
+}
+
+/// How many days of Mia's totals the keeping of history finds, each a day's record of the most it names, up to the
+/// year's last day: more than the trim erases at once.
+const FULL_DAYS: i32 = 1_200;
+
+/// The totals of a day that names the most a day names, a hundred items, artists and series each, with the plays of
+/// others besides: the largest record of a day.
+fn full_day() -> Day {
+    let count = |number: u64| Count {
+        plays: 10 + number % 90,
+        heard_ms: 1_000_000 + number * 7_919,
+    };
+    let items = (0..100_u64)
+        .map(|number| (format!("itm_{number:0>26}").parse().unwrap(), count(number)))
+        .collect();
+    let artists = (0..100_u64)
+        .map(|number| {
+            (
+                format!("itm_{:0>26}", 1_000 + number).parse().unwrap(),
+                count(number),
+            )
+        })
+        .collect();
+    let series = (0..100_u64)
+        .map(|number| {
+            (
+                format!("a-series-of-stories-{number}").parse().unwrap(),
+                count(number),
+            )
+        })
+        .collect();
+    Day {
+        version: 1,
+        all: count(1_000),
+        items,
+        artists,
+        series,
+        other: Other {
+            items: count(7),
+            artists: count(8),
+            series: count(9),
+        },
+    }
+}
+
+/// Puts the totals of a day that names the most into `profile`'s history for each of the [`FULL_DAYS`] days up to the
+/// year's last day, over those the fold made.
+fn full_days(reader: &mut SqliteStore, profile: &str) {
+    let last: Date = date(DAYS - 1).parse().unwrap();
+    let value = serde_json::to_vec(&full_day()).unwrap();
+    let days: Vec<Write> = (last.days() - FULL_DAYS + 1..=last.days())
+        .map(|day| Write::Put {
+            collection: format!("history-totals/{profile}"),
+            key: Date::from_days(day).to_string(),
+            value: value.clone(),
+        })
+        .collect();
+    for chunk in days.chunks(100) {
+        reader.apply(chunk.to_vec()).unwrap();
+    }
 }
 
 /// A clock that says the same time for ever.
@@ -496,6 +572,294 @@ fn minutes(node: &mut Node, reader: &mut SqliteStore) -> Vec<Duration> {
         }
     }
     ticks
+}
+
+/// The profiles that play at once in the measure of what the totals write, and how many plays each starts a minute, as
+/// a child does who skips from one track to the next.
+const PLAYERS: [&str; 3] = ["mia", "leo", "ida"];
+const PLAYS_A_MINUTE: u64 = 2;
+/// How many minutes each has played before the hour measured: from 08:00 to noon.
+const MORNING: u64 = 240;
+/// How many frames SQLite's write-ahead log takes before a commit copies it into the database: its default.
+const CHECKPOINT_FRAMES: usize = 1_000;
+
+/// How varied a day's plays are: of how many items, artists and series.
+#[derive(Clone, Copy)]
+struct Variety {
+    name: &'static str,
+    items: u64,
+    artists: u64,
+    series: u64,
+}
+
+const VARIED: Variety = Variety {
+    name: "a varied day",
+    items: 120,
+    artists: 40,
+    series: 15,
+};
+const THE_MOST: Variety = Variety {
+    name: "the most a day names",
+    items: 300,
+    artists: 300,
+    series: 300,
+};
+
+/// The start and the end of the `number`th play of the `player`th profile, `profile`, at `at` on `today`: an item,
+/// artist and series of `variety`, heard for 25 seconds.
+fn played(
+    player: usize,
+    profile: &str,
+    number: u64,
+    at: u64,
+    today: &str,
+    variety: Variety,
+) -> [Vec<u8>; 2] {
+    let session = format!("ses_{:0>26}", player as u64 * 1_000_000 + number);
+    let item = number * 7 % variety.items;
+    let start = json!({
+        "version": 1,
+        "session": session,
+        "at": at,
+        "confidence": "trusted",
+        "date": today,
+        "entry": "started",
+        "item": format!("itm_{item:0>26}"),
+        "artist": format!("itm_{:0>26}", 1_000 + item % variety.artists),
+        "series": format!("a-series-of-stories-{}", item % variety.series),
+        "title": format!("Track {item}"),
+        "owner": profile,
+        "output": "tab",
+        "station": "hall",
+        "origin": "device",
+    });
+    let end = json!({
+        "version": 1,
+        "session": session,
+        "at": at + 25_000,
+        "confidence": "trusted",
+        "entry": "ended",
+        "heard-ms": 25_000,
+        "finished": false,
+    });
+    [
+        serde_json::to_vec(&start).unwrap(),
+        serde_json::to_vec(&end).unwrap(),
+    ]
+}
+
+/// What the batches of the fold wrote.
+#[derive(Clone, Copy, Default)]
+struct Writes {
+    batches: u64,
+    /// The bytes of the keys and values of the records they put.
+    records: u64,
+    /// The largest record of a day's totals among them.
+    largest: u64,
+    /// The bytes they added to the write-ahead log.
+    logged: u64,
+}
+
+/// The node's state store, which counts what the batches of the fold write: those that put the record of a fold. A
+/// reader of the measure keeps the write-ahead log from being copied into the database meanwhile, so that each batch
+/// adds what it writes to its end.
+struct Counted {
+    store: SqliteStore,
+    log: PathBuf,
+    fold: Rc<Cell<Writes>>,
+}
+
+impl Store for Counted {
+    fn get(&self, collection: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.store.get(collection, key)
+    }
+    fn scan(&self, collection: &str, from: &str, limit: usize) -> Result<Vec<Record>, StoreError> {
+        self.store.scan(collection, from, limit)
+    }
+    fn read(&self, journal: &str, from: u64, limit: usize) -> Result<Vec<Stored>, StoreError> {
+        self.store.read(journal, from, limit)
+    }
+    fn last(&self, journal: &str) -> Result<u64, StoreError> {
+        self.store.last(journal)
+    }
+    fn purge(&mut self) -> Result<Purge, StoreError> {
+        self.store.purge()
+    }
+    fn size(&self) -> Result<Option<u64>, StoreError> {
+        self.store.size()
+    }
+    fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
+        let folds = (batch.iter()).any(|write| {
+            matches!(write, Write::Put { collection, .. } if collection == "history-folded")
+        });
+        if !folds {
+            return self.store.apply(batch);
+        }
+        let mut writes = self.fold.get();
+        for write in &batch {
+            if let Write::Put {
+                collection,
+                key,
+                value,
+            } = write
+            {
+                writes.records += (key.len() + value.len()) as u64;
+                if collection.starts_with("history-totals/") {
+                    writes.largest = writes.largest.max(value.len() as u64);
+                }
+            }
+        }
+        let before = logged(&self.log);
+        let applied = self.store.apply(batch);
+        let added = logged(&self.log) - before;
+        assert!(added > 0, "the write-ahead log grows with each batch");
+        writes.batches += 1;
+        writes.logged += added;
+        self.fold.set(writes);
+        applied
+    }
+}
+
+/// The size of the write-ahead log `log`.
+fn logged(log: &Path) -> u64 {
+    std::fs::metadata(log).map_or(0, |log| log.len())
+}
+
+/// The bytes that copying the write-ahead log `log` into the database writes there, as SQLite copies it once a commit
+/// leaves it [`CHECKPOINT_FRAMES`] frames long: each page of the database it holds once a copy, and those of the
+/// frames after the last copy as well, which a later one writes.
+fn copied(log: &Path) -> u64 {
+    let bytes = std::fs::read(log).unwrap();
+    let page = u32::from_be_bytes(bytes[8..12].try_into().unwrap()) as usize;
+    let (mut copied, mut pages, mut frames, mut at) = (0, BTreeSet::new(), 0, 32);
+    while at + 24 + page <= bytes.len() {
+        let number = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+        let commit = u32::from_be_bytes(bytes[at + 4..at + 8].try_into().unwrap()) != 0;
+        pages.insert(number);
+        frames += 1;
+        at += 24 + page;
+        if commit && frames >= CHECKPOINT_FRAMES {
+            copied += pages.len() * page;
+            pages.clear();
+            frames = 0;
+        }
+    }
+    (copied + pages.len() * page) as u64
+}
+
+/// What an hour of playing wrote to the state store.
+struct Hour {
+    fold: Writes,
+    /// The bytes that the entries of the history, a batch each as the recorder writes them, added to the log.
+    entries: u64,
+    /// The bytes that the hour added to the log, all told.
+    logged: u64,
+    /// The bytes that copying the log into the database writes there.
+    copied: u64,
+}
+
+/// An hour of playing over a new database file in `folder`, noon to one on the year's last day: `players` profiles,
+/// each [`PLAYS_A_MINUTE`] plays a minute of `variety`, after they played so all morning; the node folds their
+/// histories as it does while it runs.
+fn an_hour(folder: &Path, variety: Variety, players: usize) -> Hour {
+    let _ = std::fs::remove_dir_all(folder);
+    std::fs::create_dir_all(folder).unwrap();
+    let database = folder.join("state.db");
+    let log = folder.join("state.db-wal");
+    let today = date(DAYS - 1);
+    let noon = NEW_YEAR + (DAYS - 1) * DAY_MS + DAY_MS / 2;
+    let profiles = &PLAYERS[..players];
+    let mut store = SqliteStore::open(&database).expect("the store opens");
+    for (player, profile) in profiles.iter().enumerate() {
+        let morning = (0..MORNING * PLAYS_A_MINUTE)
+            .flat_map(|number| {
+                let at = noon - MORNING * 60_000 + number * 60_000 / PLAYS_A_MINUTE;
+                played(player, profile, number, at, &today, variety)
+            })
+            .collect();
+        keep(&mut store, profile, morning);
+        let named = Write::Put {
+            collection: "history-profiles".into(),
+            key: (*profile).into(),
+            value: Vec::new(),
+        };
+        store.apply(vec![named]).unwrap();
+    }
+    drop(store);
+    let fold = Rc::new(Cell::new(Writes::default()));
+    let counted = Counted {
+        store: SqliteStore::open(&database).expect("the store opens"),
+        log: log.clone(),
+        fold: fold.clone(),
+    };
+    let home = HOME.replace(
+        "  leo: { name: Leo, home: home }\n",
+        "  leo: { name: Leo, home: home }\n  ida: { name: Ida, home: home }\n",
+    );
+    let config = parse(&home, "home.yaml").expect("the document is valid");
+    let mut node = Node::start_keeping(
+        &folder.join("node"),
+        Box::new(counted),
+        &config,
+        &Plugged,
+        None,
+    )
+    .expect("the node starts");
+    node.use_clock(Box::new(Stopped(WallClock {
+        unix_ms: noon,
+        synchronised: true,
+    })));
+    let mut reader = SqliteStore::open(&database).expect("the store opens again");
+    let mut ticks = 0;
+    while !profiles.iter().all(|profile| folded(&reader, profile)) {
+        assert!(ticks < 1_000, "the node folds the morning");
+        ticks += 1;
+        node.advance(TICK);
+    }
+    for _ in 0..100 {
+        node.advance(TICK);
+    }
+
+    let pin = rusqlite::Connection::open(&database).unwrap();
+    let busy: i64 = pin
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(busy, 0, "the log is copied and emptied");
+    pin.execute_batch("BEGIN").unwrap();
+    let _: i64 = pin
+        .query_row("SELECT count(*) FROM journals", [], |row| row.get(0))
+        .unwrap();
+    fold.set(Writes::default());
+    let mut entries = 0;
+    let first = MORNING * PLAYS_A_MINUTE;
+    for minute in 0..60 {
+        for (player, profile) in profiles.iter().enumerate() {
+            for number in first + minute * PLAYS_A_MINUTE..first + (minute + 1) * PLAYS_A_MINUTE {
+                let at = noon + number * 60_000 / PLAYS_A_MINUTE - MORNING * 60_000;
+                for entry in played(player, profile, number, at, &today, variety) {
+                    let before = logged(&log);
+                    let journal = format!("history/{profile}");
+                    reader
+                        .apply(vec![Write::Append { journal, entry }])
+                        .unwrap();
+                    entries += logged(&log) - before;
+                }
+            }
+        }
+        node.advance(MINUTE - TICK * (players as u32 + 1));
+        for _ in 0..=players {
+            node.advance(TICK);
+        }
+    }
+    let hour = Hour {
+        fold: fold.get(),
+        entries,
+        logged: logged(&log),
+        copied: copied(&log),
+    };
+    drop(node);
+    drop(pin);
+    hour
 }
 
 fn percentile(samples: &[Duration], percent: usize) -> Duration {
@@ -641,7 +1005,9 @@ fn main() -> ExitCode {
         );
     }
     println!(
-        "\nKeeping the history, {ROUNDS} times over a new database file of the year: {}; in milliseconds.\n",
+        "\nKeeping the history, {ROUNDS} times over a new database file of the year with {FULL_DAYS} days of totals, \
+         each a record of {:.1} kB: {}; in milliseconds.\n",
+        serde_json::to_vec(&full_day()).unwrap().len() as f64 / 1_000.0,
         kept.trimmed
     );
     println!("| Step | Steps | p50 | p95 | max | Budget (p95) |");
@@ -673,6 +1039,32 @@ fn main() -> ExitCode {
         ms(percentile(&kept.purges, 95)),
         ms(*kept.purges.last().unwrap()),
     );
+
+    println!(
+        "\nWhat an hour of playing writes to the state store, noon to one, after a morning of playing as long: each \
+         profile {PLAYS_A_MINUTE} plays a minute, skipping; in kB.\n"
+    );
+    println!(
+        "| Day | Profiles | Batches of the fold | Largest day's record | The fold's records | The fold, logged | \
+         The entries, logged | All logged | Copied into the database | All told |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|---|");
+    let kb = |bytes: u64| bytes as f64 / 1_000.0;
+    for (variety, players) in [(VARIED, 1), (THE_MOST, 1), (THE_MOST, 3)] {
+        let hour = an_hour(&folder.join("an-hour"), variety, players);
+        println!(
+            "| {} | {players} | {} | {:.1} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} | {:.0} |",
+            variety.name,
+            hour.fold.batches,
+            kb(hour.fold.largest),
+            kb(hour.fold.records),
+            kb(hour.fold.logged),
+            kb(hour.entries),
+            kb(hour.logged),
+            kb(hour.copied),
+            kb(hour.logged + hour.copied),
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&folder);
     if over {
