@@ -158,7 +158,7 @@ pub enum InstanceKind {
 pub struct RestartPlugin {
     pub kind: InstanceKind,
     pub name: String,
-    /// The station of a surface; none for a source or an output.
+    /// The station of a surface; none for a source, an output or an integration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub station: Option<ConfigKey>,

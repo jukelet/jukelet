@@ -10,7 +10,7 @@ does, the trail says who asked for a change and what it changed.
 | The configuration was changed | Something was changed in the WebUI or through the API. The entry names each setting changed, not the value it was given. |
 | The change was not made after all | A change of the configuration or of the users was written to the trail and could then not be put into effect; it stayed as it was. |
 | The notice of a replaced database was removed | Someone removed the notice that the node had replaced its damaged state database. The entry is written first; if the node cannot then delete the notice, a further entry says it was not removed after all. |
-| A music source, a speaker or a button panel was tried again | Someone had a part of the node that had stopped working tried again. The entry names the part, not what went wrong with it. |
+| A music source, a speaker, a button panel or a link to another system was tried again | Someone had a part of the node that had stopped working tried again. The entry names the part, not what went wrong with it. |
 | An account was signed in or out | An account of a source, such as a music service, was signed in or signed out. |
 | A setup code was made | The node had no user: at a start before it was set up, or after all its users were taken away. Whoever enters the code makes its first administrator. |
 | A new setup code was made | The code was entered wrong five times, which made it void, and the node made a new one in its place. |

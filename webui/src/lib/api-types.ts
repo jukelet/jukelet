@@ -1941,7 +1941,7 @@ export interface components {
         PluginRestart: {
             kind: components["schemas"]["InstanceKind"];
             name: string;
-            /** @description The station of a surface; none for a source or an output. */
+            /** @description The station of a surface; none for a source, an output or an integration. */
             station?: string | null;
         };
         /** @description `surface.press`: a key of a surface was pressed. */
