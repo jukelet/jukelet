@@ -39,7 +39,8 @@ pub struct Now {
     pub title: String,
     pub state: State,
     /// The profile that owns the session: the one that was active on the station when it started (F-SES-1). A private
-    /// profile reads `private` to a caller that may not see it (F-PRF-3, C-04).
+    /// profile reads `private` to a caller that may not see it (F-PRF-3, C-04), and so does one that the household no
+    /// longer has, which may have been private.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
     pub owner: Option<ConfigKey>,

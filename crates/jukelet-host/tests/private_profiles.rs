@@ -23,19 +23,26 @@ fn key(text: &str) -> ConfigKey {
 
 /// The common household with Mia, whom the station offers, and Dad's private profile, which no station offers.
 fn home() -> Household {
-    let document = HOUSEHOLD
+    household(&document(true))
+}
+
+/// The document of [`home`], with Dad's profile or without it.
+fn document(with_dad: bool) -> String {
+    let dad = match with_dad {
+        true => "  dad: { name: Dad, home: stories, visibility: private }\n",
+        false => "",
+    };
+    HOUSEHOLD
         .replacen(
             "  family: { name: Rodzina, home: stories }\n",
-            "  family: { name: Rodzina, home: stories }\n  mia: { name: Mia, home: stories }\n  \
-               dad: { name: Dad, home: stories, visibility: private }\n",
+            &format!("  family: {{ name: Rodzina, home: stories }}\n  mia: {{ name: Mia, home: stories }}\n{dad}"),
             1,
         )
         .replacen(
             "    default-profile: family\n",
             "    default-profile: family\n    selectable-profiles: [family, mia]\n",
             1,
-        );
-    household(&document)
+        )
 }
 
 /// A member whose own private profiles are `own`, permitted no profile.
@@ -242,4 +249,44 @@ fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
         let found = home.node.search(&caller, &search(None)).unwrap();
         assert_eq!(found.profile, key("dad"));
     }
+}
+
+/// A private profile's session plays on after the configuration lost the profile. Its owner is then a key that nothing
+/// says was not private, and it is not named to a caller that may not see private profiles.
+#[test]
+fn the_owner_of_a_session_whose_profile_is_gone_is_not_named() {
+    let mut home = home();
+    let dad = SwitchProfile {
+        station: key("demo"),
+        profile: key("dad"),
+    };
+    home.node.switch_profile(&Caller::local(), &dad).unwrap();
+    // The radio, on Dad's home.
+    home.press(0, 1);
+    let without = jukelet_host::config::parse(&document(false), "home.yaml").unwrap();
+    home.node.apply(&without, &home.plugins).expect("reloaded");
+    let station = Profile {
+        station: key("demo"),
+    };
+    let active = home.node.station_profile(&Caller::local(), &station);
+    assert_eq!(
+        active.unwrap().active.key,
+        key("family"),
+        "the station left the profile"
+    );
+    let output = NowPlaying {
+        output: key("browser/tab"),
+    };
+    let owner = |caller: &Caller| {
+        let playing = home.node.now_playing(caller, &output).unwrap();
+        let now = playing.now.expect("the radio plays on");
+        assert_eq!(now.title, "Trójka");
+        now.owner
+    };
+    for caller in [member(&[]), member(&["mia"])] {
+        assert_eq!(owner(&caller), Some(key("private")));
+    }
+    // A caller that may see every profile, or whose own it was, is told the key, as before.
+    assert_eq!(owner(&Caller::local()), Some(key("dad")));
+    assert_eq!(owner(&member(&["dad"])), Some(key("dad")));
 }
