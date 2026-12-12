@@ -41,10 +41,11 @@ The state folder is readable by the node's account only, hence `sudo -u jukelet`
 the node that applies it.
 
 An editor of YAML that knows JSON Schema, as VS Code with its YAML extension, checks and completes a file with the
-schema: save what `jukelet config schema --node …` prints and name the file in the editor's settings. The node's
-schema is the one that counts where `jukelet` and the node are of different versions, and `jukelet` says so when they
-are. Write times of day in quotes, as `"20:00"`: an editor that reads YAML 1.1 takes `20:00` without them for a
-number.
+schema: save what `jukelet config schema --node …` prints and name the file in the editor's settings. The schema
+describes the configuration as the node merges it from all its layers, so an editor flags a file that writes only
+part of an entity, as one that overrides a single field, though the node takes it. The node's schema is the one that
+counts where `jukelet` and the node are of different versions, and `jukelet` says so when they are. Write times of
+day in quotes, as `"20:00"`: an editor that reads YAML 1.1 takes `20:00` without them for a number.
 
 ## Packs
 
