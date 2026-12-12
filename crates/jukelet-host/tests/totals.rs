@@ -1,0 +1,316 @@
+//! The totals of each profile's history and its day index (ADR 0017, F-STAT-3, NF-REL-2): the node folds its
+//! histories at the start, every minute and as it shuts down, a bounded step at a tick, and keeps the totals with the
+//! record of how far they go in one batch, so that each entry counts once; `history.list` begins a period where the
+//! day index says, with the same plays; a rebuild makes the totals again from the history.
+
+mod common;
+
+use common::*;
+use jukelet_core::history::{self as recorded, Day, Entry, Folded};
+use jukelet_core::storage::{
+    Entry as Stored, MemoryStore, Purge, Record, Store, StoreError, Write,
+};
+use jukelet_core::time::Date;
+use jukelet_host::config::parse;
+use jukelet_host::node::Node;
+use serde_json::{Value as Json, json};
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
+
+/// Mia and Leo; the household's history is on.
+const HOME: &str = r#"
+schema: 1
+household: { history: true }
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  hall:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+    selectable-profiles: [mia, leo]
+profiles:
+  mia: { name: Mia, home: stories }
+  leo: { name: Leo, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 }, icon: { emoji: "🚒" } }
+"#;
+
+const TICK: Duration = Duration::from_millis(20);
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// A store the test shares with the node: it reads what the node kept, and may have the store refuse the batches of the
+/// fold.
+#[derive(Clone, Default)]
+struct Watched {
+    kept: Rc<RefCell<MemoryStore>>,
+    refusing: Rc<Cell<bool>>,
+}
+
+impl Store for Watched {
+    fn get(&self, collection: &str, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        self.kept.borrow().get(collection, key)
+    }
+    fn scan(&self, collection: &str, from: &str, limit: usize) -> Result<Vec<Record>, StoreError> {
+        self.kept.borrow().scan(collection, from, limit)
+    }
+    fn read(&self, journal: &str, from: u64, limit: usize) -> Result<Vec<Stored>, StoreError> {
+        self.kept.borrow().read(journal, from, limit)
+    }
+    fn last(&self, journal: &str) -> Result<u64, StoreError> {
+        self.kept.borrow().last(journal)
+    }
+    fn purge(&mut self) -> Result<Purge, StoreError> {
+        self.kept.borrow_mut().purge()
+    }
+    fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
+        let folds = |write: &Write| matches!(write, Write::Put { collection, .. } if collection == "history-folded");
+        if self.refusing.get() && batch.iter().any(folds) {
+            return Err(StoreError::Failed("the disk is full".into()));
+        }
+        self.kept.borrow_mut().apply(batch)
+    }
+}
+
+impl Watched {
+    /// Appends `entries` to the history of `profile`, as the recorder does.
+    fn record(&self, profile: &str, entries: &[Json]) {
+        let batch = (entries.iter())
+            .map(|entry| Write::Append {
+                journal: format!("history/{profile}"),
+                entry: match entry {
+                    Json::String(raw) => raw.as_bytes().to_vec(),
+                    entry => serde_json::to_vec(entry).unwrap(),
+                },
+            })
+            .collect();
+        self.kept.borrow_mut().apply(batch).unwrap();
+    }
+
+    /// The record of the fold of `profile`'s history.
+    fn folded(&self, profile: &str) -> Option<Folded> {
+        let kept = self.get("history-folded", profile).unwrap()?;
+        Some(serde_json::from_slice(&kept).unwrap())
+    }
+
+    /// The totals of `profile`'s history, by date.
+    fn totals(&self, profile: &str) -> BTreeMap<Date, Day> {
+        (self
+            .scan(&format!("history-totals/{profile}"), "", 10_000)
+            .unwrap())
+        .into_iter()
+        .map(|record| {
+            (
+                record.key.parse().unwrap(),
+                serde_json::from_slice(&record.value).unwrap(),
+            )
+        })
+        .collect()
+    }
+
+    /// The day index of `profile`'s history, as its keys and values.
+    fn index(&self, profile: &str) -> Vec<(String, String)> {
+        (self
+            .scan(&format!("history-days/{profile}"), "", 10_000)
+            .unwrap())
+        .into_iter()
+        .map(|record| (record.key, String::from_utf8(record.value).unwrap()))
+        .collect()
+    }
+
+    /// The totals that a fold of the whole of `profile`'s history at once gives, with its record.
+    fn folded_at_once(&self, profile: &str) -> (Folded, BTreeMap<Date, Day>) {
+        let journal = format!("history/{profile}");
+        let read = self.read(&journal, 1, usize::MAX).unwrap();
+        let entries: Vec<(u64, Entry)> = (read.iter())
+            .filter_map(|stored| {
+                Some((stored.position, serde_json::from_slice(&stored.entry).ok()?))
+            })
+            .collect();
+        let (mut folded, mut days) = (Folded::default(), BTreeMap::new());
+        recorded::fold(
+            &mut folded,
+            &mut days,
+            &entries,
+            self.last(&journal).unwrap(),
+        );
+        (folded, days)
+    }
+}
+
+fn session(number: u64) -> String {
+    format!("ses_{number:0>26}")
+}
+
+fn started(number: u64, output: &str, date: Option<&str>) -> Json {
+    let mut entry = json!({
+        "version": 1,
+        "session": session(number),
+        "at": 1_796_299_200_000_u64 + number * 1_000,
+        "confidence": "trusted",
+        "entry": "started",
+        "item": format!("itm_{:0>26}", number % 5),
+        "title": format!("Song {number}"),
+        "owner": "mia",
+        "output": output,
+        "station": "hall",
+        "origin": "device",
+    });
+    if let Some(date) = date {
+        entry["date"] = json!(date);
+    }
+    entry
+}
+
+fn ended(number: u64, heard_ms: u64) -> Json {
+    json!({
+        "version": 1,
+        "session": session(number),
+        "entry": "ended",
+        "heard-ms": heard_ms,
+        "finished": false,
+    })
+}
+
+/// The plays `from` to `to`, each its start and its end, on the household date `date`.
+fn plays(from: u64, to: u64, date: &str) -> Vec<Json> {
+    (from..=to)
+        .flat_map(|number| [started(number, "tab", Some(date)), ended(number, number)])
+        .collect()
+}
+
+/// A minute of running, and the ticks after it at which the node folds the histories of Leo, Mia and the household,
+/// one a tick.
+fn a_minute(node: &mut Node) {
+    node.advance(MINUTE);
+    for _ in 0..3 {
+        node.advance(TICK);
+    }
+}
+
+/// A node of [`HOME`] that keeps its state in `store`.
+fn node_on(name: &str, store: &Watched) -> Node {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("totals")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let config = parse(HOME, "home.yaml").unwrap();
+    Node::start_keeping(
+        &folder,
+        Box::new(store.clone()),
+        &config,
+        &Simulators::default(),
+        None,
+    )
+    .expect("the node starts")
+}
+
+/// The node folds at its start a step of a thousand entries, and a step at each tick until the history is folded;
+/// then every minute what was recorded since, and as it shuts down what was recorded after that. The totals are those
+/// that a fold of the whole history at once gives.
+#[test]
+fn the_node_folds_at_its_start_every_minute_and_as_it_shuts_down() {
+    let store = Watched::default();
+    store.record("mia", &plays(1, 1_200, "2026-12-03"));
+    store.record("leo", &plays(1, 3, "2026-12-03"));
+    let mut node = node_on("schedule", &store);
+    assert_eq!(store.folded("leo").map(|folded| folded.position), Some(6));
+    assert_eq!(store.folded("mia"), None, "one history a tick");
+    node.advance(TICK);
+    assert_eq!(
+        store.folded("mia").map(|folded| folded.position),
+        Some(1_000)
+    );
+    node.advance(TICK);
+    assert_eq!(
+        store.folded("mia").map(|folded| folded.position),
+        Some(2_000)
+    );
+    node.advance(TICK);
+    assert_eq!(
+        store.folded("mia").map(|folded| folded.position),
+        Some(2_400)
+    );
+    let (whole, days) = store.folded_at_once("mia");
+    assert_eq!(store.totals("mia"), days);
+    assert_eq!(store.folded("mia"), Some(whole));
+    assert_eq!(days[&"2026-12-03".parse().unwrap()].all.plays, 1_200);
+
+    // What is recorded afterwards waits for the next minute.
+    store.record("mia", &plays(1_201, 1_210, "2026-12-04"));
+    node.advance(MINUTE / 2);
+    for _ in 0..3 {
+        node.advance(TICK);
+    }
+    assert_eq!(
+        store.folded("mia").map(|folded| folded.position),
+        Some(2_400)
+    );
+    node.advance(MINUTE / 2);
+    for _ in 0..3 {
+        node.advance(TICK);
+    }
+    assert_eq!(
+        store.folded("mia").map(|folded| folded.position),
+        Some(2_420)
+    );
+    // And what is recorded after that is folded as the node shuts down: here, a start whose end is not recorded yet.
+    store.record("mia", &[started(1_211, "tab", Some("2026-12-04"))]);
+    node.shut_down();
+    let folded = store.folded("mia").unwrap();
+    assert_eq!(folded.position, 2_421);
+    assert_eq!(folded.open.len(), 1, "its end may come at the next start");
+    let (_, days) = store.folded_at_once("mia");
+    assert_eq!(store.totals("mia"), days);
+    assert_eq!(
+        store.index("mia"),
+        [
+            ("2026-12-03".to_owned(), "1".to_owned()),
+            ("2026-12-04".to_owned(), "2401".to_owned())
+        ]
+    );
+    assert!(node.take_log().iter().all(|line| !line.contains("total")));
+}
+
+/// A fold whose batch the store does not take changes nothing, and the log says so once; once the store takes it
+/// again, the fold reads the same entries again, and each counts once.
+#[test]
+fn a_fold_the_store_did_not_keep_is_made_again_once() {
+    let store = Watched::default();
+    store.record("mia", &plays(1, 10, "2026-12-03"));
+    let mut node = node_on("not-kept", &store);
+    node.advance(TICK);
+    let _ = node.take_log();
+    store.record("mia", &plays(11, 20, "2026-12-03"));
+    store.refusing.set(true);
+    a_minute(&mut node);
+    a_minute(&mut node);
+    assert_eq!(store.folded("mia").map(|folded| folded.position), Some(20));
+    let said = node.take_log();
+    let failed: Vec<&String> = (said.iter())
+        .filter(|line| line.contains("totals of the history of mia cannot be made now"))
+        .collect();
+    assert_eq!(failed.len(), 1, "{said:?}");
+    assert!(failed[0].contains("the disk is full"), "{said:?}");
+
+    store.refusing.set(false);
+    a_minute(&mut node);
+    assert_eq!(store.folded("mia").map(|folded| folded.position), Some(40));
+    let (_, days) = store.folded_at_once("mia");
+    assert_eq!(store.totals("mia"), days);
+    assert_eq!(days[&"2026-12-03".parse().unwrap()].all.plays, 20);
+    assert!(
+        (node.take_log().iter())
+            .any(|line| line == "the totals of the history of mia are made again")
+    );
+}

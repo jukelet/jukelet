@@ -1,0 +1,284 @@
+//! The totals of each profile's history and its day index (ADR 0017, F-STAT-3, NF-REL-2), made by the core's fold
+//! through the storage port, so that every host makes them alike, the browser's demo in memory too.
+//!
+//! A fold reads a profile's journal after the position its record in [`FOLDED`] names, at most a bounded number of
+//! entries, and keeps in one batch the totals of the days it changed ([`totals`], a record a day), the first position
+//! of each date's starts and the positions of the starts without a date ([`days`]), and its record with the position of
+//! the last entry it read. A batch the store does not take changes nothing, and the next fold reads the same entries
+//! again: so an entry counts once in the totals, whatever stops the node, and an entry at or before the record's
+//! position is in them.
+
+use jukelet_core::history::{self as recorded, Day, Entry, Folded, TOTALS_VERSION};
+use jukelet_core::storage::{Store, StoreError, Write};
+use jukelet_core::time::Date;
+use jukelet_domain::id::ConfigKey;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::time::Duration;
+
+/// The collection of the records of the folds, by profile.
+pub(crate) const FOLDED: &str = "history-folded";
+
+/// How many entries of the histories a fold reads at most at one tick of the node, so that a press waits little for it
+/// however far behind the totals are.
+pub(crate) const FOLD_AT_ONCE: u64 = 1_000;
+
+/// The keys of the day index that name a start without a date, before its position.
+const UNDATED: &str = "undated/";
+
+/// The collection of the totals of `profile`'s history: a record a household date, keyed by the date as ISO 8601
+/// writes it.
+pub(crate) fn totals(profile: &ConfigKey) -> String {
+    format!("history-totals/{profile}")
+}
+
+/// The collection of the day index of `profile`'s history: the first position of the starts of each household date,
+/// keyed by the date, and a record keyed `undated/` and the position, in twenty digits, for each start without one.
+pub(crate) fn days(profile: &ConfigKey) -> String {
+    format!("history-days/{profile}")
+}
+
+/// The key of the day index for the start without a date at `position`.
+fn undated(position: u64) -> String {
+    format!("{UNDATED}{position:020}")
+}
+
+/// Why a profile's totals cannot be made now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotFolded {
+    /// The store failed.
+    Store(StoreError),
+    /// A record of the fold or of the totals cannot be read, or is of a form this node does not know: the totals are
+    /// not made on top of it, which would count again what it holds or lose it.
+    Unreadable(String),
+}
+
+impl fmt::Display for NotFolded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Store(error) => write!(f, "{error}"),
+            Self::Unreadable(what) => write!(f, "{what}"),
+        }
+    }
+}
+
+impl From<StoreError> for NotFolded {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+/// Reads the record of `profile`'s fold: none before the first fold.
+pub(crate) fn folded(store: &dyn Store, profile: &ConfigKey) -> Result<Option<Folded>, NotFolded> {
+    let Some(kept) = store.get(FOLDED, &profile.to_string())? else {
+        return Ok(None);
+    };
+    match serde_json::from_slice::<Folded>(&kept) {
+        Ok(folded) if folded.version <= TOTALS_VERSION => Ok(Some(folded)),
+        Ok(folded) => Err(NotFolded::Unreadable(format!(
+            "the record of the totals of {profile} is of version {}, which this node does not know",
+            folded.version
+        ))),
+        Err(error) => Err(NotFolded::Unreadable(format!(
+            "the record of the totals of {profile} cannot be read: {error}"
+        ))),
+    }
+}
+
+/// Reads the totals of `profile` on `date`: none where it has none.
+fn day(store: &dyn Store, profile: &ConfigKey, date: Date) -> Result<Option<Day>, NotFolded> {
+    let Some(kept) = store.get(&totals(profile), &date.to_string())? else {
+        return Ok(None);
+    };
+    match serde_json::from_slice::<Day>(&kept) {
+        Ok(day) if day.version <= TOTALS_VERSION => Ok(Some(day)),
+        Ok(day) => Err(NotFolded::Unreadable(format!(
+            "the totals of {profile} of {date} are of version {}, which this node does not know",
+            day.version
+        ))),
+        Err(error) => Err(NotFolded::Unreadable(format!(
+            "the totals of {profile} of {date} cannot be read: {error}"
+        ))),
+    }
+}
+
+/// One step of a fold of a profile's history.
+#[derive(Debug, Default)]
+pub(crate) struct Step {
+    /// The batch: the totals of the days changed, the day index, and the record of the fold.
+    pub(crate) writes: Vec<Write>,
+    /// Whether it read to the end of the journal, as it was.
+    pub(crate) caught_up: bool,
+    /// The entries that could not be read, by their position, with why; they count to nothing.
+    pub(crate) unreadable: Vec<(u64, String)>,
+}
+
+/// One step of the fold of `profile`'s history: at most `limit` entries after the record of the last fold, made into
+/// the batch that keeps them in the totals with the record. Nothing to write where nothing follows the record.
+pub(crate) fn step(store: &dyn Store, profile: &ConfigKey, limit: u64) -> Result<Step, NotFolded> {
+    let journal = recorded::journal(profile);
+    let mut folded = folded(store, profile)?.unwrap_or_default();
+    let read = store.read(
+        &journal,
+        folded.position.saturating_add(1),
+        usize::try_from(limit).unwrap_or(usize::MAX),
+    )?;
+    let Some(through) = read.last().map(|last| last.position) else {
+        return Ok(Step {
+            caught_up: true,
+            ..Step::default()
+        });
+    };
+    let mut step = Step {
+        caught_up: (read.len() as u64) < limit,
+        ..Step::default()
+    };
+    let mut entries = Vec::with_capacity(read.len());
+    for stored in read {
+        match serde_json::from_slice::<Entry>(&stored.entry) {
+            Ok(entry) => entries.push((stored.position, entry)),
+            Err(error) => step.unreadable.push((stored.position, error.to_string())),
+        }
+    }
+    let mut totals_of = BTreeMap::new();
+    for date in recorded::dates(&folded, &entries) {
+        if let Some(day) = day(store, profile, date)? {
+            totals_of.insert(date, day);
+        }
+    }
+    let folding = recorded::fold(&mut folded, &mut totals_of, &entries, through);
+    for date in &folding.changed {
+        if let Some(day) = totals_of.get(date) {
+            step.writes.push(Write::Put {
+                collection: totals(profile),
+                key: date.to_string(),
+                value: serde_json::to_vec(day).expect("totals are written as JSON"),
+            });
+        }
+    }
+    for (date, position) in &folding.first {
+        // A date the index has keeps its first position, which is before this one.
+        if store.get(&days(profile), &date.to_string())?.is_none() {
+            step.writes.push(Write::Put {
+                collection: days(profile),
+                key: date.to_string(),
+                value: position.to_string().into_bytes(),
+            });
+        }
+    }
+    for position in &folding.undated {
+        step.writes.push(Write::Put {
+            collection: days(profile),
+            key: undated(*position),
+            value: Vec::new(),
+        });
+    }
+    step.writes.push(Write::Put {
+        collection: FOLDED.into(),
+        key: profile.to_string(),
+        value: serde_json::to_vec(&folded).expect("the record of a fold is written as JSON"),
+    });
+    Ok(step)
+}
+
+/// How often the node brings the totals up to date while it runs.
+pub(crate) const FOLD_EVERY: Duration = Duration::from_secs(60);
+
+/// How many steps the node takes at most to bring the totals up to date as it shuts down; what is left is folded at
+/// the next start.
+pub(crate) const STEPS_AT_SHUTDOWN: usize = 10;
+
+/// When the node folds the histories, and what a fold under way has left.
+#[derive(Debug, Default)]
+pub(crate) struct Schedule {
+    /// The running time at which every history is folded next.
+    next: Duration,
+    /// The histories that the fold under way has still to bring up to date, the next last.
+    left: Vec<ConfigKey>,
+    /// What the log last said of a history that could not be folded, so that it says it once until that changes.
+    failed: BTreeMap<ConfigKey, String>,
+}
+
+impl Schedule {
+    /// Begins to fold `histories` when the fold under way is done and a fold is due at the running time `running`: at
+    /// the first call, and [`FOLD_EVERY`] after the last began.
+    pub(crate) fn due(&mut self, running: Duration) -> bool {
+        self.left.is_empty() && running >= self.next
+    }
+
+    /// Begins to fold `histories`, at the running time `running`.
+    pub(crate) fn begin(&mut self, histories: Vec<ConfigKey>, running: Duration) {
+        self.left = histories;
+        self.left.reverse();
+        self.next = running + FOLD_EVERY;
+    }
+
+    /// One step of the fold under way, of at most [`FOLD_AT_ONCE`] entries of one history, kept in one batch: the
+    /// lines it has for the log. A history whose fold fails waits for the next fold, and the others go on.
+    pub(crate) fn step(&mut self, store: &mut dyn Store) -> Vec<String> {
+        let mut said = Vec::new();
+        let Some(profile) = self.left.last().cloned() else {
+            return said;
+        };
+        let stepped = step(&*store, &profile, FOLD_AT_ONCE).and_then(|step| {
+            if !step.writes.is_empty() {
+                store.apply(step.writes.clone())?;
+            }
+            Ok(step)
+        });
+        match stepped {
+            Ok(step) => {
+                for (position, error) in step.unreadable {
+                    said.push(format!(
+                        "the entry {position} of the history of {profile} cannot be read: {error}; it counts to no \
+                         total"
+                    ));
+                }
+                if step.caught_up {
+                    self.left.pop();
+                }
+                if self.failed.remove(&profile).is_some() {
+                    said.push(format!(
+                        "the totals of the history of {profile} are made again"
+                    ));
+                }
+            }
+            Err(not) => {
+                self.left.pop();
+                let line = match not {
+                    NotFolded::Store(error) => format!(
+                        "the totals of the history of {profile} cannot be made now: {error}; the node tries again in \
+                         a minute"
+                    ),
+                    NotFolded::Unreadable(what) => {
+                        format!("{what}; the node makes no totals of the history of {profile}")
+                    }
+                };
+                if self.failed.get(&profile) != Some(&line) {
+                    said.push(line.clone());
+                }
+                self.failed.insert(profile, line);
+            }
+        }
+        said
+    }
+
+    /// Folds `histories` up to their ends in at most `steps` steps, as the node shuts down: the lines for the log.
+    pub(crate) fn finish(
+        &mut self,
+        store: &mut dyn Store,
+        histories: Vec<ConfigKey>,
+        steps: usize,
+    ) -> Vec<String> {
+        self.left = histories;
+        self.left.reverse();
+        let mut said = Vec::new();
+        for _ in 0..steps {
+            if self.left.is_empty() {
+                break;
+            }
+            said.extend(self.step(store));
+        }
+        said
+    }
+}
