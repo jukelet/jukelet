@@ -1,6 +1,6 @@
 //! Stations: a place in the home with its surfaces, its output and the profile that listens there (ADR 0013).
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -20,6 +20,7 @@ impl Operation for Profile {
     const NAME: &'static str = "station.profile";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Profiles;
 }
 
@@ -67,6 +68,7 @@ impl Operation for SwitchProfile {
     const NAME: &'static str = "station.switch-profile";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }
 
@@ -83,6 +85,7 @@ impl Operation for Mode {
     const NAME: &'static str = "station.mode";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Modes;
 }
 
@@ -134,6 +137,7 @@ impl Operation for StartMode {
     const NAME: &'static str = "station.start-mode";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::OverrideRestrictions;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -151,6 +155,7 @@ impl Operation for StopMode {
     const NAME: &'static str = "station.stop-mode";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::OverrideRestrictions;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -172,6 +177,7 @@ impl Operation for Blocked {
     const NAME: &'static str = "station.blocked";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::ViewEveryProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Interactions;
 }
 

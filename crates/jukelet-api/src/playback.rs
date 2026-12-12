@@ -1,6 +1,6 @@
 //! Playback: what an output plays.
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use jukelet_domain::id::{ConfigKey, ItemId};
 use schemars::JsonSchema;
@@ -18,6 +18,7 @@ impl Operation for NowPlaying {
     const NAME: &'static str = "playback.now-playing";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Playing;
 }
 
@@ -67,6 +68,7 @@ impl Operation for Stop {
     const NAME: &'static str = "playback.stop";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }
 
@@ -91,6 +93,7 @@ impl Operation for SetVolume {
     const NAME: &'static str = "playback.set-volume";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = VolumeSet;
 }
 

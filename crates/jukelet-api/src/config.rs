@@ -5,7 +5,7 @@
 //! layout, and is applied at once. The node keeps each change as a step of a history beside the documents, unless
 //! the household switches that off, so that a change can be looked at and taken back.
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use schemars::JsonSchema;
@@ -34,6 +34,7 @@ impl Operation for Change {
     const NAME: &'static str = "config.change";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditConfiguration;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }
 
@@ -66,6 +67,7 @@ impl Operation for Overrides {
     const NAME: &'static str = "config.overrides";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::EditAny;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Overridden;
 }
 
@@ -85,6 +87,7 @@ impl Operation for Schema {
     const NAME: &'static str = "config.schema";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     /// A JSON Schema of draft 2020-12.
     type Output = Value;
 }
@@ -159,6 +162,7 @@ impl Operation for History {
     const NAME: &'static str = "config.history";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = Steps;
 }
 
@@ -241,6 +245,7 @@ impl Operation for Undo {
     const NAME: &'static str = "config.undo";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditConfiguration;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     /// The step that the undo took back.
     type Output = String;
 }
@@ -259,6 +264,7 @@ impl Operation for Revert {
     const NAME: &'static str = "config.revert";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -276,6 +282,7 @@ impl Operation for Restore {
     const NAME: &'static str = "config.restore";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -290,5 +297,6 @@ impl Operation for HistoryDelete {
     const NAME: &'static str = "config.history-delete";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }

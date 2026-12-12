@@ -1,7 +1,7 @@
 //! Series and listening progress (ADR 0012; F-PRG-2, F-PRG-5, F-PRG-7): what a series has and how far a
 //! profile got in it, and the commands with which a user corrects that progress or has a series listed again.
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -25,6 +25,7 @@ impl Operation for Entries {
     const NAME: &'static str = "series.entries";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::ViewProfile;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Series;
 }
 
@@ -84,6 +85,7 @@ impl Operation for Finish {
     const NAME: &'static str = "progress.finish";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditRules;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }
 
@@ -103,6 +105,7 @@ impl Operation for StepBack {
     const NAME: &'static str = "series.step-back";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditRules;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }
 
@@ -121,6 +124,7 @@ impl Operation for Restart {
     const NAME: &'static str = "series.restart";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditRules;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }
 
@@ -137,5 +141,6 @@ impl Operation for Refresh {
     const NAME: &'static str = "series.refresh";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::EditScreens;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = ();
 }

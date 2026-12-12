@@ -19,7 +19,7 @@
 //!
 //! A signed-in user makes, lists and revokes its own tokens, and one that may administer the node lists and revokes
 //! every user's; making or revoking one with a token is refused until a person can confirm it
-//! ([`jukelet_api::permission::PRIVILEGED`]). A token's making and revoking are traced as a change of the users is,
+//! ([`jukelet_api::ByToken::Confirmed`]). A token's making and revoking are traced as a change of the users is,
 //! never with its secret, and each command a token calls is written before the node checks it ([`Node::token_used`]).
 //!
 //! What changes the users is written to the audit trail with who asked: the user's name, and its role where it got one,

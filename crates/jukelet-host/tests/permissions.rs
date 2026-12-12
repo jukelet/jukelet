@@ -64,14 +64,19 @@ fn caller(who: Who) -> Caller {
 /// the order of [`WHO`]: `y` may call it, `p` is refused as not permitted, `a` as not signed in. An integration may
 /// call no more than its grants allow, whatever the operations the node lets integrations ask.
 ///
+/// The last column is written apart: what an administrator's token of every scope may do, `c` where a person confirms
+/// the call first, so that it is refused to a token (`confirmation-needed`). A token of a member or a guest stands in
+/// its user's column, less what the last column refuses
+/// (`a_token_stands_in_its_user_s_column_less_what_a_person_confirms_first`).
+///
 /// Reading what the node and its devices show, which anyone in the room sees, is open to every signed-in user, a
 /// guest too; what a profile did follows the permission to view its history; changing anything follows the grant
 /// that ADR 0013 names for it; administration needs the administrator.
 fn table(name: &str) -> &'static str {
     match name {
-        "session.sign-in" | "session.sign-out" | "session.status" => "yyyyyy",
+        "session.sign-in" | "session.sign-out" | "session.status" => "yyyyyy y",
         // Open to anyone only while the node waits for its first administrator.
-        "setup.finish" | "setup.show-code" | "setup.status" => "yyyyay",
+        "setup.finish" | "setup.show-code" | "setup.status" => "yyyyay y",
         "node.overview"
         | "node.compatibility"
         | "playback.now-playing"
@@ -82,45 +87,50 @@ fn table(name: &str) -> &'static str {
         | "behaviour.explain"
         | "source.search"
         // The program's own schema of the configuration, which names nothing of the household.
-        | "config.schema" => "yyyyay",
+        | "config.schema" => "yyyyay y",
         // The profile the call names is checked once it is read.
-        "series.entries" | "rules.explain" | "history.list" => "yyyyay",
-        "surface.press" | "playback.stop" | "station.switch-profile" => "yyypay",
-        // What a key of the station does: a guest, who has no grant to control playback, uses the device itself.
-        "playback.set-volume" | "scene.run" => "yyypay",
+        "series.entries" | "rules.explain" | "history.list" => "yyyyay y",
+        "surface.press" | "playback.stop" | "station.switch-profile" => "yyypay y",
+        // What a key of the station does: a guest, who has no grant to control playback, uses the device itself. A
+        // token's volume is held to the ceiling, as a key's is.
+        "playback.set-volume" | "scene.run" => "yyypay y",
         // Favourites are read by whoever may mark them: the profile the call names is checked once it is read.
-        "favourite.set" | "profile.favourites" => "yyypay",
-        "series.refresh" => "yyypap",
-        "progress.finish" | "series.restart" | "series.step-back" | "counters.reset" => "yyypap",
+        "favourite.set" | "profile.favourites" => "yyypay y",
+        "series.refresh" => "yyypap y",
+        "progress.finish" | "series.restart" | "series.step-back" => "yyypap y",
+        // A reset of a count and a mode lift or change standing restrictions.
+        "counters.reset" | "station.start-mode" | "station.stop-mode" => "yyypap c",
         // Deleting a history corrects what the node keeps of a profile: the profile the call names is checked once it
-        // is read.
-        "history.delete" => "yyypap",
-        "station.start-mode" | "station.stop-mode" => "yyypap",
+        // is read. It cannot be undone.
+        "history.delete" => "yyypap c",
         // Each edit is checked by its section once the change is read.
-        "config.change" | "config.overrides" => "yyypap",
-        // What the step it takes back changed is checked by its section once the step is found.
-        "config.undo" => "yyypap",
-        // The history holds the values as written, of every section; taking back another's step is administration.
-        "config.history" | "config.revert" | "config.restore" | "config.history-delete" => "yyppap",
-        "rules.log" | "station.blocked" => "yyppap",
-        "audit.log"
-        | "account.notices"
-        | "account.sign-in.begin"
+        "config.change" | "config.overrides" => "yyypap y",
+        // What the step it takes back changed is checked by its section once the step is found. A token takes back
+        // only its own steps.
+        "config.undo" => "yyypap y",
+        // The history holds the values as written, of every section; taking back another's step is administration. A
+        // token neither reads what a person wrote there nor takes back, restores or deletes it.
+        "config.history" | "config.revert" | "config.restore" | "config.history-delete" => "yyppap c",
+        "rules.log" | "station.blocked" => "yyppap y",
+        "audit.log" | "account.notices" | "user.list" => "yyppap y",
+        // The secrets of a source's account, a plugin's instance made anew, a replaced state database cleared, and the
+        // users.
+        "account.sign-in.begin"
         | "account.sign-in.finish"
         | "account.sign-in.complete"
         | "account.sign-out"
         | "node.clear-state-replaced"
         | "plugin.restart"
-        | "user.list"
         | "user.create"
         | "user.remove"
-        | "user.set-role" => "yyppap",
+        | "user.set-role" => "yyppap c",
         // The user the call names is checked once it is read: a user may change its own password.
-        "user.set-password" => "yyyyay",
+        "user.set-password" => "yyyyay c",
         // A user makes, lists and revokes its own tokens; one that may administer the node lists and revokes every
         // user's. A caller without a user, as a program of the node's own machine or an integration, is refused once
         // the call is read: it has no tokens.
-        "token.make" | "token.list" | "token.revoke" => "yyyyay",
+        "token.list" => "yyyyay y",
+        "token.make" | "token.revoke" => "yyyyay c",
         other => panic!(
             "the operation '{other}' has no rule in this table: give it one here, and in the table of the API's \
              reference"
@@ -132,6 +142,20 @@ fn table(name: &str) -> &'static str {
 fn expected(name: &str, who: Who) -> char {
     let column = WHO.iter().position(|&each| each == who).unwrap();
     table(name).chars().nth(column).unwrap()
+}
+
+/// What the table says of a call made with an administrator's token of every scope.
+fn expected_of_a_token(name: &str) -> char {
+    table(name).chars().last().unwrap()
+}
+
+/// The kind of refusal of an answer to a call made with a token: `c` where a person confirms it first, else as
+/// [`refusal`].
+fn token_refusal<T>(answer: &Result<T, Error>) -> char {
+    match answer {
+        Err(Error { reason, .. }) if reason.as_deref() == Some("confirmation-needed") => 'c',
+        _ => refusal(answer),
+    }
 }
 
 /// The kind of refusal of an answer: `y` for none, `p` for not permitted, `a` for not signed in.
@@ -217,23 +241,20 @@ fn a_token_stands_in_its_user_s_column_less_what_a_person_confirms_first() {
         let read = Grants::of_token(&[Scope::Read], None, &BTreeSet::new());
         let reading = caller(who).with_token("reader", &read).unwrap();
         for (name, _, permission) in jukelet_api::document::permissions() {
-            let privileged = jukelet_api::permission::PRIVILEGED.contains(&name);
-            let column = match privileged {
-                true => 'p',
-                false => expected(name, who),
+            let confirmed = expected_of_a_token(name) == 'c';
+            let column = match (who, expected(name, who)) {
+                (Who::Administrator, _) => expected_of_a_token(name),
+                (_, 'y') if confirmed => 'c',
+                (_, column) => column,
             };
             let answer = permissions::permit(&token, name, permission, Some(false));
             assert_eq!(
-                refusal(&answer),
+                token_refusal(&answer),
                 column,
                 "{name} called by {who:?} with a token: {answer:?}"
             );
-            if privileged && expected(name, who) == 'y' {
-                let reason = answer.unwrap_err().reason;
-                assert_eq!(reason.as_deref(), Some("confirmation-needed"), "{name}");
-            }
             let answer = permissions::permit(&reading, name, permission, Some(false));
-            let may = !privileged
+            let may = !confirmed
                 && expected(name, who) == 'y'
                 && matches!(
                     permission,

@@ -10,14 +10,14 @@
 //! A caller who has not signed in is refused as not signed in (`authentication`, `not-signed-in`) for every operation
 //! not open to anyone; any other caller who lacks a grant is refused as not permitted (`permission`), with the grant
 //! it lacks as the reason. A caller that calls with a token is refused, too, what a person confirms first (ADR 0023):
-//! the operations of [`jukelet_api::permission::PRIVILEGED`] and an edit of the configuration that needs the
+//! the operations that say so ([`jukelet_api::ByToken::Confirmed`]) and an edit of the configuration that needs the
 //! permission to administer the node (`permission`, `confirmation-needed`). The node cannot ask for a confirmation
 //! yet, so such a call is made signed in.
 
 use crate::caller::{Caller, ProfileScope};
 use jukelet_api::config::Edit;
 use jukelet_api::error::{Error, ErrorKind};
-use jukelet_api::{Kind, Operation, Permission};
+use jukelet_api::{ByToken, Kind, Operation, Permission};
 use jukelet_domain::id::ConfigKey;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -32,6 +32,16 @@ static OPERATIONS: LazyLock<BTreeMap<&'static str, (Kind, Permission)>> = LazyLo
 /// The kind and the permission of the operation of this name, if the API has one.
 pub fn of(name: &str) -> Option<(Kind, Permission)> {
     OPERATIONS.get(name).copied()
+}
+
+/// What a call made with a token may do with every operation of the API, by its name.
+static BY_TOKEN: LazyLock<BTreeMap<&'static str, ByToken>> =
+    LazyLock::new(|| jukelet_api::document::by_token().into_iter().collect());
+
+/// Whether a call made with a token may call the operation `name`: only one that says so. A name the API does not have
+/// says nothing, and is not called with a token either.
+fn allowed_by_token(name: &str) -> bool {
+    BY_TOKEN.get(name) == Some(&ByToken::Allowed)
 }
 
 /// Whether `caller` may call the operation `O`, as far as the operation's permission says before the call is read.
@@ -101,7 +111,7 @@ pub fn permit(
     if !granted {
         return Err(not_permitted(reason, format!("'{name}' needs {what}")));
     }
-    match caller.token().is_some() && jukelet_api::permission::PRIVILEGED.contains(&name) {
+    match caller.token().is_some() && !allowed_by_token(name) {
         true => Err(confirmation_needed(&format!("'{name}'"))),
         false => Ok(()),
     }

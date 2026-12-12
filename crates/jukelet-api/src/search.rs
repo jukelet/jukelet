@@ -2,7 +2,7 @@
 //! profile as it acts on a station, with the account it hears the source with and within its rules. The panel and MCP
 //! are its clients; the letter search of a device does not use it, and searches within what a node of a tree lists.
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, ItemId};
@@ -65,6 +65,7 @@ impl Operation for Search {
     const NAME: &'static str = "source.search";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::SignedIn;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = SearchPage;
 }
 

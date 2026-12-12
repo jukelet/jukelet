@@ -6,7 +6,7 @@
 //! answer: the address the person copies has it, and a page of the node's that the project's relay page sends the
 //! browser back to hands it on with the answer (`account.sign-in.complete`).
 
-use crate::{Kind, Operation, Permission};
+use crate::{ByToken, Kind, Operation, Permission};
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::ConfigKey;
@@ -39,6 +39,7 @@ impl Operation for BeginSignIn {
     const NAME: &'static str = "account.sign-in.begin";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = SignInBegun;
 }
 
@@ -97,6 +98,7 @@ impl Operation for FinishSignIn {
     const NAME: &'static str = "account.sign-in.finish";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = SignInFinished;
 }
 
@@ -138,6 +140,7 @@ impl Operation for CompleteSignIn {
     const NAME: &'static str = "account.sign-in.complete";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = SignInCompleted;
 }
 
@@ -195,6 +198,7 @@ impl Operation for SignOut {
     const NAME: &'static str = "account.sign-out";
     const KIND: Kind = Kind::Command;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Confirmed;
     type Output = ();
 }
 
@@ -207,6 +211,7 @@ impl Operation for Notices {
     const NAME: &'static str = "account.notices";
     const KIND: Kind = Kind::Query;
     const PERMISSION: Permission = Permission::Administer;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
     type Output = Noticed;
 }
 
