@@ -38,12 +38,13 @@ pub fn run(
         (state.map(crate::backup::hold_for_a_node).transpose()).map_err(|reason| vec![reason])?;
     // SQLite's temporary files, among them the copy that a purge of deleted history builds, go on the disk of the
     // state, which a purge asks room of, rather than into memory or a system folder that may be in memory. Set before
-    // any other thread uses SQLite.
+    // any other thread uses SQLite. Where it cannot be, the store makes no purge, and `purge-owed` says why.
     if let Some(state) = state
         && let Err(error) = jukelet_host::storage::keep_temporary_files_in(state)
     {
         crate::say(&format!(
-            "SQLite keeps its temporary files in the system's folder for them, not in '{}': {error}",
+            "SQLite keeps its temporary files in the system's folder for them, not in '{}': {error}. The node does not \
+             wipe deleted history, whose copy would go there",
             state.display()
         ));
     }

@@ -13,7 +13,8 @@
 //! A purge builds a copy of what the database holds, then writes it back through the log, so it needs room on the
 //! disk for about twice the database's pages in use. It builds the copy in a temporary file, in the folder that
 //! [`keep_temporary_files_in`] names, and not in memory, which a board may have less of than the database is large.
-//! It asks for the room first, as a snapshot does, and is not made without it.
+//! It asks for the room first, as a snapshot does, and is not made without it, nor where SQLite's temporary files could
+//! not be kept in that folder.
 
 use jukelet_core::storage::{Entry, Purge, Record, StoreError, validate};
 /// The port, its writes and the store of tests and of a node that keeps nothing, for programs that start a node.
@@ -62,8 +63,37 @@ const PURGE_SPARE: (u64, u64) = (5, 10_000_000);
 /// database that a purge builds, which is then on the disk of the state, which the purge asks room of. SQLite deletes
 /// the name of such a file as it makes it, so that none is left behind; its blocks hold what the database holds, never
 /// what was deleted. This is SQLite's setting for the whole program, which it reads as it makes a file: it is set
-/// once, before any other thread uses SQLite, and not changed.
+/// once, before any other thread uses SQLite, and not changed. Where it cannot be, no purge is made: its copy would go
+/// to the system's folder for temporary files, which may be in memory.
 pub fn keep_temporary_files_in(folder: &Path) -> Result<(), StoreError> {
+    let kept = temporary_files_in(folder);
+    *NOT_KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = match &kept {
+        Ok(()) => None,
+        Err(StoreError::Failed(why)) => Some(why.clone()),
+        Err(other) => Some(other.to_string()),
+    };
+    kept
+}
+
+/// Why SQLite's temporary files are not kept in the folder that [`keep_temporary_files_in`] was given, where they could
+/// not be.
+static NOT_KEPT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Why SQLite's temporary files are not kept where the program asked, if it asked and they could not be.
+fn temporary_files_not_kept() -> Option<String> {
+    #[cfg(test)]
+    if let Some(why) = tests::NOT_KEPT.with(|not_kept| not_kept.borrow().clone()) {
+        return Some(why);
+    }
+    (NOT_KEPT.lock())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// Has SQLite keep its temporary files in `folder`, for every connection of the program.
+fn temporary_files_in(folder: &Path) -> Result<(), StoreError> {
     let folder = folder.to_str().ok_or_else(|| {
         StoreError::Failed(format!(
             "the folder '{}' is not named in UTF-8",
@@ -182,6 +212,12 @@ impl SqliteStore {
     /// database is written again cannot be told beforehand: the purge is then held with a log as large as the
     /// database.
     fn rewrite(&self) -> Result<Purge, StoreError> {
+        if let Some(why) = temporary_files_not_kept() {
+            return Err(StoreError::Failed(format!(
+                "SQLite's temporary files could not be kept in the state folder ({why}), and the copy a purge builds \
+                 would go to the system's folder for them, which may be in memory"
+            )));
+        }
         self.room()?;
         if self.mark_log()? == Purge::Held || self.truncate_log()? == Purge::Held {
             return Ok(Purge::Held);
@@ -803,6 +839,8 @@ mod tests {
     thread_local! {
         /// The free space that [`free_space`] says in a test of this thread, in place of the system's.
         pub(super) static FREE: Cell<Option<u64>> = const { Cell::new(None) };
+        /// Why SQLite's temporary files are not kept where the program asked, in a test of this thread.
+        pub(super) static NOT_KEPT: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     }
 
     /// A purge asks the disk for room for the copy of the database's pages in use and its log, and is not made without
@@ -837,6 +875,31 @@ mod tests {
         FREE.set(Some(1_000_000_000));
         assert_eq!(store.purge(), Ok(Purge::Done));
         FREE.set(None);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Where SQLite's temporary files could not be kept in the state folder, a purge is not made, and says why: its copy
+    /// would go to the system's folder for them, which may be in memory. A folder that is not there is refused.
+    #[test]
+    fn a_purge_is_not_made_where_temporary_files_are_not_kept() {
+        let missing =
+            std::env::temp_dir().join(format!("jukelet-no-such-folder-{}", std::process::id()));
+        let refused = temporary_files_in(&missing).expect_err("no such folder");
+        let folder =
+            std::env::temp_dir().join(format!("jukelet-purge-temporary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut store = SqliteStore::open(folder.join("state.db")).unwrap();
+        NOT_KEPT.with(|not_kept| *not_kept.borrow_mut() = Some(refused.to_string()));
+        let purged = store.purge().expect_err("not made");
+        assert!(
+            purged
+                .to_string()
+                .contains("could not be kept in the state folder"),
+            "{purged}"
+        );
+        NOT_KEPT.with(|not_kept| *not_kept.borrow_mut() = None);
+        assert_eq!(store.purge(), Ok(Purge::Done));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
