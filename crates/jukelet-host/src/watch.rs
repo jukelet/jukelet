@@ -3,7 +3,8 @@
 //! The node calls its linked plugins on its own thread, one call at a time. A call that does not return holds every
 //! press, every device and every request of the API with it, and nothing can end it from outside the thread. What
 //! another thread can do is name it: the node's thread notes in a [`Watch`] each plugin call it is in, with the
-//! instance and the call by its name in the contract, and a watchdog on a thread of its own ([`watchdog`]) says in the
+//! instance and the call by its name in the contract, also as it makes an instance or lets one go, and in what the
+//! program keeps of sign-ins, which may call plugins. A watchdog on a thread of its own ([`watchdog`]) says in the
 //! log which call holds the node once it has for [`STALL`], and when it returns. The server says it too, to a request
 //! that the node did not answer in time.
 //!
@@ -32,8 +33,8 @@ pub struct Watch(Arc<Mutex<Option<UnderWay>>>);
 pub struct UnderWay {
     /// The instance, as the log names it: `output 'speakers' (plugin 'simulated-output')`.
     pub what: Arc<str>,
-    /// The call, by its name in the contract (`output.play`), as the program names its own (`poll`), or `making`
-    /// while the instance is made.
+    /// The call, by its name in the contract (`output.play`), as the program names its own (`poll`), `making` while
+    /// the instance is made, or `drop` while it is let go.
     pub call: &'static str,
     /// When it began.
     pub since: Instant,
