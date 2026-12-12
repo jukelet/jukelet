@@ -7,6 +7,7 @@
 use jukelet_core::config::{Config, validate};
 use jukelet_core::rule_log;
 use jukelet_core::storage::Write;
+use jukelet_core::time::Reading;
 use jukelet_core::{
     Core, Effect, Event, Input, Output, PlayId, Refusal, Setup, SourceSignIns, StationSetup,
     SurfaceId, Transport,
@@ -33,6 +34,15 @@ const RADIO_KEY: usize = 2;
 const TUNE_KEY: usize = 3;
 const FOLDER_KEY: usize = 4;
 const TOGGLE_KEY: usize = 5;
+
+/// Thursday at noon in the household, whose zone is an hour ahead of UTC.
+const NOON: u64 = 1_796_295_600_000;
+const MINUTE: u64 = 60_000;
+
+/// The household's time of day `hours`:`minutes` on the day of [`NOON`].
+fn at(hours: u64, minutes: u64) -> u64 {
+    NOON - 12 * 60 * MINUTE + (hours * 60 + minutes) * MINUTE
+}
 
 fn id(text: &str) -> ItemId {
     text.parse().unwrap()
@@ -236,6 +246,18 @@ fn start(document: Json) -> Home {
 }
 
 impl Home {
+    /// A trusted reading of the clock at `unix_ms`.
+    fn clock(&mut self, unix_ms: u64) -> Vec<Output> {
+        self.core.step(Input::ClockRead {
+            reading: Reading {
+                running_ms: unix_ms.saturating_sub(at(0, 0)) + 1_000,
+                unix_ms,
+                synchronised: true,
+                offset_s: 3600,
+            },
+        })
+    }
+
     fn press(&mut self, surface: SurfaceId, key: usize) -> Vec<Output> {
         self.core.step(Input::KeyPressed { surface, key })
     }
@@ -654,4 +676,51 @@ fn a_rule_s_play_on_a_busy_account_is_in_the_rule_log() {
         serde_json::to_value(rule_log::Reason::AccountBusy).unwrap(),
         json!("account-busy")
     );
+}
+
+/// A rule that names no profile plays for the household's profile (ADR 0014) on every station it fires on, and so
+/// streams with that profile's account on each, whichever profile is active there: on devices that play with the
+/// account a request names, the first station plays and the second is refused, as two presses with one account are.
+#[test]
+fn a_household_rule_streams_with_the_household_s_account_on_every_station() {
+    let mut written = document("connect", "connect");
+    written["rules"] = json!({
+        "evening-song": {
+            "scope": "household",
+            "when": { "time": "19:00" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        }
+    });
+    let mut home = start(written);
+    let kids = home.kids.clone();
+    home.clock(at(18, 59));
+    let outputs = home.clock(at(19, 0) + 30_000);
+    let asked: Vec<ConfigKey> = (outputs.iter())
+        .filter_map(|output| match output {
+            Output::Effect(Effect::Play { output, .. }) => Some(output.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, std::slice::from_ref(&kids), "{outputs:?}");
+    assert_eq!(refused(&outputs), Some(&busy("family", &kids)));
+}
+
+/// A rule's play for the profile its `play` names streams with that profile's account, and is refused where that
+/// account streams on another output, as a press of that profile's would be.
+#[test]
+fn a_rule_s_play_for_a_profile_whose_account_streams_elsewhere_is_refused() {
+    let mut written = document("connect", "connect");
+    written["rules"] = json!({
+        "radio-then-mia-s-album": {
+            "scope": { "station": "living" },
+            "when": { "press": "home/radio" },
+            "then": [ { "do": "play", "with": { "item": ALBUM, "profile": "mia" } } ]
+        }
+    });
+    let mut home = start(written);
+    let kids = home.kids.clone();
+    home.plays(KIDS, SONG_KEY);
+    let pressed = home.press(LIVING, RADIO_KEY);
+    assert_eq!(refused(&pressed), Some(&busy("kids", &kids)), "{pressed:?}");
+    assert!(!touched(&pressed, &kids), "Mia's song goes on: {pressed:?}");
 }

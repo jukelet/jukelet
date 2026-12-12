@@ -1111,6 +1111,37 @@ fn a_rules_play_of_what_already_plays_goes_on_from_where_it_is() {
     assert_eq!(start, Some(100_000));
 }
 
+/// A rule that names no profile plays for the household's profile (ADR 0014): its play of what Mia's press plays does
+/// not go on with her session, but starts the item where the household's profile left it, as a session of its own.
+#[test]
+fn a_household_rule_s_play_of_what_mia_plays_starts_it_for_the_household() {
+    let config = config(json!({
+        "song-again": {
+            "scope": "household",
+            "when": { "press": "home/up" },
+            "then": [ { "do": "play", "with": { "item": SONG } } ]
+        }
+    }));
+    let mut core = start(&config);
+    let (play, _) = play(&mut core, SONG_KEY);
+    core.step(Input::PositionChanged {
+        output: output(),
+        play,
+        elapsed_ms: 100_000,
+        duration_ms: Some(600_000),
+    });
+    let outputs = press(&mut core, UP_KEY);
+    let start = outputs.iter().find_map(|output| match output {
+        Output::Effect(Effect::Play { start_ms, .. }) => Some(*start_ms),
+        _ => None,
+    });
+    assert_eq!(start, Some(0), "{outputs:?}");
+    let (again, _) = played(&outputs).expect("the rule plays the song");
+    transport(&mut core, again, Transport::Playing);
+    let session = core.session(&output()).expect("the song plays");
+    assert_eq!(session.owner, key("household"));
+}
+
 #[test]
 fn a_session_an_announcement_interrupted_is_stopped_for_the_rules_when_it_ends() {
     let config = config(json!({
