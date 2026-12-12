@@ -179,6 +179,21 @@ struct Shown {
     sent: Option<(ScreenId, usize, usize, Vec<Tile>)>,
 }
 
+/// What a key stands for under a gesture, as a press finds it before it does anything.
+// A target is larger than a page; it lives only while a press is found, so its size does not matter.
+#[allow(clippy::large_enum_variant)]
+enum Chosen {
+    /// A paging key, which turns to the page of this number.
+    Page(usize),
+    /// What the key binds for the gesture, or what it stands for where it binds nothing; what it does without its
+    /// gestures, which the step `tile.default` does; and the placement it is, if it is one.
+    Target {
+        target: Option<Target>,
+        own: Option<Target>,
+        origin: Option<Origin>,
+    },
+}
+
 /// What a press on a surface turned out to be.
 pub(crate) enum Pressed {
     /// Navigation dealt with it; these are the events.
@@ -632,6 +647,7 @@ impl Navigation {
     /// A press, a long or a double press does what the key binds for it, and what the key stands for where it binds
     /// nothing; a list of steps is handed back as such, with `tile.default` made into the key's own target.
     pub(crate) fn press(&mut self, surface: SurfaceId, key: usize, gesture: Gesture) -> Pressed {
+        let chosen = self.chosen(surface, key, gesture);
         let Some(shown) = self.surfaces.get_mut(&surface) else {
             return Pressed::Handled(Vec::new());
         };
@@ -639,20 +655,74 @@ impl Navigation {
         shown.because = None;
         shown.pressed = None;
         shown.awaited = None;
-        let Some((screen, current)) = resolve(&self.screens, &shown.trail.at, shown.grid) else {
-            return Pressed::Handled(Vec::new());
+        let (target, own, origin) = match chosen {
+            None => return Pressed::Handled(Vec::new()),
+            Some(Chosen::Page(page)) => {
+                shown.trail.at.page = page;
+                shown.view = shown.view.wrapping_add(1);
+                return Pressed::Handled(vec![Output::Event(Event::PageTurned { surface, page })]);
+            }
+            Some(Chosen::Target {
+                target,
+                own,
+                origin,
+            }) => (target, own, origin),
         };
+        if let Some(Target::Steps(steps)) = target {
+            let steps = (steps.into_iter())
+                .filter_map(|step| match step {
+                    Step::Do(target) => Some(target),
+                    Step::Default => own.clone(),
+                })
+                .collect();
+            return Pressed::Steps { steps, origin };
+        }
+        self.go(surface, target, origin)
+    }
+
+    /// The profiles a press would make the station's active one, found before the press does anything: the profile
+    /// of a key that switches, by what it stands for or by a step of its list, a scene's steps included, and on a
+    /// screen of a PIN's digits the profile the PIN is for, to which a digit leads. None for any other key.
+    pub(crate) fn switches(
+        &self,
+        surface: SurfaceId,
+        key: usize,
+        gesture: Gesture,
+    ) -> Vec<ConfigKey> {
+        let Some(Chosen::Target { target, own, .. }) = self.chosen(surface, key, gesture) else {
+            return Vec::new();
+        };
+        let pin = match self.at(surface) {
+            Some((ScreenId::Pin(profile), _)) => Some(profile),
+            _ => None,
+        };
+        let switched = |target: Option<&Target>| match target {
+            Some(Target::Profile(profile)) => Some(profile.clone()),
+            Some(Target::Action(Action::Digit { .. })) => pin.clone(),
+            _ => None,
+        };
+        match &target {
+            Some(Target::Steps(steps)) => (steps.iter())
+                .filter_map(|step| match step {
+                    Step::Do(target) => switched(Some(target)),
+                    Step::Default => switched(own.as_ref()),
+                })
+                .collect(),
+            target => switched(target.as_ref()).into_iter().collect(),
+        }
+    }
+
+    /// What the key `key` of a surface stands for under a gesture, as a press finds it; none for a surface it does
+    /// not know and a screen the surface cannot show.
+    fn chosen(&self, surface: SurfaceId, key: usize, gesture: Gesture) -> Option<Chosen> {
+        let shown = self.surfaces.get(&surface)?;
+        let (screen, current) = resolve(&self.screens, &shown.trail.at, shown.grid)?;
         let mut origin = None;
         // What the key does without its gestures, which the step `tile.default` does.
         let mut own = None;
         let target = match current.cells.get(key) {
             Some(Cell::Turn(Turn { to: Some(to), .. })) => {
-                shown.trail.at.page = screen.page(shown.grid, *to).number;
-                shown.view = shown.view.wrapping_add(1);
-                return Pressed::Handled(vec![Output::Event(Event::PageTurned {
-                    surface,
-                    page: shown.trail.at.page,
-                })]);
+                return Some(Chosen::Page(screen.page(shown.grid, *to).number));
             }
             Some(Cell::Entry(index)) => {
                 let placement = &screen.placements()[*index];
@@ -674,16 +744,11 @@ impl Navigation {
             }
             _ => None,
         };
-        if let Some(Target::Steps(steps)) = target {
-            let steps = (steps.into_iter())
-                .filter_map(|step| match step {
-                    Step::Do(target) => Some(target),
-                    Step::Default => own.clone(),
-                })
-                .collect();
-            return Pressed::Steps { steps, origin };
-        }
-        self.go(surface, target, origin)
+        Some(Chosen::Target {
+            target,
+            own,
+            origin,
+        })
     }
 
     /// What a press on a key that stands for `target` leads to, from `origin`: navigation does what leads elsewhere on

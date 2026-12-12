@@ -184,6 +184,38 @@ pub enum Action {
     StopMode(Option<ConfigKey>),
 }
 
+/// What a press or a scene would do that a caller may be held back from, found before any of it runs: the profiles it
+/// would make a station's active one, and whether it would start or stop a mode.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reach {
+    pub profiles: Vec<ConfigKey>,
+    pub modes: bool,
+}
+
+impl Reach {
+    /// What these actions of a rule or a scene reach.
+    pub fn of(actions: &[Action]) -> Self {
+        let mut reach = Self::default();
+        reach.add(actions);
+        reach
+    }
+
+    /// Adds what these actions reach, those of the scenes they run included.
+    pub fn add(&mut self, actions: &[Action]) {
+        for action in actions {
+            match action {
+                Action::SwitchProfile(profile) => self.profiles.push(profile.clone()),
+                Action::StartMode { .. } | Action::StopMode(_) => self.modes = true,
+                Action::Scene { steps, .. } => self.add(steps),
+                Action::VolumeSet(_)
+                | Action::VolumeStep(_)
+                | Action::Play { .. }
+                | Action::Command(_) => {}
+            }
+        }
+    }
+}
+
 /// When a mode that `mode.start` starts ends by itself (D158).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModeEnd {

@@ -228,6 +228,169 @@ screens:
     assert_eq!(node.press(&token, &press), Ok(()));
 }
 
+/// A key a person may press does more than play: it may switch the profile, by itself, by a step of its list or of a
+/// scene, or by a digit of a PIN, and a press on it may set off a rule that starts a mode. A token presses none that
+/// would start or stop a mode, or make active a profile it may not act as, and nothing of such a press runs.
+#[test]
+fn a_token_presses_no_key_that_starts_a_mode_or_makes_a_profile_it_may_not_act_as_active() {
+    use jukelet_api::station::{Mode, Profile};
+    use jukelet_api::surface::{Gesture, Press, Screen};
+    let document = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 4, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+    selectable-profiles: [mia, leo, kai]
+profiles:
+  mia: { name: Mia, home: stories }
+  leo: { name: Leo, home: stories }
+  kai: { name: Kai, home: stories, switch: { pin: required } }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 }, label: Sam }
+      to-leo: { order: 20, action: profile.switch, with: { profile: leo }, label: To Leo }
+      bedtime: { order: 30, label: Bedtime, gestures: { press: { action: scene.run, with: { scene: bedtime } } } }
+      quiet:
+        order: 40
+        label: Quiet
+        action: profile.switch
+        with: { profile: leo }
+        gestures:
+          long-press:
+            - { do: volume.set, with: { percent: 20 } }
+            - { do: tile.default }
+      calm: { order: 50, item: { source: catalogue, path: sam/1 }, label: Calm }
+      who: { order: 60, action: profile.switcher, label: Who }
+scenes:
+  bedtime:
+    steps:
+      - { do: volume.set, with: { percent: 20 } }
+      - { do: profile.switch, with: { profile: leo } }
+modes:
+  evening:
+    name: Evening
+rules:
+  calm-down:
+    scope: household
+    when: { press: stories/calm }
+    then: [{ do: mode.start, with: { mode: evening } }]
+"#;
+    let plugins = Simulators::default();
+    let config = jukelet_host::config::parse(document, "home.yaml").unwrap();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    let token = |limited: &[&str]| {
+        with_token(
+            Role::Member,
+            None,
+            &[],
+            &["mia", "leo", "kai"],
+            &[Scope::Read, Scope::Control],
+            Some(limited),
+        )
+        .unwrap()
+    };
+    let mia = token(&["mia"]);
+    let local = Caller::local();
+    let at = |node: &Node, text: &str| -> u32 {
+        let shown = node
+            .screen(
+                &local,
+                &Screen {
+                    surface: "deck".parse().unwrap(),
+                },
+            )
+            .unwrap();
+        let at = shown.keys.iter().position(|key| key.label == text);
+        at.unwrap_or_else(|| panic!("no key {text:?} in {:?}", shown.keys)) as u32
+    };
+    let press_at = |node: &mut Node, caller: &Caller, key: u32, gesture: Gesture| {
+        let press = Press {
+            surface: "deck".parse().unwrap(),
+            key,
+            gesture,
+        };
+        node.press(caller, &press).map_err(|refused| refused.reason)
+    };
+    // Presses the key that shows `text`.
+    let press = |node: &mut Node, caller: &Caller, text: &str, gesture: Gesture| {
+        let key = at(node, text);
+        press_at(node, caller, key, gesture)
+    };
+    let active = |node: &Node| {
+        let station = Profile {
+            station: "demo".parse().unwrap(),
+        };
+        let active = node.station_profile(&local, &station).unwrap().active;
+        active.key.to_string()
+    };
+    let mode = |node: &Node| {
+        let station = Mode {
+            station: "demo".parse().unwrap(),
+        };
+        let mode = node.station_mode(&local, &station).unwrap().active;
+        mode.map(|mode| mode.key.to_string())
+    };
+    let cannot = Err(Some("token-cannot-act".to_string()));
+
+    // Mia's token plays, and presses no key that would make Leo active: by itself, by a scene's step, or by
+    // `tile.default` at the end of a list. Nothing of the scene or the list runs.
+    assert_eq!(press(&mut node, &mia, "Sam", Gesture::Press), Ok(()));
+    for (key, gesture) in [
+        ("To Leo", Gesture::Press),
+        ("Bedtime", Gesture::Press),
+        ("Quiet", Gesture::LongPress),
+    ] {
+        let refused = press(&mut node, &mia, key, gesture);
+        assert_eq!(refused, cannot, "{key}");
+        assert_eq!(active(&node), "mia", "{key}");
+    }
+    // A press on Calm sets off a rule that starts a mode: a person confirms that first, and the mode does not start.
+    let refused = press(&mut node, &mia, "Calm", Gesture::Press);
+    assert_eq!(refused, Err(Some("confirmation-needed".to_string())));
+    assert_eq!(mode(&node), None);
+
+    // A token that may act as Leo switches to Leo, and a person starts the mode.
+    let both = token(&["mia", "leo"]);
+    assert_eq!(press(&mut node, &both, "Bedtime", Gesture::Press), Ok(()));
+    assert_eq!(active(&node), "leo");
+    assert_eq!(press(&mut node, &local, "Calm", Gesture::Press), Ok(()));
+    assert_eq!(mode(&node).as_deref(), Some("evening"));
+    let switch = jukelet_api::station::SwitchProfile {
+        station: "demo".parse().unwrap(),
+        profile: "mia".parse().unwrap(),
+    };
+    node.switch_profile(&local, &switch).unwrap();
+
+    // Mia's token opens the switcher, and makes no profile there active but Mia.
+    assert_eq!(press(&mut node, &mia, "Who", Gesture::Press), Ok(()));
+    assert_eq!(press(&mut node, &mia, "Leo", Gesture::Press), cannot);
+    assert_eq!(press(&mut node, &mia, "Kai", Gesture::Press), cannot);
+    assert_eq!(press(&mut node, &mia, "Mia", Gesture::Press), Ok(()));
+    // Someone in the room asks for Kai's PIN there: the token enters no digit of it.
+    assert_eq!(press(&mut node, &local, "Kai", Gesture::Press), Ok(()));
+    let shown = node.screen(
+        &local,
+        &Screen {
+            surface: "deck".parse().unwrap(),
+        },
+    );
+    let keys = shown.unwrap().keys;
+    let digit = (keys.iter())
+        .position(|key| key.label.len() == 1 && key.label.as_bytes()[0].is_ascii_digit());
+    let digit = digit.unwrap_or_else(|| panic!("no digit in {keys:?}")) as u32;
+    assert_eq!(press_at(&mut node, &mia, digit, Gesture::Press), cannot);
+    assert_eq!(active(&node), "mia");
+}
+
 #[test]
 fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
     let every = [Scope::Read, Scope::Control, Scope::Administration];

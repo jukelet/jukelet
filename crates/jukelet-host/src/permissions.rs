@@ -19,6 +19,7 @@ use crate::caller::{Caller, ProfileScope};
 use jukelet_api::config::Edit;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::{ByToken, Kind, Operation, Permission};
+use jukelet_core::rules::Reach;
 use jukelet_domain::id::ConfigKey;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -163,6 +164,27 @@ pub fn token_cannot_press(station: &ConfigKey) -> Error {
             "the token may not act as the profile active on the station '{station}', into whose history a press plays"
         ),
     )
+}
+
+/// Whether `caller` may have a station do what a press or a scene would reach, asked before any of it runs, by a press
+/// and by a scene alike ([`Reach`]): any caller without a token. A token is refused a start or a stop of a mode
+/// (`confirmation-needed`), as `station.start-mode` and `station.stop-mode`, and a switch to a profile it may not act as
+/// (`token-cannot-act`, [`may_play_as`]), as `profile.switch`. The refusal does not name the profile, which may be one
+/// the token may not know of.
+pub fn may_reach(caller: &Caller, reach: &Reach) -> Result<(), Error> {
+    if caller.token().is_none() {
+        return Ok(());
+    }
+    if reach.modes {
+        return Err(confirmation_needed("a start or a stop of a mode"));
+    }
+    match (reach.profiles.iter()).all(|profile| may_play_as(caller, profile)) {
+        true => Ok(()),
+        false => Err(not_permitted(
+            "token-cannot-act",
+            "the token may not act as a profile this would make active on the station".into(),
+        )),
+    }
 }
 
 /// The refusal of a switch with a token to the profile `profile`, which the token may not act as.

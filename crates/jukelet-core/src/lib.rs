@@ -3278,6 +3278,32 @@ impl Core {
         self.surfaces.get(&surface)
     }
 
+    /// What a press of `gesture` on the key `key` of `surface` would reach, found before the press does anything, as
+    /// the surface shows the key now: the profile its key would switch to, by what it stands for or by a step of its
+    /// list, a scene's steps included, or by a digit of a screen of a PIN; and what the rules that a press on its
+    /// placement sets off do, whatever their conditions and modes say then. Nothing for a surface the core does not
+    /// know.
+    pub fn press_reaches(&self, surface: SurfaceId, key: usize, gesture: Gesture) -> rules::Reach {
+        let Some(s) = (self.surfaces.get(&surface)).and_then(|station| self.station(station))
+        else {
+            return rules::Reach::default();
+        };
+        let navigation = &self.stations[s].navigation;
+        let mut reach = rules::Reach {
+            profiles: navigation.switches(surface, key, gesture),
+            modes: false,
+        };
+        if let Some((Some(screen), Some(placement), _)) = navigation.place(surface, key) {
+            let pressed = rules::Trigger::Press { screen, placement };
+            for (_, rule) in self.rules.triggered() {
+                if rule.trigger.as_ref() == Some(&pressed) {
+                    reach.add(&rule.actions);
+                }
+            }
+        }
+        reach
+    }
+
     /// The items placed on the pages of library screens that the surfaces show now, in the order of the surfaces and
     /// their keys: those whose tiles are in sight, the only ones of the setup a host asks its sources to describe by
     /// itself (D230). Each is given once. A station without a surface, and a page no surface shows, shows nothing; what

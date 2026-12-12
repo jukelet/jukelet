@@ -144,16 +144,23 @@ impl Node {
                 return Err(crate::permissions::token_cannot_press(&station));
             }
         }
+        let gesture = match press.gesture {
+            Gesture::Press => jukelet_core::Gesture::Press,
+            Gesture::LongPress => jukelet_core::Gesture::LongPress,
+            Gesture::DoublePress => jukelet_core::Gesture::DoublePress,
+        };
+        // Nor does a token's press start or stop a mode, or make active a profile it may not act as, by its key or by
+        // the rules a press on it sets off: refused before any of it runs.
+        let reach = self
+            .core
+            .press_reaches(surface, press.key as usize, gesture);
+        crate::permissions::may_reach(caller, &reach)?;
         // A client of the API sees the surface's screen, also while the device is dimmed: what it asks for
         // happens, and the device wakes.
         self.step(Input::KeyChosen {
             surface,
             key: press.key as usize,
-            gesture: match press.gesture {
-                Gesture::Press => jukelet_core::Gesture::Press,
-                Gesture::LongPress => jukelet_core::Gesture::LongPress,
-                Gesture::DoublePress => jukelet_core::Gesture::DoublePress,
-            },
+            gesture,
         });
         self.pump();
         Ok(())

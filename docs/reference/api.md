@@ -108,7 +108,10 @@ call from its user as the user is then: a user who loses a permission loses it i
 user's acting profile, and is refused (`token-cannot-act`) while it may not act as it, rather than acting as another;
 `token.make` refuses such a token at once (`acting-profile-left-out`). A press plays into the history of the profile
 active on its station, so a token's press is refused (`token-cannot-act`) while a profile it may not act as is active
-there, and so is its switch to such a profile.
+there, and so is its switch to such a profile. A token's press is refused before any of it runs where it would make such
+a profile active: by what its key stands for, by a step of the key's list or of a scene, or by a digit of a PIN
+(`token-cannot-act`); and where a rule that a press on the key sets off would start or stop a mode
+(`confirmation-needed`).
 
 A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
