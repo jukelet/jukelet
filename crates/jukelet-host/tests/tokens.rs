@@ -682,8 +682,9 @@ rules:
     assert_eq!(reason, "confirmation-needed");
     assert!(message.contains("'heating'"), "{message}");
     assert_eq!(volume(&mut node), Some(20));
-    // Nor does it start a mode through a scene, which a key does not do either.
-    assert!(run(&mut node, &mia, "calm").is_err());
+    // Nor does it start a mode through a scene, which a key does not do either: such a scene is refused to everyone.
+    let (reason, _) = run(&mut node, &mia, "calm").unwrap_err();
+    assert_eq!(reason, "not-for-a-key");
     assert_eq!(mode(&node), None);
 
     // A token that may act as Leo too makes Leo active through the scene.
