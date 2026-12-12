@@ -53,7 +53,7 @@
 
 - [Command line]()
 - [Configuration schema](config-schema.md)
-- [Application API]()
+- [Application API](reference/api.md)
 - [MCP tools](reference/mcp-tools.md)
 - [Plugin API](plugin-api.md)
 - [Glossary]()

@@ -15,9 +15,9 @@ does, the trail says who asked for a change and what it changed.
 | The node was set up | Its first administrator was made with the setup code. |
 | A user was made, given a role, given a new password or taken away | Someone changed the node's users, in the WebUI, through the API or with `jukeletd user password`. |
 
-Each entry says when, and who asked: *this machine* while nobody signs in, as the node answers requests from the
-machine it runs on only, and the user once people sign in. A setup code is made by the node itself, and
-`jukeletd user password` is run on the machine: both are *this machine*.
+Each entry says when, and who asked: the user who was signed in, or *this machine* for a program on the machine the
+node runs on that asked without signing in. A setup code is made by the node itself, and `jukeletd user password` is
+run on the machine: both are *this machine*.
 
 It never holds a password, the setup code, a value of the configuration or anything a person brought back from a
 music service's sign-in. It does name settings by their keys, and a profile's key is often a child's name, and it
@@ -28,7 +28,7 @@ It does not record an edit of the configuration's files, nor the commands of `ju
 
 ## Reading it
 
-Only an administrator may read it; while nobody signs in, that is whoever uses the machine the node runs on. There:
+Only an administrator may read it, and whoever uses the machine the node runs on. There:
 
 ```sh
 jukelet audit log
