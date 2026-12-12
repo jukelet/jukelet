@@ -27,14 +27,18 @@ enum Who {
     Guest,
     /// Someone of the local network who did not sign in.
     Nobody,
+    /// An integration of the configuration, which asks through the plugin contract: no user, granted only to control
+    /// playback.
+    Integration,
 }
 
-const WHO: [Who; 5] = [
+const WHO: [Who; 6] = [
     Who::Local,
     Who::Administrator,
     Who::Member,
     Who::Guest,
     Who::Nobody,
+    Who::Integration,
 ];
 
 fn profiles(keys: &[&str]) -> BTreeSet<jukelet_domain::id::ConfigKey> {
@@ -52,20 +56,22 @@ fn caller(who: Who) -> Caller {
         Who::Member => user("bob", Role::Member, &["family"]),
         Who::Guest => user("cat", Role::Guest, &[]),
         Who::Nobody => Caller::anonymous(),
+        Who::Integration => Caller::integration("lights".parse().unwrap()),
     }
 }
 
 /// What the table says of an operation on a node that has its users, before the call is read, for each column in
-/// the order of [`WHO`]: `y` may call it, `p` is refused as not permitted, `a` as not signed in.
+/// the order of [`WHO`]: `y` may call it, `p` is refused as not permitted, `a` as not signed in. An integration may
+/// call no more than its grants allow, whatever the operations the node lets integrations ask.
 ///
 /// Reading what the node and its devices show, which anyone in the room sees, is open to every signed-in user, a
 /// guest too; what a profile did follows the permission to view its history; changing anything follows the grant
 /// that ADR 0013 names for it; administration needs the administrator.
 fn table(name: &str) -> &'static str {
     match name {
-        "session.sign-in" | "session.sign-out" | "session.status" => "yyyyy",
+        "session.sign-in" | "session.sign-out" | "session.status" => "yyyyyy",
         // Open to anyone only while the node waits for its first administrator.
-        "setup.finish" | "setup.show-code" | "setup.status" => "yyyya",
+        "setup.finish" | "setup.show-code" | "setup.status" => "yyyyay",
         "node.overview"
         | "node.compatibility"
         | "playback.now-playing"
@@ -76,16 +82,16 @@ fn table(name: &str) -> &'static str {
         | "behaviour.explain"
         | "source.search"
         // The program's own schema of the configuration, which names nothing of the household.
-        | "config.schema" => "yyyya",
+        | "config.schema" => "yyyyay",
         // The profile the call names is checked once it is read.
-        "series.entries" | "profile.favourites" | "rules.explain" | "history.list" => "yyyya",
-        "surface.press" | "playback.stop" | "station.switch-profile" | "favourite.set" => "yyypa",
-        "series.refresh" => "yyypa",
-        "progress.finish" | "series.restart" | "series.step-back" | "counters.reset" => "yyypa",
-        "station.start-mode" | "station.stop-mode" => "yyypa",
+        "series.entries" | "profile.favourites" | "rules.explain" | "history.list" => "yyyyay",
+        "surface.press" | "playback.stop" | "station.switch-profile" | "favourite.set" => "yyypay",
+        "series.refresh" => "yyypap",
+        "progress.finish" | "series.restart" | "series.step-back" | "counters.reset" => "yyypap",
+        "station.start-mode" | "station.stop-mode" => "yyypap",
         // Each edit is checked by its section once the change is read.
-        "config.change" | "config.overrides" => "yyypa",
-        "rules.log" | "station.blocked" => "yyppa",
+        "config.change" | "config.overrides" => "yyypap",
+        "rules.log" | "station.blocked" => "yyppap",
         "audit.log"
         | "account.notices"
         | "account.sign-in.begin"
@@ -94,9 +100,9 @@ fn table(name: &str) -> &'static str {
         | "user.list"
         | "user.create"
         | "user.remove"
-        | "user.set-role" => "yyppa",
+        | "user.set-role" => "yyppap",
         // The user the call names is checked once it is read: a user may change its own password.
-        "user.set-password" => "yyyya",
+        "user.set-password" => "yyyyay",
         other => panic!(
             "the operation '{other}' has no rule in this table: give it one here, and in the table of the API's \
              reference"
@@ -156,9 +162,9 @@ fn every_operation_has_a_rule_for_every_caller() {
 }
 
 #[test]
-fn an_integration_with_a_narrower_caller_gets_no_more_than_its_grants() {
-    // A caller whose grants were taken down to controlling playback, as a token's or an integration's, is held to
-    // them by the same table.
+fn a_caller_narrowed_to_controlling_playback_gets_no_more_than_its_grants() {
+    // A caller whose grants were taken down to controlling playback, as a token's would be, is held to them by the
+    // same table.
     let narrow = Caller::local().within(&jukelet_host::caller::Grants {
         control_playback: true,
         ..jukelet_host::caller::Grants::none()
@@ -202,102 +208,101 @@ fn input<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("the test's input is one the API takes")
 }
 
-/// Calls the operation `name` on the node as `caller`, with an input the API takes; what it answers, without its
+/// An input the API takes for the operation `name`, as JSON: `{}` for one that takes none.
+fn example(name: &str) -> Value {
+    let source = json!({ "source": "catalogue", "account": "main" });
+    let item = "itm_01hq3v8k2m9x7c4t6b5n0d1f2g";
+    match name {
+        "account.sign-in.begin" | "account.sign-out" => source,
+        "account.sign-in.finish" => {
+            json!({ "source": "catalogue", "account": "main", "answer": "made-up" })
+        }
+        "behaviour.explain" => json!({ "behaviour": "volume" }),
+        "config.change" => {
+            json!({ "edits": [{ "set": { "path": ["screens", "stories", "name"], "value": "Tales" } }] })
+        }
+        "counters.reset" => json!({ "profile": "family", "counter": "daily" }),
+        "favourite.set" => json!({ "profile": "family", "item": item, "favourite": true }),
+        "playback.now-playing" | "playback.stop" => json!({ "output": "browser/tab" }),
+        "profile.favourites" | "history.list" => json!({ "profile": "family" }),
+        "progress.finish" => json!({ "profile": "family", "item": item }),
+        "screen.users" => json!({ "screen": "stories" }),
+        "series.entries" | "series.restart" | "series.step-back" => {
+            json!({ "series": "sam", "profile": "family" })
+        }
+        "series.refresh" => json!({ "series": "sam" }),
+        "setup.finish" => {
+            json!({ "code": "0000-0000", "name": "eve", "password": "made-up password" })
+        }
+        "source.search" => json!({ "source": "catalogue", "query": "sam" }),
+        "station.blocked" | "station.mode" | "station.profile" | "station.stop-mode" => {
+            json!({ "station": "demo" })
+        }
+        "station.start-mode" => json!({ "station": "demo", "mode": "quiet" }),
+        "station.switch-profile" => json!({ "station": "demo", "profile": "family" }),
+        "surface.press" => json!({ "surface": "deck", "key": 1 }),
+        "surface.screen" => json!({ "surface": "deck" }),
+        "user.create" => json!({ "name": "dan", "role": "guest", "password": "made-up password" }),
+        "user.remove" => json!({ "name": "nobody-here" }),
+        "user.set-password" => json!({ "name": "nobody-here", "password": "made-up password" }),
+        "user.set-role" => json!({ "name": "nobody-here", "role": "guest" }),
+        _ => json!({}),
+    }
+}
+
+/// Calls the operation `name` on the node as `caller`, with the input of [`example`]; what it answers, without its
 /// value. An operation that the server answers itself is answered as allowed.
 fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
     fn done<T>(answer: Result<T, Error>) -> Result<(), Error> {
         answer.map(drop)
     }
-    let source = json!({ "source": "catalogue", "account": "main" });
+    fn given<T: DeserializeOwned>(name: &str) -> T {
+        input(example(name))
+    }
     match name {
         "session.sign-in" | "session.sign-out" | "session.status" => Ok(()),
         "account.notices" => done(node.account_notices(caller)),
-        "account.sign-in.begin" => done(node.begin_sign_in(caller, &input(source))),
-        "account.sign-in.finish" => done(node.finish_sign_in(
-            caller,
-            &input(json!({ "source": "catalogue", "account": "main", "answer": "made-up" })),
-        )),
-        "account.sign-out" => done(node.sign_out(caller, &input(source))),
-        "audit.log" => done(node.audit_log(caller, &input(json!({})))),
-        "behaviour.explain" => done(node.explain(caller, &input(json!({ "behaviour": "volume" })))),
-        "config.change" => done(node.change_configuration(
-            caller,
-            &input(json!({ "edits": [{ "set": { "path": ["screens", "stories", "name"], "value": "Tales" } }] })),
-        )),
+        "account.sign-in.begin" => done(node.begin_sign_in(caller, &given(name))),
+        "account.sign-in.finish" => done(node.finish_sign_in(caller, &given(name))),
+        "account.sign-out" => done(node.sign_out(caller, &given(name))),
+        "audit.log" => done(node.audit_log(caller, &given(name))),
+        "behaviour.explain" => done(node.explain(caller, &given(name))),
+        "config.change" => done(node.change_configuration(caller, &given(name))),
         "config.overrides" => done(node.overrides(caller)),
-        "config.schema" => done(node.config_schema(caller, &input(json!({})))),
-        "counters.reset" => done(node.reset_counter(
-            caller,
-            &input(json!({ "profile": "family", "counter": "daily" })),
-        )),
-        "favourite.set" => done(node.set_favourite(
-            caller,
-            &input(json!({ "profile": "family", "item": "itm_01hq3v8k2m9x7c4t6b5n0d1f2g", "favourite": true })),
-        )),
+        "config.schema" => done(node.config_schema(caller, &given(name))),
+        "counters.reset" => done(node.reset_counter(caller, &given(name))),
+        "favourite.set" => done(node.set_favourite(caller, &given(name))),
         "node.compatibility" => done(node.compatibility(caller)),
         "node.overview" => done(node.overview(caller)),
-        "playback.now-playing" => done(node.now_playing(caller, &input(json!({ "output": "browser/tab" })))),
-        "playback.stop" => done(node.stop(caller, &input(json!({ "output": "browser/tab" })))),
-        "profile.favourites" => done(node.favourites(caller, &input(json!({ "profile": "family" })))),
-        "history.list" => done(node.history_list(caller, &input(json!({ "profile": "family" })))),
-        "progress.finish" => done(node.finish_progress(
-            caller,
-            &input(json!({ "profile": "family", "item": "itm_01hq3v8k2m9x7c4t6b5n0d1f2g" })),
-        )),
-        "rules.explain" => done(node.explain_rules(caller, &input(json!({})))),
-        "rules.log" => done(node.rules_log(caller, &input(json!({})))),
-        "screen.users" => done(node.screen_users(caller, &input(json!({ "screen": "stories" })))),
-        "series.entries" => done(node.series_entries(
-            caller,
-            &input(json!({ "series": "sam", "profile": "family" })),
-        )),
-        "series.refresh" => done(node.refresh_series(caller, &input(json!({ "series": "sam" })))),
-        "series.restart" => done(node.restart_series(
-            caller,
-            &input(json!({ "series": "sam", "profile": "family" })),
-        )),
-        "series.step-back" => done(node.step_back_series(
-            caller,
-            &input(json!({ "series": "sam", "profile": "family" })),
-        )),
-        "setup.finish" => done(node.finish_setup(
-            caller,
-            &input(json!({ "code": "0000-0000", "name": "eve", "password": "made-up password" })),
-        )),
+        "playback.now-playing" => done(node.now_playing(caller, &given(name))),
+        "playback.stop" => done(node.stop(caller, &given(name))),
+        "profile.favourites" => done(node.favourites(caller, &given(name))),
+        "history.list" => done(node.history_list(caller, &given(name))),
+        "progress.finish" => done(node.finish_progress(caller, &given(name))),
+        "rules.explain" => done(node.explain_rules(caller, &given(name))),
+        "rules.log" => done(node.rules_log(caller, &given(name))),
+        "screen.users" => done(node.screen_users(caller, &given(name))),
+        "series.entries" => done(node.series_entries(caller, &given(name))),
+        "series.refresh" => done(node.refresh_series(caller, &given(name))),
+        "series.restart" => done(node.restart_series(caller, &given(name))),
+        "series.step-back" => done(node.step_back_series(caller, &given(name))),
+        "setup.finish" => done(node.finish_setup(caller, &given(name))),
         "setup.show-code" => done(node.show_setup_code(caller)),
         "setup.status" => done(node.setup_status(caller)),
-        "source.search" => done(node.search(
-            caller,
-            &input(json!({ "source": "catalogue", "query": "sam" })),
-        )),
-        "station.blocked" => done(node.station_blocked(caller, &input(json!({ "station": "demo" })))),
-        "station.mode" => done(node.station_mode(caller, &input(json!({ "station": "demo" })))),
-        "station.profile" => done(node.station_profile(caller, &input(json!({ "station": "demo" })))),
-        "station.start-mode" => done(node.start_mode(
-            caller,
-            &input(json!({ "station": "demo", "mode": "quiet" })),
-        )),
-        "station.stop-mode" => done(node.stop_mode(caller, &input(json!({ "station": "demo" })))),
-        "station.switch-profile" => done(node.switch_profile(
-            caller,
-            &input(json!({ "station": "demo", "profile": "family" })),
-        )),
-        "surface.press" => done(node.press(caller, &input(json!({ "surface": "deck", "key": 1 })))),
-        "surface.screen" => done(node.screen(caller, &input(json!({ "surface": "deck" })))),
-        "user.create" => done(node.create_user(
-            caller,
-            &input(json!({ "name": "dan", "role": "guest", "password": "made-up password" })),
-        )),
+        "source.search" => done(node.search(caller, &given(name))),
+        "station.blocked" => done(node.station_blocked(caller, &given(name))),
+        "station.mode" => done(node.station_mode(caller, &given(name))),
+        "station.profile" => done(node.station_profile(caller, &given(name))),
+        "station.start-mode" => done(node.start_mode(caller, &given(name))),
+        "station.stop-mode" => done(node.stop_mode(caller, &given(name))),
+        "station.switch-profile" => done(node.switch_profile(caller, &given(name))),
+        "surface.press" => done(node.press(caller, &given(name))),
+        "surface.screen" => done(node.screen(caller, &given(name))),
+        "user.create" => done(node.create_user(caller, &given(name))),
         "user.list" => done(node.list_users(caller)),
-        "user.remove" => done(node.remove_user(caller, &input(json!({ "name": "nobody-here" })))),
-        "user.set-password" => done(node.set_user_password(
-            caller,
-            &input(json!({ "name": "nobody-here", "password": "made-up password" })),
-        )),
-        "user.set-role" => done(node.set_user_role(
-            caller,
-            &input(json!({ "name": "nobody-here", "role": "guest" })),
-        )),
+        "user.remove" => done(node.remove_user(caller, &given(name))),
+        "user.set-password" => done(node.set_user_password(caller, &given(name))),
+        "user.set-role" => done(node.set_user_role(caller, &given(name))),
         other => panic!("the operation '{other}' is not called by this test: add it here"),
     }
 }
@@ -318,7 +323,7 @@ fn every_operation_of_the_node_checks_its_caller_first() {
     // the table refuses before it does anything.
     let mut home = set_up();
     for (name, _, _) in jukelet_api::document::permissions() {
-        for who in [Who::Nobody, Who::Guest, Who::Member] {
+        for who in [Who::Nobody, Who::Guest, Who::Member, Who::Integration] {
             let answer = call(&mut home.node, &caller(who), name);
             let table = expected(name, who);
             if table != 'y' {
@@ -336,6 +341,128 @@ fn every_operation_of_the_node_checks_its_caller_first() {
             }
         }
     }
+}
+
+/// The operations the HTTP server performs itself, with what it keeps of users and sessions, which the node's
+/// `operate` does not take.
+fn of_the_server(name: &str) -> bool {
+    ["session.", "setup.", "user."]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+#[test]
+fn every_operation_the_node_performs_by_its_name_checks_its_caller_as_its_method_does() {
+    // `operate` takes an operation by its name, as an integration asks it: each name leads to the node's method of the
+    // operation, which checks the caller, and to nothing else.
+    let mut home = set_up();
+    for (name, kind, _) in jukelet_api::document::permissions() {
+        let given = example(name).to_string();
+        for who in [Who::Nobody, Who::Guest, Who::Member, Who::Integration] {
+            let answer = home.node.operate(&caller(who), kind, name, &given);
+            if of_the_server(name) {
+                assert_eq!(
+                    answer.unwrap_err().reason.as_deref(),
+                    Some("no-such-operation"),
+                    "{name}"
+                );
+                continue;
+            }
+            let direct = call(&mut home.node, &caller(who), name);
+            assert_eq!(
+                refusal(&answer),
+                refusal(&direct),
+                "{name} called by {who:?}: {answer:?} by its name, {direct:?} by its method"
+            );
+            if expected(name, who) != 'y' {
+                assert_eq!(
+                    refusal(&answer),
+                    expected(name, who),
+                    "{name} called by {who:?}"
+                );
+            }
+        }
+    }
+    // What an operation answers by its name is its output itself, also of those that take no input.
+    let local = Caller::local();
+    let node = &mut home.node;
+    let by_name = |node: &mut Node, name| {
+        (node.operate(&local, jukelet_api::Kind::Query, name, "{}")).unwrap()
+    };
+    fn output<T: serde::Serialize>(value: Result<T, Error>) -> Value {
+        serde_json::to_value(value.unwrap()).unwrap()
+    }
+    assert_eq!(
+        by_name(node, "node.overview"),
+        output(node.overview(&local))
+    );
+    assert_eq!(
+        by_name(node, "node.compatibility"),
+        output(node.compatibility(&local))
+    );
+    assert_eq!(
+        by_name(node, "account.notices"),
+        output(node.account_notices(&local))
+    );
+}
+
+#[test]
+fn an_integration_is_held_to_its_grants_whatever_operations_it_is_let_ask() {
+    // Were every operation let to integrations, each would still refuse what an integration is not granted: its
+    // grants, and not only the list of operations it may ask, keep it from the rest.
+    let mut home = set_up();
+    let integration = caller(Who::Integration);
+    for (name, kind, permission) in jukelet_api::document::permissions() {
+        if of_the_server(name) {
+            continue;
+        }
+        let answer = home
+            .node
+            .operate(&integration, kind, name, &example(name).to_string());
+        let granted = matches!(
+            permission,
+            Permission::Anyone
+                | Permission::SignedIn
+                | Permission::ViewProfile
+                | Permission::ControlPlayback
+                | Permission::ControlProfile
+        );
+        // An operation it is granted may still refuse what it names, as a profile whose history it may not view.
+        let named = matches!(
+            permission,
+            Permission::ViewProfile | Permission::ControlProfile
+        );
+        match granted {
+            true => assert!(refusal(&answer) != 'p' || named, "{name}: {answer:?}"),
+            false => assert_eq!(refusal(&answer), 'p', "{name}: {answer:?}"),
+        }
+    }
+    // What depends on a profile is not shown to it either: it may view no profile's history, and is answered as for a
+    // profile the household does not have.
+    for name in ["profile.favourites", "history.list", "favourite.set"] {
+        let (_, kind, _) = (jukelet_api::document::permissions().into_iter())
+            .find(|(each, _, _)| *each == name)
+            .unwrap();
+        let answer = home
+            .node
+            .operate(&integration, kind, name, &example(name).to_string());
+        assert_eq!(
+            answer.unwrap_err().reason.as_deref(),
+            Some("no-such-profile"),
+            "{name}"
+        );
+    }
+    // Through the plugin contract, an operation it is not let ask is refused before its grants are looked at.
+    let asked = home.node.operate_for_integration(
+        &"lights".parse().unwrap(),
+        jukelet_api::Kind::Command,
+        "config.change",
+        &example("config.change").to_string(),
+    );
+    assert_eq!(
+        asked.unwrap_err().reason.as_deref(),
+        Some("not-for-integrations")
+    );
 }
 
 fn refused<T: std::fmt::Debug>(answer: Result<T, Error>) -> (ErrorKind, String) {
