@@ -1063,8 +1063,8 @@ fn a_purge_without_room_waits_and_says_so() {
 }
 
 /// A purge that stopped before it ended, as when the system stops the node for want of memory, is not tried at the
-/// next start, which takes presses first: the node purges once it has run for an hour and is idle. The start after
-/// that one purges again before it takes presses.
+/// next start, which takes presses first: the node purges once it has run for an hour and is idle. A start after a run
+/// that made no purge purges again before it takes presses; one after a purge that stopped too waits again.
 #[test]
 fn a_purge_that_stopped_is_not_tried_again_at_the_next_start() {
     let store = Shared::default();
