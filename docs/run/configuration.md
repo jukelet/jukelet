@@ -6,8 +6,9 @@ changed in the WebUI goes to a file of the node's own, so the household's files 
 ```mermaid
 flowchart LR
     defaults["1. Built-in defaults"] --> merged
-    files["2. The household's files<br/>/etc/jukelet"] --> merged
-    managed["3. Changes made in the WebUI<br/>managed.yaml in the state folder"] --> merged
+    packs["2. Content packs<br/>packs/ in the state folder"] --> merged
+    files["3. The household's files<br/>/etc/jukelet"] --> merged
+    managed["4. Changes made in the WebUI<br/>managed.yaml in the state folder"] --> merged
     merged["What the node runs with"]
 ```
 
@@ -38,6 +39,17 @@ The state folder is readable by the node's account only, hence `sudo -u jukelet`
 `config check` does not start the plugins, so an unknown plugin or a wrong plugin setting shows only in the log of
 the node that applies it.
 
+## Packs
+
+A content pack is a folder in `packs/` of the state folder, named after the pack's id. Its screens, modes and other
+entries are named with the id in front: `classic-tales/stories`.
+
+A pack that fails its checks is left out whole, and the node runs the rest. The log says which pack was left out and
+why, with the file and line in the pack, when the node starts and whenever the files change. So does
+`jukelet config check /etc/jukelet --packs /var/lib/jukelet/packs`, which then exits with an error. A file of the
+household that names something of a pack that was left out, such as a profile's home screen, is an error like any
+name of something that is not there: the node does not start with it, or goes on as it was.
+
 ## The state folder
 
 The node writes only into its state folder, named with `--state` (`/var/lib/jukelet` after the
@@ -46,6 +58,7 @@ The node writes only into its state folder, named with `--state` (`/var/lib/juke
 | In the state folder | What it is |
 |---|---|
 | `managed.yaml` | The changes made in the WebUI. |
+| `packs/` | The content packs, a folder each. |
 | `state.db` | What the household did: where each story was left, favourites, counts for limits, and what each profile listened to where history is switched on. |
 | `identity.json` | PIN hashes, secrets and sign-ins to services. Readable by the node's account only. |
 | `cache/` | What the sources said of their items, and their pictures. Safe to delete. |
