@@ -185,6 +185,7 @@ enum Call {
         jukelet_api::history::List,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
+    HistoryDelete(jukelet_api::history::Delete, Reply),
     Screen(Screen, oneshot::Sender<Result<serde_json::Value, Error>>),
     NowPlaying(
         NowPlaying,
@@ -692,6 +693,9 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::HistoryList(query, answer) => {
             drop(answer.send(node.history_list(caller, &query).map(json)))
         }
+        Call::HistoryDelete(delete, answer) => {
+            drop(answer.send(node.history_delete(caller, &delete).map(json)))
+        }
         Call::Screen(query, answer) => drop(answer.send(node.screen(caller, &query).map(json))),
         Call::NowPlaying(query, answer) => {
             drop(answer.send(node.now_playing(caller, &query).map(json)))
@@ -1048,6 +1052,14 @@ async fn command(
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        jukelet_api::history::Delete::NAME => {
+            match serde_json::from_slice::<jukelet_api::history::Delete>(&body) {
+                Ok(delete) => answer(&api, caller, |reply| Call::HistoryDelete(delete, reply))
+                    .await
+                    .into_response_or_error(),
+                Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+            }
+        }
         Restart::NAME => match serde_json::from_slice::<Restart>(&body) {
             Ok(restart) => answer(&api, caller, |reply| Call::Restart(restart, reply))
                 .await

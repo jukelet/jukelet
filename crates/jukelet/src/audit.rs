@@ -129,6 +129,15 @@ fn what(what: &Audited) -> String {
                 .map_or_else(String::new, |station| format!(" of the station {station}"));
             format!("had the {kind} {name}{station} made anew, as it had failed")
         }
+        Audited::HistoryDeleted { profile, from, to } => {
+            let period = match (from, to) {
+                (None, None) => "all of it".to_owned(),
+                (Some(from), None) => format!("from {from} on"),
+                (None, Some(to)) => format!("up to {to}"),
+                (Some(from), Some(to)) => format!("from {from} to {to}"),
+            };
+            format!("deleted the history of {profile}, {period}")
+        }
     }
 }
 

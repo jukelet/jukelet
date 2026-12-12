@@ -124,6 +124,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/history.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `history.delete`: delete what a profile listened to, of a period or whole (F-STAT-5, NF-PRIV-1)
+         * @description Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.
+         */
+        post: operations["history.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/node.clear-state-replaced": {
         parameters: {
             query?: never;
@@ -1112,6 +1132,12 @@ export interface components {
             kind: "plugin-restarted";
             name: string;
             station?: string | null;
+        } | {
+            from?: string | null;
+            /** @constant */
+            kind: "history-deleted";
+            profile: string;
+            to?: string | null;
         };
         /** @description Who did what an entry says. */
         AuditWho: {
@@ -1584,6 +1610,47 @@ export interface components {
          * @enum {string}
          */
         Gesture: "press" | "long-press" | "double-press";
+        /**
+         * @description `history.delete`: delete what a profile listened to, of a period or whole (F-STAT-5, NF-PRIV-1). `from` and `to`
+         *     are household dates as in `history.list`, and a play goes with the period it started in, its start and its end; an
+         *     end that comes more than 500 entries after the last entry a part reads stays, and a reader passes it over. A play
+         *     without a date is in no period, and only a deletion without one takes it. A deletion without a period takes the
+         *     whole history, and with it the record that the profile has one; a play of the profile that is playing now is
+         *     recorded no further. The history of a profile the configuration no longer has may be deleted too.
+         *
+         *     One call deletes a bounded part, so that it holds the node for a short time: a call that leaves more to delete
+         *     answers where to go on, and the next call asks with `after`. Each part is written to the store in one batch, with
+         *     the first part's entry in the audit trail (the profile and the period, never what was deleted), that a purge is
+         *     owed, and that the automatic snapshots taken before it are to be replaced. The node purges once it is idle, or at
+         *     its next start for a large database; until then what was deleted may be read back from the database file. Backups
+         *     and exports made before keep what they hold: whoever deletes a history deletes those too.
+         *
+         *     Whoever may correct the profile's progress and counters may delete its history: today, whoever uses the node's
+         *     machine. A caller that is not told of the profile is answered `no-such-profile`, as for one the household does not
+         *     have. A caller acting for a token or for an integration is refused with `confirmation-needed`, as a deletion cannot
+         *     be undone.
+         */
+        HistoryDelete: {
+            /** Format: uint64 */
+            after?: number | null;
+            from?: string | null;
+            profile: string;
+            to?: string | null;
+        };
+        /** @description What a part of a deletion did. */
+        HistoryDeleted: {
+            /**
+             * Format: uint64
+             * @description How many entries of the history this part deleted: a play is a start and an end.
+             */
+            entries: number;
+            /**
+             * Format: uint64
+             * @description The position to ask `after` to go on from, when the history may hold more of what is deleted. Missing when the
+             *     deletion is done.
+             */
+            "more-after"?: number | null;
+        };
         /**
          * @description How a play ended: when, in UTC as RFC 3339 writes it (missing before the node first read a clock), how long its item
          *     was heard in milliseconds, pauses and announcements left out, and whether the profile finished the item with it.
@@ -2905,6 +2972,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "history.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoryDelete"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryDeleted"];
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */

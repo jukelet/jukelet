@@ -143,6 +143,17 @@ pub enum Audited {
         #[schemars(with = "Option<String>")]
         station: Option<ConfigKey>,
     },
+    /// A profile's history was deleted (`history.delete`): of the plays that started on the household dates from
+    /// `from` to `to`, or all of it without them; never what it held. Written in the batch of the deletion's first
+    /// part, so that a deletion the trail cannot record is not made.
+    HistoryDeleted {
+        #[schemars(with = "String")]
+        profile: ConfigKey,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
 }
 
 /// One edit of a change of the managed layer, by its path alone.

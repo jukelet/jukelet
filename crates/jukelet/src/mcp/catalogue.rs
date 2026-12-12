@@ -123,6 +123,10 @@ pub const REFUSED: &[(&str, &str)] = &[
         "resetting a count lifts a limit, which waits for a confirmation outside the conversation",
     ),
     (
+        "history.delete",
+        "a deletion of history cannot be undone, and a person confirms it on the node's machine",
+    ),
+    (
         "node.clear-state-replaced",
         "it deletes a file of the node's state, for whoever looks after the node to do from the WebUI",
     ),

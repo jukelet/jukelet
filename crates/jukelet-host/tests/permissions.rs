@@ -90,6 +90,9 @@ fn table(name: &str) -> &'static str {
         "favourite.set" | "profile.favourites" => "yyypay",
         "series.refresh" => "yyypap",
         "progress.finish" | "series.restart" | "series.step-back" | "counters.reset" => "yyypap",
+        // Deleting a history corrects what the node keeps of a profile: the profile the call names is checked once it
+        // is read.
+        "history.delete" => "yyypap",
         "station.start-mode" | "station.stop-mode" => "yyypap",
         // Each edit is checked by its section once the change is read.
         "config.change" | "config.overrides" => "yyypap",
@@ -228,7 +231,7 @@ fn example(name: &str) -> Value {
         "counters.reset" => json!({ "profile": "family", "counter": "daily" }),
         "favourite.set" => json!({ "profile": "family", "item": item, "favourite": true }),
         "playback.now-playing" | "playback.stop" => json!({ "output": "browser/tab" }),
-        "profile.favourites" | "history.list" => json!({ "profile": "family" }),
+        "profile.favourites" | "history.list" | "history.delete" => json!({ "profile": "family" }),
         "progress.finish" => json!({ "profile": "family", "item": item }),
         "screen.users" => json!({ "screen": "stories" }),
         "series.entries" | "series.restart" | "series.step-back" => {
@@ -285,6 +288,7 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "plugin.restart" => done(node.restart_plugin(caller, &given(name))),
         "profile.favourites" => done(node.favourites(caller, &given(name))),
         "history.list" => done(node.history_list(caller, &given(name))),
+        "history.delete" => done(node.history_delete(caller, &given(name))),
         "progress.finish" => done(node.finish_progress(caller, &given(name))),
         "rules.explain" => done(node.explain_rules(caller, &given(name))),
         "rules.log" => done(node.rules_log(caller, &given(name))),

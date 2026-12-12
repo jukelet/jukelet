@@ -584,8 +584,19 @@ fn a_caller_with_fewer_grants_is_made_within_a_limit_and_never_gains_one() {
     });
     assert_eq!(scoped.acting_profile(), Some(&key("mum")));
 
-    // A limit that takes nothing away adds nothing either.
-    assert_eq!(mum.clone().within(&Grants::every()), mum);
+    // A limit that takes nothing away adds nothing either; a caller within one, as for a token, no longer stands for a
+    // person who confirmed what it asks.
+    let unlimited = mum.clone().within(&Grants::every());
+    assert_eq!(
+        (
+            unlimited.grants(),
+            unlimited.user_name(),
+            unlimited.acting_profile()
+        ),
+        (mum.grants(), mum.user_name(), mum.acting_profile())
+    );
+    assert!(mum.confirms() && !unlimited.confirms());
+    assert!(!Caller::integration(key("hall-bridge")).confirms());
     let guest = Caller::user("guest", Role::Guest, None, BTreeSet::new(), BTreeSet::new())
         .expect("a user may act as no profile");
     assert_eq!(guest.within(&Grants::every()).grants(), &Grants::none());

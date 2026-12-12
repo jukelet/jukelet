@@ -78,6 +78,7 @@ fn every_operation_has_its_path_and_its_method() {
             "config.schema",
             "counters.reset",
             "favourite.set",
+            "history.delete",
             "history.list",
             "node.clear-state-replaced",
             "node.compatibility",

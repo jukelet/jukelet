@@ -91,6 +91,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Favourites>(schemas),
         describe::<SetFavourite>(schemas),
         describe::<history::List>(schemas),
+        describe::<history::Delete>(schemas),
         describe::<Finish>(schemas),
         describe::<rules::Explain>(schemas),
         describe::<rules::Log>(schemas),

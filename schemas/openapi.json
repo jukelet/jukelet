@@ -492,6 +492,36 @@
               "name"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A profile's history was deleted (`history.delete`): of the plays that started on the household dates from\n`from` to `to`, or all of it without them; never what it held. Written in the batch of the deletion's first\npart, so that a deletion the trail cannot record is not made.",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "const": "history-deleted",
+                "type": "string"
+              },
+              "profile": {
+                "type": "string"
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "profile"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -1625,6 +1655,64 @@
           "double-press"
         ],
         "type": "string"
+      },
+      "HistoryDelete": {
+        "additionalProperties": false,
+        "description": "`history.delete`: delete what a profile listened to, of a period or whole (F-STAT-5, NF-PRIV-1). `from` and `to`\nare household dates as in `history.list`, and a play goes with the period it started in, its start and its end; an\nend that comes more than 500 entries after the last entry a part reads stays, and a reader passes it over. A play\nwithout a date is in no period, and only a deletion without one takes it. A deletion without a period takes the\nwhole history, and with it the record that the profile has one; a play of the profile that is playing now is\nrecorded no further. The history of a profile the configuration no longer has may be deleted too.\n\nOne call deletes a bounded part, so that it holds the node for a short time: a call that leaves more to delete\nanswers where to go on, and the next call asks with `after`. Each part is written to the store in one batch, with\nthe first part's entry in the audit trail (the profile and the period, never what was deleted), that a purge is\nowed, and that the automatic snapshots taken before it are to be replaced. The node purges once it is idle, or at\nits next start for a large database; until then what was deleted may be read back from the database file. Backups\nand exports made before keep what they hold: whoever deletes a history deletes those too.\n\nWhoever may correct the profile's progress and counters may delete its history: today, whoever uses the node's\nmachine. A caller that is not told of the profile is answered `no-such-profile`, as for one the household does not\nhave. A caller acting for a token or for an integration is refused with `confirmation-needed`, as a deletion cannot\nbe undone.",
+        "properties": {
+          "after": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": "string"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
+      "HistoryDeleted": {
+        "additionalProperties": false,
+        "description": "What a part of a deletion did.",
+        "properties": {
+          "entries": {
+            "description": "How many entries of the history this part deleted: a play is a start and an end.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "more-after": {
+            "description": "The position to ask `after` to go on from, when the history may hold more of what is deleted. Missing when the\ndeletion is done.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "type": "object"
       },
       "HistoryEnd": {
         "additionalProperties": false,
@@ -3997,7 +4085,7 @@
           },
           {
             "const": "after-deletion",
-            "description": "The one that replaces every snapshot taken before it, when a record of the node's state owes one.",
+            "description": "The one that replaces every snapshot taken before a deletion of history, so that none keeps what was deleted.",
             "type": "string"
           }
         ]
@@ -4869,6 +4957,72 @@
         ],
         "summary": "`favourite.set`: mark an item as a favourite of a profile, or take the mark away",
         "x-permission": "control-profile"
+      }
+    },
+    "/api/v1/commands/history.delete": {
+      "post": {
+        "description": "Who may call it: A caller that may edit rules and limits and correct progress and counters: an administrator or a member.",
+        "operationId": "history.delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HistoryDelete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryDeleted"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`history.delete`: delete what a profile listened to, of a period or whole (F-STAT-5, NF-PRIV-1)",
+        "x-permission": "edit-rules"
       }
     },
     "/api/v1/commands/node.clear-state-replaced": {

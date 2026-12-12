@@ -1,17 +1,22 @@
-//! Keeping history only as long as the household says (ADR 0017, F-STAT-5): the node trims each history at its first
-//! tick with a date and a day later, a bounded part at each tick.
+//! Keeping history only as long as the household says, and deleting it when a person asks (ADR 0017, ADR 0040,
+//! F-STAT-5, NF-PRIV-1): the node trims each history at its first tick with a date and a day later, a bounded part
+//! at each tick; `history.delete` deletes a period or a whole history in bounded parts, with the audit trail's entry,
+//! the purge it owes and the replacement of the snapshots in each part's batch; the node purges once it is idle.
 
 mod common;
 
 use common::*;
-use jukelet_api::history::List;
+use jukelet_api::audit::{Audited, Log as AuditLog, Who};
+use jukelet_api::error::ErrorKind;
+use jukelet_api::history::{Delete, Deleted, List};
 use jukelet_core::storage::{Entry, MemoryStore, Purge, Record, Store, StoreError, Write};
-use jukelet_host::caller::Caller;
+use jukelet_host::caller::{Caller, Grants, Role};
 use jukelet_host::clock::{Clock, WallClock};
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use serde_json::{Value as Json, json};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -49,7 +54,7 @@ const NOON: u64 = 1_796_299_200_000;
 const DAY_MS: u64 = 86_400_000;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const TICK: Duration = Duration::from_millis(100);
-/// How many entries a step of trimming reads at most.
+/// How many entries a step of trimming or a part of a deletion reads at most.
 const AT_ONCE: u64 = 1_000;
 
 fn session(number: u64) -> String {
@@ -93,10 +98,15 @@ fn play(number: u64, date: Option<&str>) -> [Json; 2] {
     [started(number, "tab", date), ended(number)]
 }
 
-/// A store the test looks into while the node keeps it.
+/// A store the test looks into while the node keeps it, which counts purges and holds them, says a size, or refuses
+/// batches, as the test sets.
 #[derive(Clone, Default)]
 struct Shared {
     kept: Rc<RefCell<MemoryStore>>,
+    purges: Rc<Cell<u32>>,
+    held: Rc<Cell<bool>>,
+    size: Rc<Cell<Option<u64>>>,
+    refusing: Rc<Cell<bool>>,
 }
 
 impl Store for Shared {
@@ -113,10 +123,20 @@ impl Store for Shared {
         self.kept.borrow().last(journal)
     }
     fn apply(&mut self, batch: Vec<Write>) -> Result<Vec<u64>, StoreError> {
+        if self.refusing.get() {
+            return Err(StoreError::Failed("the card is full".into()));
+        }
         self.kept.borrow_mut().apply(batch)
     }
     fn purge(&mut self) -> Result<Purge, StoreError> {
-        self.kept.borrow_mut().purge()
+        self.purges.set(self.purges.get() + 1);
+        match self.held.get() {
+            true => Ok(Purge::Held),
+            false => self.kept.borrow_mut().purge(),
+        }
+    }
+    fn size(&self) -> Result<Option<u64>, StoreError> {
+        Ok(self.size.get())
     }
 }
 
@@ -225,6 +245,30 @@ fn titles(node: &mut Node, profile: &str) -> Vec<String> {
         .expect("whoever uses this machine views every profile");
     (listened.plays.into_iter())
         .map(|play| play.title)
+        .collect()
+}
+
+fn delete(profile: &str, from: Option<&str>, to: Option<&str>, after: Option<u64>) -> Delete {
+    Delete {
+        profile: profile.parse().unwrap(),
+        from: from.map(Into::into),
+        to: to.map(Into::into),
+        after,
+    }
+}
+
+fn deleted(node: &mut Node, asked: &Delete) -> Deleted {
+    node.history_delete(&Caller::local(), asked)
+        .expect("whoever uses this machine deletes a history")
+}
+
+/// What the audit trail says of deletions of history.
+fn deletions(node: &mut Node) -> Vec<(Who, Audited)> {
+    let trail =
+        (node.audit_log(&Caller::local(), &AuditLog::default())).expect("the trail is read");
+    (trail.entries.into_iter())
+        .filter(|entry| matches!(entry.what, Audited::HistoryDeleted { .. }))
+        .map(|entry| (entry.who, entry.what))
         .collect()
 }
 
@@ -363,4 +407,310 @@ fn the_name_of_a_history_goes_once_it_is_empty_and_its_profile_is_gone() {
     assert!(store.positions("leo").is_empty());
     assert!(store.positions("nana").is_empty());
     assert_eq!(store.keys("history-profiles"), ["leo", "nana"]);
+}
+
+/// A whole history goes in one part, with its name; the trail says who deleted it, and the batch owes a purge and new
+/// snapshots. The node purges once no key moved and nothing sounded for 30 s, and the record of the purge goes.
+#[test]
+fn a_whole_history_goes_with_its_name_and_owes_a_purge_and_new_snapshots() {
+    let store = Shared::default();
+    store.append(
+        "mia",
+        &[play(1, Some("2026-12-02")), play(2, Some("2026-12-03"))].concat(),
+    );
+    let mut home = start("whole", HOME, &store);
+    let answer = deleted(&mut home.node, &delete("mia", None, None, None));
+    assert_eq!(
+        answer,
+        Deleted {
+            entries: 4,
+            more_after: None
+        }
+    );
+    assert!(titles(&mut home.node, "mia").is_empty());
+    assert!(store.keys("history-profiles").is_empty());
+    assert_eq!(store.keys("purge-owed"), ["history"]);
+    let snapshots = store.keys("snapshots-owed");
+    assert!(
+        snapshots.len() == 1 && snapshots[0].starts_with("evt_"),
+        "{snapshots:?}"
+    );
+    assert_eq!(
+        deletions(&mut home.node),
+        [(
+            Who::Local,
+            Audited::HistoryDeleted {
+                profile: "mia".parse().unwrap(),
+                from: None,
+                to: None
+            }
+        )]
+    );
+
+    home.node.advance(Duration::from_secs(29));
+    assert_eq!(store.purges.get(), 0, "not before 30 s");
+    home.node.advance(Duration::from_secs(2));
+    assert_eq!(store.purges.get(), 1);
+    assert!(store.keys("purge-owed").is_empty());
+    assert_eq!(
+        said(&mut home.node, "what was deleted of the history is purged"),
+        1
+    );
+    home.node.advance(Duration::from_secs(60));
+    assert_eq!(store.purges.get(), 1, "nothing more is owed");
+}
+
+/// The history of a profile the configuration no longer has may be deleted on the node's machine, also one recorded
+/// before profiles were named, and so may a private profile's that no station offers; a profile that never had a
+/// history is one the household does not have.
+#[test]
+fn the_history_of_a_profile_no_longer_configured_may_be_deleted() {
+    let store = Shared::default();
+    store.append("ghost", &play(1, Some("2026-12-03")));
+    store.append("nana", &play(2, Some("2026-12-03")));
+    let mut home = start("ghost-deleted", HOME, &store);
+    let answer = deleted(&mut home.node, &delete("ghost", None, None, None));
+    assert_eq!(answer.entries, 2);
+    assert!(store.positions("ghost").is_empty());
+    let answer = deleted(&mut home.node, &delete("nana", None, None, None));
+    assert_eq!(answer.entries, 2);
+    assert!(store.positions("nana").is_empty());
+    let never = home
+        .node
+        .history_delete(&Caller::local(), &delete("nobody", None, None, None));
+    assert_eq!(
+        never.expect_err("refused").reason.as_deref(),
+        Some("no-such-profile")
+    );
+}
+
+/// A long history goes in parts of a thousand entries, each with its own record for the snapshots; the trail has one
+/// entry for the deletion.
+#[test]
+fn a_long_history_goes_in_parts() {
+    let store = Shared::default();
+    let plays: Vec<Json> = (1..=1_250)
+        .flat_map(|number| play(number, Some("2026-12-01")))
+        .collect();
+    store.append("mia", &plays);
+    let mut home = start("parts", HOME, &store);
+    let mut asked = delete("mia", None, None, None);
+    let mut parts = Vec::new();
+    loop {
+        let part = deleted(&mut home.node, &asked);
+        parts.push(part.entries);
+        match part.more_after {
+            Some(after) => asked.after = Some(after),
+            None => break,
+        }
+    }
+    assert_eq!(parts, [1_000, 1_000, 500]);
+    assert!(store.positions("mia").is_empty());
+    assert_eq!(store.keys("snapshots-owed").len(), 3);
+    assert_eq!(deletions(&mut home.node).len(), 1);
+}
+
+/// A period takes the plays that started in it, starts and ends, also an end that comes after a later play; a play
+/// without a date is in no period.
+#[test]
+fn a_period_goes_with_the_ends_of_its_plays() {
+    let store = Shared::default();
+    store.append(
+        "mia",
+        &[
+            play(1, Some("2026-12-01")).to_vec(),
+            vec![started(2, "kitchen", Some("2026-12-02"))],
+            play(3, Some("2026-12-03")).to_vec(),
+            vec![ended(2)],
+            play(5, None).to_vec(),
+        ]
+        .concat(),
+    );
+    let mut home = start("period", HOME, &store);
+    let answer = deleted(
+        &mut home.node,
+        &delete("mia", Some("2026-12-02"), Some("2026-12-02"), None),
+    );
+    assert_eq!(answer.entries, 2);
+    assert_eq!(
+        titles(&mut home.node, "mia"),
+        ["Song 1", "Song 3", "Song 5"]
+    );
+    deleted(
+        &mut home.node,
+        &delete("mia", Some("2026-12-01"), None, None),
+    );
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 5"]);
+    assert_eq!(
+        store.keys("history-profiles"),
+        ["mia"],
+        "the history is not gone whole"
+    );
+}
+
+/// Whoever may not see a profile, a private one or one taken out of the configuration among them, is answered as for
+/// one the household does not have; a caller narrowed as for a token is refused, as a deletion cannot be undone; a
+/// reversed period is refused. Nothing is deleted or written to the trail.
+#[test]
+fn a_deletion_is_refused_to_whom_may_not_make_it() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    store.append("nana", &play(2, Some("2026-12-03")));
+    store.append("ghost", &play(3, Some("2026-12-03")));
+    let mut home = start("refused", HOME, &store);
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        BTreeSet::from(["leo".parse().unwrap()]),
+    )
+    .unwrap();
+    let narrowed = Caller::local().within(&Grants::every());
+    let refused = [
+        (&Caller::local(), delete("nobody", None, None, None)),
+        (&member, delete("mia", None, None, None)),
+        (&member, delete("nana", None, None, None)),
+        (&member, delete("ghost", None, None, None)),
+        (&narrowed, delete("mia", None, None, None)),
+        (
+            &Caller::local(),
+            delete("mia", Some("2026-12-03"), Some("2026-12-01"), None),
+        ),
+    ];
+    let reasons: Vec<(ErrorKind, Option<String>)> = (refused.iter())
+        .map(|(caller, asked)| {
+            let error = home
+                .node
+                .history_delete(caller, asked)
+                .expect_err("refused");
+            (error.kind, error.reason)
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (ErrorKind::Validation, Some("no-such-profile".into())),
+            (ErrorKind::Validation, Some("no-such-profile".into())),
+            (ErrorKind::Validation, Some("no-such-profile".into())),
+            (ErrorKind::Validation, Some("no-such-profile".into())),
+            (ErrorKind::Permission, Some("confirmation-needed".into())),
+            (ErrorKind::Validation, Some("not-a-period".into())),
+        ]
+    );
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1"]);
+    assert!(deletions(&mut home.node).is_empty());
+}
+
+/// A deletion whose batch the store does not take is not made, and the trail does not say it was.
+#[test]
+fn a_deletion_the_store_does_not_take_is_not_made() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    let mut home = start("not-kept", HOME, &store);
+    store.refusing.set(true);
+    let error = (home
+        .node
+        .history_delete(&Caller::local(), &delete("mia", None, None, None)))
+    .expect_err("not kept");
+    assert_eq!(error.kind, ErrorKind::Unavailable);
+    store.refusing.set(false);
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1"]);
+    assert!(deletions(&mut home.node).is_empty());
+    assert!(store.keys("purge-owed").is_empty());
+}
+
+/// A purge another program holds is tried again an hour later, not before, and the log says it once.
+#[test]
+fn a_held_purge_is_tried_again_an_hour_later() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    let mut home = start("held", HOME, &store);
+    store.held.set(true);
+    deleted(&mut home.node, &delete("mia", None, None, None));
+    home.node.advance(Duration::from_secs(31));
+    assert_eq!(store.purges.get(), 1);
+    home.node.advance(Duration::from_secs(30 * 60));
+    assert_eq!(store.purges.get(), 1, "not before an hour");
+    home.node.advance(Duration::from_secs(31 * 60));
+    assert_eq!(store.purges.get(), 2);
+    assert_eq!(said(&mut home.node, "was held by another program"), 1);
+    store.held.set(false);
+    home.node.advance(Duration::from_secs(61 * 60));
+    assert_eq!(store.purges.get(), 3);
+    assert!(store.keys("purge-owed").is_empty());
+}
+
+/// A database too large to purge while the node runs is purged at the next start, before the node takes presses.
+#[test]
+fn a_large_database_is_purged_at_the_next_start() {
+    let store = Shared::default();
+    store.append("mia", &play(1, Some("2026-12-03")));
+    store.size.set(Some(300 * 1024 * 1024));
+    let mut home = start("large", HOME, &store);
+    deleted(&mut home.node, &delete("mia", None, None, None));
+    home.node.advance(Duration::from_secs(31));
+    home.node.advance(Duration::from_secs(31));
+    assert_eq!(store.purges.get(), 0, "not while the node runs");
+    assert_eq!(said(&mut home.node, "purged at the next start"), 1);
+
+    drop(home);
+    let _again = start("large-again", HOME, &store);
+    assert_eq!(store.purges.get(), 1);
+    assert!(store.keys("purge-owed").is_empty());
+}
+
+/// Nothing is purged while something sounds.
+#[test]
+fn a_purge_waits_while_something_sounds() {
+    let store = Shared::default();
+    store.append("leo", &play(1, Some("2026-12-03")));
+    let mut home = start("sounds", HOME, &store);
+    home.press(0, 0);
+    home.tick();
+    home.tick();
+    deleted(&mut home.node, &delete("leo", None, None, None));
+    home.node.advance(Duration::from_secs(31));
+    assert_eq!(store.purges.get(), 0, "not while something sounds");
+    home.node
+        .stop(
+            &Caller::local(),
+            &jukelet_api::playback::Stop {
+                output: "browser/tab".parse().unwrap(),
+            },
+        )
+        .expect("the station stops");
+    home.node.pump();
+    home.node.advance(TICK);
+    assert_eq!(store.purges.get(), 1);
+}
+
+/// What plays when its profile's history is deleted is recorded no further, not even its end; the next play is
+/// recorded, and names the profile again.
+#[test]
+fn what_plays_when_its_history_is_deleted_is_recorded_no_further() {
+    let store = Shared::default();
+    let mut home = start("playing", HOME, &store);
+    home.press(0, 0);
+    home.tick();
+    home.tick();
+    assert_eq!(titles(&mut home.node, "mia").len(), 1);
+    deleted(&mut home.node, &delete("mia", None, None, None));
+    home.node
+        .stop(
+            &Caller::local(),
+            &jukelet_api::playback::Stop {
+                output: "browser/tab".parse().unwrap(),
+            },
+        )
+        .expect("the station stops");
+    home.node.pump();
+    assert!(store.positions("mia").is_empty(), "no end");
+    assert!(store.keys("history-profiles").is_empty());
+
+    home.press(0, 0);
+    home.tick();
+    home.tick();
+    assert_eq!(titles(&mut home.node, "mia").len(), 1);
+    assert_eq!(store.keys("history-profiles"), ["mia"]);
 }
