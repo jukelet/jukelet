@@ -2,7 +2,7 @@
 
 - Status: proposed (awaits the owner's acceptance; he accepts it by changing this line himself)
 - Date: 2026-12-11
-- Requirements: F-STAT-5, NF-PRIV-1, NF-REL-2, A-5; D276 and D288 of `plan-0.5.md`; changes ADR 0006
+- Requirements: F-STAT-5, NF-PRIV-1, NF-REL-2, A-5; D276 and D288 of [`plan-0.5.md`][plan-0.5]; changes ADR 0006
 
 ## Context and problem statement
 
@@ -55,7 +55,7 @@ Option 1. The port gains three operations:
 
 | Store | Erase and last position | Purge |
 |---|---|---|
-| SQLite (Full, Lite) | A range delete; `last` is kept in its own table | `VACUUM`, which writes the database again, then `wal_checkpoint(TRUNCATE)`. No step waits for another connection. One page written into the log before the rewrite finds a reader that is reading when the purge begins. The copy that `VACUUM` builds is kept in memory (`temp_store`), not in a temporary file. `secure_delete` stays on, so free space is zeroed between purges |
+| SQLite (Full, Lite) | A range delete; `last` is kept in its own table | `VACUUM`, which writes the database again, then `wal_checkpoint(TRUNCATE)`. No step waits for another connection. One page written into the log before the rewrite finds a reader that is reading when the purge begins. The copy that `VACUUM` builds is a temporary file in the state folder, for that statement alone; a purge is not made where the host could not have SQLite keep its temporary files there, as the system's temporary folder may be in memory. `secure_delete` stays on, so free space is zeroed between purges |
 | Memory (tests, demo) | In memory | Nothing to do: freed memory cannot be reached through the store |
 | Embedded (E1) | The flash store must erase a range from the middle of a journal and keep the last position | The flash store must be able to erase, not only mark as deleted, the sectors that hold deleted items, by moving what is kept elsewhere first. This is a criterion for choosing among the stores ADR 0006 names |
 
@@ -68,22 +68,24 @@ cannot check what is left on a medium; each store's own tests do that.
   one journal and with five journals grown side by side, after a reader held the purge, after another writer held it,
   and after a restart that came without closing the database.
 - Not promised: what the file system or the medium keeps of blocks that the database used before (a file system may
-  leave freed blocks as they were, and an SD card's controller moves blocks on its own), copies in backups (row J4 of
-  `plan-0.5.md` replaces the automatic snapshots taken before a deletion), and what other programs read before the
-  purge.
+  leave freed blocks as they were, and an SD card's controller moves blocks on its own), copies in backups (the node
+  replaces its own snapshots taken before a deletion with one taken after it, not copies kept elsewhere), and what
+  other programs read before the purge.
 - Before a purge, deleted data may still be read from the file and the log.
 
 ### Cost
 
 `VACUUM` writes the whole database once more into the log, and the checkpoint writes it into the database file. It
-needs free space on the medium for a second copy, and memory for the copy it builds. Measured on 2026-12-11, on an
-Apple M3 Pro laptop, with five journals grown side by side:
+needs free space on the medium for a second copy and for the log it is written back through. Measured on an Apple M3
+Pro laptop, with five journals grown side by side:
 
-- Time of `VACUUM` with its copy in memory: 10 ms for a 3 MB database, 148 ms for 21 MB, 352 ms for 62 MB.
-- Memory: the review of row H1 saw the process grow from 7.6 MB to 83 MB while a 56 MB database was purged, so about
-  the database's size.
-- Nothing was measured on a Raspberry Pi. The idle memory budget of the Lite variant on a Zero 2 W is 80 MB
-  (`performance-budgets.md`), so a database of a few tens of megabytes would take as much again while it is purged.
+- Time of `VACUUM` with its copy in memory (2026-12-11): 10 ms for a 3 MB database, 148 ms for 21 MB, 352 ms for 62 MB.
+- Memory: with the copy in memory, a purge takes about the database's size more. A 56 MB database took the process
+  from 7.6 MB to 83 MB, and a made-up 327 MB database took it to 373 MB; with the copy in a temporary file, the same
+  327 MB database took it to 19 MB (2026-12-12). The copy is therefore a file.
+- Nothing was measured on a Raspberry Pi. With the copy in memory, a database of a few tens of megabytes would have
+  doubled the idle memory budget of the Lite variant on a Zero 2 W, 80 MB (`performance-budgets.md`), and one of a
+  few hundred could have stopped the node for want of memory.
 
 A purge holds the database's write lock while it runs. On another connection than the node's, the node's batches
 would wait for it, and fail if it lasts longer than the busy timeout (5 s); on the node's own connection, nothing
@@ -96,19 +98,20 @@ database file still holds what it held before, until a purge is done; each try w
 
 ### Consequences
 
-- The writer of a deletion (row H9 of `plan-0.5.md`) keeps that a purge is owed in the deletion's batch, purges after
-  the batch and at start while one is owed, tries again after a while, not at once, while it is held, and reports an
-  error.
+- The writer of a deletion keeps that a purge is owed in the deletion's batch, purges after the batch and at start
+  while one is owed, tries again after a while, not at once, while it is held, and reports an error.
 - A purge runs on the node's connection while the node is idle, never on the path of a press. A database larger
-  than a size that row H9 fixes, after measuring time and memory on a Raspberry Pi, is purged another way, which
-  that row chooses.
+  than a fixed size, 256 MiB until a purge is measured on a Raspberry Pi, is purged at the next start, before the
+  node takes presses. A purge first asks the disk for room for the copy and the log, and without it is tried again
+  later. A start that finds a purge left unfinished does not purge before presses, so that a database that cannot
+  be purged does not keep the node from running.
 - Only a deletion that a person asked for is purged, not retention, because of the writes above.
-- The power-cut test of that row cuts the power between a deletion and its purge.
+- The power-cut test of the deletion cuts the power between a deletion and its purge.
 - ADR 0006's list of journal operations is read together with this record.
 
 ### Rejected options
 
-- **Truncating the log after each batch with an erasure** (the first version of row H1): it does not reach the second
+- **Truncating the log after each batch with an erasure** (a first version of the erasure): it does not reach the second
   copies that page splits leave in pages in use, and a truncation that a reader held was forgotten at a restart.
 - **Only what `secure_delete` gives**: copies stay in the log and in pages in use, so a person's deletion could be read
   back from the file.
@@ -118,3 +121,5 @@ database file still holds what it held before, until a purge is done; each try w
 
 Cheap. A store can change how it purges without changing the port. Removing the purge from the port would remove the
 promise of NF-PRIV-1 at the level of the database.
+
+[plan-0.5]: https://github.com/jukelet/jukelet/blob/144f5c28d87b/docs/plan-0.5.md
