@@ -1381,7 +1381,7 @@
       },
       "Favourites": {
         "additionalProperties": false,
-        "description": "`profile.favourites`: the favourites of a profile, the one it marked last first.",
+        "description": "`profile.favourites`: the favourites of a profile, the one it marked last first. They are read, as they are marked,\nby a caller that may act as the profile: one that may view its history, or the owner of a private profile, who may\nactivate it.",
         "properties": {
           "profile": {
             "type": "string"
