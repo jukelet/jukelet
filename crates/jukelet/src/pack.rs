@@ -3,12 +3,12 @@
 
 use crate::Said;
 use crate::config::problems;
-use crate::status::command;
+use crate::status::{command_or_reason, query_or_reason};
 use jukelet_api::config::{Change, Edit};
 use jukelet_host::config::managed::{Managed, Refusal};
 use jukelet_host::config::pack::{self, Checked, PERMITTED};
 use jukelet_host::config::{Diagnostic, Layer, Layers};
-use jukelet_host::storage::lock::{self, NotHeld};
+use jukelet_host::storage::lock::{self, NotHeld, STATE_LOCK};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -116,15 +116,18 @@ const PACKS: &str = "packs";
 /// `pack import`: shows what the pack in a folder is, which of the household's sources it would play from and what it
 /// names there, what to look at before it is imported, and whether a node would run it or leave it out and why; then,
 /// asked and confirmed, copies it into the node's folder of packs. Nothing is written before that, and nothing at all
-/// for a pack that a node would leave out.
+/// for a pack that a node would leave out. Whatever refuses the import is said before it is asked for, and by a dry run
+/// too: a state folder that is not there, which is not made; a choice of sources or profiles where no node runs; and
+/// a state folder whose lock a program holds where no node answers at `--node`, as a restore of a backup does.
 ///
 /// The import never writes the managed file: the node does, and only one program writes a file. A source chosen with
 /// `--source`, and the pack's screens attached to a profile with `--attach`, are given to the node that runs on the
 /// state folder in one `config.change`, which keeps them in the managed layer, once the pack is in place, as the node
-/// checks a change with the packs that are there; where the node refuses, the pack is taken out again, and where no
-/// node runs, they are refused. A profile without a list of screens has every screen, and is left so. The folder of
-/// packs is written by imports only, and the copy is put in place in one step ([`pack::install`]). Where no node runs,
-/// the import holds the lock of the state folder while it copies, so that none starts meanwhile.
+/// checks a change with the packs that are there; where the node refuses, the pack is taken out again, where no answer
+/// comes, the pack stays, as the node may have taken the change, and where no node runs, they are refused. A profile
+/// without a list of screens has every screen, and is left so. The folder of packs is written by imports only, and the
+/// copy is put in place in one step ([`pack::install`]). Where no node runs, the import holds the lock of the state
+/// folder while it copies, so that none starts meanwhile.
 pub fn import(
     asked: &Import,
     typed: &mut dyn BufRead,
@@ -144,6 +147,13 @@ pub fn import(
             };
         }
     };
+    if !asked.state.is_dir() {
+        return refused(format!(
+            "there is no state folder at {}: name the one the node is started with, which it makes when it first \
+             starts",
+            asked.state.display()
+        ));
+    }
     let namespace = checked.manifest.namespace.clone();
     let packs = asked.state.join(PACKS);
     let managed = (asked.managed.clone()).unwrap_or_else(|| asked.state.join("managed.yaml"));
@@ -238,7 +248,8 @@ pub fn import(
             let added: Vec<String> = added.into_iter().cloned().collect();
             let _ = writeln!(
                 attached,
-                "--attach {profile}: the profile '{profile}' gets the screens {}.",
+                "--attach {profile}: the profile '{profile}' gets the screens {}, and the node keeps its list of \
+                 screens from then on, over the one in the household's files.",
                 quoted(&added).unwrap_or_default()
             );
             let list = (listed.iter().cloned())
@@ -331,6 +342,20 @@ pub fn import(
     if left_out.is_some() {
         return refused("a node would leave the pack out; nothing is imported".into());
     }
+    // Whether the import can be made is said before it is asked for, and by a dry run.
+    let node_ran = match node_runs(asked) {
+        Ok(runs) => runs,
+        Err(problem) => return refused(format!("{problem}; nothing is imported")),
+    };
+    let edits_sent = !edits.is_empty();
+    if edits_sent && !node_ran {
+        return refused(format!(
+            "no node runs on {}, and {} are kept by the node that runs: start it and import again, or write them in \
+             the household's files and import without them; nothing is imported",
+            asked.state.display(),
+            kept(asked)
+        ));
+    }
     match asked.confirm {
         Confirm::DryRun => return Said::default(),
         Confirm::Yes => {}
@@ -345,43 +370,53 @@ pub fn import(
         Confirm::Ask => {}
     }
 
-    // A node that runs keeps the state folder locked; then it is the one that keeps the choice of sources.
-    let (held, node_runs) = match lock::hold(&asked.state) {
-        Ok(held) => (Some(held), false),
-        Err(NotHeld::Taken) => (None, true),
-        Err(NotHeld::CannotLock(error)) => {
-            return refused(format!(
-                "the state folder '{}' cannot be locked here ({error}), so whether a node runs on it cannot be told; \
-                 nothing is imported",
-                asked.state.display()
-            ));
-        }
-        Err(NotHeld::Failed(reason)) => return refused(reason),
+    // Where no node ran, the import holds the lock of the state folder while it copies, so that none starts
+    // meanwhile; one that started while the import asked is the one that reads the pack.
+    let held = match node_ran {
+        true => None,
+        false => match lock::hold(&asked.state) {
+            Ok(held) => Some(held),
+            Err(NotHeld::Taken) => None,
+            Err(NotHeld::CannotLock(error)) => {
+                return refused(format!(
+                    "{}; nothing is imported",
+                    unlockable(asked, &error)
+                ));
+            }
+            Err(NotHeld::Failed(reason)) => return refused(reason),
+        },
     };
-    let edits_sent = !edits.is_empty();
-    if edits_sent && !node_runs {
-        return refused(format!(
-            "no node runs on {}, and {} are kept by the node that runs: start it and import again, or write them in \
-             the household's files and import without them; nothing is imported",
-            asked.state.display(),
-            kept(asked)
-        ));
-    }
+    let node_runs = held.is_none();
     let installed = pack::install(&asked.folder, &packs, &checked);
     drop(held);
     // One change, which the node takes whole or not at all, and checks with the pack in place.
     if let (Ok(_), true) = (&installed, edits_sent) {
         let change = serde_json::to_value(Change { edits }).expect("a change is data");
-        if let Err(problem) = command(&asked.node, "config.change", &change) {
-            let back = match pack::withdraw(&packs, &namespace) {
-                Ok(()) => "so the pack is taken out again and nothing is imported".to_string(),
-                Err(trouble) => format!("and {trouble}: take it out by hand"),
-            };
-            return refused(format!(
-                "{problem}; the node that runs on {} did not take {}, {back}",
-                asked.state.display(),
-                kept(asked)
-            ));
+        match command_or_reason(&asked.node, "config.change", &change) {
+            Ok(_) => {}
+            // The node answered, and refused the change: it keeps nothing of it.
+            Err(problem) if problem.kind.is_some() => {
+                let back = match pack::withdraw(&packs, &namespace) {
+                    Ok(()) => "so the pack is taken out again and nothing is imported".to_string(),
+                    Err(trouble) => format!("and {trouble}: take it out by hand"),
+                };
+                return refused(format!(
+                    "{}; the node that runs on {} did not take {}, {back}",
+                    problem.said,
+                    asked.state.display(),
+                    kept(asked)
+                ));
+            }
+            // No answer came: the node may have taken the change before it was lost.
+            Err(problem) => {
+                return refused(format!(
+                    "{}; whether the node that runs on {} took {} is not known, so the pack stays in place: the \
+                     node's log says whether it runs it, and `jukelet config diff` what its managed layer keeps",
+                    problem.said,
+                    asked.state.display(),
+                    kept(asked)
+                ));
+            }
         }
     }
     match installed {
@@ -405,6 +440,38 @@ pub fn import(
         }
         Err(problem) => refused(format!("{problem}; nothing is imported")),
     }
+}
+
+/// Whether a node runs on the state folder of `asked`: a program holds its lock, and a node answers at `--node`. The
+/// lock is let go of at once, and a folder without its lock file, where no node has run yet, is not written. A lock
+/// held where no node answers is refused: a restore of a backup may be putting files back, or the node listens where
+/// `--node` does not say.
+fn node_runs(asked: &Import) -> Result<bool, String> {
+    if !asked.state.join(STATE_LOCK).exists() {
+        return Ok(false);
+    }
+    match lock::hold(&asked.state) {
+        Ok(_) => Ok(false),
+        Err(NotHeld::Taken) => match query_or_reason(&asked.node, "node.overview", "") {
+            Err(problem) if problem.kind.is_none() => Err(format!(
+                "a program holds the state folder {}, and {}: a restore of a backup may be putting files back, or \
+                 the node listens where --node does not say",
+                asked.state.display(),
+                problem.said
+            )),
+            _ => Ok(true),
+        },
+        Err(NotHeld::CannotLock(error)) => Err(unlockable(asked, &error)),
+        Err(NotHeld::Failed(reason)) => Err(reason),
+    }
+}
+
+/// Why an import cannot be made where the state folder cannot be locked.
+fn unlockable(asked: &Import, error: &std::io::Error) -> String {
+    format!(
+        "the state folder '{}' cannot be locked here ({error}), so whether a node runs on it cannot be told",
+        asked.state.display()
+    )
 }
 
 /// Asks whether to import, and whether the answer typed is yes: `y` or `yes`, in any case. Anything else, nothing
