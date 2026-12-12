@@ -710,6 +710,98 @@ rules:
     assert_eq!(node.switch_profile(&mia, &switch), Ok(()));
 }
 
+/// The checks of a token's scene look at the scene's own steps, as those of its press look at what the press does:
+/// what the steps set off acts for the household, as it does whoever ran the scene. A scene whose step sends a request
+/// that no key sends is refused, while one that only starts a timer runs, and the rule that the timer sets off when it
+/// runs out sends that request and starts a mode.
+#[test]
+fn a_rule_set_off_by_what_a_token_s_scene_causes_acts_for_the_household() {
+    use jukelet_api::rules::RunScene;
+    use jukelet_api::station::Mode;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    let document = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+profiles:
+  mia: { name: Mia, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 }, label: Sam }
+http-requests:
+  heating: { method: POST, url: "http://127.0.0.1:9/down" }
+scenes:
+  warm:
+    steps:
+      - { do: http.request, with: { request: heating } }
+  prepare:
+    steps:
+      - { do: timer.start, with: { timer: heat, after: 1s } }
+modes:
+  evening:
+    name: Evening
+rules:
+  night:
+    scope: household
+    when: { time: "22:00" }
+    then: [{ do: scene.run, with: { scene: prepare } }]
+  heat:
+    scope: household
+    when: { timer: heat }
+    then:
+      - { do: http.request, with: { request: heating } }
+      - { do: mode.start, with: { mode: evening } }
+"#;
+    let mut home = household(document);
+    // A day of December 2026, made up, on a synchronised clock that the test moves on.
+    let ms = Arc::new(AtomicU64::new(1_797_000_000_000));
+    let clock = Set(ms.clone(), Arc::new(AtomicBool::new(true)));
+    home.node.use_clock(Box::new(clock));
+    home.node.advance(std::time::Duration::from_secs(120));
+    home.node.take_events();
+    let token = with_token(
+        Role::Member,
+        None,
+        &[],
+        &["mia"],
+        &[Scope::Read, Scope::Control],
+        Some(&["mia"]),
+    )
+    .unwrap();
+    let run = |scene: &str| RunScene {
+        station: "demo".parse().unwrap(),
+        scene: scene.parse().unwrap(),
+    };
+    let mode = |home: &Household| {
+        let station = Mode {
+            station: "demo".parse().unwrap(),
+        };
+        let mode = home.node.station_mode(&Caller::local(), &station);
+        mode.unwrap().active.map(|mode| mode.key.to_string())
+    };
+
+    let refused = home.node.run_scene(&token, &run("warm")).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
+    assert_eq!(home.node.run_scene(&token, &run("prepare")), Ok(()));
+    assert_eq!(mode(&home), None);
+    // The timer runs out: its rule sends the request and starts the mode, for the household.
+    ms.fetch_add(5_000, Ordering::Relaxed);
+    home.node.advance(std::time::Duration::from_secs(120));
+    home.tick();
+    assert_eq!(mode(&home).as_deref(), Some("evening"));
+}
+
 /// A person writes the household's HTTP requests, and puts on a key those a press may send. A token's change of the
 /// screens has no key send a request that no key sent, by itself, by a step of its list or by a scene: a person
 /// confirms that first, and nothing of the change is made. A request a key sends already, a token puts on another.
