@@ -409,8 +409,8 @@ mod tests {
         }
     }
 
-    /// What an assistant is told of an operation names no decision or plan of the project, which the assistant
-    /// cannot read and which will not last; requirements, scenarios and ADRs may be named.
+    /// What an assistant is told of an operation names no decision or plan of the project, nor a row of one, which the
+    /// assistant cannot read and which will not last; requirements, scenarios and ADRs may be named.
     #[test]
     fn no_tool_names_a_decision_or_a_plan() {
         for tool in every_operation() {
@@ -418,7 +418,8 @@ mod tests {
                 assert!(
                     !text.contains("plan of")
                         && !text.contains("plan-0")
-                        && !names_a_decision(&text),
+                        && !names_a_decision(&text)
+                        && !names_a_row(&text),
                     "{}: {text}",
                     tool.operation
                 );
@@ -428,6 +429,42 @@ mod tests {
         assert!(!names_a_decision(
             "ADR 0023, F-RULE-6, S-09, ID3, a D or 3D"
         ));
+        for row in [
+            "the entries of a series (row B6).",
+            "Rows H8 and H9 say so",
+            "row E1a",
+        ] {
+            assert!(names_a_row(row), "{row}");
+        }
+        for text in [
+            "a row of keys, B6 on it",
+            "the arrow B6",
+            "rows of 5 keys",
+            "row b6",
+            "row BB6",
+        ] {
+            assert!(!names_a_row(text), "{text}");
+        }
+    }
+
+    /// Whether a text names a row of a plan: `row` or `rows`, as a word, then a capital letter, digits and at most a
+    /// small letter, as a word of its own.
+    fn names_a_row(text: &str) -> bool {
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        words.windows(2).any(|pair| {
+            let mut name = pair[1].chars();
+            let row = pair[0].eq_ignore_ascii_case("row") || pair[0].eq_ignore_ascii_case("rows");
+            let letter = name.next().is_some_and(|c| c.is_ascii_uppercase());
+            let rest: String = name.collect();
+            let digits = rest.trim_end_matches(|c: char| c.is_ascii_lowercase());
+            row && letter
+                && !digits.is_empty()
+                && digits.chars().all(|c| c.is_ascii_digit())
+                && rest.len() - digits.len() <= 1
+        })
     }
 
     /// Whether a text has a `D` and digits as a word of its own, as a decision is named.
