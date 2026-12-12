@@ -2019,15 +2019,20 @@ const LOUD: (u8, u8) = (1, 1);
 /// it through the speaker, and the volume keys work within the family's ceiling; the API's stop, which is of
 /// Jukelet's own requests, leaves it alone; and nothing of it counts towards a limit, the family's time heard among
 /// them, is kept in the store or is said as Jukelet's playback, while it plays for minutes, is paused and goes on.
-/// Once it is over, the key plays the story again (D19), whose time counts. The scenario's last point, a session of
-/// Jukelet's resumed by its owner, waits for 0.5 (D91); history waits for it too.
+/// Once it is over, the key plays the story again (D19), whose time counts. The family's history has the story twice
+/// and nothing of the other's track. The scenario's last point, a session of Jukelet's resumed by its owner, waits for
+/// 0.5 (D91).
 #[test]
 fn s_22_playback_started_elsewhere() {
     let folder = std::env::temp_dir().join(format!("jukelet-s-22-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     let plugins = Simulators::default();
-    let config = parse(LIVING_ROOM, "home.yaml").unwrap();
+    let keeping = LIVING_ROOM.replace(
+        "household: { timezone: Europe/Warsaw }",
+        "household: { timezone: Europe/Warsaw, history: true }",
+    );
+    let config = parse(&keeping, "home.yaml").unwrap();
     let store =
         Box::new(jukelet_host::storage::SqliteStore::open(folder.join("state.db")).unwrap());
     let mut node =
@@ -2152,6 +2157,25 @@ fn s_22_playback_started_elsewhere() {
     }
     assert!(counted(&node, "listening-time") >= 1);
     assert_ne!(kept(&folder), before);
+    let history = node
+        .history_list(
+            &Caller::local(),
+            &jukelet_api::history::List {
+                profile: "family".parse().unwrap(),
+                from: None,
+                to: None,
+                after: None,
+            },
+        )
+        .unwrap();
+    let plays: Vec<(&str, bool)> = (history.plays.iter())
+        .map(|play| (play.title.as_str(), play.end.is_some()))
+        .collect();
+    assert_eq!(
+        plays,
+        [("Wielki pożar", true), ("Wielki pożar", false)],
+        "the story ended when the other began, and plays again"
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }
 
