@@ -1042,6 +1042,59 @@ fn the_owner_badge_shows_whose_a_rule_s_or_a_user_s_play_is() {
     );
 }
 
+/// A rule plays for a private profile while it is active on the station, also where the rule is not written for it: a
+/// rule of the household that a press sets off, or that says `profile: active`, plays for it there (ADR 0043). One that
+/// nobody's press set off and that names no profile plays for the household's profile.
+#[test]
+fn a_rule_not_written_for_a_private_profile_plays_for_it_where_it_is_active() {
+    let at_one = |with: Json| {
+        let mut play = json!({ "item": SONG });
+        if let (Json::Object(play), Json::Object(with)) = (&mut play, with) {
+            play.extend(with);
+        }
+        json!({ "at-one": {
+            "scope": "household",
+            "when": { "time": "12:01" },
+            "then": [ { "do": "play", "with": play } ]
+        } })
+    };
+    type Plays = fn(&mut Core) -> Vec<Output>;
+    let routes: [(&str, Json, Plays, &str); 3] = [
+        (
+            "a rule a press set off",
+            json!({ "song": on_up(json!("household"), SONG, json!({})) }),
+            |core| press(core, UP_KEY),
+            "secret",
+        ),
+        (
+            "a rule at a time of day with `active`",
+            at_one(json!({ "profile": "active" })),
+            |core| clock(core, NOON + MINUTE + 30_000),
+            "secret",
+        ),
+        (
+            "a rule at a time of day",
+            at_one(json!({})),
+            |core| clock(core, NOON + MINUTE + 30_000),
+            "household",
+        ),
+    ];
+    for (route, rules, plays, owner) in routes {
+        let mut core = start(&config(rules));
+        core.step(Input::SwitchProfile {
+            station: key("hall"),
+            profile: key("secret"),
+        });
+        let asked = plays(&mut core);
+        heard(&mut core, asked);
+        assert_eq!(
+            whose(&core).map(|(owner, _)| owner),
+            Some(key(owner)),
+            "{route}"
+        );
+    }
+}
+
 /// `profile` in a rule's `play` names a public profile of the household, or says `active` or `household`; a press
 /// plays for the station's active profile and names none, also through a scene it runs.
 #[test]

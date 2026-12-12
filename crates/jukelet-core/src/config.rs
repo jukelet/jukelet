@@ -5722,8 +5722,9 @@ fn rule_action(
             }))
         }
         // With `profile`, what plays belongs to that profile rather than to the rule's (F-SES-9). A private profile is
-        // refused: what plays for it goes into its history, and acting as a private profile is a grant of a user's that
-        // a rule has no way to hold (ADR 0013).
+        // not named: a rule plays for one only while it is active on the station, as the profile the rule is written
+        // for or as the active one, and a name would make the rule act as it elsewhere, which is a grant of a user's
+        // that a rule has no way to hold (ADR 0013).
         "play" => {
             // `active` and `household` are words for the station's active profile and the household's profile, not
             // keys: a profile keyed `active` is not named here (ADR 0043).
@@ -5743,8 +5744,8 @@ fn rule_action(
                         problem(
                             format!("{at}.with.profile"),
                             format!(
-                                "the profile '{profile}' is private: a rule plays for it only as a rule written for \
-                                 it, on a station where it is active"
+                                "the profile '{profile}' is private: a rule plays for it only while it is active \
+                                 on the station, as the profile the rule is written for or with `profile: active`"
                             ),
                         );
                         None

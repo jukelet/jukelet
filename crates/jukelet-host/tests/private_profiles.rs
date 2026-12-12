@@ -384,9 +384,10 @@ impl Clock for SetClock {
 /// 20:00 in Warsaw on a day of December, an hour ahead of UTC.
 const EIGHT_PM: u64 = 1_796_324_400_000;
 
-/// The household's own profile may be private. What a rule that names no profile plays belongs to it on every station,
-/// where it is never active (ADR 0014), so the rule plays all the same, and its session is told as a private profile's
-/// is: `private` to a caller that may not see it, nothing to an integration (C-04).
+/// The household's own profile may be private. What a rule that names no profile plays where no press set it off, as
+/// one at a time of day, belongs to it on every station, active there or not (ADR 0043), so the rule plays all the
+/// same, and its session is told as a private profile's is: `private` to a caller that may not see it, nothing to an
+/// integration (C-04).
 #[test]
 fn a_rule_plays_for_a_private_household_profile_where_it_is_not_active() {
     let written = document(true)
