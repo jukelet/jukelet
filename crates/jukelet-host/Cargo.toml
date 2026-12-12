@@ -70,7 +70,9 @@ harfrust = { workspace = true }
 # Writes JPEG pictures for the tests of icons.
 jpeg-encoder = { workspace = true }
 tungstenite = { workspace = true }
-jukelet-core = { workspace = true, features = ["storage-suite"] }
+jukelet-core = { workspace = true, features = ["storage-suite", "schema"] }
+# Checks the configuration documents the repository ships against the configuration's JSON Schema.
+boon = { workspace = true }
 jukelet-plugin-simulators = { workspace = true }
 # A real source whose items say their kind, for the test that a podcast reaches the list of its episodes.
 jukelet-plugin-podcasts = { workspace = true }

@@ -81,6 +81,9 @@ rodio = { version = "0.23.0", default-features = false, features = ["playback", 
 # Decodes the JPEG pictures of icons on the host (F-TILE-1).
 zune-jpeg = "0.5.15"
 rusqlite = { version = "0.43.0", default-features = false, features = ["bundled", "cache"] }
+# Checks configuration documents against the JSON Schema of the configuration in tests (F-CFG-2): draft 2020-12, MIT OR
+# Apache-2.0, checked on 2026-12-12; a dev-dependency only.
+boon = "0.6.1"
 schemars = { version = "1.2.3", default-features = false, features = ["derive"] }
 # The versions of content packs and of the plugins they need (F-COL-2), in the core: MIT OR Apache-2.0, `no_std` with
 # `alloc` without its default feature, checked on 2026-12-11. Already in the build through `wasmparser`.
