@@ -1319,10 +1319,10 @@ profiles:
   without a date, or dated after the present date, with the next play that has one. A date more than a day past that
   of the last trim, beyond the days the node ran since, is used only once the node has run for a day with a trusted
   clock after it. A profile the configuration no longer has is trimmed the same way until its history is empty.
-- The node folds each profile's history into totals of each day every minute (ADR 0017), and a trim erases no play
-  before the totals hold it: it waits for the fold, which goes first. It erases the totals of the days before
-  `retention.totals`, with their day index. A profile the configuration no longer has keeps its name while totals
-  of it are kept.
+- The node folds each profile's history into totals of each day every quarter of an hour (ADR 0017), and a trim erases
+  no play before the totals hold it: it waits for the fold, which goes first. It erases the totals of the days before
+  `retention.totals`, with their day index. A profile the configuration no longer has keeps its name while totals of it
+  are kept.
 - `retention.detail` and `retention.totals` are periods: a whole number above 0 and `d` for days or `y` for years, up
   to 100 years. A period of days keeps that many household dates, today among them; a period of years keeps the dates
   since the same date that many years before (the 1st of March for the 29th of February of a year without one).

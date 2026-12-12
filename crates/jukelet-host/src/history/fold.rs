@@ -523,8 +523,11 @@ fn keys(store: &dyn Store, collection: &str) -> Result<Vec<String>, StoreError> 
     }
 }
 
-/// How often the node brings the totals up to date while it runs.
-pub(crate) const FOLD_EVERY: Duration = Duration::from_secs(60);
+/// How often the node brings the totals up to date while it runs. A fold puts the whole record of each day it adds to,
+/// up to some 20 KB, and the history of a child who skips from track to track has something new in every minute: a
+/// fold each quarter of an hour keeps what the fold writes a small part of the state writes while playing, and the
+/// totals lag the history by no more than that.
+pub(crate) const FOLD_EVERY: Duration = Duration::from_secs(15 * 60);
 
 /// How many steps the node takes at most to bring the totals up to date as it shuts down; what is left is folded at
 /// the next start.

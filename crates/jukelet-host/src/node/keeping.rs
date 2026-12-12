@@ -3,13 +3,13 @@
 //!
 //! At the start the node names, among the profiles with a history, each of the household's whose journal holds entries
 //! that the store does not name yet, as one recorded before profiles were named; then, while a purge is owed, it purges
-//! before it takes presses. It folds each named history into its totals at the start and every minute, in bounded
-//! steps, one at each tick (see `history::fold`). Once it knows the household date, and each time the date changes
-//! after that, it trims each named history to what `household.retention` keeps of plays and of totals, in bounded
-//! steps, one at each tick, once no fold is under way, and no fold begins while a trim is: a tick makes one step of
-//! either, and a trim erases no play the fold has not read; a date that jumped ahead waits until the clock has kept to
-//! it (see `history::trim`). A history of a profile the configuration no longer has is folded and trimmed too, and its
-//! name goes once nothing of it is left, of its plays or of their totals.
+//! before it takes presses. It folds each named history into its totals at the start and every quarter of an hour, in
+//! bounded steps, one at each tick (see `history::fold`). Once it knows the household date, and each time the date
+//! changes after that, it trims each named history to what `household.retention` keeps of plays and of totals, in
+//! bounded steps, one at each tick, once no fold is under way, and no fold begins while a trim is: a tick makes one
+//! step of either, and a trim erases no play the fold has not read; a date that jumped ahead waits until the clock has
+//! kept to it (see `history::trim`). A history of a profile the configuration no longer has is folded and trimmed too,
+//! and its name goes once nothing of it is left, of its plays or of their totals.
 //!
 //! A deletion that a person asked for owes a purge. The node purges on its own connection, which holds its thread for
 //! a time that grows with the database, so it waits until nothing sounds and no key moved for [`QUIET_BEFORE_PURGE`];
@@ -123,8 +123,8 @@ impl Node {
         self.purge_when_idle();
     }
 
-    /// Brings the totals of the histories named in [`recorded::PROFILES`] up to date (ADR 0017): every minute of
-    /// running ([`FOLD_EVERY`](crate::history::fold::FOLD_EVERY)), from the start, a step of at most
+    /// Brings the totals of the histories named in [`recorded::PROFILES`] up to date (ADR 0017): every quarter of an
+    /// hour of running ([`FOLD_EVERY`](crate::history::fold::FOLD_EVERY)), from the start, a step of at most
     /// [`FOLD_AT_ONCE`](crate::history::fold::FOLD_AT_ONCE) entries of one history at each tick until each is up to
     /// date.
     pub(super) fn fold_histories(&mut self) {
@@ -202,8 +202,8 @@ impl Node {
     }
 
     /// What the household keeps on the household date `today`: the first date of detail and of totals. Without a
-    /// period, detail is kept only until totals are made of it, which the node does every minute; it keeps the present
-    /// date's until the next trim.
+    /// period, detail is kept only until totals are made of it, which the node does every quarter of an hour; it keeps
+    /// the present date's until the next trim.
     fn keeps(&self, today: Date) -> Keeps {
         let history = &self.config.history;
         Keeps {
