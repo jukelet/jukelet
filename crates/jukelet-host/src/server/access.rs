@@ -573,8 +573,10 @@ fn read_subnets() -> Vec<Subnet> {
 /// one second after the first and twice as long after each further one, up to [`LONGEST`]. A try made while it must
 /// wait is refused and not counted, so that waiting is all it takes. A name or a sender is checked one try at a time, so
 /// that tries made at once wait as tries made one after another would. A name or a sender is forgotten
-/// [`FORGOTTEN`] after its last failure, and a name when it signs in. Senders of IPv6 are counted by their network (the
-/// first 64 bits), as a machine has many addresses there.
+/// [`FORGOTTEN`] after its last failure, and a name when it signs in. A sender is counted by its whole address, of
+/// IPv6 too: every sender the API answers is on the local network, where the devices of a household share one IPv6
+/// network, so that counting by the network would make one person's mistakes keep everyone waiting. A sender that
+/// changes its address to try again is held back by the name it tries.
 #[derive(Debug, Default)]
 pub(super) struct Throttle {
     failures: HashMap<Tried, Failures>,
@@ -611,12 +613,9 @@ pub(super) const FORGOTTEN: Duration = Duration::from_secs(60 * 60);
 const COUNTED: usize = 4096;
 
 impl Tried {
-    /// A sender, by its address, or by its network for IPv6.
+    /// A sender, by its whole address.
     pub(super) fn sender(from: IpAddr) -> Self {
-        Self::Sender(match from.to_canonical() {
-            IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & (u128::MAX << 64))),
-            v4 => v4,
-        })
+        Self::Sender(from.to_canonical())
     }
 }
 
@@ -939,14 +938,28 @@ mod tests {
         assert_eq!(throttle.begin(&bob, later), Err(LONGEST));
         // An hour after the last failure, everything is forgotten.
         assert_eq!(throttle.wait(&bob, later + FORGOTTEN), None);
-        // An IPv6 sender is counted by its network.
+        // A sender is counted by its address: one of IPv6 as well, and an IPv4 address written as one of IPv6 as itself.
         assert_eq!(
-            Tried::sender("2001:db8:1:2::1".parse().unwrap()),
-            Tried::sender("2001:db8:1:2:ffff::9".parse().unwrap())
+            Tried::sender("::ffff:192.0.2.4".parse().unwrap()),
+            Tried::sender("192.0.2.4".parse().unwrap())
         );
-        assert_ne!(
-            Tried::sender("2001:db8:1:2::1".parse().unwrap()),
-            Tried::sender("2001:db8:1:3::1".parse().unwrap())
-        );
+    }
+
+    #[test]
+    fn two_senders_of_one_ipv6_network_are_counted_apart() {
+        let mut throttle = Throttle::default();
+        let now = Instant::now();
+        let phone = [Tried::sender("2001:db8:1:2::1".parse().unwrap())];
+        let tablet = [Tried::sender("2001:db8:1:2:ffff::9".parse().unwrap())];
+        for _ in 0..=FREE {
+            throttle.failed(&phone, now);
+        }
+        assert_eq!(throttle.wait(&phone, now), Some(Duration::from_secs(1)));
+        assert_eq!(throttle.wait(&tablet, now), None);
+        let link = [Tried::sender("fe80::1".parse().unwrap())];
+        let other_link = [Tried::sender("fe80::2".parse().unwrap())];
+        throttle.failed(&link, now);
+        assert_ne!(link, other_link);
+        assert_eq!(throttle.wait(&other_link, now), None);
     }
 }
