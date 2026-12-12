@@ -949,9 +949,11 @@ impl Plugins for Tuner {
 
 /// The household of S-03: a profile that speaks Polish in the voice `fake`, whose engine writes a WAV header
 /// and the text it was given; a key of the radio, counted by a limit, and a key of "what's this song?". The speaker
-/// sets its volume and makes an announcement by pausing what it plays and playing it again afterwards.
+/// sets its volume and makes an announcement by pausing what it plays and playing it again afterwards. The household
+/// keeps history.
 const RADIO_ROOM: &str = r#"
 schema: 1
+household: { history: true }
 sources:
   radio: { plugin: radio }
 outputs:
@@ -1029,7 +1031,8 @@ fn radio_today(node: &Node) -> u32 {
 /// S-03, "What's this song?" during radio: the station names its song in its stream, and a press says its title and
 /// artist in the profile's language and voice; a station that names none is said not to tell. After each, the same
 /// station plays again at the volume it had, and the limit that counts the radio does not count it again. A live
-/// stream has no progress, and history comes in 0.5.
+/// stream has no progress. The history has the radio once, played again after each announcement as the same play,
+/// and nothing of the announcements.
 #[test]
 fn s_03_whats_this_song_during_radio() {
     let here = folder("s-03");
@@ -1096,6 +1099,25 @@ fn s_03_whats_this_song_during_radio() {
         radio_today(&node),
         1,
         "the announcements did not count as plays"
+    );
+    let history = node
+        .history_list(
+            &Caller::local(),
+            &jukelet_api::history::List {
+                profile: "kids".parse().unwrap(),
+                from: None,
+                to: None,
+                after: None,
+            },
+        )
+        .expect("the history is read");
+    let plays: Vec<(&str, bool)> = (history.plays.iter())
+        .map(|play| (play.title.as_str(), play.end.is_some()))
+        .collect();
+    assert_eq!(
+        plays,
+        [("Radio Zet", false)],
+        "the radio plays on, as one play"
     );
     let _ = std::fs::remove_dir_all(&here);
 }
