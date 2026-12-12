@@ -1372,12 +1372,7 @@ fn an_imported_pack_is_put_in_place_whole_and_never_read_on_the_way() {
 
     let at = jukelet_host::config::pack::install(&handed, &packs, &checked).unwrap();
     assert_eq!(at, packs.join("classic-tales"));
-    let mut names: Vec<String> = std::fs::read_dir(&packs)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    names.sort();
-    assert_eq!(names, ["classic-tales"]);
+    assert_eq!(names(&packs), [".import.lock", "classic-tales"]);
     assert_eq!(
         std::fs::read_to_string(at.join("icons/wolf.png")).unwrap(),
         "a picture"
@@ -1425,7 +1420,7 @@ fn a_pack_that_cannot_be_copied_whole_is_not_put_in_place() {
             handed.display()
         )
     );
-    assert_eq!(std::fs::read_dir(&packs).unwrap().count(), 0);
+    assert_eq!(names(&packs), [".import.lock"]);
     std::fs::write(handed.join("stories.yaml"), STORIES).unwrap();
     std::fs::write(folder.join("secret.txt"), "the household's").unwrap();
     std::os::unix::fs::symlink(folder.join("secret.txt"), handed.join("zz-secret.png")).unwrap();
@@ -1434,7 +1429,54 @@ fn a_pack_that_cannot_be_copied_whole_is_not_put_in_place() {
         refused.ends_with("zz-secret.png: a link, which a pack does not have: everything of a pack is in its folder"),
         "{refused}"
     );
-    assert_eq!(std::fs::read_dir(&packs).unwrap().count(), 0);
+    assert_eq!(names(&packs), [".import.lock"]);
+}
+
+/// What is in a folder, by name.
+fn names(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Two imports do not write the folder of packs at once: one that finds the lock of another held is refused and writes
+/// nothing, and a pack is taken out again, as it came in, under the same lock.
+#[test]
+fn an_import_is_refused_while_another_writes_the_folder_of_packs() {
+    use jukelet_host::config::pack::{IMPORT_LOCK, install, withdraw};
+    use jukelet_host::storage::lock::hold_file;
+    let folder = folder("installed-twice", ALONE);
+    let packs = folder.join("state/packs");
+    let handed = handed_over(
+        &folder,
+        &[("pack.yaml", MANIFEST), ("stories.yaml", STORIES)],
+    );
+    let checked = jukelet_host::config::pack::check(&handed).unwrap();
+    let namespace = checked.manifest.namespace.clone();
+    std::fs::create_dir_all(&packs).unwrap();
+    let busy = format!(
+        "another import puts a pack into {} or takes one out now: import again once it has ended",
+        packs.display()
+    );
+
+    let other = hold_file(&packs.join(IMPORT_LOCK)).ok().unwrap();
+    assert_eq!(install(&handed, &packs, &checked).unwrap_err(), busy);
+    assert_eq!(names(&packs), [".import.lock"]);
+    drop(other);
+    install(&handed, &packs, &checked).unwrap();
+
+    let other = hold_file(&packs.join(IMPORT_LOCK)).ok().unwrap();
+    assert_eq!(withdraw(&packs, &namespace).unwrap_err(), busy);
+    assert_eq!(names(&packs), [".import.lock", "classic-tales"]);
+    drop(other);
+    withdraw(&packs, &namespace).unwrap();
+    assert_eq!(names(&packs), [".import.lock"]);
+    // What is left is no pack: the node reads the household as it was.
+    let running = read(&folder).unwrap().running().unwrap();
+    assert!(running.left_out.is_empty() && running.notes.is_empty());
 }
 
 #[test]

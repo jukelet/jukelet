@@ -11,6 +11,7 @@
 
 use super::{Diagnostic, Place, data, keys, places, segments, shown};
 use crate::pictures::open_below;
+use crate::storage::lock::{self, Held, NotHeld};
 use jukelet_core::config::pack::{self, ManifestDocument, Misfit, Written};
 use jukelet_core::config::{Document, Problem};
 use jukelet_domain::id::Slug;
@@ -35,6 +36,10 @@ pub const PACK_FILES: usize = 4096;
 /// How the folder that an import copies a pack into, in the folder of packs, begins, before the namespace of the pack:
 /// with a dot, so that no node reads it as a pack ([`super::Layers::read_with_packs`]).
 pub const IMPORTING: &str = ".import-";
+
+/// The file in the folder of packs that an import locks while it puts a pack in or takes one out, so that two imports
+/// do not write one folder at once; its name begins with a dot, so that no node reads it.
+pub const IMPORT_LOCK: &str = ".import.lock";
 
 /// A pack that was read and checked.
 #[derive(Debug, Clone, PartialEq)]
@@ -426,7 +431,9 @@ fn read_document(folder: &Path, inside: &Path) -> Result<String, String> {
 /// namespace, and returns where it stands there. The copy is written into a folder of its own whose name starts with
 /// [`IMPORTING`], which no node reads as a pack, made durable, and then given the pack's name in one step: a node sees
 /// the pack whole or not at all, and an import that stops on the way leaves only that folder, which the next import of
-/// the pack takes away. A pack that is there already is not replaced.
+/// the pack takes away. A pack that is there already is not replaced. The import holds [`IMPORT_LOCK`] meanwhile, and
+/// one that finds it held by another import is refused. Should the folder of packs not be made durable once the pack
+/// has its name, the pack is taken out again ([`withdraw`]), so that an import that fails leaves no pack behind.
 ///
 /// Only what a node reads of a pack is copied: every file and folder whose name does not start with a dot. A pack comes
 /// from someone else, and it may change while it is copied, so each file is looked at again as it is copied: a link, a
@@ -436,17 +443,18 @@ fn read_document(folder: &Path, inside: &Path) -> Result<String, String> {
 pub fn install(folder: &Path, packs: &Path, checked: &Checked) -> Result<PathBuf, String> {
     let namespace = &checked.manifest.namespace;
     let at = packs.join(namespace.as_str());
+    let failed = |what: &str, path: &Path, error: std::io::Error| {
+        format!("{what} {}: {error}", path.display())
+    };
+    std::fs::create_dir_all(packs)
+        .map_err(|error| failed("the folder of packs cannot be made:", packs, error))?;
+    let _held = importing(packs)?;
     if std::fs::symlink_metadata(&at).is_ok() {
         return Err(format!(
             "{} is there already: an import does not replace a pack",
             at.display()
         ));
     }
-    let failed = |what: &str, path: &Path, error: std::io::Error| {
-        format!("{what} {}: {error}", path.display())
-    };
-    std::fs::create_dir_all(packs)
-        .map_err(|error| failed("the folder of packs cannot be made:", packs, error))?;
     let copy = packs.join(format!("{IMPORTING}{namespace}"));
     take_away(&copy).map_err(|error| {
         failed(
@@ -471,23 +479,48 @@ pub fn install(folder: &Path, packs: &Path, checked: &Checked) -> Result<PathBuf
         .and_then(|()| {
             std::fs::rename(&copy, &at)
                 .map_err(|error| failed("the copy cannot be put in place at", &at, error))
-        })
-        .and_then(|()| {
-            sync(packs).map_err(|error| failed("the pack cannot be kept in", packs, error))
         });
-    match copied {
+    if let Err(problem) = copied {
+        let _ = take_away(&copy);
+        return Err(problem);
+    }
+    match sync(packs) {
         Ok(()) => Ok(at),
-        Err(problem) => {
-            let _ = take_away(&copy);
-            Err(problem)
+        Err(error) => {
+            let problem = failed("the pack cannot be kept in", packs, error);
+            match take_out(packs, namespace) {
+                Ok(()) => Err(format!("{problem}, so it is taken out again")),
+                Err(trouble) => Err(format!("{problem}, and {trouble}: take it out by hand")),
+            }
         }
     }
 }
 
+/// Holds [`IMPORT_LOCK`] of the folder of packs `packs`, or says why it cannot.
+fn importing(packs: &Path) -> Result<Held, String> {
+    lock::hold_file(&packs.join(IMPORT_LOCK)).map_err(|refused| match refused {
+        NotHeld::Taken => format!(
+            "another import puts a pack into {} or takes one out now: import again once it has ended",
+            packs.display()
+        ),
+        NotHeld::CannotLock(error) => format!(
+            "the folder of packs {} cannot be locked here ({error}), so another import could write it at once",
+            packs.display()
+        ),
+        NotHeld::Failed(reason) => reason,
+    })
+}
+
 /// Takes the pack of `namespace` out of the folder of packs `packs` again, as an import that cannot be finished does:
 /// it is first given the name of the folder an import copies into, which no node reads, in one step, and then taken
-/// away, so that a node sees it go whole.
+/// away, so that a node sees it go whole. It holds [`IMPORT_LOCK`] meanwhile, as [`install`] does.
 pub fn withdraw(packs: &Path, namespace: &Slug) -> Result<(), String> {
+    let _held = importing(packs)?;
+    take_out(packs, namespace)
+}
+
+/// What [`withdraw`] does, by one that holds [`IMPORT_LOCK`] already.
+fn take_out(packs: &Path, namespace: &Slug) -> Result<(), String> {
     let at = packs.join(namespace.as_str());
     let aside = packs.join(format!("{IMPORTING}{namespace}"));
     let failed =

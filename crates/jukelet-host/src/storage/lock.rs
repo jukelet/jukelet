@@ -1,7 +1,8 @@
 //! The lock of a node's state folder: a node holds it for as long as it runs, and a restore of a backup while it puts
 //! files back, so that no two programs write one file of the folder at once; a program that finds it held knows that
-//! one of them runs. The lock is the system's lock of an open file (`flock` on Linux and macOS, `LockFileEx` on
-//! Windows), which the system lets go of when the program ends in any way.
+//! one of them runs. A lock of a single file guards in the same way what else no two programs may write at once. The
+//! lock is the system's lock of an open file (`flock` on Linux and macOS, `LockFileEx` on Windows), which the system
+//! lets go of when the program ends in any way.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::path::Path;
@@ -9,7 +10,8 @@ use std::path::Path;
 /// The name of the file in the node's state folder that a node, and a restore, lock while they use the folder.
 pub const STATE_LOCK: &str = "state.lock";
 
-/// The state folder, held by this program until this is dropped, or until the program ends in any way.
+/// What a lock stands for, the state folder or what a single file guards, held by this program until this is dropped,
+/// or until the program ends in any way.
 pub struct Held {
     _locked: File,
 }
@@ -34,12 +36,28 @@ pub fn hold(folder: &Path) -> Result<Held, NotHeld> {
         ))
     };
     std::fs::create_dir_all(folder).map_err(failed)?;
+    lock(&folder.join(STATE_LOCK), failed)
+}
+
+/// Takes the lock of the file `file`, without waiting, and makes the file if it is not there; its folder must be. A
+/// program holds such a file while it writes what the file stands for, as an import holds one in the folder of packs.
+pub fn hold_file(file: &Path) -> Result<Held, NotHeld> {
+    lock(file, |error| {
+        NotHeld::Failed(format!(
+            "the lock '{}' cannot be taken: {error}",
+            file.display()
+        ))
+    })
+}
+
+/// Opens `file`, made if it is not there, and locks it without waiting.
+fn lock(file: &Path, failed: impl Fn(std::io::Error) -> NotHeld) -> Result<Held, NotHeld> {
     let mut options = OpenOptions::new();
     // Windows locks only a file that is open to be read or written.
     options.write(true).create(true).truncate(false);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let file = options.open(folder.join(STATE_LOCK)).map_err(failed)?;
+    let file = options.open(file).map_err(failed)?;
     match file.try_lock() {
         Ok(()) => Ok(Held { _locked: file }),
         Err(refused) => Err(not_held(refused)),
