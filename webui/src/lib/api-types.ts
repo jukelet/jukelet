@@ -1424,7 +1424,11 @@ export interface components {
             favourites: components["schemas"]["Favourite"][];
             profile: string;
         };
-        /** @description `profile.favourites`: the favourites of a profile, the one it marked last first. */
+        /**
+         * @description `profile.favourites`: the favourites of a profile, the one it marked last first. They are read, as they are marked,
+         *     by a caller that may act as the profile: one that may view its history, or the owner of a private profile, who may
+         *     activate it.
+         */
         Favourites: {
             profile: string;
         };

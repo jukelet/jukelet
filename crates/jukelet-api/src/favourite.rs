@@ -8,7 +8,9 @@ use jukelet_domain::id::{ConfigKey, ItemId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// `profile.favourites`: the favourites of a profile, the one it marked last first.
+/// `profile.favourites`: the favourites of a profile, the one it marked last first. They are read, as they are marked,
+/// by a caller that may act as the profile: one that may view its history, or the owner of a private profile, who may
+/// activate it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Favourites {

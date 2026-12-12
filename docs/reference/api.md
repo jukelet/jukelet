@@ -105,7 +105,8 @@ not view, or act as, is answered exactly as a key that is no profile, `no-such-p
 which keys are profiles the caller may not see. So is a private profile that the caller may neither view nor activate,
 by every operation that names a profile; `station.switch-profile` answers it with `not-selectable`, as it answers a key
 that is no profile. `rules.explain` without a profile explains the station's active one; if the caller may not view it,
-it is refused with `history-needed`, which does not name it.
+it is refused with `history-needed`, which does not name it. A profile's favourites are read, as they are marked, by a
+caller that may act as the profile: also the owner of a private profile, who may activate it.
 
 | Operation | Permission |
 |---|---|
