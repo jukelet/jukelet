@@ -1883,16 +1883,21 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
     assert_eq!(out, previewed(plays) + &all + "A node would run it.\n");
     assert!(!folder.join(".state/packs").exists());
 
-    // What each --attach adds, and to which profile; a profile that has every screen keeps it so.
+    // What each --attach adds, and to which profile; a profile that has every screen keeps it so. Attached to a
+    // profile, the screens are kept by the node that runs, and none runs here: a dry run says so as an import would.
     let (code, out, problems) = import(&["--dry-run", "--attach", "guests", "--attach", "family"]);
-    assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
     let attached = shown(
         "'family' and 'guests'",
         false,
-        "--attach guests: the profile 'guests' gets the screens 'classic-tales/grimm' and 'classic-tales/stories'.\n\
+        "--attach guests: the profile 'guests' gets the screens 'classic-tales/grimm' and 'classic-tales/stories', \
+         and the node keeps its list of screens from then on, over the one in the household's files.\n\
          --attach family: the profile 'family' has every screen, and is left so; nothing is attached to it.\n",
     );
     assert_eq!(out, previewed(plays) + &attached + "A node would run it.\n");
+    let no_node = "jukelet: no node runs on .state, and the profiles attached are kept by the node that runs: start it \
+                   and import again, or write them in the household's files and import without them; nothing is \
+                   imported\n";
+    assert_eq!((code, problems.as_str()), (Some(1), no_node));
     let (code, _, problems) = import(&["--dry-run", "--attach", "nobody"]);
     assert_eq!(
         (code, problems.as_str()),
@@ -1901,15 +1906,10 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
             "jukelet: --attach names 'nobody', which is no profile of the household's\n"
         )
     );
-    // Attached to a profile, the screens are kept by the node that runs, and none runs here.
     let (code, _, problems) = import(&["--yes", "--attach", "guests"]);
-    assert_eq!(code, Some(1));
-    assert_eq!(
-        problems,
-        "jukelet: no node runs on .state, and the profiles attached are kept by the node that runs: start it and \
-         import again, or write them in the household's files and import without them; nothing is imported\n"
-    );
+    assert_eq!((code, problems.as_str()), (Some(1), no_node));
     assert!(!folder.join(".state/packs").exists());
+    assert!(!folder.join(".state/state.lock").exists());
 
     // It asks on a terminal, and there is none here.
     let (code, _, problems) = import(&[]);
@@ -1960,6 +1960,17 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
         "jukelet: the household has the pack 'classic-tales' already, at .state/packs/classic-tales: an import does \
          not replace it\n"
     );
+
+    // A state folder that is not there is mistyped, or no node has run on it: it is not made.
+    let arguments = ["pack", "import", handed, ".", "--state", ".stat", "--yes"];
+    let (code, out, problems) = jukelet(&folder, &arguments);
+    assert_eq!((code, out.as_str()), (Some(1), ""));
+    assert_eq!(
+        problems,
+        "jukelet: there is no state folder at .stat: name the one the node is started with, which it makes when it \
+         first starts\n"
+    );
+    assert!(!folder.join(".stat").exists());
 }
 
 /// Something that answers `config.change` as a node does, with `status` and `body`, and keeps each request it is sent.
@@ -2005,6 +2016,29 @@ fn changing(
     (address, asked)
 }
 
+/// Something that answers a query as a node does and breaks off a command without an answer, as a node that stops
+/// while it changes its configuration.
+fn silent_on_change() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            if first.starts_with("GET") {
+                stream
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .unwrap();
+            }
+        }
+    });
+    address
+}
+
 #[test]
 fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
     let household = HOUSEHOLD
@@ -2037,8 +2071,12 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         problems,
         "jukelet: a node would leave the pack out; nothing is imported\n"
     );
-    let (code, out, _) = import(&["--dry-run", "--source", "podcasts=feeds"]);
-    assert_eq!(code, Some(0));
+    // Where no node runs, nothing keeps the choice, and nothing is imported: a dry run says so as an import would.
+    let no_node = "jukelet: no node runs on .state, and the sources chosen are kept by the node that runs: start it \
+                   and import again, or write them in the household's files and import without them; nothing is \
+                   imported\n";
+    let (code, out, problems) = import(&["--dry-run", "--source", "podcasts=feeds"]);
+    assert_eq!((code, problems.as_str()), (Some(1), no_node));
     assert!(out.ends_with("A node would run it.\n"), "{out}");
     let (code, _, problems) = import(&["--dry-run", "--source", "spotify=feeds"]);
     assert_eq!(code, Some(1));
@@ -2047,20 +2085,35 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         "jukelet: --source names the plugin 'spotify', which the pack does not require: it requires 'podcasts'\n"
     );
 
-    // Where no node runs, nothing keeps the choice, and nothing is imported.
     let (code, _, problems) = import(&["--yes", "--source", "podcasts=feeds"]);
-    assert_eq!(code, Some(1));
-    assert_eq!(
-        problems,
-        "jukelet: no node runs on .state, and the sources chosen are kept by the node that runs: start it and import \
-         again, or write them in the household's files and import without them; nothing is imported\n"
-    );
+    assert_eq!((code, problems.as_str()), (Some(1), no_node));
     assert!(!folder.join(".state/packs").exists());
 
     // A node runs and holds the state folder: the choice goes to it, and the pack is copied only once it took it.
     let _held = jukelet_host::storage::lock::hold(&folder.join(".state"))
         .ok()
         .unwrap();
+    // A program that holds the state folder where no node answers may be a restore: nothing is imported.
+    let nobody = TcpListener::bind("127.0.0.1:0").unwrap();
+    let nowhere = nobody.local_addr().unwrap().to_string();
+    drop(nobody);
+    let (code, _, problems) = import(&[
+        "--dry-run",
+        "--source",
+        "podcasts=feeds",
+        "--node",
+        &nowhere,
+    ]);
+    assert_eq!(code, Some(1));
+    assert!(
+        problems.starts_with(&format!(
+            "jukelet: a program holds the state folder .state, and no node answers at {nowhere}: "
+        )) && problems.ends_with(
+            ": a restore of a backup may be putting files back, or the node listens where --node does not say; \
+             nothing is imported\n"
+        ),
+        "{problems}"
+    );
     let (refusing, _) = changing(
         "400 Bad Request",
         r#"{"kind":"validation","message":"not today"}"#,
@@ -2072,12 +2125,22 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         "jukelet: the node refused config.change: not today; the node that runs on .state did not take the sources \
          chosen, so the pack is taken out again and nothing is imported\n"
     );
+    let pack = folder.join(".state/packs/classic-tales");
+    assert!(!pack.exists() && !folder.join(".state/packs/.import-classic-tales").exists());
+    // A node that does not answer the change may have taken it before the answer was lost: the pack stays.
+    let silent = silent_on_change();
+    let (code, _, problems) = import(&["--yes", "--source", "podcasts=feeds", "--node", &silent]);
+    assert_eq!(code, Some(1));
     assert_eq!(
-        std::fs::read_dir(folder.join(".state/packs"))
-            .unwrap()
-            .count(),
-        0
+        problems,
+        format!(
+            "jukelet: what answers at {silent} is not a Jukelet node; whether the node that runs on .state took the \
+             sources chosen is not known, so the pack stays in place: the node's log says whether it runs it, and \
+             `jukelet config diff` what its managed layer keeps\n"
+        )
     );
+    assert!(pack.join("pack.yaml").exists());
+    std::fs::remove_dir_all(&pack).unwrap();
     // The source chosen and the profile attached go to the node as one change, which it takes whole or not at all.
     let (node, asked) = changing("200 OK", "null");
     let arguments = [
@@ -2101,12 +2164,15 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
     );
     assert_eq!(
         *asked.lock().unwrap(),
-        [concat!(
-            r#"POST /api/v1/commands/config.change HTTP/1.1{"edits":["#,
-            r#"{"set":{"path":["packs","classic-tales","sources","podcasts"],"value":"feeds"}},"#,
-            r#"{"set":{"path":["profiles","guests","screens"],"#,
-            r#""value":["music","classic-tales/grimm","classic-tales/stories"]}}]}"#
-        )]
+        [
+            "GET /api/v1/queries/node.overview HTTP/1.1",
+            concat!(
+                r#"POST /api/v1/commands/config.change HTTP/1.1{"edits":["#,
+                r#"{"set":{"path":["packs","classic-tales","sources","podcasts"],"value":"feeds"}},"#,
+                r#"{"set":{"path":["profiles","guests","screens"],"#,
+                r#""value":["music","classic-tales/grimm","classic-tales/stories"]}}]}"#
+            ),
+        ]
     );
     assert!(folder.join(".state/packs/classic-tales/pack.yaml").exists());
     assert!(!folder.join(".state/managed.yaml").exists());
