@@ -7,7 +7,9 @@
 //!
 //! Whether the node waits is worked out from its users at each call, as they are read at each call: they may change
 //! outside the node, by another program or by hand. A node whose users are all gone waits again: the next call that
-//! asks makes a new code and says it, and until the node has a user, only the setup code makes one.
+//! asks makes a new code and says it, and until the node has a user, only the setup code makes one. Each code made as
+//! the node begins to wait is written to the audit trail first, by the node itself (`setup-code-made`); one the trail
+//! cannot record is not made.
 //!
 //! Who may do what with users is not decided here yet: every caller may do everything, as with every operation so far.
 //!
@@ -78,16 +80,29 @@ impl Node {
         Ok(true)
     }
 
-    /// The setup code, made and said if there is none yet.
+    /// The setup code; if there is none yet, the node begins to wait for its first administrator: the audit trail is
+    /// told, and then the code is made and said. A code the trail cannot record is not made.
     fn setup_code(&mut self) -> Result<SetupCode, Error> {
         if let Some(code) = &self.setup.code {
             return Ok(code.clone());
         }
-        let code = SetupCode::new().map_err(|reason| Error {
-            kind: ErrorKind::Unavailable,
-            message: format!("no setup code can be made: {reason}"),
-            reason: Some("no-randomness".into()),
-        })?;
+        let code = new_code()?;
+        if self
+            .audit(&Caller::local(), Audited::SetupCodeMade)
+            .is_none()
+        {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: "no setup code was made: the audit trail could not record it; the node's log says why"
+                    .into(),
+                reason: Some("not-audited".into()),
+            });
+        }
+        Ok(self.say_code(code))
+    }
+
+    /// Takes `code` for the setup code and says it.
+    fn say_code(&mut self, code: SetupCode) -> SetupCode {
         // The one place the code is said in words, where only someone at the device reads it.
         let said = format!(
             "No one is set up yet. Open Jukelet's web page and enter the setup code {}.",
@@ -97,7 +112,7 @@ impl Node {
         self.console.push(said);
         self.setup.code = Some(code.clone());
         self.setup.wrong = 0;
-        Ok(code)
+        code
     }
 
     /// `setup.status`: whether the node waits for its first administrator.
@@ -143,8 +158,9 @@ impl Node {
                 self.log.push(format!(
                     "the setup code was entered wrong {WRONG_ENTRIES} times: a new one is made in its place"
                 ));
-                self.setup.code = None;
-                let code = self.setup_code()?;
+                // The node waited already: the code it gives in place of the one guessed at is not written.
+                let code = new_code()?;
+                let code = self.say_code(code);
                 self.step(Input::ChangeNotice {
                     notice: notice(&code),
                 });
@@ -287,6 +303,15 @@ impl Node {
             (Err(not_made), None) => Err(refused(not_made)),
         }
     }
+}
+
+/// A new setup code, from the system's randomness.
+fn new_code() -> Result<SetupCode, Error> {
+    SetupCode::new().map_err(|reason| Error {
+        kind: ErrorKind::Unavailable,
+        message: format!("no setup code can be made: {reason}"),
+        reason: Some("no-randomness".into()),
+    })
 }
 
 /// The notice that shows a setup code on the control surfaces: each group of the code on a row.

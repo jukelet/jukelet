@@ -18,6 +18,7 @@ use jukelet_host::config::managed::Managed;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_host::server::{Server, Tick};
+use jukelet_host::setup::WRONG_ENTRIES;
 use jukelet_host::users::Users;
 use jukelet_plugin_simulators::Accounts;
 use serde_json::json;
@@ -493,7 +494,8 @@ fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code
         node.finish_setup(&local, &wrong).unwrap_err().kind,
         ErrorKind::Permission
     );
-    assert!(said(node).is_empty());
+    // The node wrote that it made a code, not the code; the wrong one is not written.
+    assert_eq!(said(node), [(Who::Local, Audited::SetupCodeMade)]);
 
     let setup = FinishSetup {
         code: code.clone(),
@@ -543,6 +545,7 @@ fn the_setup_and_each_change_of_users_are_written_without_a_password_or_the_code
     assert_eq!(
         said(node),
         [
+            (Who::Local, Audited::SetupCodeMade),
             (Who::Local, Audited::SetupFinished { user: named("ada") }),
             (
                 by_ada.clone(),
@@ -649,6 +652,7 @@ fn a_change_of_users_the_trail_cannot_record_is_not_made() {
     assert_eq!(
         written,
         [
+            Audited::SetupCodeMade,
             Audited::SetupFinished { user: "ada".into() },
             Audited::UserCreated {
                 user: "bob".into(),
@@ -699,12 +703,71 @@ fn a_change_of_users_that_cannot_be_kept_is_said_not_made() {
     assert_eq!(
         written,
         [
+            Audited::SetupCodeMade,
             Audited::SetupFinished { user: "ada".into() },
             Audited::UserCreated {
                 user: "bob".into(),
                 role: UserRole::Member,
             },
-            Audited::UsersNotChanged { entry: 2 },
+            Audited::UsersNotChanged { entry: 3 },
+        ]
+    );
+}
+
+/// A node writes that it made a setup code each time it begins to wait for its first administrator: at a start without
+/// users and when its users are all gone. A code the trail cannot record is not made, and is made once the trail takes
+/// it; a code made in place of one entered wrong too often is not written, as the node waited already.
+#[test]
+fn a_setup_code_is_written_when_the_node_begins_to_wait() {
+    let store = Refusing::default();
+    let refusing = store.refusing.clone();
+    let config = parse(HOUSEHOLD, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("audit/setup-code");
+    let _ = std::fs::remove_dir_all(&folder);
+    let mut node = Node::start_keeping(&folder, Box::new(store), &config, &plugins, None)
+        .expect("the node starts");
+    let local = Caller::local();
+    let state = folder.join("users");
+    node.use_users(Users::in_folder(&state));
+    let code = setup_code(&mut node);
+    let wrong = FinishSetup {
+        code: "0000-0000".into(),
+        name: "ada".into(),
+        password: PASSWORDS[0].into(),
+    };
+    for _ in 0..WRONG_ENTRIES {
+        let _ = node.finish_setup(&local, &wrong);
+    }
+    let replaced = setup_code(&mut node);
+    assert_ne!(replaced, code);
+    let setup = FinishSetup {
+        code: replaced,
+        ..wrong
+    };
+    node.finish_setup(&local, &setup).unwrap();
+    assert!(!node.setup_status(&local).unwrap().needed);
+
+    // The users are taken away by hand while the node runs, and the trail cannot be written.
+    std::fs::remove_file(state.join("identity.json")).unwrap();
+    refusing.set(true);
+    let refused = node.setup_status(&local).unwrap_err();
+    assert_eq!(
+        (refused.kind, refused.reason.as_deref()),
+        (ErrorKind::Unavailable, Some("not-audited"))
+    );
+    assert_eq!(node.take_console(), Vec::<String>::new());
+    refusing.set(false);
+    assert!(node.setup_status(&local).unwrap().needed);
+    setup_code(&mut node);
+
+    let written: Vec<(Who, Audited)> = said(&mut node);
+    assert_eq!(
+        written,
+        [
+            (Who::Local, Audited::SetupCodeMade),
+            (Who::Local, Audited::SetupFinished { user: "ada".into() }),
+            (Who::Local, Audited::SetupCodeMade),
         ]
     );
 }
