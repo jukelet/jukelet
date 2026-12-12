@@ -24,6 +24,10 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
         "behaviour.explain",
         "the value of a behaviour and where it comes from",
     ),
+    (
+        "history.list",
+        "what a profile listened to, where the household records it, for the questions F-STAT-4 names",
+    ),
     ("node.compatibility", "which outputs play which items"),
     (
         "node.overview",

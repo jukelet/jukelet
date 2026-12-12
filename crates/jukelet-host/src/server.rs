@@ -165,6 +165,10 @@ enum Call {
         jukelet_api::audit::Log,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
+    HistoryList(
+        jukelet_api::history::List,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
     Screen(Screen, oneshot::Sender<Result<serde_json::Value, Error>>),
     NowPlaying(
         NowPlaying,
@@ -572,6 +576,9 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         }
         Call::AuditLog(query, answer) => {
             drop(answer.send(node.audit_log(caller, &query).map(json)))
+        }
+        Call::HistoryList(query, answer) => {
+            drop(answer.send(node.history_list(caller, &query).map(json)))
         }
         Call::Screen(query, answer) => drop(answer.send(node.screen(caller, &query).map(json))),
         Call::NowPlaying(query, answer) => {
@@ -1093,6 +1100,10 @@ async fn query(
         },
         jukelet_api::audit::Log::NAME => match read::<jukelet_api::audit::Log>(&uri) {
             Ok(query) => answer(&api, caller, |reply| Call::AuditLog(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        jukelet_api::history::List::NAME => match read::<jukelet_api::history::List>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::HistoryList(query, reply)).await,
             Err(error) => Err(error),
         },
         Compatibility::NAME => match read::<Compatibility>(&uri) {

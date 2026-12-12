@@ -17,6 +17,7 @@ pub mod config;
 pub mod connectivity;
 #[cfg(feature = "native")]
 pub mod export;
+mod history;
 pub mod http;
 pub mod identity;
 pub mod messages;

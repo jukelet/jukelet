@@ -429,6 +429,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/history.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** `history.list`: what a profile listened to, oldest first, a play to an entry */
+        get: operations["history.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/node.compatibility": {
         parameters: {
             query?: never;
@@ -1271,6 +1288,83 @@ export interface components {
          * @enum {string}
          */
         Gesture: "press" | "long-press" | "double-press";
+        /**
+         * @description How a play ended: when, in UTC as RFC 3339 writes it (missing before the node first read a clock), how long its item
+         *     was heard in milliseconds, pauses and announcements left out, and whether the profile finished the item with it.
+         */
+        HistoryEnd: {
+            at?: string | null;
+            finished: boolean;
+            /** Format: uint64 */
+            "heard-ms": number;
+        };
+        /**
+         * @description `history.list`: what a profile listened to, oldest first, a play to an entry. A play starts when its item was first
+         *     heard and ends when it stopped, was replaced, the profile's history was switched off or the node shut down. Its
+         *     date is the household date it started on, and a period of `from` and `to`, both household dates as ISO 8601 writes
+         *     them and both in it, gives only the plays that started on those dates; a play from before the node first read a
+         *     clock has no date and comes only without a period. `after` gives only the plays after a position an earlier answer
+         *     gave; at most a hundred come in one answer. Only a caller that may view the profile reads its history; anyone else
+         *     is answered `no-such-profile`, as for a profile the household does not have. A profile whose history is not kept
+         *     answers `not-recorded`, with what was recorded before it was switched off.
+         */
+        HistoryList: {
+            /** Format: uint64 */
+            after?: number | null;
+            from?: string | null;
+            profile: string;
+            to?: string | null;
+        };
+        /** @description What a profile listened to. */
+        HistoryListed: {
+            /**
+             * Format: uint64
+             * @description The position to ask `after` to read on from, when the history may have more than this answer gave. A further
+             *     answer may then be empty. Missing when the answer read the history to its end.
+             */
+            "more-after"?: number | null;
+            plays: components["schemas"]["HistoryPlay"][];
+            /** @description Whether the node records the profile's history now. */
+            state: components["schemas"]["HistoryRecording"];
+        };
+        /** @description What started a play (F-STAT-2). */
+        HistoryOrigin: {
+            /** @constant */
+            kind: "device";
+        } | {
+            /** @constant */
+            kind: "remote";
+        } | {
+            /** @constant */
+            kind: "rule";
+            rule: string;
+        } | {
+            /** @constant */
+            kind: "queue";
+        };
+        /**
+         * @description One play: its position in the profile's history; the item and its title as it was asked for; the speaker and the
+         *     station; what started it; when it started, as the time service had it, in UTC as RFC 3339 writes it, with the
+         *     confidence of that time and the household date; and, once it ended, when, how long it was heard and whether the
+         *     profile finished the item with it. A play without an end has not ended yet, or its end was lost, as to a power cut.
+         */
+        HistoryPlay: {
+            confidence?: components["schemas"]["Confidence"] | null;
+            date?: string | null;
+            end?: components["schemas"]["HistoryEnd"] | null;
+            item: string;
+            origin: components["schemas"]["HistoryOrigin"];
+            output: string;
+            /** Format: uint64 */
+            position: number;
+            /** @description The identifier of the play's session, which names it in the history. */
+            session: string;
+            started?: string | null;
+            station?: string | null;
+            title: string;
+        };
+        /** @description Whether the node records a profile's history (F-STAT-6). */
+        HistoryRecording: "recorded" | "not-recorded";
         /**
          * @description What a plugin instance is to the node.
          * @enum {string}
@@ -2932,6 +3026,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overridden"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "history.list": {
+        parameters: {
+            query: {
+                after?: number | null;
+                from?: string | null;
+                profile: string;
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryListed"];
                 };
             };
             /** @description The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503. */

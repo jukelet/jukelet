@@ -11,6 +11,7 @@
 use super::Node;
 use crate::audit;
 use crate::caller::Caller;
+use crate::history::read::{self as history_read, Period};
 use jukelet_api::account::{
     BeginSignIn, BringBack, FinishSignIn, Notice, NoticeKind, Noticed, SignInBegun, SignInFinished,
     SignInState, SignOut,
@@ -20,6 +21,7 @@ use jukelet_api::behaviour::{Explain, Explained, Found};
 use jukelet_api::config::{Change, Overridden};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
+use jukelet_api::history::{List as HistoryList, Listened, Recording};
 use jukelet_api::node::{
     AccountDetails, Cell, Compatible, Described, NotPlayableBecause, OutputAccepts, Plays,
     SourceDetails, SourceOffers, SourceRequests, StationDetails, Unplayable,
@@ -724,6 +726,51 @@ impl Node {
         Ok(Trail {
             entries,
             more_after,
+        })
+    }
+
+    /// `history.list`: what a profile listened to, oldest first, at most a hundred plays after the position asked for,
+    /// in the period asked for (F-STAT-4). A profile the caller may not view is refused as one the household does not
+    /// have, so that the answer does not tell whether it exists (F-STAT-7). One whose history is not kept answers
+    /// `not-recorded`, with what was recorded before. An entry the node cannot read is passed over and said in the log.
+    pub fn history_list(
+        &mut self,
+        caller: &Caller,
+        query: &HistoryList,
+    ) -> Result<Listened, Error> {
+        let profile = &query.profile;
+        let recorded = (self.core.profile(profile))
+            .filter(|_| caller.grants().see_profiles.allows(profile))
+            .map(|known| known.history)
+            .ok_or_else(|| Error {
+                kind: ErrorKind::Validation,
+                message: format!("the household has no profile '{profile}'"),
+                reason: Some("no-such-profile".into()),
+            })?;
+        let period =
+            Period::of(query.from.as_deref(), query.to.as_deref()).map_err(|(name, written)| {
+                Error {
+                    kind: ErrorKind::Validation,
+                    message: format!("'{name}' is a date as in 2026-12-03, not '{written}'"),
+                    reason: Some("not-a-date".into()),
+                }
+            })?;
+        let read = history_read::plays(&*self.store, profile, period, query.after, utc).map_err(
+            |error| Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("the history of '{profile}' cannot be read: {error}"),
+                reason: None,
+            },
+        )?;
+        self.log.extend(read.unreadable);
+        let state = match recorded {
+            true => Recording::Recorded,
+            false => Recording::NotRecorded,
+        };
+        Ok(Listened {
+            state,
+            plays: read.plays,
+            more_after: read.more_after,
         })
     }
 

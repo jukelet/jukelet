@@ -1513,6 +1513,248 @@
         ],
         "type": "string"
       },
+      "HistoryEnd": {
+        "additionalProperties": false,
+        "description": "How a play ended: when, in UTC as RFC 3339 writes it (missing before the node first read a clock), how long its item\nwas heard in milliseconds, pauses and announcements left out, and whether the profile finished the item with it.",
+        "properties": {
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished": {
+            "type": "boolean"
+          },
+          "heard-ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "heard-ms",
+          "finished"
+        ],
+        "type": "object"
+      },
+      "HistoryList": {
+        "additionalProperties": false,
+        "description": "`history.list`: what a profile listened to, oldest first, a play to an entry. A play starts when its item was first\nheard and ends when it stopped, was replaced, the profile's history was switched off or the node shut down. Its\ndate is the household date it started on, and a period of `from` and `to`, both household dates as ISO 8601 writes\nthem and both in it, gives only the plays that started on those dates; a play from before the node first read a\nclock has no date and comes only without a period. `after` gives only the plays after a position an earlier answer\ngave; at most a hundred come in one answer. Only a caller that may view the profile reads its history; anyone else\nis answered `no-such-profile`, as for a profile the household does not have. A profile whose history is not kept\nanswers `not-recorded`, with what was recorded before it was switched off.",
+        "properties": {
+          "after": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": "string"
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "type": "object"
+      },
+      "HistoryListed": {
+        "additionalProperties": false,
+        "description": "What a profile listened to.",
+        "properties": {
+          "more-after": {
+            "description": "The position to ask `after` to read on from, when the history may have more than this answer gave. A further\nanswer may then be empty. Missing when the answer read the history to its end.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "plays": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryPlay"
+            },
+            "type": "array"
+          },
+          "state": {
+            "$ref": "#/components/schemas/HistoryRecording",
+            "description": "Whether the node records the profile's history now."
+          }
+        },
+        "required": [
+          "state",
+          "plays"
+        ],
+        "type": "object"
+      },
+      "HistoryOrigin": {
+        "description": "What started a play (F-STAT-2).",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "A press on a surface of a station.",
+            "properties": {
+              "kind": {
+                "const": "device",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A user of the remote.",
+            "properties": {
+              "kind": {
+                "const": "remote",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A rule, by its name in the configuration.",
+            "properties": {
+              "kind": {
+                "const": "rule",
+                "type": "string"
+              },
+              "rule": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "rule"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A queue that went on by itself after the item before.",
+            "properties": {
+              "kind": {
+                "const": "queue",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "HistoryPlay": {
+        "additionalProperties": false,
+        "description": "One play: its position in the profile's history; the item and its title as it was asked for; the speaker and the\nstation; what started it; when it started, as the time service had it, in UTC as RFC 3339 writes it, with the\nconfidence of that time and the household date; and, once it ended, when, how long it was heard and whether the\nprofile finished the item with it. A play without an end has not ended yet, or its end was lost, as to a power cut.",
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Confidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "date": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "end": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HistoryEnd"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "item": {
+            "type": "string"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/HistoryOrigin"
+          },
+          "output": {
+            "type": "string"
+          },
+          "position": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "session": {
+            "description": "The identifier of the play's session, which names it in the history.",
+            "type": "string"
+          },
+          "started": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "station": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "position",
+          "session",
+          "item",
+          "title",
+          "output",
+          "origin"
+        ],
+        "type": "object"
+      },
+      "HistoryRecording": {
+        "description": "Whether the node records a profile's history (F-STAT-6).",
+        "oneOf": [
+          {
+            "const": "recorded",
+            "description": "What the profile listens to is recorded.",
+            "type": "string"
+          },
+          {
+            "const": "not-recorded",
+            "description": "Nothing is recorded for the profile: the household's history is off, or the profile's.",
+            "type": "string"
+          }
+        ]
+      },
       "InstanceKind": {
         "description": "What a plugin instance is to the node.",
         "enum": [
@@ -4905,6 +5147,79 @@
           }
         },
         "summary": "`config.overrides`: what the managed layer overrides in the layers below it, value by value"
+      }
+    },
+    "/api/v1/queries/history.list": {
+      "get": {
+        "operationId": "history.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryListed"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, permission and restriction 403, not-playable 422, conflict 409, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "summary": "`history.list`: what a profile listened to, oldest first, a play to an entry"
       }
     },
     "/api/v1/queries/node.compatibility": {
