@@ -848,9 +848,11 @@ application API (ADR 0007), as an MQTT bridge to Home Assistant does. The host c
   private) is not shown to an integration: it is told that someone listens, and not who or to what (C-04).
   - `profile-changed` names it `private`, also when it becomes active; the event of the return names the default
     profile and nothing else.
-  - `playback-changed` of an output that has a station in a private profile, or that plays a private profile's
-    session, also after its station left the profile, says how it plays (`starting`, `playing`, `paused`, or nothing),
-    with the item `itm_00000000000000000000000000`, the title and the owner `private` and no stream.
+  - `playback-changed` of an output that has a station in a private profile, or that plays a private profile's session,
+    also after its station left the profile, says how it plays (`starting`, `playing`, `paused`, or nothing), with the
+    item `itm_00000000000000000000000000`, the title and the owner `private` and no stream. How it plays still says when
+    each item starts, from which an integration can estimate how long the tracks of a private session are, though not
+    which they are.
   - `surface-changed` of a surface whose station is in a private profile or whose output is not shown, or that asks
     for a private profile's PIN, shows the screen `private` on one page, with as many keys, each without image
     (`tile` empty), label or state. What the keys would show of the profile's library, of what plays, of favourites,

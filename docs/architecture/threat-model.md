@@ -109,10 +109,11 @@ screens, within what its user could do.
 ### 4.8 Seeing another profile's data
 *Threat*: a member reads another user's private profile; a guest sees the history of profiles; a surface shows
 that a private profile exists.
-*Mitigation*: history queries require a per-profile permission; private profiles are excluded from every list
-visible below their own permission; surfaces, MQTT and Home Assistant show "private" (C-04); "no history" profiles
-record nothing (ADR 0017). *Residual*: what is audible in the room is audible; track metadata of a private
-session is shown on the now-playing tile by decision (F-SES-6).
+*Mitigation*: history queries require a per-profile permission; private profiles are excluded from every list visible
+below their own permission; surfaces, MQTT and Home Assistant show "private" (C-04); "no history" profiles record
+nothing (ADR 0017). *Residual*: what is audible in the room is audible; track metadata of a private session is shown on
+the now-playing tile by decision (F-SES-6); an integration is told whether a private session plays and when each of its
+items starts, so it can estimate how long the tracks are, though not which they are.
 
 ### 4.9 Secrets at rest and in exports
 *Threat*: service tokens leak through backups, exports, packs, logs or a stolen SD card.
