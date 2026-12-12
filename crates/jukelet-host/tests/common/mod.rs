@@ -10,7 +10,9 @@ use jukelet_domain::id::{ItemId, Slug};
 use jukelet_domain::tile::{Badge, BadgeKind, Corner, Icon, Live, Tile};
 use jukelet_host::config::parse;
 use jukelet_host::node::{Node, Plugins, Settings};
+use jukelet_plugin_api::host_api::HostApi;
 use jukelet_plugin_api::host_events::HostEvents;
+use jukelet_plugin_api::integration::Integration;
 use jukelet_plugin_api::output::{
     AcceptedForms, AnnounceStrategies, Clip, Device as Speaker, Output, Overlay, PlayRequest,
 };
@@ -19,7 +21,8 @@ use jukelet_plugin_api::surface::{Device as Deck, Image, KeyGrid, Surface};
 use jukelet_plugin_api::tree_provider::TreeProvider;
 use jukelet_plugin_api::types::{Error, HttpStream, PlayableForm, ServiceUri};
 use jukelet_plugin_simulators::{
-    Accounts, Favourites, Node as Entry, SimulatedOutput, SimulatedSource, Throttle, VirtualSurface,
+    Accounts, Favourites, Node as Entry, SimulatedIntegration, SimulatedOutput, SimulatedSource,
+    Throttle, VirtualSurface,
 };
 use jukelet_render::{FontSet, Profile, Theme, render};
 use std::cell::RefCell;
@@ -160,6 +163,18 @@ impl Surface for Shared<VirtualSurface> {
     }
     fn set_brightness(&mut self, device: String, percent: u8) -> Result<(), Error> {
         self.0.borrow_mut().set_brightness(device, percent)
+    }
+}
+
+impl Integration for Shared<SimulatedIntegration> {
+    fn changed(&mut self, event: String) {
+        self.0.borrow_mut().changed(event)
+    }
+    fn answered(&mut self, request: u64, answer: Result<String, String>) {
+        self.0.borrow_mut().answered(request, answer)
+    }
+    fn poll(&mut self) {
+        self.0.borrow_mut().poll()
     }
 }
 
@@ -607,7 +622,7 @@ impl TreeProvider for Remote {
     }
 }
 
-/// The plugins this "program" was built with: the three simulators. It remembers the instances it made.
+/// The plugins this "program" was built with: the simulators. It remembers the instances it made.
 #[derive(Default)]
 pub struct Simulators {
     /// While set, every source of this program answers that it cannot be reached.
@@ -660,6 +675,8 @@ pub struct Simulators {
     pub surface: RefCell<Option<Rc<RefCell<VirtualSurface>>>>,
     /// Every surface instance created, in order.
     pub surfaces: RefCell<Vec<Rc<RefCell<VirtualSurface>>>>,
+    /// The integration `simulated-integration` created last.
+    pub integration: RefCell<Option<Rc<RefCell<SimulatedIntegration>>>>,
 }
 
 impl Plugins for Simulators {
@@ -869,6 +886,20 @@ impl Plugins for Simulators {
         *self.surface.borrow_mut() = Some(surface.clone());
         self.surfaces.borrow_mut().push(surface.clone());
         Ok(Box::new(Shared(surface)))
+    }
+
+    fn integration(
+        &self,
+        plugin: &Slug,
+        _: &Settings,
+        host: Box<dyn HostApi>,
+    ) -> Result<Box<dyn Integration>, String> {
+        if plugin.as_str() != "simulated-integration" {
+            return Err("this program has no such integration plugin".into());
+        }
+        let integration = Rc::new(RefCell::new(SimulatedIntegration::new(host)));
+        *self.integration.borrow_mut() = Some(integration.clone());
+        Ok(Box::new(Shared(integration)))
     }
 }
 

@@ -618,11 +618,14 @@ interface host-events {
 /// host calls it only on the node's thread, one call at a time.
 interface integration {
     /// Something changed: an event of the API's stream, as the JSON the stream carries in a message's `event`, with the
-    /// new state in full. A new instance is handed first the state the node last reported of every surface, output and
-    /// station, one event each, and then every change, in the order the node made them. The events are not filtered: a
-    /// private profile that becomes active, and what plays while it is or for it, are handed as a client of the stream
-    /// gets them, and a plugin that passes the node's state on leaves out what names a private profile (NF-PRIV-1). An
-    /// event of a kind the plugin does not know is passed over, as the API adds kinds within its major version.
+    /// new state in full. A new instance is handed first what it is shown of every surface, output and station, one
+    /// event each, and then each of them again whenever what it is shown of it changes, as the node is at the end of a
+    /// step, so that a state that lasted less than a step may not reach it. A private profile is not shown (NF-PRIV-1,
+    /// C-04): where an event would name it, it reads `private`; an output with a station in one, or that plays its
+    /// session, is handed how it plays, with the item `itm_00000000000000000000000000`, the title and the owner
+    /// `private` and no stream; and a surface of such a station shows a screen `private` with as many keys, each
+    /// without image, label or state. A plugin that passes the node's state on passes on what it is handed. An event of
+    /// a kind the plugin does not know is passed over, as the API adds kinds within its major version.
     changed: func(event: string);
     /// The answer to the request of `host-api` with this number: the operation's output as JSON (`null` for a command
     /// that returns nothing), or the API's error as JSON, with its `kind`, `message` and `reason`. Every request is
@@ -645,9 +648,10 @@ interface integration {
 /// profile that asks for its PIN is answered so too. A private profile is not shown: a switch to one is answered as one
 /// to a profile the household does not have (`validation`, `not-selectable`), and `station.profile` of a station whose
 /// active profile is private, `playback.now-playing` of an output that plays a private profile's session or has such a
-/// station, and a switch of such a station are all answered the same, `permission` with the reason `not-shown`. An
-/// input that is not the operation's is answered `validation` with the reason `malformed`. A request made while as many
-/// of the instance's requests wait as the host keeps is answered `unavailable` with the reason `too-many-requests`.
+/// station, a switch of such a station and a press on a surface whose screen it is shown as `private` are all
+/// answered the same, `permission` with the reason `not-shown`. An input that is not the operation's is answered
+/// `validation` with the reason `malformed`. A request made while as many of the instance's requests wait as the host
+/// keeps is answered `unavailable` with the reason `too-many-requests`.
 interface host-api {
     /// Asks the command of the API with this name (`playback.stop`), with its input as JSON, as the body of
     /// `POST /api/v1/commands/{name}` carries it.

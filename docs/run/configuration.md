@@ -103,6 +103,10 @@ state folder, set with `jukeletd secret <name> --state <folder>` and read when t
 written in the files. An integration that cannot start, because its plugin is missing, a setting is wrong or a
 secret is not set, does not stop the node: the log says why.
 
+An integration is never told of a private profile. While one listens, and while what it started plays on, the
+integration is told `private` in place of the profile, of what plays and of what the station's keys show, and
+whether it plays or is paused; it cannot press that station's keys.
+
 This version has no integration plugin for a household yet.
 
 ## The state folder

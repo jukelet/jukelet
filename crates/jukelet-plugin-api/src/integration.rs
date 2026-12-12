@@ -8,11 +8,14 @@ use alloc::string::String;
 
 pub trait Integration {
     /// Something changed: an event of the API's stream, as the JSON the stream carries in a message's `event`, with the
-    /// new state in full. A new instance is handed first the state the node last reported of every surface, output and
-    /// station, one event each, and then every change, in the order the node made them. The events are not filtered: a
-    /// private profile that becomes active, and what plays while it is or for it, are handed as a client of the stream
-    /// gets them, and a plugin that passes the node's state on leaves out what names a private profile (NF-PRIV-1). An
-    /// event of a kind the plugin does not know is passed over, as the API adds kinds within its major version.
+    /// new state in full. A new instance is handed first what it is shown of every surface, output and station, one
+    /// event each, and then each of them again whenever what it is shown of it changes, as the node is at the end of a
+    /// step, so that a state that lasted less than a step may not reach it. A private profile is not shown (NF-PRIV-1,
+    /// C-04): where an event would name it, it reads `private`; an output with a station in one, or that plays its
+    /// session, is handed how it plays, with the item `itm_00000000000000000000000000`, the title and the owner
+    /// `private` and no stream; and a surface of such a station shows a screen `private` with as many keys, each
+    /// without image, label or state. A plugin that passes the node's state on passes on what it is handed. An event of
+    /// a kind the plugin does not know is passed over, as the API adds kinds within its major version.
     fn changed(&mut self, event: String);
     /// The answer to the request of [`HostApi`](crate::host_api::HostApi) with this number: the operation's output
     /// as JSON (`null` for a command that returns nothing), or the API's error as JSON, with its `kind`, `message`

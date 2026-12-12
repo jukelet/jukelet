@@ -1438,7 +1438,7 @@ fn kinds(events: &[String]) -> Vec<String> {
 }
 
 /// An integration is handed the state the node reported first, one event of each surface, output and station, then
-/// every change; what it asks is performed at the next step as the integration's caller and answered, and what it may
+/// what changes; what it asks is performed at the next step as the integration's caller and answered, and what it may
 /// not ask, does not name or names wrongly is refused as the API refuses it (contract 0.17).
 #[test]
 fn an_integration_follows_the_node_and_is_answered() {
@@ -1763,6 +1763,33 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
     assert_eq!(active.key.to_string(), "secret");
 }
 
+/// A surface that asks for the PIN of a private profile is not shown to an integration, which the PIN pad would tell
+/// which profile is about to listen; one that asks for a public profile's is. Nothing is said of a surface that is not
+/// attached. No key of the configuration switches to a private profile, so no test of the node as a whole reaches it.
+#[test]
+fn an_integration_is_not_shown_the_pin_pad_of_a_private_profile() {
+    let folder = scratch("integration-pin");
+    let (node, _plugins) = with_private_profiles(&folder.0);
+    let deck: ConfigKey = "deck".parse().unwrap();
+    let shown = node
+        .screen(
+            &Caller::local(),
+            &Screen {
+                surface: deck.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(node.surface_shown(&deck, &shown), Some(true));
+    let pin = |profile: &str| Shown {
+        screen: ScreenId::Pin(profile.parse().unwrap()),
+        ..shown.clone()
+    };
+    assert_eq!(node.surface_shown(&deck, &pin("kids")), Some(true));
+    assert_eq!(node.surface_shown(&deck, &pin("secret")), Some(false));
+    let gone: ConfigKey = "gone".parse().unwrap();
+    assert_eq!(node.surface_shown(&gone, &shown), None);
+}
+
 /// The audit trail names an integration by its key, apart from whoever uses the node's own machine.
 #[test]
 fn the_audit_trail_names_an_integration() {
@@ -1914,6 +1941,42 @@ fn wait_and_make_anew(node: &mut Node, plugins: &Simulated, time: Duration) {
 /// The hand on the faults of the integration the node was handed last.
 fn bridge_faults(plugins: &Simulated) -> Faults {
     plugins.bridge.borrow().as_ref().unwrap().2.clone()
+}
+
+/// An integration that the configuration takes away and gives back is handed the node's state as it is then, also what
+/// changed while there was none.
+#[test]
+fn an_integration_given_back_starts_from_the_state_as_it_is() {
+    let config = parse(&bridged(""), "home.yaml").unwrap();
+    let plugins = Simulated::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    let first = plugins.bridge();
+    assert!((first.borrow_mut().take_changes().iter()).any(|event| event.contains("Music")));
+
+    node.apply(&parse(HOUSEHOLD, "home.yaml").unwrap(), &plugins)
+        .unwrap();
+    node.pump();
+    let renamed = HOUSEHOLD.replace("name: Music", "name: Songs");
+    node.apply(&parse(&renamed, "home.yaml").unwrap(), &plugins)
+        .unwrap();
+    node.pump();
+    let given_back = bridged("").replace("name: Music", "name: Songs");
+    node.apply(&parse(&given_back, "home.yaml").unwrap(), &plugins)
+        .unwrap();
+    node.pump();
+
+    let again = plugins.bridge();
+    assert!(!Rc::ptr_eq(&first, &again), "a new instance");
+    let handed = again.borrow_mut().take_changes();
+    let surfaces: Vec<&String> = (handed.iter())
+        .filter(|event| event.contains("surface-changed"))
+        .collect();
+    assert!(!surfaces.is_empty(), "{handed:?}");
+    assert!(
+        (surfaces.iter()).all(|event| event.contains("Songs") && !event.contains("Music")),
+        "{surfaces:?}"
+    );
 }
 
 /// An integration that panics is made anew after a wait, as a source, an output or a surface is, and `node.overview`
