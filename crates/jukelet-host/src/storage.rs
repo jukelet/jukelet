@@ -367,6 +367,17 @@ impl Store for SqliteStore {
         self.connection.busy_timeout(BUSY).map_err(failed)?;
         purged
     }
+
+    /// The database's pages, those that a purge writes again; not its log.
+    fn size(&self) -> Result<Option<u64>, StoreError> {
+        let pragma = |name: &str| {
+            self.connection
+                .pragma_query_value(None, name, |row| row.get::<_, i64>(0))
+                .map_err(failed)
+        };
+        let bytes = pragma("page_count")?.saturating_mul(pragma("page_size")?);
+        Ok(Some(u64::try_from(bytes).unwrap_or_default()))
+    }
 }
 
 /// Writes a copy of the database at `database` into the file `into`, which must not be there or be empty, while

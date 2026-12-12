@@ -419,6 +419,10 @@ fn last_positions(store: &mut dyn Store) {
 }
 
 fn purges(store: &mut dyn Store) {
+    assert!(
+        store.size().is_ok(),
+        "a store says its size, or that it cannot"
+    );
     assert_eq!(store.purge(), Ok(Purge::Done), "an empty store purges");
     let writes = (1..=6).map(|number| append("history", &[number])).chain([
         put("progress", "mia/sam", b"episode 3"),

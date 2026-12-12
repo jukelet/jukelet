@@ -246,6 +246,24 @@ fn a_purge_leaves_no_copy_of_erased_entries_in_the_database_file_or_its_log() {
     assert_eq!(store.last("history/mia"), Ok(20));
 }
 
+/// The store says the size of its database, which grows with what it holds.
+#[test]
+fn the_store_says_the_size_of_its_database() {
+    let database = folder("size").join("state.db");
+    let mut store = SqliteStore::open(&database).unwrap();
+    let empty = store.size().unwrap().expect("a database has a size");
+    let entries = (0..200)
+        .map(|_| Write::Append {
+            journal: "history/mia".into(),
+            entry: vec![b'x'; 450],
+        })
+        .collect();
+    store.apply(entries).unwrap();
+    let full = store.size().unwrap().unwrap();
+    assert!(full > empty, "{empty} bytes, then {full}");
+    assert_eq!(full % 512, 0, "whole pages");
+}
+
 /// How many times the file holds the text.
 fn copies(file: &Path, text: &str) -> usize {
     let bytes = fs::read(file).unwrap_or_default();
