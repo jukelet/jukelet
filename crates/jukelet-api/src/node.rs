@@ -62,6 +62,10 @@ pub struct Described {
     /// Someone who deletes the file to clear it sees it gone once the node starts again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_replaced: Option<StateReplaced>,
+    /// The automatic snapshots of the node's state that it could not take the last time it tried, each kind once, until
+    /// it takes one again; none on a node that keeps its state in memory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub snapshots_failed: Vec<SnapshotFailed>,
 }
 
 /// A damaged state database that the node replaced at a start, as `node.overview` says it.
@@ -77,6 +81,29 @@ pub struct StateReplaced {
     /// none when no snapshot passed the check and the node started from a new state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<String>,
+}
+
+/// An automatic snapshot of the node's state that it could not take, as `node.overview` says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct SnapshotFailed {
+    pub kind: SnapshotKind,
+    /// Why it could not be taken the last time, as the node's log says it.
+    pub reason: String,
+    /// When it could not be taken the first time since one was taken, as RFC 3339 writes it in UTC, to the second.
+    pub since: String,
+}
+
+/// What an automatic snapshot of the node's state is for.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum SnapshotKind {
+    /// The one the node takes once a day when its state changed, and at once after it replaced a damaged database.
+    Daily,
+    /// The one that replaces every snapshot taken before a deletion of history, so that none keeps what was deleted.
+    AfterDeletion,
 }
 
 /// A plugin instance that failed, as `node.overview` describes it.

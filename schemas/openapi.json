@@ -860,6 +860,13 @@
             },
             "type": "array"
           },
+          "snapshots-failed": {
+            "description": "The automatic snapshots of the node's state that it could not take the last time it tried, each kind once, until\nit takes one again; none on a node that keeps its state in memory.",
+            "items": {
+              "$ref": "#/components/schemas/SnapshotFailed"
+            },
+            "type": "array"
+          },
           "sources": {
             "default": [],
             "description": "The sources whose services ask for a sign-in, in the order of their names: those that the configuration gives\naccounts, each with its accounts and whether they are signed in (F-SRC-9, F-SRC-10), and those that refuse\nfor want of a sign-in without any, so that a client says which sign-in is missing.",
@@ -3743,6 +3750,44 @@
           "late"
         ],
         "type": "string"
+      },
+      "SnapshotFailed": {
+        "additionalProperties": false,
+        "description": "An automatic snapshot of the node's state that it could not take, as `node.overview` says it.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SnapshotKind"
+          },
+          "reason": {
+            "description": "Why it could not be taken the last time, as the node's log says it.",
+            "type": "string"
+          },
+          "since": {
+            "description": "When it could not be taken the first time since one was taken, as RFC 3339 writes it in UTC, to the second.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "reason",
+          "since"
+        ],
+        "type": "object"
+      },
+      "SnapshotKind": {
+        "description": "What an automatic snapshot of the node's state is for.",
+        "oneOf": [
+          {
+            "const": "daily",
+            "description": "The one the node takes once a day when its state changed, and at once after it replaced a damaged database.",
+            "type": "string"
+          },
+          {
+            "const": "after-deletion",
+            "description": "The one that replaces every snapshot taken before a deletion of history, so that none keeps what was deleted.",
+            "type": "string"
+          }
+        ]
       },
       "SourceDetails": {
         "additionalProperties": false,
