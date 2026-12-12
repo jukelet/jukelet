@@ -164,9 +164,11 @@ fn a_running_node_takes_a_snapshot_and_replaces_those_a_deletion_owes() {
         let mode = std::fs::metadata(&first).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
-    // Snapshots of earlier days, as a node that ran then took them.
-    for day in ["2026-11-01", "2026-11-02"] {
-        let name = format!("state-{day}T03-00-00Z.db");
+    // Snapshots of earlier days, as a node that ran then took them, with lower numbers.
+    for name in [
+        "state-2026-11-01T03-00-00Z.db",
+        "state-000000-2026-11-02T03-00-00Z.db",
+    ] {
         std::fs::copy(&first, state.join("backups").join(name)).unwrap();
     }
     assert_eq!(snapshots(&state).len(), 3);
@@ -229,16 +231,16 @@ fn damage(path: &Path, size: u64) {
 }
 
 /// A state database that the check at the start finds damaged is kept aside and replaced with the newest snapshot that
-/// passes the check, which the log and `node.overview` say.
+/// passes the check, which the log and `node.overview` say. A newer snapshot that does not pass is passed over and left.
 #[test]
 fn a_damaged_state_database_is_replaced_with_the_newest_snapshot_that_passes() {
     let (file, state) = folder("damaged");
     let backups = state.join("backups");
     std::fs::create_dir_all(&backups).unwrap();
-    let older = backups.join("state-2026-12-01T03-00-00Z.db");
+    let older = backups.join("state-000001-2026-12-01T03-00-00Z.db");
     with_pages(&older, b"the older snapshot");
-    // The newest snapshot is damaged too.
-    let newest = backups.join("state-2026-12-02T03-00-00Z.db");
+    // The newest snapshot is damaged too, and named after an earlier moment, as by a clock that went back.
+    let newest = backups.join("state-000002-2026-11-30T03-00-00Z.db");
     let size = with_pages(&newest, b"the newest snapshot");
     damage(&newest, size);
     let database = state.join("state.db");
@@ -247,9 +249,13 @@ fn a_damaged_state_database_is_replaced_with_the_newest_snapshot_that_passes() {
 
     let (_node, address, said) = start(&file, &state);
     assert!(said.contains("is damaged"), "{said}");
-    assert!(said.contains("state-2026-12-01T03-00-00Z.db"), "{said}");
+    assert!(said.contains("is passed over"), "{said}");
+    assert!(
+        said.contains("state-000001-2026-12-01T03-00-00Z.db"),
+        "{said}"
+    );
     let replaced = &overview(&address)["state-replaced"];
-    assert_eq!(replaced["snapshot"], "state-2026-12-01T03-00-00Z.db");
+    assert_eq!(replaced["snapshot"], "state-000001-2026-12-01T03-00-00Z.db");
     assert!(
         !replaced["damage"].as_str().unwrap().is_empty(),
         "{replaced}"
@@ -259,7 +265,7 @@ fn a_damaged_state_database_is_replaced_with_the_newest_snapshot_that_passes() {
         replaced["kept-as"]
             .as_str()
             .unwrap()
-            .starts_with("state-damaged-"),
+            .starts_with("state-damaged-000003-"),
         "{replaced}"
     );
     assert!(storage::damage(&kept).unwrap().is_some());
@@ -267,13 +273,15 @@ fn a_damaged_state_database_is_replaced_with_the_newest_snapshot_that_passes() {
         marked(&database).as_deref(),
         Some(&b"the older snapshot"[..])
     );
-    // The damaged snapshot is deleted, and the node takes a snapshot at once of what it started from.
-    assert!(!newest.exists() && older.exists());
+    // The damaged snapshot is left for the count of those kept, and the node takes a snapshot at once of what it
+    // started from, numbered past the damaged database it kept.
+    assert!(newest.exists() && older.exists());
     assert!(
-        within(20, || snapshots(&state).len() == 2),
+        within(20, || snapshots(&state).len() == 3),
         "{:?}",
         snapshots(&state)
     );
+    assert!(snapshots(&state)[2].starts_with("state-000004-"));
 
     // The node says so until someone deletes what says it, also after it starts again.
     let said_before = replaced.clone();
