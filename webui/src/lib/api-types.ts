@@ -2377,9 +2377,10 @@ export interface components {
          *     does (F-ACT-5): its steps are first checked as that key's would be, for the station's active profile, and if one
          *     would be refused, none runs and the call is refused with `step-refused`, saying which step and why. A scene that no
          *     key runs is refused with `not-for-a-key` before any step: one that starts or stops a mode, switches the profile
-         *     before its last step, switches to a profile that asks for its PIN, or switches while the station's active profile
-         *     keeps its devices from switching. A station or a scene the configuration does not have is refused with
-         *     `no-such-station` or `no-such-scene`. A fade and a sleep timer are treated as `playback.set-volume` treats them.
+         *     before its last step, switches to a profile that asks for its PIN, switches while the station's active profile
+         *     keeps its devices from switching, or plays for a profile that its `play` names, as a key plays for the station's
+         *     active profile. A station or a scene the configuration does not have is refused with `no-such-station` or
+         *     `no-such-scene`. A fade and a sleep timer are treated as `playback.set-volume` treats them.
          */
         RunScene: {
             scene: string;
