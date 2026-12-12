@@ -1235,6 +1235,9 @@ pub struct Node {
     /// What each output last said of how far its request played, for the log: the request, the position, and the
     /// node's running time then.
     heard: BTreeMap<ConfigKey, (PlayId, u64, Duration)>,
+    /// What the log last said of someone else's playback on each output: an output that says the same again, as one
+    /// that is polled says it at every poll, adds no line.
+    foreign_said: BTreeMap<ConfigKey, String>,
     /// Where the users are kept (ADR 0023): the identity data of the state folder, or the node's memory.
     users: crate::users::Users,
     /// Where the setup of a node without users stands.
@@ -1561,6 +1564,7 @@ impl Node {
             log: Log::of(log),
             detailed: false,
             heard: BTreeMap::new(),
+            foreign_said: BTreeMap::new(),
             replaced_rules: Default::default(),
             users: crate::users::Users::in_memory(),
             setup: users::Setup::default(),
@@ -3483,7 +3487,10 @@ impl Node {
                             trace::state(state)
                         ),
                     };
-                    self.log.trace(line);
+                    if self.foreign_said.get(&key) != Some(&line) {
+                        self.foreign_said.insert(key, line.clone());
+                        self.log.trace(line);
+                    }
                 }
             }
         }

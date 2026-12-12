@@ -259,3 +259,37 @@ fn what_the_key_plays_again_is_read_from_the_configuration() {
         "{unknown:?}"
     );
 }
+
+/// An output that says the same of someone else's playback again and again, as a speaker that is polled says it at
+/// every poll, adds one line to the log; a change of what it says adds another.
+#[test]
+fn someone_elses_playback_said_again_adds_no_line_to_the_log() {
+    let household = HOUSEHOLD.replace("plugin: simulated-output", "plugin: fickle-output");
+    let config = parse(&household, "home.yaml").unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.pump();
+    let state = plugins.fickle.borrow().clone().unwrap();
+    node.take_lines();
+    let said = |log: &[String]| {
+        log.iter()
+            .filter(|line| line.contains("someone else's"))
+            .count()
+    };
+    for _ in 0..5 {
+        state.borrow_mut().elsewhere(Some("Blue in Green"));
+        node.pump();
+    }
+    let log = node.take_lines();
+    assert_eq!(said(&log), 1, "said once: {log:?}");
+    state.borrow_mut().elsewhere(None);
+    node.pump();
+    state.borrow_mut().elsewhere(Some("Blue in Green"));
+    node.pump();
+    let log = node.take_lines();
+    assert_eq!(
+        said(&log),
+        2,
+        "the end of it is said, and so is its return: {log:?}"
+    );
+}
