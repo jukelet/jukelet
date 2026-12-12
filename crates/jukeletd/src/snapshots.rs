@@ -87,6 +87,13 @@ const DAMAGED: &str = "state-damaged-";
 /// a node, and its number leaves too little room above it for the numbers of those that come after it.
 const HIGHEST: u64 = 999_999_999_999;
 
+/// What a copy asks for on the disk beyond its own size, so that the node's own writes still find room once it is
+/// made: a share of its size in percent, and a number of bytes.
+const SPARE: (u64, u64) = (5, 10_000_000);
+
+/// What marking a copy as restored writes beside it and adds to it, at most: a log of a few pages and its index.
+const MARKING: u64 = 1_000_000;
+
 /// How many digits the number in a name has at least, with zeros before it, so that a list of the names sorts by their
 /// numbers as long as none has more.
 const DIGITS: usize = 6;
@@ -232,7 +239,8 @@ fn tidy(path: &Path) {
 /// newest [`KEPT`] - 1 of the others. Returns its path.
 ///
 /// No snapshot is taken while the disk has less space free than the copy takes, the pages of the database that hold
-/// something: the copy would fill it, and the node, which writes to the same disk, could then keep nothing.
+/// something, and [`SPARE`] more: the copy would fill it, and the node, which writes to the same disk, could then keep
+/// nothing.
 pub fn take(state: &Path, at: SystemTime, why: Option<&str>) -> Result<PathBuf, String> {
     let database = state.join(STATE_DATABASE);
     let folder = state.join(FOLDER);
@@ -289,17 +297,49 @@ pub fn take(state: &Path, at: SystemTime, why: Option<&str>) -> Result<PathBuf, 
     Ok(path)
 }
 
-/// Whether a disk with `free` bytes free, when the system says how many, has room for a copy of `needed` bytes, and
-/// how much it lacks when it has not. Where the system does not say, the copy is tried.
+/// Whether a disk with `free` bytes free, when the system says how many, has room for a copy of about `needed` bytes
+/// and [`SPARE`] more, and how much it lacks when it has not. Where the system does not say, the copy is tried.
 fn room(free: Option<u64>, needed: u64) -> Result<(), String> {
+    let (percent, bytes) = SPARE;
+    let asked = asked(needed);
     match free {
-        Some(free) if free < needed => Err(format!(
-            "the disk has {} free, and the copy takes about {}",
+        Some(free) if free < asked => Err(format!(
+            "the disk has {} free, and the copy needs {}: about {}, and {percent} % of that and {} more for the \
+             node's own writes",
             megabytes(free),
-            megabytes(needed)
+            megabytes(asked),
+            megabytes(needed),
+            megabytes(bytes)
         )),
         _ => Ok(()),
     }
+}
+
+/// The room on the disk that a copy of about `needed` bytes asks for: that, and [`SPARE`] more.
+fn asked(needed: u64) -> u64 {
+    let (percent, bytes) = SPARE;
+    (needed.saturating_mul(percent) / 100)
+        .saturating_add(bytes)
+        .saturating_add(needed)
+}
+
+/// Whether the file system of the state folder `state` gives a file a second name, as [`keep`] gives the damaged
+/// database one: tried on the state database itself, under a name that is taken away at once.
+fn second_names(state: &Path) -> bool {
+    let database = state.join(STATE_DATABASE);
+    let tried = backup::beside(&database, ".second-name");
+    let _ = std::fs::remove_file(&tried);
+    let given = std::fs::hard_link(&database, &tried).is_ok();
+    let _ = std::fs::remove_file(&tried);
+    given
+}
+
+/// How many bytes the files at `paths` take, of those that are there.
+fn sizes<'a>(paths: impl IntoIterator<Item = &'a PathBuf>) -> u64 {
+    (paths.into_iter())
+        .filter_map(|path| std::fs::metadata(path).ok())
+        .map(|file| file.len())
+        .sum()
 }
 
 /// `bytes` in megabytes of a million bytes, rounded up to a tenth, for the log.
@@ -559,21 +599,50 @@ fn replace_damaged(
     ] {
         backup::remove(&leftover).map_err(|error| cannot(error.to_string()))?;
     }
-    if let Some(snapshot) = &snapshot {
-        // The damaged database is only renamed; the copy is what needs room.
-        let needed = storage::copied_size(snapshot);
-        tidy(snapshot);
-        let needed = needed
-            .map_err(|error| cannot(format!("'{}' cannot be read: {error}", snapshot.display())))?;
+    // What needs room: the copy of the snapshot, with what marking it as restored writes, and the damaged database with
+    // its log and journal where the file system gives them their other names as copies. Renamed, they need none.
+    let copied = match &snapshot {
+        Some(snapshot) => {
+            let copied = storage::copied_size(snapshot);
+            tidy(snapshot);
+            let copied = copied.map_err(|error| {
+                cannot(format!("'{}' cannot be read: {error}", snapshot.display()))
+            })?;
+            copied.saturating_add(MARKING)
+        }
+        None => 0,
+    };
+    let aside = match second_names(state) {
+        true => 0,
+        false => sizes(&[
+            database.clone(),
+            backup::beside(&database, "-wal"),
+            backup::beside(&database, "-journal"),
+        ]),
+    };
+    let needed = copied.saturating_add(aside);
+    if needed > 0 {
         room(free_space(state), needed).map_err(|reason| {
             cannot(format!(
-                "the node does not start, and nothing was changed, as the copy of the snapshot '{}' needs more room \
-                 than the disk of '{}' has: {reason}. Once it has that much free, the node replaces the database at \
-                 its next start",
-                snapshot.display(),
-                state.display()
+                "the node does not start, and nothing was changed, as the replacement needs more room than the disk \
+                 of '{}' has ({}): {reason}. Once it has that much free, the node replaces the database at its next \
+                 start",
+                state.display(),
+                match (snapshot.as_deref(), aside) {
+                    (Some(snapshot), 0) => format!("a copy of the snapshot '{}'", snapshot.display()),
+                    (Some(snapshot), _) => format!(
+                        "a copy of the snapshot '{}', and of the damaged database, as this file system gives no file \
+                         a second name",
+                        snapshot.display()
+                    ),
+                    (None, _) => {
+                        "a copy of the damaged database, as this file system gives no file a second name".to_owned()
+                    }
+                }
             ))
         })?;
+    }
+    if let Some(snapshot) = &snapshot {
         let made = backup::write_new(&copy, |partial| {
             storage::copy(snapshot, partial).map_err(|error| error.to_string())?;
             storage::mark_restored(partial)
@@ -1287,15 +1356,19 @@ mod tests {
         database(&database_path, b"one");
         let needed = storage::copied_size(&database_path).unwrap();
         assert!(needed > 0);
+        let asked = asked(needed);
+        assert_eq!(asked, needed + needed * 5 / 100 + 10_000_000);
         assert_eq!(
-            room(Some(needed - 1), needed),
+            room(Some(asked - 1), needed),
             Err(format!(
-                "the disk has {} free, and the copy takes about {}",
-                megabytes(needed - 1),
+                "the disk has {} free, and the copy needs {}: about {}, and 5 % of that and 10.0 MB more for the \
+                 node's own writes",
+                megabytes(asked - 1),
+                megabytes(asked),
                 megabytes(needed)
             ))
         );
-        assert_eq!(room(Some(needed), needed), Ok(()));
+        assert_eq!(room(Some(asked), needed), Ok(()));
         assert_eq!(room(None, needed), Ok(()));
         assert_eq!(megabytes(0), "0.0 MB");
         assert_eq!(megabytes(1), "0.1 MB");
@@ -1304,15 +1377,15 @@ mod tests {
         #[cfg(unix)]
         assert!(free_space(&state).is_some_and(|free| free > 0));
 
-        FREE.set(Some(needed - 1));
+        FREE.set(Some(asked - 1));
         let refused = take(&state, day(1), None);
-        FREE.set(Some(needed));
+        FREE.set(Some(asked));
         let taken_with_room = take(&state, day(1), None);
         FREE.set(None);
         assert!(
             refused
                 .as_ref()
-                .is_err_and(|reason| reason.contains(&megabytes(needed))),
+                .is_err_and(|reason| reason.contains(&megabytes(asked))),
             "{refused:?}"
         );
         assert!(taken_with_room.is_ok(), "{taken_with_room:?}");
@@ -1469,14 +1542,14 @@ mod tests {
         let state = folder("replaced-room");
         let (database, log) = damaged_with_log(&state);
         let (snapshot, _) = snapshot_of_pages(&state, 1, day(10), b"the snapshot");
-        let needed = storage::copied_size(&snapshot).unwrap();
+        // The damaged database is given its other names as second names on the file systems of the tests.
+        assert!(second_names(&state));
+        let asked = asked(storage::copied_size(&snapshot).unwrap() + MARKING);
         tidy(&snapshot);
         let before = names(&state);
-        FREE.set(Some(needed - 1));
+        FREE.set(Some(asked - 1));
         let refused = at_start(&state, day(12)).unwrap_err();
-        FREE.set(None);
-        assert!(refused.contains("the node does not start"), "{refused}");
-        assert!(refused.contains(&megabytes(needed)), "{refused}");
+        FREE.set(Some(asked));
         assert!(refused.contains(&state.display().to_string()), "{refused}");
         // SQLite's check leaves its index of the log beside the database, which holds nothing of its own.
         let index = format!("{STATE_DATABASE}-shm");
@@ -1490,9 +1563,12 @@ mod tests {
         let beside = backup::beside(&state.join(STATE_DATABASE), "-wal");
         assert_eq!(std::fs::read(beside).unwrap(), log);
 
-        let replaced = at_start(&state, day(12)).unwrap().unwrap();
+        let replaced = at_start(&state, day(12));
+        FREE.set(None);
+        assert!(refused.contains("the node does not start"), "{refused}");
+        assert!(refused.contains(&megabytes(asked)), "{refused}");
         assert_eq!(
-            replaced.snapshot.as_deref(),
+            replaced.unwrap().unwrap().snapshot.as_deref(),
             Some("state-000001-2026-12-11T00-00-00Z.db")
         );
     }
@@ -1808,7 +1884,6 @@ mod tests {
                 .all(|said| said.reason.contains("cannot be listed")),
             "{said:?}"
         );
-
         keeping.look(day(1) + AGAIN, instant + AGAIN);
         assert_eq!(*told.lock().unwrap(), said, "since the first time");
 
