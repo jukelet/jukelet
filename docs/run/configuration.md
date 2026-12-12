@@ -77,8 +77,12 @@ A pack is left out, and the log says what to set, when the household has no sour
 names none, or names one that is not a source of that plugin. Adding a second source of a plugin therefore leaves out a
 pack that played from the first, until the household names one.
 
-A pack plays only the stories, series and folders it names, from the source it plays from, and it cannot explore the
-source's tree as the household's screens can.
+A pack plays the stories, series and folders it names, from the source it plays from. It may name any folder of that
+source, but not the whole source, and it cannot explore the source's tree as the household's screens can. With one
+source of a plugin, a pack plays from it without being named there, so look at what a pack names before you put it in
+`packs/`: `jukelet pack check` lists it by plugin, and the log of the node says which source each pack plays from and
+what it names there. An entry of `packs` for a pack that is not there, or for a plugin the pack does not need, is likely
+a typo: the log says so, and the pack plays on.
 
 When a pack plays from another source, or leaves and comes back, the node still knows where each story was left, and
 what was playing when the pack left plays on to its end.
