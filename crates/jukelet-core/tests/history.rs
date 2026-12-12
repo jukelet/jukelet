@@ -15,6 +15,7 @@ use jukelet_domain::item::{Item, Policy};
 use jukelet_domain::layout::Grid;
 use jukelet_domain::playback::{Accepts, Encoding, Form, Scheme};
 use jukelet_domain::screen::{Placement, Screen, Target};
+use serde_json::json;
 use std::collections::BTreeMap;
 
 const DECK: SurfaceId = SurfaceId(1);
@@ -87,7 +88,11 @@ fn setup(history: bool) -> Setup {
 
 /// A node of [`setup`], whose clock is read and whose deck and speaker are attached.
 fn node(history: bool) -> Core {
-    let mut core = Core::new(setup(history));
+    attached(Core::new(setup(history)))
+}
+
+/// `core`, with its clock read and its deck and speaker attached.
+fn attached(mut core: Core) -> Core {
     core.step(Input::ClockRead {
         reading: Reading {
             running_ms: 0,
@@ -241,6 +246,8 @@ fn a_radio_with_an_announcement_and_a_foreign_playlist() {
             station: Some(key("hall")),
             origin: Origin::Device,
             date: Some("2026-12-03".into()),
+            artist: None,
+            series: None,
         }
     );
 
@@ -791,4 +798,86 @@ fn an_erasure_of_a_period_holds_only_the_sessions_that_started_in_it() {
         ],
     );
     assert!(after.is_empty(), "{after:?}");
+}
+
+/// A start names what its totals count to besides its item: the nearest container that its source describes as an
+/// artist, past an album, and the series whose list has the item. An item inside no artist and of no series names
+/// neither.
+#[test]
+fn a_start_names_the_artist_and_the_series_of_its_item() {
+    use jukelet_core::config::validate;
+    use jukelet_core::series::{ListedEntry, ListedSeason};
+    use jukelet_domain::item::ItemType;
+
+    let container = |id: &str, item_type: ItemType| Item {
+        item_type: Some(item_type),
+        has_children: true,
+        ..item(id, id, false)
+    };
+    let (album, artist) = (
+        container("album", ItemType::Album),
+        container("artist", ItemType::Artist),
+    );
+    let story = Item {
+        ancestors: vec![album.id, artist.id],
+        ..story()
+    };
+    let document = json!({
+        "schema": 1,
+        "sources": { "files": { "plugin": "local-files" } },
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": { "output": "speaker/one", "default-profile": "mia" } },
+        "profiles": { "mia": { "name": "Mia", "home": "home" } },
+        "screens": { "home": { "name": "Home", "placements": {} } },
+        "series": {
+            "tales": { "name": "Tales", "recipe": { "from": { "source": "files", "path": "tales" } } }
+        }
+    });
+    let config =
+        validate(&serde_json::from_value(document).unwrap()).expect("the document is valid");
+    let mut setup = setup(true);
+    setup.items = vec![story.clone(), radio(), album, artist.clone()];
+    setup.series = config.series.clone();
+    let mut core = attached(Core::new(setup));
+    core.step(Input::SeriesListed {
+        series: key("tales"),
+        at: 1_796_000_000,
+        seasons: vec![ListedSeason {
+            item: ItemId::derive(&"files".parse().unwrap(), "tales"),
+            title: "Tales".into(),
+            entries: vec![ListedEntry {
+                item: story.clone(),
+                number: Some((None, 1)),
+                released: None,
+            }],
+        }],
+    });
+
+    let play = press(&mut core, STORY);
+    let entries = record(&mut core, [reported(play, Transport::Playing)]);
+    assert!(
+        matches!(
+            &entries[0].1.what,
+            What::Started { artist: Some(found), series: Some(series), .. }
+                if *found == artist.id && *series == key("tales")
+        ),
+        "{entries:?}"
+    );
+    let play = press(&mut core, RADIO);
+    let entries = record(&mut core, [reported(play, Transport::Playing)]);
+    let started: Vec<&What> = (entries.iter())
+        .map(|(_, entry)| &entry.what)
+        .filter(|what| matches!(what, What::Started { .. }))
+        .collect();
+    assert!(
+        matches!(
+            started[..],
+            [What::Started {
+                artist: None,
+                series: None,
+                ..
+            }]
+        ),
+        "{entries:?}"
+    );
 }

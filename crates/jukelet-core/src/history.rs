@@ -87,6 +87,14 @@ pub enum What {
         /// time service's first reading.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         date: Option<String>,
+        /// The nearest container of the item that its source describes as an artist, which its totals count to;
+        /// none for an item inside no artist, and in entries written before totals were kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        artist: Option<ItemId>,
+        /// The series whose list has the item, the first in the order of the configuration's keys, which its totals
+        /// count to; none for an item of no series, and in entries written before totals were kept.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        series: Option<ConfigKey>,
     },
     /// The session ended, was replaced, or the node shut down while it played.
     #[serde(rename_all = "kebab-case")]
@@ -126,6 +134,13 @@ pub(crate) struct Seen<'a> {
     pub(crate) heard: bool,
     /// Whether its owner keeps history.
     pub(crate) recorded: bool,
+}
+
+/// What a play's totals count to besides its item, as the recorder writes it in the play's start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Keys {
+    pub(crate) artist: Option<ItemId>,
+    pub(crate) series: Option<ConfigKey>,
 }
 
 /// A session whose start is in its owner's history.
@@ -255,12 +270,13 @@ impl Recorder {
 
     /// Follows the sessions as they are after a step, at `now`: the writes that add the entries of the sessions first
     /// heard, and of those that ended. `id` makes the identifier of a session, with the write that keeps how
-    /// far identifiers go.
+    /// far identifiers go; `keys` says what an item's totals count to besides the item.
     pub(crate) fn settle(
         &mut self,
         now: Option<&Now>,
         seen: &[Seen<'_>],
         mut id: impl FnMut() -> (RecordId, Option<Write>),
+        keys: impl Fn(ItemId) -> Keys,
     ) -> Vec<Write> {
         let finished = core::mem::take(&mut self.finished);
         let mut writes = Vec::new();
@@ -316,6 +332,7 @@ impl Recorder {
                     value: Vec::new(),
                 });
             }
+            let Keys { artist, series } = keys(seen.item);
             writes.push(append(
                 seen.owner,
                 session,
@@ -328,6 +345,8 @@ impl Recorder {
                     station: seen.station.cloned(),
                     origin: seen.origin.clone(),
                     date: now.map(|now| alloc::format!("{}", now.date)),
+                    artist,
+                    series,
                 },
             ));
             self.open.insert(
