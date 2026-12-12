@@ -718,6 +718,31 @@ fn day(days: i64) -> (String, i64) {
     (date.to_string(), at)
 }
 
+/// The writes of `count` plays of `profile` on the household date `days` days before the present one, each a start and
+/// an end, their sessions numbered from `first` on.
+fn plays(profile: &str, days: i64, count: usize, first: usize) -> Vec<Write> {
+    let (date, at) = day(days);
+    (0..count)
+        .flat_map(|play| {
+            let session = format!("ses_{:0>26}", first + play);
+            let at = at + play as i64 * 1_000;
+            let started = serde_json::json!({
+                "version": 1, "session": session, "at": at, "confidence": "trusted", "date": date,
+                "entry": "started", "item": "itm_00000000000000000000000002", "title": "A made-up song",
+                "owner": profile, "output": "browser", "station": "study", "origin": "device",
+            });
+            let ended = serde_json::json!({
+                "version": 1, "session": session, "at": at + 500, "confidence": "trusted",
+                "entry": "ended", "heard-ms": 500, "finished": true,
+            });
+            [started, ended].map(|entry| Write::Append {
+                journal: format!("history/{profile}"),
+                entry: serde_json::to_vec(&entry).unwrap(),
+            })
+        })
+        .collect()
+}
+
 /// The copies that the tests of deletions put back, and the state the node ended with, made once for them all by a node
 /// that ran on a made-up household: mia and sam each played two songs on each of the three days before the present
 /// one. `before` was taken first; then the plays of mia on the second day before the present one were deleted, `between`
@@ -755,26 +780,7 @@ fn deletions() -> &'static Deletions {
         for (number, profile) in ["mia", "sam"].into_iter().enumerate() {
             batch.push(put("history-profiles", profile, b""));
             for days in (1..=3).rev() {
-                let (date, at) = day(days);
-                for play in 0..2 {
-                    let session = format!("ses_{:0>26}", number * 100 + days as usize * 10 + play);
-                    let at = at + play as i64 * 60_000;
-                    let started = serde_json::json!({
-                        "version": 1, "session": session, "at": at, "confidence": "trusted", "date": date,
-                        "entry": "started", "item": "itm_00000000000000000000000002", "title": "A made-up song",
-                        "owner": profile, "output": "browser", "station": "study", "origin": "device",
-                    });
-                    let ended = serde_json::json!({
-                        "version": 1, "session": session, "at": at + 500, "confidence": "trusted",
-                        "entry": "ended", "heard-ms": 500, "finished": true,
-                    });
-                    for entry in [started, ended] {
-                        batch.push(Write::Append {
-                            journal: format!("history/{profile}"),
-                            entry: serde_json::to_vec(&entry).unwrap(),
-                        });
-                    }
-                }
+                batch.extend(plays(profile, days, 2, number * 100 + days as usize * 10));
             }
         }
         store.apply(batch).unwrap();
@@ -856,23 +862,47 @@ fn played(database: &Path, profile: &str) -> Vec<String> {
         .collect()
 }
 
-/// The entries `history-deleted` of the audit trail of the state database at `database`, each as who and what.
-fn deletions_audited(database: &Path) -> Vec<(serde_json::Value, serde_json::Value)> {
+/// The entries `history-deleted` of the audit trail of the state database at `database`, in their order.
+fn deletions_audited(database: &Path) -> Vec<serde_json::Value> {
     let store = SqliteStore::open(database).unwrap();
     (store.read("audit", 0, 1_000).unwrap())
         .into_iter()
-        .filter_map(|entry| {
-            let entry: serde_json::Value = serde_json::from_slice(&entry.entry).unwrap();
-            (entry["what"]["kind"] == "history-deleted")
-                .then(|| (entry["who"].clone(), entry["what"].clone()))
-        })
+        .map(|entry| serde_json::from_slice::<serde_json::Value>(&entry.entry).unwrap())
+        .filter(|entry| entry["what"]["kind"] == "history-deleted")
         .collect()
 }
 
+/// Notes in the audit trail of the state database at `database` that this machine deleted the history of `profile`
+/// in the period from `from` to `to`, at the present moment, and nothing more.
+fn note_deletion(database: &Path, profile: &str, from: Option<&str>, to: Option<&str>) -> u64 {
+    let mut store = SqliteStore::open(database).unwrap();
+    jukelet_host::audit::write_local(
+        &mut store,
+        jukelet_api::audit::Audited::HistoryDeleted {
+            profile: profile.parse().unwrap(),
+            from: from.map(str::to_owned),
+            to: to.map(str::to_owned),
+        },
+    )
+    .unwrap()
+}
+
+/// A copy of [`Deletions::after`] in the folder `folder`, with two plays of sam recorded today, after his whole history
+/// was deleted.
+fn after_and_two_plays(folder: &Path) -> PathBuf {
+    let newer = folder.join("newer.db");
+    std::fs::copy(&deletions().after, &newer).unwrap();
+    let mut store = SqliteStore::open(&newer).unwrap();
+    let mut batch = plays("sam", 0, 2, 900);
+    batch.push(put("history-profiles", "sam", b""));
+    store.apply(batch).unwrap();
+    newer
+}
+
 /// A copy taken before a history was deleted is put back with the deletion made again in it (F-STAT-5, NF-PRIV-1): of a
-/// day and of a whole history, each with its entry in the audit trail, as done by this machine, and with the records
-/// that have the node wipe the database and replace its snapshots. Put back once more, the copy has the deletions made
-/// again in turn, as the restore before noted them.
+/// day and of a whole history, each with its entry of the audit trail as it was, with the moment of the deletion and who
+/// asked, and with the records that have the node wipe the database and replace its snapshots. Put back once more, the
+/// copy has the deletions made again in turn, as the restore before put their entries into the trail.
 #[test]
 fn a_restore_makes_again_the_deletions_made_after_the_copy() {
     let made = deletions();
@@ -888,6 +918,9 @@ fn a_restore_makes_again_the_deletions_made_after_the_copy() {
     };
     assert_eq!(played(&made.before, "mia"), three_days(None));
     assert_eq!(played(&made.before, "sam"), three_days(None));
+    assert!(deletions_audited(&made.before).is_empty());
+    let entries = deletions_audited(&made.after);
+    assert_eq!(entries.len(), 2);
     let mia = format!(
         "The history of mia from {0} to {0}, deleted after the copy was taken, is deleted again: 4 entries.",
         made.deleted_day
@@ -915,23 +948,10 @@ fn a_restore_makes_again_the_deletions_made_after_the_copy() {
         assert!(store.get("purge-owed", "history").unwrap().is_some());
         assert!(!store.scan("snapshots-owed", "", 10).unwrap().is_empty());
         drop(store);
-        let local = serde_json::json!({ "kind": "local" });
         assert_eq!(
             deletions_audited(&database),
-            [
-                (
-                    local.clone(),
-                    serde_json::json!({
-                        "kind": "history-deleted", "profile": "mia",
-                        "from": made.deleted_day, "to": made.deleted_day,
-                    })
-                ),
-                (
-                    local,
-                    serde_json::json!({ "kind": "history-deleted", "profile": "sam" })
-                ),
-            ],
-            "{round}: the copy's trail notes the deletions made again, and nothing more"
+            entries,
+            "{round}: the copy's trail holds the entries of the deletions made again as they were, and nothing more"
         );
     }
 }
@@ -942,8 +962,11 @@ fn a_restore_does_not_make_again_a_deletion_the_copy_holds() {
     let made = deletions();
     let state = state_of("deletions-between", &made.after);
     let database = state.join("state.db");
-    let held = deletions_audited(&made.between);
-    assert_eq!(held.len(), 1, "the copy notes the deletion of mia's day");
+    assert_eq!(
+        deletions_audited(&made.between).len(),
+        1,
+        "the copy notes the deletion of mia's day"
+    );
 
     let told = restored(&state, &made.between);
     assert!(
@@ -955,31 +978,71 @@ fn a_restore_does_not_make_again_a_deletion_the_copy_holds() {
     assert!(!told.contains("history of mia"), "{told}");
     assert_eq!(played(&database, "mia"), played(&made.between, "mia"));
     assert!(played(&database, "sam").is_empty());
-    let audited = deletions_audited(&database);
-    assert_eq!(audited.len(), 2, "{audited:?}");
-    assert_eq!(audited[0], held[0]);
+    assert_eq!(deletions_audited(&database), deletions_audited(&made.after));
+}
+
+/// A copy put back after an older one was keeps the plays recorded after a deletion that the restore of the older one
+/// made again: the newer copy's trail holds the entry of the deletion, which that restore put into the older copy as
+/// it was, whatever its position there.
+#[test]
+fn a_newer_copy_put_back_after_an_older_one_keeps_the_plays_after_a_deletion() {
+    let made = deletions();
+    let newer = after_and_two_plays(&folder("deletions-newer-copy"));
+    let state = state_of("deletions-older-then-newer", &newer);
+    let database = state.join("state.db");
+
+    let told = restored(&state, &made.before);
+    assert!(
+        told.contains(
+            "The whole history of sam, deleted after the copy was taken, is deleted again: 12 entries."
+        ),
+        "{told}"
+    );
+    assert!(played(&database, "sam").is_empty());
+
+    let told = restored(&state, &newer);
+    assert!(
+        told.contains("No history was deleted after the copy was taken"),
+        "{told}"
+    );
+    assert!(!told.contains("deleted again"), "{told}");
+    let today = day(0).0;
+    assert_eq!(played(&database, "sam"), [today.clone(), today]);
+    assert_eq!(played(&database, "mia"), played(&made.after, "mia"));
+}
+
+/// A history deleted again, of the same days as a deletion that the copy holds, is deleted again in the copy: each
+/// deletion has an entry of its own, with its moment.
+#[test]
+fn a_second_deletion_of_the_same_history_is_made_again() {
+    let made = deletions();
+    let newer = after_and_two_plays(&folder("deletions-second-copy"));
+    let state = state_of("deletions-second", &newer);
+    let database = state.join("state.db");
+    note_deletion(&database, "sam", None, None);
+
+    let told = restored(&state, &newer);
+    assert!(
+        told.contains(
+            "The whole history of sam, deleted after the copy was taken, is deleted again: 4 entries."
+        ),
+        "{told}"
+    );
+    assert!(!told.contains("history of mia"), "{told}");
+    assert!(played(&database, "sam").is_empty());
+    assert_eq!(played(&database, "mia"), played(&made.after, "mia"));
 }
 
 /// After a copy was put back, the audit trail gives positions anew from the copy's, so a database that descends from
 /// an older copy may note a deletion at a position where the copy put back holds another entry: the deletion is made
-/// again all the same, as that entry is not its own.
+/// again all the same, as the copy does not hold its entry.
 #[test]
 fn a_deletion_at_a_position_where_the_copy_has_another_entry_is_made_again() {
     let made = deletions();
     // The state as it was after `before` was put back and the whole history of sam was then deleted.
     let state = state_of("deletions-anew", &made.before);
     let database = state.join("state.db");
-    let mut store = SqliteStore::open(&database).unwrap();
-    let position = jukelet_host::audit::write_local(
-        &mut store,
-        jukelet_api::audit::Audited::HistoryDeleted {
-            profile: "sam".parse().unwrap(),
-            from: None,
-            to: None,
-        },
-    )
-    .unwrap();
-    drop(store);
+    let position = note_deletion(&database, "sam", None, None);
     let between = SqliteStore::open(&made.between).unwrap();
     let there = between.read("audit", position, 1).unwrap();
     assert_eq!(there.first().map(|entry| entry.position), Some(position));

@@ -2,22 +2,28 @@
 //!
 //! A copy of the state taken before a person deleted a history holds what was deleted, and putting the copy back would
 //! bring it back. So `jukeletd restore` reads, from the state database it replaces, every deletion of history that the
-//! audit trail there notes, and makes again in the copy each one that the copy's own trail does not note: part after
-//! part, with the erasures of `history.delete`, the record that owes a purge of the database (ADR 0040) and the record
-//! that owes a replacement of the snapshots. The first part of each writes an entry `history-deleted` into the copy's
-//! trail, as done by this machine, so that a later restore of an older copy finds the deletion in its turn.
+//! audit trail there notes, and makes again in the copy each one whose entry the copy's own trail does not hold: part
+//! after part, with the erasures of `history.delete`, the record that owes a purge of the database (ADR 0040) and the
+//! record that owes a replacement of the snapshots. The first part of each puts into the copy's trail the entries that
+//! noted it, as they are, with the time of the deletion and who asked for it: a later restore finds in them that the
+//! deletion was made, whichever copy it puts back.
 //!
-//! Which deletions the copy does not note is told by the two trails, not by a clock, which may be wrong on a board
-//! without a clock of its own. An entry of a trail has a position, and a database that descends from the copy has each
-//! entry the copy had at the same position and with the same bytes, but for those it dropped as old, which the copy
-//! had then dropped already. So a deletion noted at a position where the copy has no entry, or another one, was made
-//! after the copy was taken. The position alone does not tell: a copy put back, or a snapshot that a node starts from
-//! in place of a damaged database, gives a journal's next positions anew from its own, so that the database replaced
-//! may hold, at a position the copy has, an entry made after the copy, on another line of the state.
+//! Which deletions the copy lacks is told by the entries of the two trails, not by a clock, which may be wrong on a
+//! board without a clock of its own, nor by their positions. An entry holds the moment of the deletion and who asked,
+//! so two deletions, also two of one history and the same days, have two entries; and one entry, at whatever position,
+//! is the same deletion wherever it is found. A copy whose trail holds the entry was taken after the deletion was made,
+//! or was put back with it made again: the plays it holds of that history and those days were recorded after the
+//! deletion, and stay. A copy whose trail does not hold it was taken before, as far as the trail tells. Positions alone
+//! do not tell: a copy put back, or a snapshot that a node starts from in place of a damaged database, gives a
+//! journal's next positions anew from its own, so that two lines of the state may hold other entries at one position,
+//! and an entry put into a copy takes the copy's next position.
 //!
-//! Positions are those of one node's state: a copy of another node is not compared, and nothing is made again in it;
-//! nor where the database replaced or the copy names no node. A trail keeps the entries of the last 90 days, and older
-//! ones only while it has no more than a thousand: a deletion it no longer notes is not found.
+//! The entries are those of one node's state: a copy of another node is not compared, and nothing is made again in it;
+//! nor where the database replaced or the copy names no node, as a copy taken before nodes were named does not. A trail
+//! keeps the entries of the last 90 days, and older ones only while it has no more than a thousand: a deletion it no
+//! longer notes is not found. A copy taken between two parts of a deletion holds its entry and only the parts before:
+//! unless a later part has an entry of its own, which it has when it was asked more than a minute after the one before,
+//! the plays the later parts deleted come back.
 
 use super::read::Period;
 use super::trim;
@@ -27,11 +33,15 @@ use crate::storage::Snapshot;
 use jukelet_api::audit::Audited;
 use jukelet_core::storage::{Store, StoreError, Write};
 use jukelet_domain::id::{ConfigKey, NodeId};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// The key under which a deletion made again owes a replacement of the snapshots. One key serves every deletion of a
 /// restore: no node runs meanwhile, so no replacement under way can take it away before the deletions after it.
 const SNAPSHOTS_KEY: &str = "restored";
+
+/// How many entries of the copy's trail are read at once while looking for those of the deletions.
+const ENTRIES_AT_ONCE: usize = 1000;
 
 /// A deletion of history as the audit trail notes it: the profile, and the household dates of the plays deleted, from
 /// `from` to `to`, written as `2026-12-03`, either open; all of the history without either.
@@ -54,7 +64,6 @@ pub struct Noted {
 /// A deletion as one entry of a trail notes it.
 #[derive(Debug, Clone)]
 struct Entry {
-    position: u64,
     /// The entry as the trail keeps it.
     bytes: Vec<u8>,
     deletion: Deletion,
@@ -64,8 +73,8 @@ struct Entry {
 /// What became of the deletions noted, in a copy.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Redone {
-    /// Each deletion noted that the copy's trail does not note, made again once, with how many entries of the history
-    /// it erased in the copy; none where none was noted or the copy notes every one.
+    /// Each deletion noted whose entry the copy's trail does not hold, made again once, with how many entries of the
+    /// history it erased in the copy; none where none was noted or the copy holds the entry of each.
     Made(Vec<(Deletion, u64)>),
     /// The copy is of another node than the database the deletions were noted in, or one of the two names no node:
     /// none was made again. How many deletions were noted, each profile and period once.
@@ -79,14 +88,13 @@ impl Noted {
         let snapshot = Snapshot::open(path)?;
         let node = node(snapshot.get(NODE, IDENTIFIER)?);
         let mut deletions = Vec::new();
-        snapshot.entries(audit::JOURNAL, |position, bytes| {
+        snapshot.entries(audit::JOURNAL, |_, bytes| {
             let noted = serde_json::from_slice::<Journaled>(bytes).ok();
             if let Some(Audited::HistoryDeleted { profile, from, to }) =
                 noted.map(|noted| noted.what)
                 && let Ok(period) = Period::of(from.as_deref(), to.as_deref())
             {
                 deletions.push(Entry {
-                    position,
                     bytes: bytes.to_vec(),
                     deletion: Deletion { profile, from, to },
                     period,
@@ -98,33 +106,54 @@ impl Noted {
     }
 
     /// Makes again in `copy`, a state database that is to replace the one the deletions were read from, each deletion
-    /// noted whose entry the copy's audit trail does not have at its position, once for each profile and period, in
-    /// the order of the trail. Each deletion is made in parts, each part in a batch of its own: a deletion cut off
-    /// half-way leaves the copy with its entry in the trail and part of the history erased, and the caller does not put
-    /// such a copy in place.
+    /// noted whose entry the copy's audit trail does not hold at any position, once for each profile and period, in
+    /// the order of the trail. Each deletion is made in parts, each part in a batch of its own, the first with the
+    /// entries of the deletion that the copy lacked: a deletion cut off half-way leaves the copy with them in its
+    /// trail and part of the history erased, and the caller does not put such a copy in place.
     pub fn redo(&self, copy: &mut dyn Store) -> Result<Redone, StoreError> {
         if self.deletions.is_empty() {
             return Ok(Redone::Made(Vec::new()));
         }
         let copy_node = node(copy.get(NODE, IDENTIFIER)?);
+        let noted = once_each(&self.deletions).len();
         if self.node.is_none() || copy_node != self.node {
-            return Ok(Redone::OtherNode(once_each(self.deletions.iter()).len()));
+            return Ok(Redone::OtherNode(noted));
         }
-        let mut lacking = Vec::new();
-        for noted in &self.deletions {
-            let kept = copy.read(audit::JOURNAL, noted.position, 1)?;
-            let known = (kept.first())
-                .is_some_and(|kept| kept.position == noted.position && kept.entry == noted.bytes);
-            if !known {
-                lacking.push(noted);
-            }
-        }
+        let mut held = held(&*copy, &self.deletions)?;
+        // Each entry the copy lacks once, should the trail hold it twice.
+        let lacking: Vec<&Entry> = (self.deletions.iter())
+            .filter(|noted| held.insert(noted.bytes.as_slice()))
+            .collect();
         let mut made = Vec::new();
-        for noted in once_each(lacking) {
-            let erased = delete(copy, noted)?;
-            made.push((noted.deletion.clone(), erased));
+        for first in once_each(lacking.iter().copied()) {
+            let entries = (lacking.iter())
+                .filter(|noted| noted.deletion == first.deletion)
+                .map(|noted| noted.bytes.clone())
+                .collect();
+            let erased = delete(copy, first, entries)?;
+            made.push((first.deletion.clone(), erased));
         }
         Ok(Redone::Made(made))
+    }
+}
+
+/// Of the entries of `deletions`, those that the audit trail of `store` holds, at whatever position.
+fn held<'a>(store: &dyn Store, deletions: &'a [Entry]) -> Result<HashSet<&'a [u8]>, StoreError> {
+    let wanted: HashSet<&[u8]> = deletions
+        .iter()
+        .map(|noted| noted.bytes.as_slice())
+        .collect();
+    let mut held = HashSet::new();
+    let mut from = 1;
+    loop {
+        let entries = store.read(audit::JOURNAL, from, ENTRIES_AT_ONCE)?;
+        let Some(last) = entries.last().map(|entry| entry.position) else {
+            return Ok(held);
+        };
+        held.extend(
+            (entries.iter()).filter_map(|entry| wanted.get(entry.entry.as_slice()).copied()),
+        );
+        from = last + 1;
     }
 }
 
@@ -147,20 +176,21 @@ fn once_each<'a>(deletions: impl IntoIterator<Item = &'a Entry>) -> Vec<&'a Entr
 }
 
 /// Makes the deletion `noted` in `store` as `history.delete` makes it, part after part until nothing of it is left:
-/// the first part's batch with the deletion's entry in the audit trail, as done by this machine, and the batch of each
-/// part that erases something with what it owes. Returns how many entries it erased.
-fn delete(store: &mut dyn Store, noted: &Entry) -> Result<u64, StoreError> {
-    let Deletion { profile, from, to } = &noted.deletion;
-    let mut entry = Some(audit::local(Audited::HistoryDeleted {
-        profile: profile.clone(),
-        from: from.clone(),
-        to: to.clone(),
-    }));
+/// the first part's batch with `entries`, the deletion's entries of the audit trail as they were, and the batch of each
+/// part that erases something with what it owes. Returns how many entries of the history it erased.
+fn delete(store: &mut dyn Store, noted: &Entry, entries: Vec<Vec<u8>>) -> Result<u64, StoreError> {
+    let Deletion { profile, .. } = &noted.deletion;
+    let mut entries: Vec<Write> = (entries.into_iter())
+        .map(|entry| Write::Append {
+            journal: audit::JOURNAL.into(),
+            entry,
+        })
+        .collect();
     let mut after = None;
     let mut erased = 0;
     loop {
         let part = trim::delete(&*store, profile, noted.period, after)?;
-        let mut batch: Vec<Write> = entry.take().into_iter().collect();
+        let mut batch = std::mem::take(&mut entries);
         batch.extend(part.writes);
         if part.entries > 0 {
             batch.extend(super::owed(SNAPSHOTS_KEY.into()));
