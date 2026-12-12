@@ -890,6 +890,16 @@ impl Drop for Keeper {
     }
 }
 
+/// What the log says in `said`, with the paths in it that are in the state folder `state` given from that folder, as
+/// `backups`, and the folder itself as `.`, for `node.overview`, which any caller reads: the path of the state folder
+/// may hold the name of the account that runs the node. The log keeps them whole.
+fn within(state: &Path, said: &str) -> String {
+    let folder = state.display().to_string();
+    let inside = format!("'{folder}{}", std::path::MAIN_SEPARATOR);
+    said.replace(&inside, "'")
+        .replace(&format!("'{folder}'"), "'.'")
+}
+
 /// The moment `at` as RFC 3339 writes it in UTC, to the second.
 fn utc(at: SystemTime) -> String {
     let at = jiff::Timestamp::try_from(at).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
@@ -996,11 +1006,11 @@ impl Keeping {
                 told.remove(at);
             }
             (None, None) => {}
-            (Some(reason), Some(at)) => told[at].reason.clone_from(reason),
+            (Some(reason), Some(at)) => told[at].reason = within(&self.state, reason),
             (Some(reason), None) => {
                 told.push(SnapshotFailed {
                     kind,
-                    reason: reason.clone(),
+                    reason: within(&self.state, reason),
                     since: utc(now),
                 });
                 told.sort_by_key(|said| said.kind);
@@ -1884,6 +1894,13 @@ mod tests {
                 .all(|said| said.reason.contains("cannot be listed")),
             "{said:?}"
         );
+        // The paths are given from the state folder, which may name the account.
+        assert!(
+            said.iter().all(|said| said.reason.contains("'backups'")
+                && !said.reason.contains(&state.display().to_string())),
+            "{said:?}"
+        );
+
         keeping.look(day(1) + AGAIN, instant + AGAIN);
         assert_eq!(*told.lock().unwrap(), said, "since the first time");
 
