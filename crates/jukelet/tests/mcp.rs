@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// What the program wrote: its exit code, each line of its standard output as JSON, and its standard error.
@@ -651,13 +652,26 @@ fn an_assistant_is_not_told_about_a_private_profile() {
             "    default-profile: family\n    selectable-profiles: [family, mia]\n",
             1,
         );
+    // The household loses Dad's profile when the test says so, the next time the node wakes up.
+    let without = household.replacen(
+        "  dad: { name: Dad, home: stories, visibility: private }\n",
+        "",
+        1,
+    );
+    let forget = Arc::new(AtomicBool::new(false));
+    let forgotten = Arc::new(AtomicBool::new(false));
+    let (asked, done) = (forget.clone(), forgotten.clone());
     let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), move |_| {
         let config = jukelet_host::config::parse(&household, "home.yaml").expect("valid");
         let node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
-        Ok((
-            node,
-            Box::new(|_: &mut jukelet_host::node::Node| {}) as jukelet_host::server::Tick,
-        ))
+        let without = jukelet_host::config::parse(&without, "home.yaml").expect("valid");
+        let tick = move |node: &mut jukelet_host::node::Node| {
+            if asked.swap(false, Ordering::SeqCst) {
+                node.apply(&without, &Simulators).expect("reloaded");
+                done.store(true, Ordering::SeqCst);
+            }
+        };
+        Ok((node, Box::new(tick) as jukelet_host::server::Tick))
     })
     .expect("the server starts");
     let node = server.address().to_string();
@@ -796,7 +810,34 @@ fn an_assistant_is_not_told_about_a_private_profile() {
             call(3, "surface_screen", json!({ "surface": "deck" })),
         ],
     );
+    // The configuration loses the private profile while its session plays: its owner, a key the household no longer
+    // has, is still not named.
+    forget.store(true, Ordering::SeqCst);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !forgotten.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        forgotten.load(Ordering::SeqCst),
+        "the node took the configuration"
+    );
+    let gone = speak(
+        &node,
+        &[call(
+            1,
+            "playback_now-playing",
+            json!({ "output": "browser/tab" }),
+        )],
+    );
     server.stop();
+    let (playing, failed) = gone.tool(1);
+    assert!(!failed, "{playing}");
+    let playing: Value = serde_json::from_str(&playing).unwrap();
+    assert_eq!(
+        (&playing["now"]["owner"], playing["now"].get("title")),
+        (&json!("private"), None),
+        "{playing}"
+    );
     assert_eq!((after.code, after.said.as_str()), (Some(0), ""));
     let (profiles, failed) = after.tool(1);
     assert!(!failed, "{profiles}");
@@ -835,7 +876,10 @@ fn an_assistant_is_not_told_about_a_private_profile() {
     assert!(keys.iter().all(|key| key["tile"] == ""), "{screen}");
 
     // Nothing the assistant was given names the private profile or what it plays.
-    for message in spoken.messages.iter().chain(&after.messages) {
+    for message in (spoken.messages.iter())
+        .chain(&after.messages)
+        .chain(&gone.messages)
+    {
         let text = message.to_string();
         assert!(!text.contains("\"dad\"") && !text.contains("Dad"), "{text}");
         assert!(!text.contains("Made-up Radio"), "{text}");

@@ -1739,12 +1739,21 @@ impl Node {
     }
 
     /// Whether `profile` is a private profile that `caller` may not be told of: one whose history it may not view and
-    /// that it may not activate (F-PRF-3, threat model 4.8).
+    /// that it may not activate (F-PRF-3, threat model 4.8). A key the household no longer has counts as private
+    /// ([`Self::may_be_private`]).
     fn hidden_from(&self, caller: &Caller, profile: &ConfigKey) -> bool {
         let grants = caller.grants();
-        (self.core.profile(profile)).is_some_and(|profile| profile.private)
+        self.may_be_private(profile)
             && !grants.see_profiles.allows(profile)
             && !grants.activate_private.allows(profile)
+    }
+
+    /// Whether the profile `key` may be a private one: the household's profile of that key is private, or the
+    /// household has none of it. A session plays on after its profile left the configuration, and its owner is then a
+    /// key that nothing says was not private, so it is kept as a private one is (F-PRF-3). The household's own profile
+    /// is one the household has, also where the core makes it (F-SES-9).
+    pub(super) fn may_be_private(&self, key: &ConfigKey) -> bool {
+        self.core.profile(key).is_none_or(|profile| profile.private)
     }
 
     /// That a call which names no profile, and so is about the station's active one, may be answered: not when the
