@@ -52,6 +52,7 @@ screens:
 /// 2026-12-03 12:00 UTC, 13:00 in Warsaw.
 const NOON: u64 = 1_796_299_200_000;
 const DAY_MS: u64 = 86_400_000;
+const HOUR_MS: u64 = 3_600_000;
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const TICK: Duration = Duration::from_millis(100);
 /// How many entries a step of trimming or a part of a deletion reads at most.
@@ -400,8 +401,9 @@ fn runs(home: &mut Household, clock: &Set, then: u64, run: Duration) {
 }
 
 /// A household date more than a day past the last trim's, beyond the days the node ran since, is used only once the
-/// clock has kept to it for an hour, moving as the node runs: a clock that stays ahead trims by its date an hour later.
-/// The date of the last trim is kept in the store, so that a start holds back a trim too.
+/// clock has kept to it for a day, moving as the node runs: a clock that stays ahead trims by its date a day later, and
+/// one wrong but steady for hours erases nothing. The date of the last trim is kept in the store, so that a start holds
+/// back a trim too.
 #[test]
 fn a_date_that_jumps_ahead_is_used_only_once_the_clock_keeps_to_it() {
     let store = Shared::default();
@@ -423,23 +425,30 @@ fn a_date_that_jumps_ahead_is_used_only_once_the_clock_keeps_to_it() {
     runs(
         &mut home,
         &clock,
-        later + 30 * 60 * 1_000,
-        Duration::from_secs(30 * 60),
+        later + 12 * HOUR_MS,
+        Duration::from_secs(12 * 60 * 60),
     );
     assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
     runs(
         &mut home,
         &clock,
-        later + 61 * 60 * 1_000,
-        Duration::from_secs(31 * 60),
+        later + 23 * HOUR_MS,
+        Duration::from_secs(11 * 60 * 60),
+    );
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);
+    runs(
+        &mut home,
+        &clock,
+        later + DAY_MS + 60_000,
+        Duration::from_secs(61 * 60),
     );
     assert!(titles(&mut home.node, "mia").is_empty());
     assert_eq!(
         store.get("history-trimmed", "date").unwrap().as_deref(),
-        Some(&b"2026-12-13"[..])
+        Some(&b"2026-12-14"[..])
     );
 
-    // A start five days after the last trim's date holds back its trim for an hour, as the node did not run between.
+    // A start five days after the last trim's date holds back its trim for a day, as the node did not run between.
     drop(home);
     store.append("mia", &play(3, Some("2026-12-12")));
     let restart = later + 5 * DAY_MS;
@@ -449,7 +458,14 @@ fn a_date_that_jumps_ahead_is_used_only_once_the_clock_keeps_to_it() {
     runs(
         &mut home,
         &clock,
-        restart + 61 * 60 * 1_000,
+        restart + 23 * HOUR_MS,
+        Duration::from_secs(23 * 60 * 60),
+    );
+    assert_eq!(titles(&mut home.node, "mia"), ["Song 3"]);
+    runs(
+        &mut home,
+        &clock,
+        restart + DAY_MS + 60_000,
         Duration::from_secs(61 * 60),
     );
     assert!(titles(&mut home.node, "mia").is_empty());
@@ -475,12 +491,12 @@ fn a_clock_that_jumps_ahead_and_back_erases_nothing() {
         Duration::from_secs(30 * 60),
     );
     runs(&mut home, &clock, NOON + 31 * 60 * 1_000, READ);
-    for hour in 1..=3 {
+    for half_day in 1..=3 {
         runs(
             &mut home,
             &clock,
-            NOON + (31 + hour * 60) * 60 * 1_000,
-            Duration::from_secs(60 * 60),
+            NOON + 31 * 60 * 1_000 + half_day * 12 * HOUR_MS,
+            Duration::from_secs(12 * 60 * 60),
         );
     }
     assert_eq!(titles(&mut home.node, "mia"), ["Song 1", "Song 2"]);

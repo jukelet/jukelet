@@ -43,8 +43,9 @@ const PROFILES_AT_ONCE: usize = 500;
 pub(crate) const TRIMMED: &str = "history-trimmed";
 pub(crate) const TRIMMED_KEY: &str = "date";
 
-/// How long the clock must keep to a date that jumped ahead before a trim uses it.
-pub(crate) const DATE_CONFIRMED_AFTER: Duration = Duration::from_secs(60 * 60);
+/// How long the clock must keep to a date that jumped ahead, as the node runs, before a trim uses it: a day, so that a
+/// clock that is wrong but steady for hours erases nothing. A node that was off for longer trims a day after it starts.
+pub(crate) const DATE_CONFIRMED_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How far the clock may move apart from the node's running time while it confirms a date, for the corrections of a
 /// clock that is synchronised.
