@@ -2568,8 +2568,8 @@ Since milestone 0.6 (row B1 of `plan-0.6.md`, 2026-12-11) a content pack in a fo
 pack check <folder>` says whether it could be imported, or what is wrong with it with the file and the line, as `jukelet
 config check` does for a household's configuration. Since row B2 (2026-12-12) the packs in the node's folder of packs
 are a layer of its configuration, each in its namespace, and since row B3 (2026-12-12) they play from the household's
-sources of the plugins they name. Nothing imports a pack yet, and the archive of section 7 is
-not read: a pack is a folder, put into the folder of packs by hand.
+sources of the plugins they name. Since row B4 (2026-12-12) `jukelet pack import` puts a pack into the folder of packs
+(below). The archive of section 7 is not read yet: a pack is a folder.
 
 - The folder has the manifest, `pack.yaml`, at the top, and the pack's documents in and below it: every other file
   whose name ends in `.yaml` or `.yml`, found as the layer `files` finds its documents, with names that start with a dot
@@ -2580,7 +2580,7 @@ not read: a pack is a folder, put into the folder of packs by hand.
   whose other name may be outside the pack, where the system says how many names a file has: Unix-like systems do,
   and on Windows the standard library does not, so there it is not checked. A pack unpacked from an archive (row B8)
   is written by the node, each file under one name. A document, the manifest included, has at most 1 MiB, and the
-  files of a pack together, its pictures and recordings included, at most 256 MiB.
+  files of a pack together, its pictures and recordings included, at most 256 MiB in at most 4096 files.
 - The manifest:
 
   ```yaml
@@ -2602,7 +2602,8 @@ not read: a pack is a folder, put into the folder of packs by hand.
   `schema`, `id`, `name` in at least one language (by language tag, as in `pl` or `en-GB`) and `version` are needed;
   the rest may be left out. Each entity that `provides` names is one the pack defines, of a section whose entities have
   keys. A key the manifest does not know is refused. The pack's items and containers name the plugins as their sources
-  (below); whether a node has the plugins and the capabilities is not yet compared, which is the import's.
+  (below); a node has a plugin for a pack where the household has a source of it, and the versions and the capabilities
+  are not compared yet (D475, below).
 - A document of a pack is written as a household's is, and has only the sections `screens`, `templates`, `series`,
   `collections`, `trees`, `modes`, `rule-templates` and `scenes`. Every other section is refused, with the reason: the
   household's `sources`, `outputs`, `stations`, `profiles`, `rules`, `http-requests`, `household` and `behaviours`,
@@ -2720,12 +2721,61 @@ The layer `packs`:
 - A timer kept by the node through a restart is recorded with its station and name apart by a space, which neither has.
   One recorded before, with a `/` between them, is read as it was and recorded again the new way (D363).
 
+The import (row B4), `jukelet pack import <folder> <configuration> --state <folder>`:
+
+- Before anything is written it shows what the pack is (id, version, name, authors, licence, what it brings); for each
+  plugin it requires, the household's source it would play from and every `path` and `uri` it names there; the
+  capabilities it asks for; what to look at before importing it; which profiles would show its screens, and what each
+  `--attach` adds; and whether a node would run it, read with the
+  household's files, the managed layer and the packs there, the pack in its place, as the node reads them, or the
+  problems for which the node would leave it out. A pack that a node would leave out is not imported, and one that is
+  in the folder of packs already is not replaced: an update is row B6. `--dry-run` shows the preview and writes
+  nothing, and its exit code says whether a node would run the pack. Without it the import asks `y` on a terminal, and
+  without a terminal it is refused unless `--yes` is given.
+- What it lists to look at (threat model 4.6), by the entity it is in: every scene, which a key or a rule runs; and,
+  in a rule of a mode, a template, or a gesture of a placement, what acts at a time of day (`when: { time }`), after a
+  while without a press (`inactivity`) or when a timer runs out (`timer`), starts a timer, stops playback `after` a
+  while, or sets, steps or limits the volume (`volume.set`, `volume.step`, `restrict: { volume.max }`). A pack has no
+  HTTP actions, webhooks or pictures by address to list: they are refused or not in the schema. The versions of the
+  plugins and the capabilities that the manifest names are listed and not compared: no node says yet which it has.
+  Decision D475, put to the owner, built as recommended.
+- It never writes the managed file (D474, put to the owner, built as recommended). A node that runs holds the lock of
+  its state folder, `state.lock`, which the import tries to take: where it is taken, a node runs, and a source chosen
+  with `--source <plugin>=<source>` and the profiles attached with `--attach <profile>` go to it as one `config.change`
+  at `--node` (default `127.0.0.1:7878`), which the node takes whole or not at all and writes to `packs.<id>.sources`
+  and `profiles.<profile>.screens` in its managed layer, with the audit trail. It goes once the pack is in place, as the
+  node checks a change with the packs on disk and a profile's list may name only screens that are there; where the node
+  refuses it, the pack is taken out again the way it came in, through `.import-<id>`. Until the change comes, a node may
+  read the pack and leave it out for want of a source, which its log says. Where the lock is free, no node runs,
+  `--source` and an `--attach` that changes a profile are refused, as only a node writes its managed file, and the
+  import holds the lock while it copies, so that no node starts meanwhile. Where the system cannot lock the file, the
+  import is refused, as whether a node runs cannot be told. The other option was for the import to write the managed
+  file itself under the lock, refused while a node runs: two programs would write one file, and the change would not be
+  in the audit trail. The folder of packs is written by imports only.
+- The copy (D477, put to the owner, built as recommended): the pack is copied into `.import-<id>` in the folder of
+  packs, a name with a dot that no node reads, made durable, checked again, and renamed to `<id>` in one step, so a
+  node that watches the folder sees the pack whole or not at all. Only what a node reads is copied: files and folders
+  whose names start with a dot stay behind. Each file is opened again without following a link as it is copied, and a
+  link, a file with a second name, anything that is neither a file nor a folder, more than 4096 files or more than
+  256 MiB end the copy; so does a copy that is not, read and checked, the pack that was shown. Nothing is put in place
+  then, and the folder is taken away; one that an import left when it was stopped is taken away by the next import of
+  the pack.
+- Which profiles show the pack (S-13, F-COL-3, F-SCR-1): a profile without `screens` has every screen, the pack's
+  among them, and one with `screens` has only those it lists; the preview names both. `--attach <profile>` adds every
+  screen of the pack to the list of a profile that has one, the screens its screens open included, since a screen that
+  is not listed hides every placement that opens it; the list is the profile's as the layers merge it, written whole.
+  A profile without a list is left without one, as a list would hide the screens added to the library later, and the
+  preview says so. Nothing adds a key that opens the pack's screens: a placement or a profile's `home` of the
+  household's names one, as `classic-tales/stories`. Decision D476, put to the owner, built as recommended.
+- Not yet: whether each item is available to the household's account (row B5), an update with a difference (row B6),
+  an archive or an address (row B8), and the import in the WebUI with an administrator's confirmation.
+
 Where the draft of section 7 met the code:
 
 - Section 7 listed modes, item overrides and rule templates among what a pack may have and left out profiles, scenes and
   HTTP requests, while section 3 says what a profile in a pack may contain. Decision D306, put to the owner and built as
-  recommended: profiles and `http-requests` are refused, and scenes are allowed; that an import lists them for review
-  (threat model 4.6) comes with the import.
+  recommended: profiles and `http-requests` are refused, and scenes are allowed; the import lists them for review
+  (threat model 4.6, D475, below).
 - "Behaviours for its own entities": the values on the pack's screens, placements and collections and of its modes are
   allowed; the section `behaviours`, the values for the whole household and for item types, is refused, and so, for
   now, are the values on single items (`items`). An item is nobody's: its identifier comes from its source's kind and
@@ -2746,8 +2796,8 @@ Where the draft of section 7 met the code:
   household's, since the layer puts a pack's keys in its namespace (row B2) and a message's text has none. A voice
   (`speech.voices`) runs a program, and a pack is data. Decision D314, as above.
 - `requires.schema` is not read: the manifest's `schema` and every document's say it already.
-- `attach-suggestion` is not read: the profile template that it names is nowhere in the schema. Which profiles a pack is
-  attached to is the import's to say (row B4).
+- `attach-suggestion` is not read: the profile template that it names is nowhere in the schema. A profile does not yet
+  attach screens (F-SCR-1), so the import attaches a pack to none and says so (D476, below).
 - `content-check` is not read: an import checks the availability of every item (F-COL-3), whatever a pack says.
 - The draft did not say that a pack removes nothing, that its keys are written without the namespace, which fields of
   the manifest are needed, or how a version is written; they are as above.

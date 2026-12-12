@@ -49,8 +49,9 @@ day in quotes, as `"20:00"`: an editor that reads YAML 1.1 takes `20:00` without
 
 ## Packs
 
-A content pack is a folder in `packs/` of the state folder, named after the pack's id. Its screens, modes and other
-entries are named with the id in front: `classic-tales/stories`.
+A content pack is a folder in `packs/` of the state folder, named after the pack's id, which
+[an import](packs.md) puts there. Its screens, modes and other entries are named with the id in front:
+`classic-tales/stories`.
 
 A pack that fails its checks is left out whole, and the node runs the rest. The log says which pack was left out and
 why, with the file and line in the pack, when the node starts and whenever the files change. So does
@@ -88,7 +89,7 @@ pack that played from the first, until the household names one.
 A pack plays the stories, series and folders it names, from the source it plays from. It may name any folder of that
 source, but not the whole source, nor a shelf of an account's library such as all its playlists, and it cannot explore
 the source's tree as the household's screens can. With one source of a plugin, a pack plays from it without being
-named there, so look at what a pack names before you put it in `packs/`: `jukelet pack check` lists it by plugin. The
+named there, so look at what a pack names before you put it in `packs/`: the import shows it. The
 log of the node says which source each pack plays from and the first few things it names there, when the node starts
 and when that changes. An entry of `packs` for a pack that is not there, or for a plugin the pack does not need, is
 likely a typo: the log says so, and the pack plays on.
@@ -114,7 +115,8 @@ This version has no integration plugin for a household yet.
 ## The state folder
 
 The node writes only into its state folder, named with `--state` (`/var/lib/jukelet` after the
-[installation](../install.md)). Keep it outside the configuration folder.
+[installation](../install.md)); an import of a pack writes there too, into `packs/`. Keep it outside the configuration
+folder.
 
 | In the state folder | What it is |
 |---|---|
@@ -124,7 +126,7 @@ The node writes only into its state folder, named with `--state` (`/var/lib/juke
 | `identity.json` | PIN hashes, secrets and sign-ins to services. Readable by the node's account only. |
 | `cache/` | What the sources said of their items, and their pictures. Safe to delete. |
 | `speech/` | Spoken messages made by the voice engine. Made again when missing. |
-| `state.lock` | Keeps two nodes from running on one folder. |
+| `state.lock` | Keeps two nodes from running on one folder, and tells an import whether a node runs. |
 | `backups/` | The node's own snapshots of `state.db`, one a day, the newest seven kept. See [backups](backups.md). |
 | `state-damaged-….db`, `-wal` | A damaged `state.db` and its log, kept for a closer look; the newest three. |
 | `state-replacing.json` | A replacement of a damaged `state.db` that the node finishes at its next start. |
