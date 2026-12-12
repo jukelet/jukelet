@@ -915,6 +915,56 @@ fn a_pack_without_a_source_to_play_from_is_left_out_with_what_to_set() {
     );
 }
 
+/// What the household's `packs` says that nothing reads, of a pack that is not there or of a plugin the pack does not
+/// require, is noted and keeps nothing from running: with one source of a plugin a pack needs none of it.
+#[test]
+fn what_packs_says_that_nothing_reads_is_noted() {
+    let folder = folder("unread", WITH_A_SOURCE);
+    pack(
+        &folder,
+        "classic-tales",
+        &[("pack.yaml", REQUIRING), ("stories.yaml", PLAYING)],
+    );
+    std::fs::write(
+        folder.join("home/packs.yaml"),
+        "\
+schema: 1
+packs:
+  classic-tale: { sources: { simulated-source: catalogue } }
+  classic-tales: { sources: { simulated-sorce: catalogue } }
+",
+    )
+    .unwrap();
+    let running = read(&folder)
+        .unwrap()
+        .running()
+        .map_err(|problems| said(&problems))
+        .unwrap();
+    assert!(running.left_out.is_empty());
+    assert!(
+        running
+            .config
+            .screens
+            .contains_key(&key("classic-tales/stories"))
+    );
+    assert_eq!(
+        running.notes,
+        [
+            format!(
+                "{} plays from the household's source 'catalogue' of the plugin 'simulated-source', and names there \
+                 'sam' and 'sam/1'",
+                folder.join("state/packs/classic-tales").display()
+            ),
+            "`packs.classic-tale` is said of the pack 'classic-tale', and there is no such pack: nothing reads it \
+             until there is"
+                .into(),
+            "`packs.classic-tales.sources.simulated-sorce` is said of the plugin 'simulated-sorce', which the pack \
+             'classic-tales' does not require: nothing reads it, as it requires 'simulated-source'"
+                .into(),
+        ]
+    );
+}
+
 /// Of a source, a pack reaches the items and the series it names: it explores neither the household's source, by its
 /// key or by its plugin, nor another pack's tree, and its trees list no node of a source's. Such a pack is left out,
 /// and the pack beside it runs.

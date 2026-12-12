@@ -637,6 +637,23 @@ fn the_config_commands_read_the_packs_imported_in_their_namespaces() {
     let arguments = ["config", "check", ".", "--packs", ".state/packs"];
     let (code, _, problems) = jukelet(&folder, &arguments);
     assert_eq!((code, problems.as_str()), (Some(0), ""));
+    // What the household says of a pack that is not there is noted, and is no problem.
+    let settings = folder.join("packs.yaml");
+    std::fs::write(
+        &settings,
+        "schema: 1\npacks:\n  classic-tale: { sources: {} }\n",
+    )
+    .unwrap();
+    let (code, _, notes) = jukelet(&folder, &arguments);
+    assert_eq!(
+        (code, notes.as_str()),
+        (
+            Some(0),
+            "jukelet: `packs.classic-tale` is said of the pack 'classic-tale', and there is no such pack: nothing reads \
+             it until there is\n"
+        )
+    );
+    std::fs::remove_file(settings).unwrap();
 
     let arguments = [
         "config",
