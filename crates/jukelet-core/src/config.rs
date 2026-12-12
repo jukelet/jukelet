@@ -569,7 +569,7 @@ pub struct SmartDocument {
     #[serde(default)]
     pub favourites_of: Option<ConfigKey>,
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = collection::MOST)))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = collection::MOST), extend("default" = collection::LIMIT)))]
     pub limit: Option<usize>,
 }
 
@@ -666,7 +666,7 @@ pub struct HouseholdDocument {
     pub gestures: Option<GestureTimesDocument>,
     /// How long after a press "oops" undoes it, from 30 s to 30 min, as `5m` or `90s`; 5 min without it.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN)))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SPAN_PATTERN), extend("default" = schema::oops_within())))]
     pub oops_within: Option<String>,
     /// The household's time zone, by its name in the IANA time zone database: `Europe/Warsaw`. The household date and
     /// times of day are those of this zone; without it, the zone of the system the node runs on.
@@ -707,11 +707,11 @@ pub struct RetentionDocument {
     /// How long the records of what was listened to, and of interactions, are kept, or `none` to keep them only until
     /// the totals are made of them; 90 days without it.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = DETAIL_PATTERN)))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = DETAIL_PATTERN), extend("default" = schema::retention_detail())))]
     pub detail: Option<String>,
     /// How long the totals made of them are kept, at least as long as `detail`; 3 years without it.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = PERIOD_PATTERN)))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = PERIOD_PATTERN), extend("default" = schema::retention_totals())))]
     pub totals: Option<String>,
 }
 
@@ -722,11 +722,11 @@ pub struct RetentionDocument {
 pub struct GestureTimesDocument {
     /// How long a key is held before its press is a long one, from 300 ms to 2 s; 600 ms without it.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = SHORT_TIME_PATTERN)))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SHORT_TIME_PATTERN), extend("default" = schema::long_press_after())))]
     pub long_press_after: Option<String>,
     /// How soon after a release a second press makes a double press, from 150 to 600 ms; 300 ms without it.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(regex(pattern = SHORT_TIME_PATTERN)))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = SHORT_TIME_PATTERN), extend("default" = schema::double_press_within())))]
     pub double_press_within: Option<String>,
 }
 
@@ -1425,7 +1425,7 @@ pub struct StationDocument {
     /// How much of each edge of its keys a surface of the station does not show, in per cent of a key's side: the
     /// tiles are drawn inside it. Without it, nothing is hidden.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = HIDDEN_EDGE)))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 0, max = HIDDEN_EDGE), extend("default" = 0)))]
     pub hidden_edge: Option<u8>,
     /// How many device pixels the images the devices of the station's surfaces are sent are moved, for a device whose
     /// image is off-centre against its key windows. Without it, nothing is moved.

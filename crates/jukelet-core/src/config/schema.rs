@@ -5,7 +5,9 @@
 //! It describes the shape of the **effective** document, the merge of the layers, as it is before the rules made from
 //! templates take the place of the rules that name them. The texts that [`super::validate`] reads with a grammar,
 //! times, periods and anchors, have the grammar's pattern, which sits beside its reader, and the numbers it holds to a
-//! range have the range, from the constants it checks with; tests of the host feed the same values to both. What
+//! range have the range, from the constants it checks with; several fields that the node gives a value when a
+//! document leaves them out, as `oops-within`, have that value as their default. Tests of the host feed the same
+//! values to the node and to the schema. What
 //! `validate` checks beyond that (references between entities, how long a time may be, a value that depends on
 //! another, a field that needs another) is not in it, and neither are the values of behaviours and the settings of
 //! plugins, which the node knows only when it runs.
@@ -15,9 +17,13 @@ use super::templates::parameter_types;
 use super::{
     AttachedScreenDocument, BindingDocument, Document, OneActionDocument, OverriddenScreenDocument,
 };
-use super::{RuleDocument, ScopeDocument, StepDocument, TemplateChoice};
+use super::{
+    HistorySettings, RuleDocument, ScopeDocument, StepDocument, TemplateChoice, period_text,
+};
+use crate::gesture;
 use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use jukelet_domain::id::{ConfigKey, Slug};
@@ -64,6 +70,50 @@ fn without_null_defaults(value: &mut Value) {
         }
         Value::Array(values) => values.iter_mut().for_each(without_null_defaults),
         _ => {}
+    }
+}
+
+/// The time after a press within which "oops" undoes it, without `oops-within`, as a document writes it.
+pub(super) fn oops_within() -> String {
+    span_text(gesture::OOPS_MS / 1000)
+}
+
+/// How long a key is held before its press is a long one, without `long-press-after`, as a document writes it.
+pub(super) fn long_press_after() -> String {
+    short_time_text(gesture::LONG_PRESS_MS)
+}
+
+/// How soon a second press makes a double press, without `double-press-within`, as a document writes it.
+pub(super) fn double_press_within() -> String {
+    short_time_text(gesture::DOUBLE_PRESS_MS)
+}
+
+/// How long detail is kept without `retention.detail`, as a document writes it.
+pub(super) fn retention_detail() -> String {
+    (HistorySettings::default().detail).map_or_else(|| "none".into(), period_text)
+}
+
+/// How long totals are kept without `retention.totals`, as a document writes it.
+pub(super) fn retention_totals() -> String {
+    period_text(HistorySettings::default().totals)
+}
+
+/// A time span in seconds as a document writes it, in the largest unit that holds it whole: `5m` for 300.
+fn span_text(seconds: u32) -> String {
+    match seconds {
+        0 => "0s".into(),
+        _ if seconds.is_multiple_of(3600) => format!("{}h", seconds / 3600),
+        _ if seconds.is_multiple_of(60) => format!("{}m", seconds / 60),
+        _ => format!("{seconds}s"),
+    }
+}
+
+/// A short time in milliseconds as a document writes it: `1s` for 1000, `600ms` for 600.
+fn short_time_text(ms: u32) -> String {
+    match ms {
+        0 => "0ms".into(),
+        _ if ms.is_multiple_of(1000) => format!("{}s", ms / 1000),
+        _ => format!("{ms}ms"),
     }
 }
 

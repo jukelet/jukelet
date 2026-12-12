@@ -502,6 +502,7 @@
       "description": "The household's times of the gestures, as written: `600ms`, `1s`.",
       "properties": {
         "double-press-within": {
+          "default": "300ms",
           "description": "How soon after a release a second press makes a double press, from 150 to 600 ms; 300 ms without it.",
           "pattern": "^[0-9]+(ms|s)$",
           "type": [
@@ -510,6 +511,7 @@
           ]
         },
         "long-press-after": {
+          "default": "600ms",
           "description": "How long a key is held before its press is a long one, from 300 ms to 2 s; 600 ms without it.",
           "pattern": "^[0-9]+(ms|s)$",
           "type": [
@@ -745,6 +747,7 @@
           "description": "The layout template of every screen that does not choose its own, while the active profile chooses none\n(F-SCR-3)."
         },
         "oops-within": {
+          "default": "5m",
           "description": "How long after a press \"oops\" undoes it, from 30 s to 30 min, as `5m` or `90s`; 5 min without it.",
           "pattern": "^[0-9]+[smh]$",
           "type": [
@@ -1634,6 +1637,7 @@
       "description": "How long the node keeps history, as written: `90d`, `3y`.",
       "properties": {
         "detail": {
+          "default": "90d",
           "description": "How long the records of what was listened to, and of interactions, are kept, or `none` to keep them only until\nthe totals are made of them; 90 days without it.",
           "pattern": "^(none|[0-9]*[1-9][0-9]*[dy])$",
           "type": [
@@ -1642,6 +1646,7 @@
           ]
         },
         "totals": {
+          "default": "3y",
           "description": "How long the totals made of them are kept, at least as long as `detail`; 3 years without it.",
           "pattern": "^[0-9]*[1-9][0-9]*[dy]$",
           "type": [
@@ -2216,6 +2221,7 @@
           ]
         },
         "limit": {
+          "default": 10,
           "format": "uint",
           "maximum": 100,
           "minimum": 1,
@@ -2380,6 +2386,7 @@
           "description": "Dimming the station's surfaces when nobody presses them (F-CS-6)."
         },
         "hidden-edge": {
+          "default": 0,
           "description": "How much of each edge of its keys a surface of the station does not show, in per cent of a key's side: the\ntiles are drawn inside it. Without it, nothing is hidden.",
           "format": "uint8",
           "maximum": 20,
