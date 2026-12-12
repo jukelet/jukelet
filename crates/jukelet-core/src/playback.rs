@@ -237,13 +237,15 @@ impl LeftPaused {
     }
 }
 
-/// What led to something the core does: how many rules in a row (D100), and whether the first of them was set off by
+/// What led to something the core does: how many rules in a row (D100); whether the first of them was set off by
 /// the clock, a time of day or a timer that ran out, so that nothing in the chain plays an item that may not play by
-/// itself at a set time (`no-alarm`, D204).
+/// itself at a set time (`no-alarm`, D204); and whether a press on a key of a station set it off, so that what the
+/// chain plays where a rule names no profile belongs to the station's active profile (ADR 0043).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Cause {
     pub(crate) depth: u8,
     pub(crate) clock: bool,
+    pub(crate) pressed: bool,
 }
 
 impl Cause {
@@ -251,6 +253,7 @@ impl Cause {
     pub(crate) const CLOCK: Cause = Cause {
         depth: 0,
         clock: true,
+        pressed: false,
     };
 
     /// One rule further down the chain.

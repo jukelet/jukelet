@@ -1111,35 +1111,45 @@ fn a_rules_play_of_what_already_plays_goes_on_from_where_it_is() {
     assert_eq!(start, Some(100_000));
 }
 
-/// A rule that names no profile plays for the household's profile (ADR 0014): its play of what Mia's press plays does
-/// not go on with her session, but starts the item where the household's profile left it, as a session of its own.
+/// A rule that names no profile and that a press sets off plays for the station's active profile (ADR 0043): its play
+/// of what Mia's press plays starts it where she is in it. One that says `household` plays for the household's
+/// profile: it starts the item where that profile left it, as a session of its own.
 #[test]
-fn a_household_rule_s_play_of_what_mia_plays_starts_it_for_the_household() {
-    let config = config(json!({
-        "song-again": {
-            "scope": "household",
-            "when": { "press": "home/up" },
-            "then": [ { "do": "play", "with": { "item": SONG } } ]
-        }
-    }));
-    let mut core = start(&config);
-    let (play, _) = play(&mut core, SONG_KEY);
-    core.step(Input::PositionChanged {
-        output: output(),
-        play,
-        elapsed_ms: 100_000,
-        duration_ms: Some(600_000),
-    });
-    let outputs = press(&mut core, UP_KEY);
-    let start = outputs.iter().find_map(|output| match output {
-        Output::Effect(Effect::Play { start_ms, .. }) => Some(*start_ms),
-        _ => None,
-    });
-    assert_eq!(start, Some(0), "{outputs:?}");
-    let (again, _) = played(&outputs).expect("the rule plays the song");
-    transport(&mut core, again, Transport::Playing);
-    let session = core.session(&output()).expect("the song plays");
-    assert_eq!(session.owner, key("household"));
+fn a_rule_a_press_sets_off_goes_on_with_what_the_active_profile_plays() {
+    for (with, start_ms, owner) in [
+        (json!({ "item": SONG }), 100_000, "mia"),
+        (
+            json!({ "item": SONG, "profile": "household" }),
+            0,
+            "household",
+        ),
+    ] {
+        let config = config(json!({
+            "song-again": {
+                "scope": "household",
+                "when": { "press": "home/up" },
+                "then": [ { "do": "play", "with": with.clone() } ]
+            }
+        }));
+        let mut core = start(&config);
+        let (play, _) = play(&mut core, SONG_KEY);
+        core.step(Input::PositionChanged {
+            output: output(),
+            play,
+            elapsed_ms: 100_000,
+            duration_ms: Some(600_000),
+        });
+        let outputs = press(&mut core, UP_KEY);
+        let start = outputs.iter().find_map(|output| match output {
+            Output::Effect(Effect::Play { start_ms, .. }) => Some(*start_ms),
+            _ => None,
+        });
+        assert_eq!(start, Some(start_ms), "{with} {outputs:?}");
+        let (again, _) = played(&outputs).expect("the rule plays the song");
+        transport(&mut core, again, Transport::Playing);
+        let session = core.session(&output()).expect("the song plays");
+        assert_eq!(session.owner, key(owner), "{with}");
+    }
 }
 
 #[test]

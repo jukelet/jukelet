@@ -35,7 +35,8 @@ started it, and how long it was heard.
 - `--node <address>:<port>` names the node when it does not answer at `127.0.0.1:7878`.
 
 What a rule plays is in the history of the profile it plays for: the profile its `play` names, or the profile the rule
-is written for. A rule that names neither plays for the household's own profile, which keeps no history unless the
+is written for. A rule that names neither plays for the profile active on the station when a press on the station set
+it off, and otherwise, as at a time of day, for the household's own profile. That one keeps no history unless the
 household's settings name a profile of its own for it.
 
 ## Taking it elsewhere

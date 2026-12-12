@@ -3738,6 +3738,10 @@ impl Core {
             volume: self.volumes.heading(&output),
             started: None,
         });
+        // A press is a person's at the station: the rules it sets off, by the press or by a switch of profile it
+        // makes, and the chain they begin play for the station's active profile where they name none (ADR 0043).
+        let chain = self.chain;
+        self.chain.pressed = true;
         let outputs = self.pressed(s, surface, key, pressed);
         if let Some((Some(screen), Some(placement), _)) = placed {
             let pressed = Occurrence::Pressed {
@@ -3747,6 +3751,7 @@ impl Core {
             };
             self.occurred.push((pressed, self.chain));
         }
+        self.chain = chain;
         if let Some(before) = before {
             // A container entered to play its entries starts one once its source lists them (D74): the state before
             // the press waits with the press, and is kept if an entry starts then. A list of steps that entered one is
@@ -9108,10 +9113,13 @@ impl Core {
             return Vec::new();
         };
         let actions = rule.actions.clone();
-        // What the rule plays belongs to the profile it is written for, and else to the household's (F-SES-9).
+        // What the rule plays belongs to the profile it is written for; else to the station's active profile where a
+        // press on a key of a station set the chain off, as a person did; and else to the household's (F-SES-9,
+        // ADR 0043).
         let owner = match &rule.scope {
-            rules::Scope::Profile(profile) => profile.clone(),
-            _ => self.household.clone(),
+            rules::Scope::Profile(profile) => rules::PlayFor::Profile(profile.clone()),
+            _ if self.chain.pressed => rules::PlayFor::Active,
+            _ => rules::PlayFor::Household,
         };
         let (rule, station) = (rule.key.clone(), self.stations[s].key.clone());
         let mut outputs = vec![Output::Event(Event::RuleFired {
@@ -9236,13 +9244,13 @@ impl Core {
     }
 
     /// A rule's action on the station `s`, for its active profile, through the command gate as a press's (D101): a
-    /// ceiling holds the volume, and what a rule denies does not play. What it plays belongs to `owner`, the profile the
-    /// rule is written for or the household's, unless the action names another (F-SES-9, ADR 0014).
+    /// ceiling holds the volume, and what a rule denies does not play. What it plays belongs to `owner`, as what set
+    /// the rule off and the profile it is written for say, unless the action names another (F-SES-9, ADR 0043).
     fn rule_act(
         &mut self,
         s: usize,
         rule: &ConfigKey,
-        owner: &ConfigKey,
+        owner: &rules::PlayFor,
         action: &rules::Action,
     ) -> Vec<Output> {
         let output = self.stations[s].output.clone();
@@ -9260,8 +9268,12 @@ impl Core {
                 })]
             }
             rules::Action::Play { item, profile } => {
-                let owner = profile.clone().unwrap_or_else(|| owner.clone());
                 let active = self.stations[s].active.clone();
+                let owner = match profile.as_ref().unwrap_or(owner) {
+                    rules::PlayFor::Profile(profile) => profile.clone(),
+                    rules::PlayFor::Active => active.clone(),
+                    rules::PlayFor::Household => self.household.clone(),
+                };
                 // A rule written for a private profile fires only where that profile is active, and it plays for the
                 // profile only while it still is: an action before this one may have switched the station. The
                 // household's profile owns what every rule that names no profile plays, on stations where it is never

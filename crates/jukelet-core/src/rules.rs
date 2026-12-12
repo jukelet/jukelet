@@ -160,12 +160,13 @@ pub enum Action {
     /// `volume.step`: the volume up or down by this many points, within the station's ceiling.
     VolumeStep(i8),
     /// `play`: the item plays on the station's output, checked as the station's active profile's command, and
-    /// belongs to `profile`, or without one to the profile the rule is written for, and else to the household's
-    /// profile (F-SES-9, ADR 0014). It starts where `core.resume` says for that profile, or goes on from where it
-    /// is when the output already plays it for that profile.
+    /// belongs to the profile `profile` says, or without one to the profile the rule is written for, else to the
+    /// station's active profile where a press set the rule off, and else to the household's profile (F-SES-9,
+    /// ADR 0014, ADR 0043). It starts where `core.resume` says for that profile, or goes on from where it is when
+    /// the output already plays it for that profile.
     Play {
         item: ItemId,
-        profile: Option<ConfigKey>,
+        profile: Option<PlayFor>,
     },
     /// `profile.switch`: the profile becomes the station's active profile, if the station can have it.
     SwitchProfile(ConfigKey),
@@ -341,6 +342,17 @@ impl Rule {
     pub fn binds(&self, facts: &Facts<'_>) -> bool {
         self.scope.binds(facts) && (self.mode.as_ref()).is_none_or(|mode| facts.mode == Some(mode))
     }
+}
+
+/// Whom what a rule plays belongs to (F-SES-9, ADR 0043).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlayFor {
+    /// This profile.
+    Profile(ConfigKey),
+    /// The profile active on the station when the rule plays: `profile: active`.
+    Active,
+    /// The household's profile: `profile: household`.
+    Household,
 }
 
 /// Whom a rule binds (ADR 0009, F-SES-3).

@@ -2000,27 +2000,29 @@ rules:
     name, and `after`, a time) and `timer.cancel` (`timer`), and since row C2 `http.request` (`request`, a key of
     `http-requests`; see "HTTP requests as built"). Navigation, the profile switcher, play and pause, next and
     previous, oops and favourites need someone at the keys and are refused.
-  - What `play` plays belongs to a profile (F-SES-9, ADR 0014; milestone 0.5, row P13): the one its `profile` names,
-    without it the profile the rule is written for (`scope: { profile }`), and otherwise the household's profile
-    (`household.profile`), whichever profile is active on the station. It starts where that profile left the item,
-    streams with that profile's account, counts for its counters and goes into its history; the station shows whose it
-    is with the owner badge. Where that account streams on another output, the play is refused as `account-busy`, as a
-    press of that profile's would be. `profile` names a profile of the household, offered on a station or not, and not a
-    private one. A rule plays for a private profile only as a rule written for it, and only while that profile is active
-    on the station: a `play` after the rule's own `profile.switch` to another profile is refused, and the rule log says
-    `owner-not-active`. The household's own profile is left out of this, as it is never active: where the household's
-    profile is private, every rule that names no profile plays for it, and its session is shown as a private profile's
-    is. A press plays for the station's active profile, so a `play` with `profile` is refused where a key does it, and
-    so is a scene with one that a key runs.
-  - A rule that names no profile, and is written for none, plays for the household's profile. This has three
-    consequences as built. First, it streams with that profile's account on every station it fires on. On devices that
-    play with the account a request names (Spotify Connect), the first station, in the order of their keys, plays, and
-    every other is refused as `account-busy`, also where each station's active profile has an account of its own.
-    Second, what it plays does not count for the active profile, also where that profile's own press, playback or switch
-    set the rule off. Such a rule does not use up the active profile's limits, while that profile's counts still decide
-    whether its play starts. Third, it does not go on with what the active profile plays: it starts the item where the
-    household's profile left it, as a session of its own. Where the node makes the household's profile, nothing it plays
-    goes into a history.
+  - What `play` plays belongs to a profile (F-SES-9, ADR 0014, ADR 0043; milestone 0.5, row P13), whichever profile is
+    active on the station. `profile` says which: a profile of the household, offered on a station or not and not a
+    private one; `active`, the station's active profile when the rule plays; or `household`, the household's profile
+    (`household.profile`). A profile keyed `active` or `household` is not named there by its key. Without `profile`, a
+    rule written for a profile (`scope: { profile }`) plays for that profile. A rule written for none plays for the
+    station's active profile where a press on a key of the station set it off, or a rule that such a press set off, a
+    switch of profile the press made included. Any other rule written for none plays for the household's profile: one
+    set off by the clock, a timer, a webhook, what plays or inactivity.
+  - What a rule plays starts where its owner left the item, streams with the owner's account, counts for the owner's
+    counters and goes into the owner's history; the station shows whose it is with the owner badge. Where that account
+    streams on another output, the play is refused as `account-busy`, as a press of that profile's would be. A rule
+    plays for a private profile only as a rule written for it, and only while that profile is active on the station: a
+    `play` after the rule's own `profile.switch` to another profile is refused, and the rule log says
+    `owner-not-active`. The household's own profile is left out of this, as it is never active: where it is private,
+    every rule that plays for it does, and its session is shown as a private profile's is. A press plays for the
+    station's active profile, so a `play` with `profile` is refused where a key does it, and so is a scene with one that
+    a key runs.
+  - A rule that plays for the household's profile streams with that profile's account on every station it fires on. On
+    devices that play with the account a request names (Spotify Connect), the first station, in the order of their keys,
+    plays, and every other is refused as `account-busy`; such a rule says `profile: active` to play with each station's
+    own. What it plays does not count for the active profile, which still decides whether it starts, and does not go on
+    with what the active profile plays. Where the node makes the household's profile, nothing it plays goes into a
+    history.
   - A rule fires on each station it binds (every station for `household`, the station, the station of the output, the
     stations where the profile is active) where its `if` holds, and its actions run there in order, for the station's
     active profile, through the same gate as a press: a ceiling holds `volume.set`, a `play: deny` refuses `play`, and
