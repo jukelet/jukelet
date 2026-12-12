@@ -26,9 +26,10 @@ started it, and how long it was heard.
   stands for a play from before the node knew the time. Such a play has no day, so `--from` and `--to` leave it out;
   the command says how many it left out, and lists them without `--from` and `--to`.
 - *no end recorded* is a play that still goes on, or one whose end the node did not note: the power was cut or the
-  node stopped before it could, or its storage did not take the write, as when the card is full. It is also a play
-  whose end comes more than 500 entries later in the history, as a radio left on in one room while hundreds of songs
-  played in another: the node looks no further for it.
+  node stopped before it could, or its storage did not take the write, as when the card is full. It may also be a
+  play whose end comes hundreds of entries later in the history, as a radio left on in one room while hundreds of
+  songs played in another: the node looks for ends only 500 entries past the plays it lists at once, so such a play
+  shows its end in one listing and not in another.
 - *The history of dad is not recorded now* says that the profile is left out, or that history is off; the plays
   noted before are listed all the same.
 - `--node <address>:<port>` names the node when it does not answer at `127.0.0.1:7878`.
