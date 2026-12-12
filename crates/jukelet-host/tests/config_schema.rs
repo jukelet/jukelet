@@ -1,6 +1,7 @@
 //! The JSON Schema of the configuration (F-CFG-2) against what the node reads: the documents the repository ships
 //! follow it, a document whose shape the node refuses does not, the patterns of identifiers, times, periods and
-//! anchors say what the node reads, and the ranges of numbers are those it checks.
+//! anchors say what the node reads, the ranges of numbers are those it checks, and the defaults are what it takes
+//! without a value.
 
 use jukelet_core::config::layers::Layer;
 use jukelet_core::config::schema;
@@ -917,5 +918,82 @@ fn the_ranges_of_numbers_are_those_the_node_checks() {
                 "{field} {number}: the schema allows it: {reads}: {allowed:?}"
             );
         }
+    }
+}
+
+/// `case` without the fields whose value is `"$"`.
+fn without(case: &Value) -> Value {
+    match case {
+        Value::Array(values) => Value::Array(values.iter().map(without).collect()),
+        Value::Object(map) => Value::Object(
+            (map.iter())
+                .filter(|(_, each)| each.as_str() != Some("$"))
+                .map(|(key, each)| (key.clone(), without(each)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// The defaults the schema gives the fields that the node gives a value when a document leaves them out: the node
+/// reads a document that writes the schema's default as it reads one that leaves the field out.
+#[test]
+fn the_defaults_in_the_schema_are_what_the_node_takes_without_them() {
+    let generated = schema();
+    let cases = [
+        (
+            "HouseholdDocument",
+            "oops-within",
+            json!({ "household": { "oops-within": "$" } }),
+        ),
+        (
+            "GestureTimesDocument",
+            "long-press-after",
+            json!({ "household": { "gestures": { "long-press-after": "$" } } }),
+        ),
+        (
+            "GestureTimesDocument",
+            "double-press-within",
+            json!({ "household": { "gestures": { "double-press-within": "$" } } }),
+        ),
+        (
+            "RetentionDocument",
+            "detail",
+            json!({ "household": { "history": true, "retention": { "detail": "$" } } }),
+        ),
+        (
+            "RetentionDocument",
+            "totals",
+            json!({ "household": { "history": true, "retention": { "totals": "$" } } }),
+        ),
+        (
+            "StationDocument",
+            "hidden-edge",
+            json!({ "stations": { "demo": { "hidden-edge": "$" } } }),
+        ),
+        (
+            "SmartDocument",
+            "limit",
+            json!({ "collections": { "latest": {
+                "name": "Latest",
+                "smart": { "random-of": { "source": "files", "path": "Stories" }, "limit": "$" },
+            } } }),
+        ),
+    ];
+    let config = |document: &Value| {
+        let text = serde_json::to_string(document).unwrap();
+        let layers = Layers::new().with(Layer::Files, "household.yaml", text);
+        layers
+            .config()
+            .unwrap_or_else(|problems| panic!("{document}: {problems:?}"))
+    };
+    for (definition, field, case) in cases {
+        let default = &generated["$defs"][definition]["properties"][field]["default"];
+        assert!(!default.is_null(), "{definition}.{field} has a default");
+        assert_eq!(
+            config(&household(filled(&case, default))),
+            config(&household(without(&case))),
+            "{definition}.{field}: {default}"
+        );
     }
 }
