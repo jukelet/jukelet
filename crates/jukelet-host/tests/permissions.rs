@@ -438,7 +438,13 @@ fn a_change_of_the_configuration_needs_the_grant_of_each_section_it_edits() {
         },
     });
     std::fs::write(folder.join("identity.json"), identity.to_string()).unwrap();
-    let mut home = household(HOUSEHOLD);
+    // `leo` is private by the configuration, and no one's own.
+    let private = HOUSEHOLD.replacen(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  leo: { name: Leo, home: stories, visibility: private }\n",
+        1,
+    );
+    let mut home = household(&private);
     home.node.use_users(Users::in_folder(&folder));
     let node = &mut home.node;
     let change = |path: &[&str]| -> jukelet_api::config::Change {
@@ -456,7 +462,11 @@ fn a_change_of_the_configuration_needs_the_grant_of_each_section_it_edits() {
     made(node.change_configuration(&member, &change(&["screens", "stories"])));
     made(node.change_configuration(&member, &change(&["rules", "bedtime"])));
     made(node.change_configuration(&member, &change(&["profiles", "kids"])));
-    for path in [&["profiles", "eves"][..], &["profiles"][..]] {
+    for path in [
+        &["profiles", "eves"][..],
+        &["profiles", "leo"][..],
+        &["profiles"][..],
+    ] {
         assert_eq!(
             refused(node.change_configuration(&member, &change(path))),
             (ErrorKind::Permission, "profile-management-needed".into()),
@@ -464,6 +474,33 @@ fn a_change_of_the_configuration_needs_the_grant_of_each_section_it_edits() {
         );
         made(node.change_configuration(&ada, &change(path)));
     }
+    // A member neither makes a private profile public, nor drops it, nor makes a public profile private.
+    let edits = |edits: Value| -> jukelet_api::config::Change { input(json!({ "edits": edits })) };
+    let visibility = |profile: &str, value: &str| {
+        edits(json!([{ "set": { "path": ["profiles", profile, "visibility"], "value": value } }]))
+    };
+    let whole = |profile: &str, value: &str| {
+        edits(
+            json!([{ "set": { "path": ["profiles", profile], "value": { "visibility": value } } }]),
+        )
+    };
+    let dropped = |profile: &str| edits(json!([{ "drop": { "path": ["profiles", profile] } }]));
+    for change in [
+        visibility("leo", "public"),
+        whole("leo", "public"),
+        dropped("leo"),
+        visibility("kids", "private"),
+        whole("kids", "private"),
+    ] {
+        assert_eq!(
+            refused(node.change_configuration(&member, &change)),
+            (ErrorKind::Permission, "profile-management-needed".into()),
+            "{change:?}"
+        );
+        made(node.change_configuration(&ada, &change));
+    }
+    made(node.change_configuration(&member, &visibility("kids", "public")));
+    made(node.change_configuration(&member, &dropped("kids")));
     for path in [&["sources", "catalogue"][..], &["household"][..], &[][..]] {
         assert_eq!(
             refused(node.change_configuration(&member, &change(path))),

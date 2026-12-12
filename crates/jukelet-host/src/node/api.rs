@@ -514,9 +514,10 @@ impl Node {
     /// after all gets a second entry that says so.
     pub fn change_configuration(&mut self, caller: &Caller, change: &Change) -> Result<(), Error> {
         crate::permissions::check::<Change>(caller, None)?;
-        // A profile is private when it is one user's own; a member manages the others only. When the users cannot be
-        // read, every profile counts as private, so that a member is refused rather than let through.
-        let private: Option<BTreeSet<String>> = match caller.grants().manage_profiles {
+        // A profile is private when the configuration says so, as the core and every other operation take it, or when
+        // it is one user's own; a member manages the others only. When the users cannot be read, every profile counts
+        // as private, so that a member is refused rather than let through.
+        let owned: Option<BTreeSet<String>> = match caller.grants().manage_profiles {
             ProfileScope::Public => (self.users.list().ok()).map(|users| {
                 (users.into_iter())
                     .flat_map(|user| user.own_profiles)
@@ -526,9 +527,10 @@ impl Node {
             ProfileScope::None | ProfileScope::Every => Some(BTreeSet::new()),
         };
         crate::permissions::may_edit(caller, &change.edits, |profile| {
-            private
-                .as_ref()
-                .is_none_or(|private| private.contains(profile))
+            let configured = (profile.parse::<ConfigKey>().ok())
+                .and_then(|profile| self.core.profile(&profile))
+                .is_some_and(|profile| profile.private);
+            configured || owned.as_ref().is_none_or(|owned| owned.contains(profile))
         })?;
         // A change of no edits changes nothing.
         if change.edits.is_empty() {
