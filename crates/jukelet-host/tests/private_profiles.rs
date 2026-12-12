@@ -5,6 +5,7 @@
 mod common;
 
 use common::*;
+use jukelet_api::Kind;
 use jukelet_api::behaviour::Explain;
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, Favourites, SetFavourite};
@@ -289,4 +290,15 @@ fn the_owner_of_a_session_whose_profile_is_gone_is_not_named() {
     // A caller that may see every profile, or whose own it was, is told the key, as before.
     assert_eq!(owner(&Caller::local()), Some(key("dad")));
     assert_eq!(owner(&member(&["dad"])), Some(key("dad")));
+    // An integration is not shown it, as it is not shown a private profile's session.
+    let asked = home.node.operate_for_integration(
+        &key("bridge"),
+        Kind::Query,
+        "playback.now-playing",
+        r#"{"output":"browser/tab"}"#,
+    );
+    assert_eq!(
+        asked.map_err(reason),
+        Err((ErrorKind::Permission, "not-shown".into()))
+    );
 }
