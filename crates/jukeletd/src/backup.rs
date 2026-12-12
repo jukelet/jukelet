@@ -283,8 +283,13 @@ fn deletions_told(redone: Result<Redone, String>) -> Vec<String> {
              history deleted since."
         )],
         Ok(Redone::OtherNode(count)) => vec![format!(
-            "The copy was taken of another node than the state database it replaced, or one of them names no node, \
-             so {} not made again in it.",
+            "The copy was taken of another node than the state database it replaced, so {} not made again in it.",
+            deletions(count)
+        )],
+        Ok(Redone::NoNode(count)) => vec![format!(
+            "The copy, or the state database it replaced, does not say which node it is of, as one taken before nodes \
+             were named does not, so {} not made again in it. Delete again any history deleted since the copy was \
+             taken.",
             deletions(count)
         )],
         Ok(Redone::Made(made)) if made.is_empty() => vec![
