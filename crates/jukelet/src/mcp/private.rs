@@ -3,7 +3,11 @@
 //! The program asks the node as the machine's local caller, which may see every profile, so the node names a private
 //! profile in its answers. An assistant is given only the profiles that a station offers, which no private profile
 //! is: whatever else an answer names reads `private`, or is not given. A profile that no station offers is treated as
-//! private whatever it is, so that what cannot be told apart is withheld rather than named.
+//! private whatever it is, the household's own profile among them, so that what cannot be told apart is withheld
+//! rather than named: no answer an assistant is offered says whether a profile is private.
+//!
+//! An assistant is not in the room. What a private profile plays is not given to it, not even as a device shows it,
+//! and neither is what the surfaces of a station show while a private profile listens there.
 //!
 //! Each operation an assistant is offered has a [`Rule`] in [`RULES`], and an offered operation without one makes a
 //! test fail and is answered with nothing, so that an operation added to the catalogue reaches no assistant before
@@ -11,7 +15,7 @@
 
 use crate::status::Problem;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What an answer says in place of a private profile, as a device does (C-04).
 pub const PRIVATE: &str = "private";
@@ -24,6 +28,18 @@ pub const NOT_OFFERED: &str = "Not asked: an assistant is answered only about th
 /// Why an answer is not given: it is about the station's active profile, which is private.
 pub const ACTIVE_IS_PRIVATE: &str = "Not answered: the answer is about the station's active profile, which is a \
                                      private profile. An assistant is not told about a private profile.";
+
+/// Why a press is not made: the surface's station listens as a private profile, for which it would be made.
+pub const PRESS_FOR_PRIVATE: &str = "Not pressed: a press acts for the active profile of the surface's station, which \
+                                     is a private profile. Nothing is done for a private profile for an assistant.";
+
+/// Why a call that names no profile is not asked: it is about a station's active profile, which is private.
+pub const ACTIVE_NOT_ASKED: &str = "Not asked: without a profile, the question is about the station's active profile, \
+                                    which is a private profile. An assistant is not told about a private profile.";
+
+/// Why what a surface shows is not given: its station listens as a private profile, whose screens it shows.
+pub const SCREEN_OF_PRIVATE: &str = "Not answered: the surface shows the screens of its station's active profile, \
+                                     which is a private profile. An assistant is not told about a private profile.";
 
 /// Why nothing is given where the node did not say which profiles its stations offer.
 pub const OFFER_UNKNOWN: &str = "Not answered: the node did not say which profiles its stations offer, so nothing that \
@@ -38,10 +54,24 @@ pub const UNDECIDED: &str = "Not answered: this program does not know yet what t
 pub enum Rule {
     /// It names no profile but those a station offers; why.
     NamesNone(&'static str),
-    /// It is about the profile its field `profile` names, or without it about the station's active one, which its
-    /// answer names in `profile` where it names one. A profile that no station offers is not asked about, and an
-    /// answer about one is not given.
+    /// It is about the profile its field `profile` names, which its answer names in `profile` where it names one. A
+    /// profile that no station offers is not asked about, and an answer about one is not given.
     AboutProfile,
+    /// As [`Rule::AboutProfile`], and without a profile about the active one of the station its field `station`
+    /// names, or of the node's first station. Such a call is not asked while that profile is private, as the node
+    /// would run it as the private profile (its account, its rules) even if its answer were withheld. The node's
+    /// first station is the configuration's, which no answer names, so without a station the call is not asked while
+    /// any station listens as a private profile.
+    AboutActive,
+    /// `surface.press`: a press acts as a finger's on the device, for the active profile of the surface's station. It
+    /// is not made while that is a private profile, for which it would play with its account, count against its limits
+    /// and go to its history.
+    Press,
+    /// `surface.screen`: the keys of a surface. While its station listens as a private profile, which the surface
+    /// shows the screens of, it is not asked. While the station's output plays a private profile's session, the keys
+    /// it lights say nothing of what plays: the now-playing key reads as playing for `private`, without its title or
+    /// the address of its image, and an item key reads as idle.
+    Screen,
     /// `station.profile`: the station's active profile, which reads `private` if no station offers it.
     ActiveProfile,
     /// `playback.now-playing`: the owner of what an output plays. A session whose owner no station offers is said
@@ -60,7 +90,7 @@ pub const RULES: &[(&str, Rule)] = &[
         "account.notices",
         Rule::NamesNone("accounts of sources, by the configuration's keys"),
     ),
-    ("behaviour.explain", Rule::AboutProfile),
+    ("behaviour.explain", Rule::AboutActive),
     ("history.list", Rule::AboutProfile),
     (
         "node.compatibility",
@@ -72,31 +102,22 @@ pub const RULES: &[(&str, Rule)] = &[
     ),
     ("playback.now-playing", Rule::Owner),
     ("profile.favourites", Rule::AboutProfile),
-    ("rules.explain", Rule::AboutProfile),
+    ("rules.explain", Rule::AboutActive),
     (
         "rules.log",
         Rule::NamesNone("what rules did, by the rules' keys and the stations"),
     ),
     ("screen.users", Rule::Users),
     ("series.entries", Rule::AboutProfile),
-    ("source.search", Rule::AboutProfile),
+    ("source.search", Rule::AboutActive),
     ("station.blocked", Rule::Blocked),
     (
         "station.mode",
         Rule::NamesNone("a station's mode, by the configuration's key"),
     ),
     ("station.profile", Rule::ActiveProfile),
-    (
-        "surface.screen",
-        Rule::NamesNone(
-            "what the surface shows, as a person at it sees it: `private` for a private profile, `another profile` \
-             for the owner of its session, and the title of what plays, which the room hears too (threat model 4.8)",
-        ),
-    ),
-    (
-        "surface.press",
-        Rule::NamesNone("a press answers nothing but that it was made"),
-    ),
+    ("surface.screen", Rule::Screen),
+    ("surface.press", Rule::Press),
     (
         "playback.stop",
         Rule::NamesNone("a stop answers nothing but that it was made"),
@@ -111,6 +132,38 @@ pub struct Offer {
     pub offered: BTreeSet<String>,
     /// The profiles active on a station that no station offers: private ones, in a configuration that is valid.
     pub unnamed: BTreeSet<String>,
+    /// Each station by its key: its active profile, its output and its surfaces.
+    pub stations: BTreeMap<String, Station>,
+}
+
+/// A station as the node describes it.
+#[derive(Debug, Default, PartialEq)]
+pub struct Station {
+    pub active: String,
+    pub output: Option<String>,
+    pub surfaces: Vec<String>,
+}
+
+impl Offer {
+    /// Whether a station, or without one any station, listens as a profile that no station offers.
+    fn listens_unnamed(&self, station: Option<&str>) -> bool {
+        let unnamed = |station: &Station| self.unnamed.contains(&station.active);
+        match station {
+            Some(station) => self.stations.get(station).is_some_and(unnamed),
+            None => self.stations.values().any(unnamed),
+        }
+    }
+
+    /// The station a surface belongs to.
+    fn station_of(&self, surface: &str) -> Option<&Station> {
+        (self.stations.values())
+            .find(|station| station.surfaces.iter().any(|named| named == surface))
+    }
+
+    /// The output that a surface's presses play on, if the node names the surface.
+    pub fn output_of(&self, surface: &str) -> Option<&str> {
+        self.station_of(surface)?.output.as_deref()
+    }
 }
 
 /// The rule of an operation, if one is decided.
@@ -125,11 +178,27 @@ pub fn needs_offer(rule: Rule) -> bool {
     !matches!(rule, Rule::NamesNone(_))
 }
 
-/// Why the node is not asked at all: the arguments name a profile that no station offers.
+/// Why the node is not asked at all: the arguments name a profile that no station offers, or the call is about a
+/// station that listens as one.
 pub fn before(rule: Rule, arguments: &Map<String, Value>, offer: &Offer) -> Option<&'static str> {
+    let text = |field: &str| arguments.get(field).and_then(Value::as_str);
     match (rule, arguments.get("profile")) {
-        (Rule::AboutProfile, Some(Value::String(profile))) if !offer.offered.contains(profile) => {
+        (Rule::AboutProfile | Rule::AboutActive, Some(Value::String(profile)))
+            if !offer.offered.contains(profile) =>
+        {
             Some(NOT_OFFERED)
+        }
+        (Rule::AboutActive, None | Some(Value::Null)) if offer.listens_unnamed(text("station")) => {
+            Some(ACTIVE_NOT_ASKED)
+        }
+        (Rule::Screen | Rule::Press, _)
+            if (text("surface").and_then(|surface| offer.station_of(surface)))
+                .is_some_and(|station| offer.unnamed.contains(&station.active)) =>
+        {
+            Some(match rule {
+                Rule::Press => PRESS_FOR_PRIVATE,
+                _ => SCREEN_OF_PRIVATE,
+            })
         }
         // A profile that is not a text is the node's to refuse, as for any argument of the wrong type.
         _ => None,
@@ -144,8 +213,9 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
             .is_some_and(|profile| !offer.offered.contains(profile))
     };
     match rule {
-        Rule::NamesNone(_) => {}
-        Rule::AboutProfile => {
+        // What a surface shows is given by [`screen`], which needs what its output plays.
+        Rule::NamesNone(_) | Rule::Screen | Rule::Press => {}
+        Rule::AboutProfile | Rule::AboutActive => {
             if hidden(&answer["profile"]) {
                 return Err(ACTIVE_IS_PRIVATE);
             }
@@ -185,6 +255,115 @@ pub fn after(rule: Rule, mut answer: Value, offer: &Offer) -> Result<Value, &'st
     Ok(answer)
 }
 
+/// What an output plays, as the answers of `playback.now-playing` asked before and after a screen say it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Played {
+    /// The same item in each, for the same profile, which a station offers.
+    Named,
+    /// Nothing of Jukelet's in each.
+    Silent,
+    /// A session of a profile that no station offers, in one of them.
+    Private,
+    /// An answer was not given, or they do not say the same.
+    Unknown,
+}
+
+fn played(playing: &[Option<Value>], offer: &Offer) -> Played {
+    let Some(nows) = (playing.iter())
+        .map(|answer| answer.as_ref().map(|answer| &answer["now"]))
+        .collect::<Option<Vec<&Value>>>()
+    else {
+        return Played::Unknown;
+    };
+    fn owner(now: &Value) -> Option<&str> {
+        now["owner"].as_str()
+    }
+    if (nows.iter()).any(|now| owner(now).is_some_and(|owner| !offer.offered.contains(owner))) {
+        return Played::Private;
+    }
+    if nows.iter().all(|now| now.is_null()) {
+        return Played::Silent;
+    }
+    let first = nows[0];
+    let same = |now: &&Value| {
+        owner(now).is_some() && owner(now) == owner(first) && now["item"] == first["item"]
+    };
+    match nows.iter().all(same) {
+        true => Played::Named,
+        false => Played::Unknown,
+    }
+}
+
+/// What `surface.screen` says of a key as the node words it: the now-playing key's words begin so while it shows what
+/// plays, and a key's state follows its name in them.
+const NOW_PLAYING: &str = "now playing, ";
+
+/// The states of a key lit by what its output plays, as `live` says them, and as its words do.
+const LIT: [(&str, &str); 4] = [
+    ("starting", "starting"),
+    ("playing", "playing"),
+    ("paused", "paused"),
+    ("failed", "did not play"),
+];
+
+/// What a surface shows as an assistant is given it: `answer` of `surface.screen`, with `playing` the answers of
+/// `playback.now-playing`, asked before and after it, for the output the surface's presses play on, each none where
+/// the node did not say. The keys lit by a session of a profile that no station offers, or by one that the answers do
+/// not name alike, say nothing of what plays: the now-playing key reads as playing, paused or starting, for `private`
+/// where an answer says so, without a title, and the key of the item that plays reads as it does while it does not
+/// play. A key lit while the output plays nothing of Jukelet's shows what someone else plays there, which no profile
+/// owns, and is given, unless it shows a start that did not play, whose profile no answer says. The images of the keys
+/// are not given then either: each is found by a hash, which differs while a key shows what plays.
+pub fn screen(mut answer: Value, playing: &[Option<Value>], offer: &Offer) -> Value {
+    let played = played(playing, offer);
+    let hidden: &[&str] = match played {
+        Played::Named => return answer,
+        Played::Silent => &["failed"],
+        Played::Private | Played::Unknown => &["starting", "playing", "paused", "failed"],
+    };
+    let owner = match played {
+        Played::Private => format!(", for {PRIVATE}"),
+        _ => String::new(),
+    };
+    let Some(keys) = answer.get_mut("keys").and_then(Value::as_array_mut) else {
+        return answer;
+    };
+    let lit = |key: &Value| {
+        (key["live"].as_str())
+            .filter(|live| hidden.contains(live))
+            .map(str::to_owned)
+    };
+    if !keys.iter().any(|key| lit(key).is_some()) {
+        return answer;
+    }
+    for key in keys.iter_mut() {
+        key["tile"] = json!("");
+        let Some(live) = lit(key) else {
+            continue;
+        };
+        let state = (LIT.iter())
+            .find(|(said, _)| *said == live)
+            .map_or("", |(_, words)| *words);
+        let text = key["text"].as_str().unwrap_or_default().to_owned();
+        if text.starts_with(NOW_PLAYING) {
+            key["label"] = json!("");
+            key["text"] = json!(format!("{NOW_PLAYING}{state}{owner}"));
+            if let Some(key) = key.as_object_mut() {
+                key.remove("artwork-as-given");
+            }
+        } else {
+            key["live"] = json!("idle");
+            let mut words: Vec<&str> = text.split(", ").collect();
+            // The state follows the name, and the badges after it are never a state's words.
+            if let Some(at) = words.iter().rposition(|word| *word == state) {
+                words.remove(at);
+            }
+            key["text"] = json!(words.join(", "));
+        }
+    }
+    answer
+}
+
 /// The node's refusal as an assistant is given it. A refusal of a question about a station's active profile names
 /// that profile by its key, as `the profile 'key'`; where no station offers it, it reads `'private'`.
 pub fn refusal(mut problem: Problem, offer: &Offer) -> Problem {
@@ -203,15 +382,30 @@ pub fn refusal(mut problem: Problem, offer: &Offer) -> Problem {
 /// an answer does not say.
 pub fn offered(overview: &Value, mut profiles: impl FnMut(&str) -> Option<Value>) -> Option<Offer> {
     let mut offer = Offer::default();
-    let mut active = BTreeSet::new();
-    for station in overview["stations"].as_array()? {
-        let answer = profiles(station.as_str()?)?;
+    for key in overview["stations"].as_array()? {
+        let key = key.as_str()?;
+        let answer = profiles(key)?;
         for profile in answer["selectable"].as_array()? {
             offer.offered.insert(profile["key"].as_str()?.to_owned());
         }
-        active.insert(answer["active"]["key"].as_str()?.to_owned());
+        let details = (overview["station-details"].as_array().into_iter().flatten())
+            .find(|details| details["station"] == key);
+        let station = Station {
+            active: answer["active"]["key"].as_str()?.to_owned(),
+            output: details.and_then(|details| details["output"].as_str().map(str::to_owned)),
+            surfaces: (details
+                .and_then(|details| details["surfaces"].as_array())
+                .into_iter())
+            .flatten()
+            .filter_map(|surface| surface.as_str().map(str::to_owned))
+            .collect(),
+        };
+        offer.stations.insert(key.to_owned(), station);
     }
-    offer.unnamed = active.difference(&offer.offered).cloned().collect();
+    offer.unnamed = (offer.stations.values())
+        .map(|station| station.active.clone())
+        .filter(|active| !offer.offered.contains(active))
+        .collect();
     Some(offer)
 }
 
@@ -220,11 +414,29 @@ mod tests {
     use super::*;
     use crate::mcp::catalogue::{OFFERED_COMMANDS, OFFERED_QUERIES};
 
+    fn station(active: &str, output: &str, surface: &str) -> Station {
+        Station {
+            active: active.into(),
+            output: Some(output.into()),
+            surfaces: vec![surface.into()],
+        }
+    }
+
+    /// The hall listens as Dad, who is private, and the kitchen as Mia.
     fn offered() -> Offer {
         Offer {
             offered: ["family", "mia"].map(String::from).into(),
             unnamed: ["dad"].map(String::from).into(),
+            stations: [
+                ("hall".into(), station("dad", "speaker", "deck")),
+                ("kitchen".into(), station("mia", "radio", "shelf")),
+            ]
+            .into(),
         }
+    }
+
+    fn arguments(arguments: Value) -> Map<String, Value> {
+        arguments.as_object().unwrap().clone()
     }
 
     /// Every operation an assistant is offered has a rule, and every rule is of an operation it is offered.
@@ -362,7 +574,11 @@ mod tests {
 
     #[test]
     fn the_offer_is_every_station_s_selectable_profiles() {
-        let overview = json!({ "stations": ["hall", "kitchen"] });
+        // The kitchen's output and surfaces are not said.
+        let overview = json!({
+            "stations": ["hall", "kitchen"],
+            "station-details": [{ "station": "hall", "output": "speaker", "surfaces": ["deck"] }],
+        });
         let found = super::offered(&overview, |station| {
             Some(match station {
                 "hall" => json!({
@@ -378,10 +594,153 @@ mod tests {
             Some(Offer {
                 offered: ["family", "leo", "mia"].map(String::from).into(),
                 unnamed: ["dad"].map(String::from).into(),
+                stations: [
+                    ("hall".into(), station("dad", "speaker", "deck")),
+                    (
+                        "kitchen".into(),
+                        Station {
+                            active: "leo".into(),
+                            ..Station::default()
+                        }
+                    ),
+                ]
+                .into(),
             })
         );
         // A station whose profiles are not said leaves the offer unknown.
         assert_eq!(super::offered(&overview, |_| None), None);
         assert_eq!(super::offered(&json!({}), |_| None), None);
+    }
+
+    /// A call without a profile is about the active profile of its station, or of the node's first, which no answer
+    /// names: it is not asked while that may be a private profile, as the node would run it as that profile.
+    #[test]
+    fn a_call_about_a_private_active_profile_is_not_asked() {
+        let asking = |given: Value| before(Rule::AboutActive, &arguments(given), &offered());
+        assert_eq!(asking(json!({ "station": "hall" })), Some(ACTIVE_NOT_ASKED));
+        assert_eq!(
+            asking(json!({ "station": "hall", "profile": null })),
+            Some(ACTIVE_NOT_ASKED)
+        );
+        assert_eq!(asking(json!({})), Some(ACTIVE_NOT_ASKED));
+        assert_eq!(asking(json!({ "station": "kitchen" })), None);
+        assert_eq!(asking(json!({ "station": "hall", "profile": "mia" })), None);
+        assert_eq!(
+            asking(json!({ "station": "hall", "profile": "dad" })),
+            Some(NOT_OFFERED)
+        );
+        // A station the node does not have is the node's to refuse.
+        assert_eq!(asking(json!({ "station": "attic" })), None);
+        let mut public = offered();
+        public.unnamed.clear();
+        public.stations.get_mut("hall").unwrap().active = "family".into();
+        assert_eq!(before(Rule::AboutActive, &Map::new(), &public), None);
+        // Without a profile, the answer names the station's.
+        assert_eq!(
+            after(
+                Rule::AboutActive,
+                json!({ "profile": "dad", "items": [] }),
+                &offered()
+            ),
+            Err(ACTIVE_IS_PRIVATE)
+        );
+    }
+
+    /// The surfaces of a station that listens as a private profile show its screens, and a press on them acts for it.
+    #[test]
+    fn the_surfaces_of_a_private_profile_are_neither_read_nor_pressed() {
+        let deck = arguments(json!({ "surface": "deck", "key": 0 }));
+        let shelf = arguments(json!({ "surface": "shelf", "key": 0 }));
+        assert_eq!(
+            before(Rule::Screen, &deck, &offered()),
+            Some(SCREEN_OF_PRIVATE)
+        );
+        assert_eq!(
+            before(Rule::Press, &deck, &offered()),
+            Some(PRESS_FOR_PRIVATE)
+        );
+        assert_eq!(before(Rule::Screen, &shelf, &offered()), None);
+        assert_eq!(before(Rule::Press, &shelf, &offered()), None);
+        assert_eq!(offered().output_of("shelf"), Some("radio"));
+        // A surface the node does not name is the node's to refuse.
+        let attic = arguments(json!({ "surface": "attic" }));
+        assert_eq!(before(Rule::Press, &attic, &offered()), None);
+    }
+
+    /// A screen as the node words it while the speaker plays the radio: its key and the now-playing key are lit.
+    fn shown(live: &str, state: &str) -> Value {
+        json!({ "screen": "stories", "name": "Stories", "keys": [
+            { "tile": "a1", "label": "Radio", "live": live, "text": format!("Radio, {state}, favourite"),
+              "double-press": false },
+            { "tile": "b2", "label": "Made-up Radio", "live": live, "artwork-as-given": true, "double-press": false,
+              "text": format!("now playing, Made-up Radio, {state}, for another profile") },
+            { "tile": "c3", "label": "Sam", "live": "idle", "text": "Sam", "double-press": false },
+        ] })
+    }
+
+    fn playing(item: &str, owner: &str) -> Option<Value> {
+        Some(json!({ "output": "speaker", "now": {
+            "item": item, "title": "Made-up Radio", "state": "playing", "owner": owner,
+        } }))
+    }
+
+    const RADIO: &str = "itm_0000000000000000000000000a";
+    const SAM: &str = "itm_0000000000000000000000000b";
+
+    /// Keys lit by a private profile's session say nothing of what plays, nor does any key's image.
+    #[test]
+    fn a_screen_says_nothing_of_what_a_private_profile_plays() {
+        let masked = |owner: &str| {
+            json!({ "screen": "stories", "name": "Stories", "keys": [
+                { "tile": "", "label": "Radio", "live": "idle", "text": "Radio, favourite", "double-press": false },
+                { "tile": "", "label": "", "live": "playing", "text": format!("now playing, playing{owner}"),
+                  "double-press": false },
+                { "tile": "", "label": "Sam", "live": "idle", "text": "Sam", "double-press": false },
+            ] })
+        };
+        let lit = shown("playing", "playing");
+        let dads = [playing(RADIO, "dad"), playing(RADIO, "dad")];
+        assert_eq!(
+            screen(lit.clone(), &dads, &offered()),
+            masked(", for private")
+        );
+        // A session that was Mia's before the screen and is Dad's after it is not named either.
+        let changed = [playing(RADIO, "mia"), playing(RADIO, "dad")];
+        assert_eq!(
+            screen(lit.clone(), &changed, &offered()),
+            masked(", for private")
+        );
+        // Answers that do not say the same, or one not given, name no owner and give no title.
+        let changed = [playing(SAM, "mia"), playing(RADIO, "mia")];
+        assert_eq!(screen(lit.clone(), &changed, &offered()), masked(""));
+        assert_eq!(
+            screen(lit.clone(), &[None, playing(RADIO, "mia")], &offered()),
+            masked("")
+        );
+        // What Mia plays is given whole.
+        let mias = [playing(RADIO, "mia"), playing(RADIO, "mia")];
+        assert_eq!(screen(lit.clone(), &mias, &offered()), lit);
+        // A screen that shows nothing lit is given whole, also while a private profile's session plays.
+        let idle = json!({ "screen": "stories", "keys": [
+            { "tile": "c3", "label": "Sam", "live": "idle", "text": "Sam", "double-press": false },
+        ] });
+        assert_eq!(screen(idle.clone(), &dads, &offered()), idle);
+    }
+
+    /// While the output plays nothing of Jukelet's, a lit key shows what someone else plays there, which is given, or
+    /// a start that did not play, whose profile no answer says, which is not.
+    #[test]
+    fn a_screen_gives_what_no_profile_plays_and_no_start_that_did_not_play() {
+        let silent = [
+            Some(json!({ "output": "speaker" })),
+            Some(json!({ "output": "speaker" })),
+        ];
+        let foreign = shown("playing", "playing");
+        assert_eq!(screen(foreign.clone(), &silent, &offered()), foreign);
+        let failed = screen(shown("failed", "did not play"), &silent, &offered());
+        assert_eq!(failed["keys"][0]["text"], "Radio, favourite");
+        assert_eq!(failed["keys"][0]["live"], "idle");
+        assert_eq!(failed["keys"][1]["text"], "now playing, did not play");
+        assert!(!failed.to_string().contains("Made-up Radio"), "{failed}");
     }
 }

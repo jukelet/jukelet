@@ -149,7 +149,19 @@ fn an_assistant_reads_and_presses_and_is_refused_what_is_not_offered() {
         (
             "GET /api/v1/queries/node.overview",
             "200 OK",
-            r#"{"surfaces":["deck"],"outputs":["speaker/kitchen"]}"#,
+            r#"{"surfaces":["deck"],"outputs":["speaker/kitchen"],"stations":["hall"],
+                "station-details":[{"station":"hall","output":"speaker/kitchen","surfaces":["deck"]}]}"#,
+        ),
+        (
+            "GET /api/v1/queries/station.profile?station=hall",
+            "200 OK",
+            r#"{"station":"hall","active":{"key":"family","name":"Family"},"default":"family",
+                "selectable":[{"key":"family","name":"Family"}]}"#,
+        ),
+        (
+            "GET /api/v1/queries/playback.now-playing?output=speaker%2Fkitchen",
+            "200 OK",
+            r#"{"output":"speaker/kitchen"}"#,
         ),
         (
             "GET /api/v1/queries/surface.screen?surface=deck",
@@ -237,12 +249,16 @@ fn an_assistant_reads_and_presses_and_is_refused_what_is_not_offered() {
     ] {
         assert!(!tools.contains(&refused), "{refused} is in {tools:?}");
     }
+    let (overview, failed) = spoken.tool(3);
+    assert!(!failed);
     assert_eq!(
-        spoken.tool(3),
-        (
-            r#"{"outputs":["speaker/kitchen"],"surfaces":["deck"]}"#.into(),
-            false
-        )
+        serde_json::from_str::<Value>(&overview).unwrap(),
+        json!({
+            "surfaces": ["deck"],
+            "outputs": ["speaker/kitchen"],
+            "stations": ["hall"],
+            "station-details": [{ "station": "hall", "output": "speaker/kitchen", "surfaces": ["deck"] }],
+        })
     );
     assert_eq!(spoken.tool(4), ("done".into(), false));
     let refused = &spoken.to(5)["error"];
@@ -276,16 +292,20 @@ fn an_assistant_reads_and_presses_and_is_refused_what_is_not_offered() {
     );
 
     // What reached the node: the queries and the commands offered, the press with its arguments as its body.
+    let query = |address: &str| (format!("GET /api/v1/queries/{address}"), String::new());
+    let overview = query("node.overview");
+    let profiles = query("station.profile?station=hall");
+    let playing = query("playback.now-playing?output=speaker%2Fkitchen");
+    let screen = query("surface.screen?surface=deck");
     let heard = heard.lock().unwrap().clone();
     assert_eq!(
         heard,
         [
-            ("GET /api/v1/queries/node.overview".into(), String::new()),
-            // What the surface shows is asked before a press.
-            (
-                "GET /api/v1/queries/surface.screen?surface=deck".into(),
-                String::new()
-            ),
+            overview.clone(),
+            // What the surface shows is asked before a press, and whose station's profile it is.
+            screen.clone(),
+            overview.clone(),
+            profiles.clone(),
             (
                 "POST /api/v1/commands/surface.press".into(),
                 r#"{"key":0,"surface":"deck"}"#.into()
@@ -294,10 +314,15 @@ fn an_assistant_reads_and_presses_and_is_refused_what_is_not_offered() {
                 "POST /api/v1/commands/playback.stop".into(),
                 r#"{"output":"hall"}"#.into()
             ),
-            (
-                "GET /api/v1/queries/surface.screen?surface=deck".into(),
-                String::new()
-            ),
+            // A screen is read between two answers of what its output plays, and whose station's profile it is is
+            // asked before it and after it.
+            overview.clone(),
+            profiles.clone(),
+            playing.clone(),
+            screen,
+            playing,
+            overview,
+            profiles,
         ]
     );
 }
@@ -605,10 +630,16 @@ fn command(node: &str, name: &str, body: &Value) -> String {
 
 /// F-PRF-3, C-04: while a private profile listens, an assistant is told `private` for it and for the owner of what it
 /// plays, not what plays, and nothing about it that it asks for by its key, in the words it gets for a key the
-/// household does not have. What a profile a station offers has is given as before.
+/// household does not have. The station's surfaces are not read or pressed for it, and nothing is asked for it as the
+/// station's active profile. What a profile a station offers has is given as before.
 #[test]
 fn an_assistant_is_not_told_about_a_private_profile() {
     let household = HOUSEHOLD
+        .replacen(
+            "label: Radio }\n",
+            "label: Radio }\n      playing: { order: 20, widget: now-playing, label: Cisza }\n",
+            1,
+        )
         .replacen(
             "  family: { name: Family, home: stories }\n",
             "  family: { name: Family, home: stories }\n  mia: { name: Mia, home: stories }\n  \
@@ -630,6 +661,29 @@ fn an_assistant_is_not_told_about_a_private_profile() {
     })
     .expect("the server starts");
     let node = server.address().to_string();
+    let call = |id: u64, name: &str, arguments: Value| {
+        modern(
+            id,
+            "tools/call",
+            json!({ "name": name, "arguments": arguments }),
+        )
+    };
+    // While the family listens and nothing plays, the deck is given as the node says it, images included. The
+    // program is started here once, also so that the time it may take to start the first time does not count
+    // against the start of the radio below, which no browser makes audible and which the node gives up after a
+    // while.
+    let before = speak(
+        &node,
+        &[call(1, "surface_screen", json!({ "surface": "deck" }))],
+    );
+    let (screen, failed) = before.tool(1);
+    assert!(!failed, "{screen}");
+    let screen: Value = serde_json::from_str(&screen).unwrap();
+    assert!(
+        (screen["keys"].as_array().unwrap().iter())
+            .any(|key| key["label"] == "Radio" && key["tile"] != ""),
+        "{screen}"
+    );
     assert!(
         command(
             &node,
@@ -639,13 +693,15 @@ fn an_assistant_is_not_told_about_a_private_profile() {
         .contains("200"),
         "the local caller makes the private profile active"
     );
-    let call = |id: u64, name: &str, arguments: Value| {
-        modern(
-            id,
-            "tools/call",
-            json!({ "name": name, "arguments": arguments }),
+    assert!(
+        command(
+            &node,
+            "surface.press",
+            &json!({ "surface": "deck", "key": 0 })
         )
-    };
+        .contains("200"),
+        "a person at the deck plays the radio as the private profile"
+    );
     let spoken = speak(
         &node,
         &[
@@ -667,6 +723,12 @@ fn an_assistant_is_not_told_about_a_private_profile() {
                 "resources/read",
                 json!({ "uri": "jukelet://queries/station.profile?station=demo" }),
             ),
+            call(11, "surface_screen", json!({ "surface": "deck" })),
+            call(
+                12,
+                "source_search",
+                json!({ "source": "catalogue", "query": "radio" }),
+            ),
         ],
     );
     assert_eq!((spoken.code, spoken.said.as_str()), (Some(0), ""));
@@ -675,7 +737,11 @@ fn an_assistant_is_not_told_about_a_private_profile() {
         assert!(!failed, "{id}: {text}");
         serde_json::from_str::<Value>(&text).unwrap()
     };
-    assert_eq!(spoken.tool(1), ("done".into(), false));
+    // Neither its surfaces nor what would be done or asked for it as the station's active profile.
+    for id in [1, 11, 12] {
+        let (said, failed) = spoken.tool(id);
+        assert!(failed && said.contains("private profile"), "{id}: {said}");
+    }
     let profiles = answer(2);
     assert_eq!(
         profiles["active"],
@@ -727,6 +793,7 @@ fn an_assistant_is_not_told_about_a_private_profile() {
                 "playback_now-playing",
                 json!({ "output": "browser/tab" }),
             ),
+            call(3, "surface_screen", json!({ "surface": "deck" })),
         ],
     );
     server.stop();
@@ -743,10 +810,34 @@ fn an_assistant_is_not_told_about_a_private_profile() {
         (&json!("private"), None),
         "{playing}"
     );
+    // The deck is the family's again and is read, but its keys say nothing of what the private profile plays.
+    let (screen, failed) = after.tool(3);
+    assert!(!failed, "{screen}");
+    let screen: Value = serde_json::from_str(&screen).unwrap();
+    let keys = screen["keys"].as_array().unwrap();
+    let radio = (keys.iter()).find(|key| key["label"] == "Radio").unwrap();
+    assert_eq!(
+        (&radio["live"], &radio["text"]),
+        (&json!("idle"), &json!("Radio"))
+    );
+    let now = (keys.iter())
+        .find(|key| key["text"].as_str().unwrap().starts_with("now playing"))
+        .unwrap();
+    let live = now["live"].as_str().unwrap();
+    assert!(["starting", "playing"].contains(&live), "{now}");
+    assert_eq!(
+        (&now["label"], &now["text"]),
+        (
+            &json!(""),
+            &json!(format!("now playing, {live}, for private"))
+        )
+    );
+    assert!(keys.iter().all(|key| key["tile"] == ""), "{screen}");
 
-    // Nothing the assistant was given names the private profile.
+    // Nothing the assistant was given names the private profile or what it plays.
     for message in spoken.messages.iter().chain(&after.messages) {
         let text = message.to_string();
         assert!(!text.contains("\"dad\"") && !text.contains("Dad"), "{text}");
+        assert!(!text.contains("Made-up Radio"), "{text}");
     }
 }
