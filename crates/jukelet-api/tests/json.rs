@@ -493,6 +493,7 @@ fn the_overview_of_a_node() {
             damage: "database disk image is malformed".into(),
             kept_as: "state-damaged-2026-12-01T03-00-00Z.db".into(),
             snapshot: Some("state-2026-11-30T03-00-00Z.db".into()),
+            undone: Some("What was done after 2026-11-30T03:00:00Z, when it was taken, is undone".into()),
         }),
         snapshots_failed: vec![jukelet_api::node::SnapshotFailed {
             kind: jukelet_api::node::SnapshotKind::AfterDeletion,
@@ -542,6 +543,7 @@ fn the_overview_of_a_node() {
                 "damage": "database disk image is malformed",
                 "kept-as": "state-damaged-2026-12-01T03-00-00Z.db",
                 "snapshot": "state-2026-11-30T03-00-00Z.db",
+                "undone": "What was done after 2026-11-30T03:00:00Z, when it was taken, is undone",
             },
             "snapshots-failed": [{
                 "kind": "after-deletion",
@@ -556,6 +558,7 @@ fn the_overview_of_a_node() {
     let new_state = json!({ "damage": "file is not a database", "kept-as": "state-damaged-2026-12-01T03-00-00Z.db" });
     let new_state = serde_json::from_value::<jukelet_api::node::StateReplaced>(new_state).unwrap();
     assert_eq!(new_state.snapshot, None);
+    assert_eq!(new_state.undone, None);
     // A node of before the fields were there keeps none and names no station.
     let older = json!({ "surfaces": [], "outputs": [], "default-output": "demo/browser" });
     let older = serde_json::from_value::<Described>(older).unwrap();

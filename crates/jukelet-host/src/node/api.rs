@@ -59,19 +59,21 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// A damaged state database that the node replaced, as an integration is told of it: that it did, and whether from a
-/// snapshot, without what SQLite found or the names of files.
+/// A damaged state database that the node replaced, as an integration is told of it: that it did, whether from a
+/// snapshot, and whether that undid something, without what SQLite found, the names of files or what was undone.
 fn replaced_for_integrations(replaced: &StateReplaced) -> StateReplaced {
     // Every field is named, so that one the API adds is told or withheld here by a decision, not by default.
     let StateReplaced {
         damage: _,
         kept_as: _,
         snapshot,
+        undone,
     } = replaced;
     StateReplaced {
         damage: NOT_SHOWN.into(),
         kept_as: NOT_SHOWN.into(),
         snapshot: snapshot.as_ref().map(|_| NOT_SHOWN.into()),
+        undone: undone.as_ref().map(|_| NOT_SHOWN.into()),
     }
 }
 

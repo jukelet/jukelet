@@ -99,6 +99,11 @@ pub struct StateReplaced {
     /// none when no snapshot passed the check and the node started from a new state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<String>,
+    /// What starting from the snapshot undid, said in words: everything done after the moment the snapshot was taken,
+    /// deletions of history among it, whose plays are back until the history is deleted again. None when the node
+    /// started from a new state, or for a replacement made before the node said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undone: Option<String>,
 }
 
 /// An automatic snapshot of the node's state that it could not take, as `node.overview` says it.
