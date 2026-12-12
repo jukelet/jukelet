@@ -881,6 +881,17 @@ kind, gives it its turn, checks that everything it asks names an operation of th
 answers it (one success, then refusals) for a few rounds, and answers numbers it never asked; a harness that can
 make the plugin's service send something checks that the integration then asks the node.
 
+### Shelves of an account's library
+
+A source with accounts may list among its roots the shelves of an account's library: all that the account saved or
+follows of one kind, as every playlist it follows. A shelf's identifier is `library/<shelf>`, as the Spotify source's
+`library/playlists`, `library/albums`, `library/shows` and `library/audiobooks`, and such a source names nothing else
+so (D473). A content pack may name a folder or an item of the household's source, but not a shelf, which is all that
+the household's account keeps of a kind: `jukelet pack check` and the node refuse, in a pack, a `path` or a `uri` whose
+first part is `library`, as they refuse one that names the whole source. The words are the contract's, so the refusal
+needs no plugin: a pack is checked where no plugin runs. A folder named `library` at the top of a source without
+accounts, as one of `local-files`, cannot be named by a pack either.
+
 Sections 3 to 11 keep the draft as the direction; they are corrected as each part is built.
 
 ## 15. Open points

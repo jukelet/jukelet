@@ -1113,6 +1113,16 @@ mod tests {
         }
     }
 
+    /// The contract names a shelf of an account's library `library/<shelf>`, and nothing else of a source with accounts
+    /// so: a content pack may not name one, as it is all the household's account keeps of a kind.
+    #[test]
+    fn a_shelf_is_named_as_the_contract_names_one() {
+        for shelf in Shelf::ALL {
+            assert!(shelf.id().starts_with("library/"), "{}", shelf.id());
+        }
+        assert!(thing("spotify:playlist:madeUp1").is_some());
+    }
+
     #[test]
     fn a_release_date_is_a_day_however_much_of_it_is_written() {
         let day = |written: &str| released(&json!({ "release_date": written }));
