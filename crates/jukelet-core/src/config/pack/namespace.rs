@@ -12,8 +12,9 @@
 //! gives it, so that a value takes the namespace for the field it fills, whatever the kind of its parameter. In a
 //! template, a hole (`$name`) is left as it is: the household's rule made from it gives its value, which names what
 //! the household names. A parameter's default is the pack's, so it takes the namespace where its hole fills a field
-//! that names a key. What the pack may not name, as a profile, a source, a counter or a webhook, is not looked for:
-//! the pack is refused for it before.
+//! that names a key. What the pack may not name, as a profile, a counter or a webhook, is not looked for: the pack is
+//! refused for it before. The plugin that an item or a container at a source names is no key of the pack's: the node
+//! binds it to a source of the household's ([`super::bind`]).
 
 use super::PERMITTED;
 use super::templates::{self, SECTION as TEMPLATES};
@@ -166,7 +167,8 @@ impl Namespacing {
                     }
                 }
             }
-            // Series, collections and trees name only items and the household's sources, which a pack may not.
+            // Series, collections and trees name only items, and the plugins of items and containers at a source,
+            // which are bound.
             _ => {}
         }
     }

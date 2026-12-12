@@ -876,7 +876,7 @@ impl Layers {
             })
             .collect();
         if diagnostics.is_empty() {
-            let problems = defined(gathered.document.clone(), |document| {
+            let problems = defined(gathered.document.clone(), &[], |document| {
                 serde_path_to_error::deserialize::<_, Document>(document).map_err(|error| Misfit {
                     keys: segments(error.path()),
                     message: error.inner().to_string(),
