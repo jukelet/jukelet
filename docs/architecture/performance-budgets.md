@@ -126,26 +126,41 @@ Notes:
   in all, and reaching its last day from the start 15 answers and 11 to 18 ms; the node takes presses between answers.
   Nothing was measured on a Raspberry Pi.
 - The same benchmark measures **keeping the history** (F-STAT-5, NF-PRIV-1, ADR 0017), which runs on the node's thread
-  too, ten times over a new database file of the year: once the node has folded the year into its totals, which a trim
-  waits for, the ticks at which it trims the plays to the 90 days it keeps by default and the totals to 180 days, a
-  step of at most 1,000 entries and 1,000 days' totals a tick; the parts of `history.delete`, each reading at most
-  1,000 entries, for a day and then for the whole history, with their totals; and the purge the deletions owe. Steps
-  and parts have no budget of their own; the run fails if their 95th percentile exceeds that of press feedback. The
-  purge has none: the node purges only when nothing sounds and no key moved for 30 seconds, and a press that comes
-  during it waits. On an Apple M3 Pro on 2026-12-12, over three runs, the 95th percentiles were 6.5 to 6.8 ms for a
-  tick that trims (at most 8.5 ms), 1.0 to 1.2 ms for a part of a deletion of a day and 1.3 to 1.9 ms for a part of a
-  deletion of a whole history (at most 3.1 ms); the purge of the 9.1 MB file, most of it erased, took 4.2 to 4.4 ms at
-  the median and at most 8.7 ms. A purge writes again what the
-  database holds, so it takes longer the more the database keeps; how long it takes on a Raspberry Pi, which sets the
-  size above which a node purges only when it starts, was not measured.
+  too, ten times over a new database file of the year with 1,200 days of totals, each the largest record of a day, one
+  that names 100 items, artists and series (18.9 kB): once the node has folded the year into its totals, which a trim
+  waits for, the ticks at which it trims the plays to the 90 days it keeps by default and the totals to 180 days, a step
+  of at most 1,000 entries and of at most 1,000 days' totals and 256 KiB of them a tick; the parts of `history.delete`,
+  each reading at most 1,000 entries, for a day and then for the whole history, with their totals; and the purge the
+  deletions owe. Steps and parts have no budget of their own; the run fails if their 95th percentile exceeds that of
+  press feedback. The purge has none: the node purges only when nothing sounds and no key moved for 30 seconds, and a
+  press that comes during it waits. On an Apple M3 Pro on 2026-12-12, over three runs, the 95th percentiles were 5.6 to
+  6.2 ms for a tick that trims (at most 13.5 ms), 1.2 to 1.4 ms for a part of a deletion of a day and 6.0 to 6.6 ms for
+  a part of a deletion of a whole history (at most 17.4 ms); the purge of the 35.6 MB file, most of it erased, took 4.4
+  to 5.4 ms at the median and at most 5.9 ms. With a step of up to 1,000 of these days, before the bound in bytes, a
+  tick that trims took 94 ms at the 95th percentile and up to 148 ms (one run). A purge writes again what the database
+  holds, so it takes longer the more the database keeps; how long it takes on a Raspberry Pi, which sets the size above
+  which a node purges only when it starts, was not measured.
 - The same benchmark measures **the totals of history** (F-STAT-3), which the node makes on its thread too: every tick
   at which it folds the year from the start, a step of at most 1,000 entries a tick, five times over; the tick at which
-  it folds a minute of ten plays, as it does every minute; and the answer for the year's last day once the day index
-  begins it at that day's first play. The steps have no budget of their own; the run fails if their 95th percentile
-  exceeds that of press feedback. On an Apple M3 Pro on 2026-12-12, over three runs, the 95th percentiles were 1.4 ms
-  for a tick that folds the year (at most 2.9 ms), 0.14 to 0.16 ms for a tick that folds a minute and 0.06 ms for the
-  last day from the start with the index, which one answer reaches. `jukeletd history rebuild`, which runs only while
-  no node does, made the year's totals again in 15 ms at the median. Nothing was measured on a Raspberry Pi.
+  it folds ten plays recorded since the last fold, as it folds every quarter of an hour; and the answer for the year's
+  last day once the day index begins it at that day's first play. The steps have no budget of their own; the run fails
+  if their 95th percentile exceeds that of press feedback. On an Apple M3 Pro on 2026-12-12, over three runs, the 95th
+  percentiles were 1.3 to 1.4 ms for a tick that folds the year (at most 4.5 ms), 0.14 ms for a tick that folds a
+  quarter of an hour and 0.06 ms for the last day from the start with the index, which one answer reaches. `jukeletd
+  history rebuild`, which runs only while no node does, made the year's totals again in 15 ms at the median. Nothing was
+  measured on a Raspberry Pi.
+- The same benchmark measures **state writes while playing** of history: an hour from noon of one profile, or of three
+  at once, each starting two plays a minute as a child who skips from track to track, after a morning of the same, so
+  that the present day's totals are as large as such a day makes them (9.9 kB for a varied day, 18.1 kB for one of more
+  items, artists and series than a day names). A reader keeps SQLite's write-ahead log from being copied into the
+  database for the hour, so that the log holds all it wrote; what copying it writes into the database is counted from
+  the pages it holds, as SQLite copies it each 1,000 frames. On an Apple M3 Pro on 2026-12-12, the same in three runs,
+  the fold, every quarter of an hour, logged 74 to 82 kB for one profile and 222 kB for three; folding every minute, as
+  before, it logged 536 to 1,055 kB and 1,607 kB. The history's entries, a batch each as the recorder writes them,
+  logged 2,732 kB for one profile and 9,600 kB for three, and the copies into the database added 135 to 152 kB and 578
+  kB: all told some 3 MB an hour for one profile and 10.4 MB for three, above the budget of 1 MB an hour, almost all of
+  it the entries'. A profile that plays whole tracks of three minutes writes a sixth as many entries. The figures are
+  not checked against the budget.
 - Since milestone 0.5 the native program makes each plugin instance on a thread of its own and calls it there with a
   deadline (ADR 0042), and the press-feedback benchmark does the same with its surface and output; the key event is
   timed as it leaves the surface on the surface's thread. `crates/jukelet-host/benches/plugin_calls.rs` measures one
