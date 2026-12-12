@@ -77,6 +77,10 @@ sudo systemctl start jukelet
 
 `restore` checks both copies before it puts them back; `managed.yaml` is put back as a plain file.
 
+A release reads the state of the releases before it, but not always the other way round. Since 0.6 a running timer,
+as a sleep timer, is kept in a way that 0.5 does not read: going back to 0.5, or putting back a copy taken by 0.6,
+loses the timers that were running.
+
 A copy put back is the same node as before, with the identifier its records carry. Do not run two nodes from copies of
 one state folder: they use the same sign-ins to services, and a service may take a sign-in back from one when the
 other uses it; and their records could no longer be told apart.
