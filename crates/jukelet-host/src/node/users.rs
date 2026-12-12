@@ -10,7 +10,7 @@
 //! asks makes a new code and says it, and until the node has a user, only the setup code makes one. Each code the node
 //! makes is written to the audit trail first, by the node itself: `setup-code-made` as it begins to wait, and
 //! `setup-code-replaced` in place of one entered wrong too often. One the trail cannot record is not made, and the node
-//! tries again at the next call that asks.
+//! tries again at the next call that asks; the log says the failure once, until the trail takes an entry again.
 //!
 //! Who may do what with users is not decided here yet: every caller may do everything, as with every operation so far.
 //!
@@ -41,6 +41,8 @@ pub(super) struct Setup {
     /// How many wrong codes were entered since the code was made: [`WRONG_ENTRIES`] once the code is void, until the
     /// next is made.
     wrong: u32,
+    /// Whether the last code tried could not be written to the audit trail, which the log said.
+    unrecorded: bool,
 }
 
 impl Node {
@@ -84,7 +86,7 @@ impl Node {
 
     /// The setup code; if there is none, a new one: the audit trail is told, and then the code is made and said. It is
     /// the code the node begins to wait with, or the one in place of a code entered wrong too often. A code the trail
-    /// cannot record is not made.
+    /// cannot record is not made; the log says so once, until the trail takes one.
     fn setup_code(&mut self) -> Result<SetupCode, Error> {
         if let Some(code) = &self.setup.code {
             return Ok(code.clone());
@@ -96,7 +98,10 @@ impl Node {
             },
             false => Audited::SetupCodeMade,
         };
-        if self.audit(&Caller::local(), what).is_none() {
+        let say = !self.setup.unrecorded;
+        let written = self.audit_saying(&Caller::local(), what, say);
+        self.setup.unrecorded = written.is_none();
+        if written.is_none() {
             return Err(Error {
                 kind: ErrorKind::Unavailable,
                 message: "no setup code was made: the audit trail could not record it; the node's log says why"

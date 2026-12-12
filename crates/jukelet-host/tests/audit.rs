@@ -716,7 +716,7 @@ fn a_change_of_users_that_cannot_be_kept_is_said_not_made() {
 
 /// A node writes each setup code it makes: as it begins to wait for its first administrator, at a start without users
 /// and when its users are all gone, and in place of one entered wrong too often. A code the trail cannot record is not
-/// made, and is made once the trail takes it.
+/// made, and is made once the trail takes it; the log says the failure once, however often it is tried.
 #[test]
 fn a_setup_code_is_written_when_the_node_begins_to_wait() {
     let store = Refusing::default();
@@ -748,15 +748,24 @@ fn a_setup_code_is_written_when_the_node_begins_to_wait() {
     node.finish_setup(&local, &setup).unwrap();
     assert!(!node.setup_status(&local).unwrap().needed);
 
-    // The users are taken away by hand while the node runs, and the trail cannot be written.
+    // The users are taken away by hand while the node runs, and the trail cannot be written, while a page asks again
+    // and again.
     std::fs::remove_file(state.join("identity.json")).unwrap();
     refusing.set(true);
-    let refused = node.setup_status(&local).unwrap_err();
-    assert_eq!(
-        (refused.kind, refused.reason.as_deref()),
-        (ErrorKind::Unavailable, Some("not-audited"))
-    );
+    node.take_lines();
+    for _ in 0..3 {
+        let refused = node.setup_status(&local).unwrap_err();
+        assert_eq!(
+            (refused.kind, refused.reason.as_deref()),
+            (ErrorKind::Unavailable, Some("not-audited"))
+        );
+    }
     assert_eq!(node.take_console(), Vec::<String>::new());
+    let lines = node.take_lines();
+    let failed = (lines.iter())
+        .filter(|line| line.starts_with("an entry of the audit trail was not written"))
+        .count();
+    assert_eq!(failed, 1, "{lines:?}");
     refusing.set(false);
     assert!(node.setup_status(&local).unwrap().needed);
     setup_code(&mut node);
