@@ -391,6 +391,109 @@ rules:
     assert_eq!(active(&node), "mia");
 }
 
+/// A rule that a press on a key sets off, and whose `play` names a profile, plays into that profile's history, as a
+/// press after a switch to it would: a token presses such a key only where it may act as that profile, and nothing of a
+/// refused press runs. A `play` for the station's active profile or for the household's profile is not held.
+#[test]
+fn a_token_presses_no_key_whose_rule_plays_for_a_profile_it_may_not_act_as() {
+    use jukelet_api::playback::NowPlaying;
+    use jukelet_api::surface::{Gesture, Press, Screen};
+    let document = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output, settings: { volume: true } }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+profiles:
+  mia: { name: Mia, home: stories }
+  gran: { name: Gran, home: stories }
+screens:
+  stories:
+    name: Stories
+    placements:
+      for-gran: { order: 10, action: volume.step, with: { by: 10 }, label: For Gran }
+      for-mia: { order: 20, action: volume.step, with: { by: 10 }, label: For Mia }
+      for-all: { order: 30, action: volume.step, with: { by: 10 }, label: For all }
+rules:
+  story-for-gran:
+    scope: household
+    when: { press: stories/for-gran }
+    then: [{ do: play, with: { item: { source: catalogue, path: sam/1 }, profile: gran } }]
+  story-for-mia:
+    scope: household
+    when: { press: stories/for-mia }
+    then: [{ do: play, with: { item: { source: catalogue, path: trojka }, profile: active } }]
+  story-for-all:
+    scope: household
+    when: { press: stories/for-all }
+    then: [{ do: play, with: { item: { source: catalogue, path: sam/1 }, profile: household } }]
+"#;
+    let mut home = household(document);
+    let token = |limited: &[&str]| {
+        with_token(
+            Role::Member,
+            None,
+            &[],
+            &["mia", "gran"],
+            &[Scope::Read, Scope::Control],
+            Some(limited),
+        )
+        .unwrap()
+    };
+    let mia = token(&["mia"]);
+    let local = Caller::local();
+    // Presses the key that shows `text`, and lets the output take what the press asks for.
+    let press = |home: &mut Household, caller: &Caller, text: &str| {
+        let deck = Screen {
+            surface: "deck".parse().unwrap(),
+        };
+        let keys = home.node.screen(&local, &deck).unwrap().keys;
+        let key = keys.iter().position(|key| key.label == text);
+        let press = Press {
+            surface: "deck".parse().unwrap(),
+            key: key.unwrap_or_else(|| panic!("no key {text:?} in {keys:?}")) as u32,
+            gesture: Gesture::Press,
+        };
+        let pressed = home.node.press(caller, &press);
+        home.tick();
+        home.tick();
+        pressed.map_err(|refused| refused.reason)
+    };
+    // The volume of the output, and whose is what it plays.
+    let playing = |home: &Household| {
+        let output = NowPlaying {
+            output: "browser/tab".parse().unwrap(),
+        };
+        let playing = home.node.now_playing(&local, &output).unwrap();
+        let owner = (playing.now).and_then(|now| now.owner.map(|owner| owner.to_string()));
+        (playing.volume, owner)
+    };
+    let before = playing(&home);
+    assert_eq!(before.1, None);
+
+    // Mia's token does not have a rule play for Gran: nothing of the press runs, not even its own step of the volume.
+    let refused = press(&mut home, &mia, "For Gran");
+    assert_eq!(refused, Err(Some("token-cannot-act".to_string())));
+    assert_eq!(playing(&home), before);
+    // It has a rule play for the station's active profile, Mia, and for the household's profile.
+    assert_eq!(press(&mut home, &mia, "For Mia"), Ok(()));
+    assert_eq!(playing(&home).1.as_deref(), Some("mia"));
+    assert_eq!(press(&mut home, &mia, "For all"), Ok(()));
+    assert_eq!(playing(&home).1.as_deref(), Some("household"));
+    // A token that may act as Gran has the rule play for her.
+    assert_eq!(
+        press(&mut home, &token(&["mia", "gran"]), "For Gran"),
+        Ok(())
+    );
+    assert_eq!(playing(&home).1.as_deref(), Some("gran"));
+}
+
 /// Rules set off by what a token's press causes, not by the press itself, act for the household, as its standing rules
 /// do whoever pressed: a token's press is held only to the rules the press sets off, so an item it plays that a rule
 /// answers by starting a mode starts the mode.
