@@ -345,54 +345,80 @@ fn refused<T: std::fmt::Debug>(answer: Result<T, Error>) -> (ErrorKind, String) 
 
 #[test]
 fn what_a_profile_did_is_seen_only_by_those_who_may_view_its_history() {
-    let mut home = set_up();
+    // The small household, with a series whose progress is a profile's.
+    let document = format!(
+        "{HOUSEHOLD}series:\n  sam:\n    name: Sam\n    recipe: {{ from: {{ source: catalogue, path: sam }} }}\n"
+    );
+    let mut home = household(&document);
+    home.node.use_users(Users::in_memory());
     let node = &mut home.node;
     let member = caller(Who::Member);
     let stranger =
         Caller::user("dan", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
     let guest = caller(Who::Guest);
-    let family = json!({ "profile": "family" });
+    let item = "itm_01hq3v8k2m9x7c4t6b5n0d1f2g";
 
-    // The member permitted the household's profile sees its favourites, its progress and its counters. Favourites are
-    // read, as they are marked, by those who may act as the profile.
-    assert!(node.favourites(&member, &input(family.clone())).is_ok());
+    // The member permitted the household's profile sees its favourites, its progress and its counters, and marks
+    // favourites for it. Favourites are read, as they are marked, by those who may act as the profile.
+    assert!(
+        node.favourites(&member, &input(json!({ "profile": "family" })))
+            .is_ok()
+    );
     assert!(node.explain_rules(&member, &input(json!({}))).is_ok());
-    for other in [&stranger, &guest] {
-        assert_eq!(
-            refused(node.favourites(other, &input(family.clone()))),
-            (ErrorKind::Permission, "profile-not-permitted".into())
-        );
-        // The rules on a station explain the counters of its active profile, the household's here.
-        assert_eq!(
-            refused(node.explain_rules(other, &input(json!({})))),
-            (ErrorKind::Permission, "history-needed".into())
-        );
-    }
-    // The list of a series is what a screen shows; how far a profile got is that profile's.
-    let entries = |caller: &Caller, query: Value| {
-        node.series_entries(caller, &input(query))
-            .map_err(|error| error.reason.unwrap_or_default())
-            .err()
+    let entries = json!({ "series": "sam", "profile": "family" });
+    assert!(node.series_entries(&member, &input(entries)).is_ok());
+    let mark = json!({ "profile": "family", "item": item, "favourite": true });
+    assert_ne!(
+        refused(node.set_favourite(&member, &input(mark))).1,
+        "no-such-profile"
+    );
+
+    // To anyone else the household's profile is as a key that is no profile, in the same words, so that nothing tells
+    // it that the key is a profile (threat model 4.8).
+    let said = |answer: Result<(), Error>, profile: &str| {
+        let error = answer.expect_err("refused");
+        let message = error.message.replace(&format!("'{profile}'"), "'…'");
+        (error.kind, error.reason.unwrap_or_default(), message)
     };
-    assert_ne!(
-        entries(&guest, json!({ "series": "sam" })),
-        Some("history-needed".into())
-    );
-    assert_eq!(
-        entries(&guest, json!({ "series": "sam", "profile": "family" })),
-        Some("history-needed".into())
-    );
-    // A member marks a favourite only for a profile it may act as.
-    let mark =
-        json!({ "profile": "family", "item": "itm_01hq3v8k2m9x7c4t6b5n0d1f2g", "favourite": true });
-    assert_ne!(
-        refused(node.set_favourite(&member, &input(mark.clone()))).1,
-        "profile-not-permitted"
-    );
-    assert_eq!(
-        refused(node.set_favourite(&stranger, &input(mark))),
-        (ErrorKind::Permission, "profile-not-permitted".into())
-    );
+    for other in [&stranger, &guest] {
+        let mut answers = |profile: &str| {
+            let favourites = node.favourites(other, &input(json!({ "profile": profile })));
+            let explained = node.explain_rules(other, &input(json!({ "profile": profile })));
+            let query = json!({ "series": "sam", "profile": profile });
+            let entries = node.series_entries(other, &input(query));
+            let mark = json!({ "profile": profile, "item": item, "favourite": true });
+            let marked = node.set_favourite(other, &input(mark));
+            [
+                said(favourites.map(drop), profile),
+                said(explained.map(drop), profile),
+                said(entries.map(drop), profile),
+                said(marked, profile),
+            ]
+        };
+        let hidden = answers("family");
+        assert_eq!(hidden, answers("no-such-one"));
+        let reasons: Vec<_> = (hidden.iter())
+            .map(|(kind, reason, _)| (*kind, reason.as_str()))
+            .collect();
+        let unknown = (ErrorKind::Validation, "no-such-profile");
+        // A guest, who may not control playback, is refused a mark before the profile is looked at.
+        let mark = match other == &guest {
+            true => (ErrorKind::Permission, "control-needed"),
+            false => unknown,
+        };
+        assert_eq!(reasons, [unknown, unknown, unknown, mark]);
+        // The rules on a station explain the counters of its active profile, the household's here: a call that names
+        // no profile is refused without naming it.
+        let error = node.explain_rules(other, &input(json!({}))).unwrap_err();
+        assert_eq!(
+            (error.kind, error.reason.as_deref()),
+            (ErrorKind::Permission, Some("history-needed"))
+        );
+        assert!(!error.message.contains("family"), "{}", error.message);
+    }
+    // The list of a series is what a screen shows: a guest reads it without a profile.
+    let list = json!({ "series": "sam" });
+    assert!(node.series_entries(&guest, &input(list)).is_ok());
 }
 
 /// The hash of a password, as the identity data keep one: any will do for a user that never signs in here.

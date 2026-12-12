@@ -103,26 +103,29 @@ pub fn permit(
 
 /// Whether `caller` may view the history and statistics of `profile`, as an operation of the permission
 /// [`Permission::ViewProfile`] asks once it has read which profile the call names.
-pub fn may_view(caller: &Caller, profile: &ConfigKey) -> Result<(), Error> {
-    match caller.grants().see_profiles.allows(profile) {
-        true => Ok(()),
-        false => Err(not_permitted(
-            "history-needed",
-            format!("the caller may not view the history of the profile '{profile}'"),
-        )),
-    }
+///
+/// An operation answers a profile its caller may not view, or act as ([`may_act_as`]), exactly as it answers a key that
+/// is no profile, so that no caller learns from it that a key it may not see is a profile (threat model 4.8).
+pub fn may_view(caller: &Caller, profile: &ConfigKey) -> bool {
+    caller.grants().see_profiles.allows(profile)
 }
 
 /// Whether `caller` may act as `profile`: view its history or activate it, as an operation of the permission
-/// [`Permission::ControlProfile`] asks once it has read which profile the call names.
-pub fn may_act_as(caller: &Caller, profile: &ConfigKey) -> Result<(), Error> {
-    match caller.grants().may_act_as(profile) {
-        true => Ok(()),
-        false => Err(not_permitted(
-            "profile-not-permitted",
-            format!("the caller may not act as the profile '{profile}'"),
-        )),
-    }
+/// [`Permission::ControlProfile`] asks once it has read which profile the call names. See [`may_view`] for how a
+/// refusal is answered.
+pub fn may_act_as(caller: &Caller, profile: &ConfigKey) -> bool {
+    caller.grants().may_act_as(profile)
+}
+
+/// The refusal of a call that names no profile and would show its station's active one, which the caller may not view:
+/// it does not name the profile.
+pub fn active_profile_not_viewable(station: &ConfigKey) -> Error {
+    not_permitted(
+        "history-needed",
+        format!(
+            "the caller may not view the history of the profile active on the station '{station}'"
+        ),
+    )
 }
 
 /// Whether `caller` may change the user `name`: administer the node, or be that user, as an operation of the
