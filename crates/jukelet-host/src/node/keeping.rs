@@ -186,8 +186,8 @@ impl Node {
                 if jumped.is_none() {
                     self.log.push(format!(
                         "the household date is {}, more than a day past {last}, the date of the last trim of history, \
-                         beyond the days the node ran since: the node trims by it once the clock has kept to it for an \
-                         hour",
+                         beyond the days the node ran since: the node trims by it once the clock has kept to it for a \
+                         day of running",
                         now.date
                     ));
                 }

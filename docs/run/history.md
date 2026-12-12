@@ -69,7 +69,8 @@ and the node makes no totals yet. The history of a profile taken out of the
 configuration is erased the same way, until nothing is left of it.
 
 When the date has moved on by more than a day since the node last erased, and the node did not run all that time, as
-after a clock that jumped ahead, the node erases nothing until the clock has kept to that date for an hour.
+after a clock that jumped ahead, the node erases nothing until the clock has kept to that date for a day of running. A
+node that was off for longer, as for a month, so erases a day after it starts.
 
 ## Deleting it
 
