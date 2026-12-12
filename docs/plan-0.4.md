@@ -79,6 +79,17 @@ holds. "Built first" means it was built before the owner decided and confirmed a
   albums, top tracks and a search in the combination the configuration names. Built: `core.on-enter`, `core.sort`
   and `core.next` apply to the type `artist`, and `core.on-enter` takes `play-and-list`. Open: the sections of an
   artist's list (P7, P18); a new app does not get an artist's top tracks (A1).
+  Tried on the household's node on 2026-12-12 (a virtual surface, the Spotify source, a node started minutes
+  before): a press on an artist with hundreds of releases was refused after 30 s. Opening the screen of 29 artists
+  had taken about 20 of the plugin's 30 requests of a window to describe them, and the press needed the artist, its
+  albums and the tracks of 10 albums before the first sound. Since then a press asks for its albums only until they
+  hold ten tracks, and the others follow while it plays. Not tried again on the node yet.
+  Measured the same night with the household's app, signed in apart from the node, from one machine: windows of
+  30 s with 30, 35 and so on to 90 requests (an artist, its albums, an album's tracks and a search in turn, sent one
+  after another, which took 7 to 20 s), then 90 four more times, about 1150 requests in 9 minutes. Every answer was
+  200: the service's limit for this app was 90 a window or more that night, and where it is was not found. The
+  quota of the developer account, which is counted apart, was not looked at. The owner chose 60 for D176, a third
+  under what passed, as the limit may move and a 429 silences every room.
 - **ADR 0038** (D224) is proposed, for the owner to accept.
 - **ADR 0039** (D241) is proposed, for the owner to accept.
 - **D242**: the hosts the relay page returns a browser to: an IP address of a loopback, private or link-local range,
@@ -111,7 +122,7 @@ holds. "Built first" means it was built before the owner decided and confirmed a
 | D173 | The redirect address while there is no relay page (the service takes HTTPS, or HTTP to a loopback address) | `http://127.0.0.1:8721/jukelet` (`sign_in::REDIRECT`): nothing listens there; the listener pastes the address the browser kept | B2 | owner, 2026-12-05; built first |
 | D174 | Which scopes a sign-in asks for, once | Playback state read and changed, playback position, library read and changed, follows read and changed, private and collaborative playlists read. Not e-mail, subscription or changing playlists | B2 | owner, 2026-12-05; built first |
 | D175 | When a sign-in is said to end (the service says "6 months" and gives no date) | 180 days from the sign-in, said to end soon 21 days before; the tokens are used after that until the service refuses them | B2 | owner, 2026-12-05; built first |
-| D176 | How many requests the plugin sends of its own accord (the service publishes no limit, only a window of 30 s) | Ceilings for one app over 30 s: 30 in all, exploration under 20, background (the descriptions the host asks for by itself) under 15, so that five stay for the lists presses open. Over a ceiling a request waits in the plugin, answered `timeout` (D172); the worker asks the most urgent first (marks, then lists and searches, then descriptions, up to 32 waiting). With a Connect output the classes join D3's in one order (section 4, "D176 and D3") | C1 | owner, 2026-12-05 and 2026-12-07; built. The numbers are a first guess, to be set from the household's use |
+| D176 | How many requests the plugin sends of its own accord (the service publishes no limit, only a window of 30 s) | Ceilings for one app over 30 s: 30 in all, exploration under 20, background (the descriptions the host asks for by itself) under 15, so that five stay for the lists presses open. Over a ceiling a request waits in the plugin, answered `timeout` (D172); the worker asks the most urgent first (marks, then lists and searches, then descriptions, up to 32 waiting). With a Connect output the classes join D3's in one order (section 4, "D176 and D3") | C1 | owner, 2026-12-05 and 2026-12-07; built. The numbers were a first guess, to be set from the household's use: set on 2026-12-12 to 60 in all, exploration under 40 and background under 35, by the owner after the measurement in "Open", E1 |
 | D177 | Audiobooks: no kind in the contract, and the account's market is not known | An audiobook is described as an album and a chapter as a numbered track; the shelf "Audiobooks" only when the configuration says so | C1 | owner, 2026-12-05; built first |
 | D178 | A playlist that holds a track many times, while the contract lists an item once | The plugin reads the entries before a page again when it forgot them (a request for every 50, `timeout` meanwhile), so a listing never repeats | C1 | owner, 2026-12-05; built first. A playlist edited between two pages may still list a track twice or miss one |
 | D179 | What a source's row of the compatibility matrix is made from (F-OUT-5) | The forms of the items the node knows of the source; no declaration in the contract, so a source with no known item has `unknown`. A declaration (`source.offers()`) when the panel needs one (0.5) | D1 | owner, 2026-12-05; built first |
