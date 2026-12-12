@@ -39,3 +39,7 @@ Sonos and other network speakers fetch these files from the node: start the node
 - A file that is moved or renamed is a new item: tiles that named the old path show ⚠, and what was listened to
   stays with the old path.
 - A missing drive or share makes its tiles show ⚠ until it is back.
+- Jukelet waits up to five seconds for the folder to answer. A folder that takes longer, as a large one read for the
+  first time from a memory card, a USB disk that is spinning up or a network share, makes Jukelet set the source
+  aside: its items are unavailable until it is started again, a second later at first, and it shows under
+  [Needs attention](../use/needs-attention.md).
