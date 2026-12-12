@@ -1016,8 +1016,9 @@ export interface components {
             "default-output": string;
             /**
              * @description The plugin instances that failed and do not run now (F-PLG-4): those the node makes anew after a wait and
-             *     those it gave up on, sources first, then outputs, then surfaces, each in the order of its name. While an
-             *     instance is here, the items of a source are unavailable and the devices of an output or a surface count as gone.
+             *     those it gave up on, sources first, then outputs, then surfaces, then integrations, each in the order of its
+             *     name. While an instance is here, the items of a source are unavailable, the devices of an output or a surface
+             *     count as gone, and an integration is told nothing.
              * @default []
              */
             failed: components["schemas"]["FailedInstance"][];
@@ -1191,13 +1192,13 @@ export interface components {
             failures: number;
             kind: components["schemas"]["InstanceKind"];
             /**
-             * @description How the configuration names it: a source or an output by its key, a surface by its place among its station's
-             *     surfaces, as `virtual-surface/1`.
+             * @description How the configuration names it: a source, an output or an integration by its key, a surface by its place among
+             *     its station's surfaces, as `virtual-surface/1`.
              */
             name: string;
             /** @description Its plugin, as the configuration names it. */
             plugin: string;
-            /** @description The station whose surface it is; none for a source or an output. */
+            /** @description The station whose surface it is; none for a source, an output or an integration. */
             station?: string | null;
         };
         /** @description A favourite of a profile. */
