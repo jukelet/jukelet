@@ -753,6 +753,115 @@ fn a_press_during_the_fade_of_a_sleep_timer_ends_it() {
     assert!(!stopped(&go_by(&mut core, 10_000)));
 }
 
+/// The stop of a sleep timer that comes while another fade goes on joins that fade, which carries on: a call that ends
+/// it lets the sleep timer count again from the call, whether the fade was begun by a stop at a time of day, by a
+/// timer from its start, or by the other form of a sleep timer.
+#[test]
+fn a_call_ending_a_fade_that_a_sleep_timer_joined_lets_it_count_again() {
+    // A stop at 12:20 fades over five minutes; the rule of inactivity comes 10 s into it.
+    let mut rules = sleep_after_inactivity();
+    rules["bedtime"] = json!({
+        "scope": "household",
+        "when": { "time": "12:20" },
+        "then": [ { "do": "playback.stop", "with": { "fade": "5m" } } ]
+    });
+    for (call, input) in calls() {
+        let mut core = start(&calling(rules.clone()));
+        playing(&mut core, WOLF_KEY);
+        quiet(&mut core, 9 * 60_000 + 50_000);
+        let outputs = clock(&mut core, NOON + 20 * 60_000, true);
+        assert_eq!(fired(&outputs), ["bedtime"], "{call}: {outputs:?}");
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+        let outputs = go_by(&mut core, 10_000);
+        assert_eq!(fired(&outputs), ["sleep"], "{call}: {outputs:?}");
+        assert!(
+            !fade_started(&outputs),
+            "one fade goes on: {call}: {outputs:?}"
+        );
+        let outputs = core.step(input);
+        assert!(fade_cancelled(&outputs), "{call}: {outputs:?}");
+        answer(&mut core, &outputs);
+        let outputs = quiet(&mut core, 10 * 60_000 - 1_000);
+        assert!(
+            !fade_started(&outputs) && !stopped(&outputs),
+            "{call}: {outputs:?}"
+        );
+        let outputs = quiet(&mut core, 1_000);
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+    }
+
+    // A timer from its start fades from 12:09 over five minutes; the timer from the last press runs out at 12:10.
+    let rules = json!({
+        "sleep": {
+            "scope": "household",
+            "when": { "press": "home/wolf" },
+            "then": [
+                {
+                    "do": "playback.stop",
+                    "with": { "timer": "bedtime", "after": "9m", "fade": "5m" }
+                },
+                {
+                    "do": "playback.stop",
+                    "with": { "after": "10m", "from": "last-press", "fade": "10s" }
+                }
+            ]
+        }
+    });
+    for (call, input) in calls() {
+        let mut core = start(&calling(rules.clone()));
+        playing(&mut core, WOLF_KEY);
+        assert!(fade_started(&clock(&mut core, NOON + 9 * 60_000, true)));
+        go_by(&mut core, 2_000);
+        let outputs = clock(&mut core, NOON + 10 * 60_000, true);
+        assert!(
+            !fade_started(&outputs),
+            "one fade goes on: {call}: {outputs:?}"
+        );
+        let outputs = core.step(input);
+        assert!(fade_cancelled(&outputs), "{call}: {outputs:?}");
+        assert_eq!(
+            timer_started(&outputs),
+            Some(NOON + 20 * 60_000),
+            "{call}: {outputs:?}"
+        );
+        answer(&mut core, &outputs);
+        let outputs = clock(&mut core, NOON + 20 * 60_000, true);
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+    }
+
+    // The fade of the rule of inactivity goes on when the timer from the last press runs out: a call lets both count
+    // again.
+    let mut rules = sleep_after_inactivity();
+    rules["sleep"]["then"][0]["with"]["fade"] = json!("1m");
+    rules["timer"] = sleep_from_the_last_press()["sleep"].clone();
+    for (call, input) in calls() {
+        let mut core = start(&calling(rules.clone()));
+        playing(&mut core, WOLF_KEY);
+        assert!(fade_started(&quiet(&mut core, 10 * 60_000)), "{call}");
+        go_by(&mut core, 2_000);
+        let outputs = clock(&mut core, NOON + 10 * 60_000, true);
+        assert!(
+            !fade_started(&outputs),
+            "one fade goes on: {call}: {outputs:?}"
+        );
+        let outputs = core.step(input);
+        assert!(fade_cancelled(&outputs), "{call}: {outputs:?}");
+        assert_eq!(
+            timer_started(&outputs),
+            Some(NOON + 20 * 60_000),
+            "{call}: {outputs:?}"
+        );
+        answer(&mut core, &outputs);
+        let outputs = quiet(&mut core, 10 * 60_000 - 1_000);
+        assert!(
+            !fade_started(&outputs) && !stopped(&outputs),
+            "{call}: {outputs:?}"
+        );
+        let outputs = quiet(&mut core, 1_000);
+        assert!(fade_started(&outputs), "{call}: {outputs:?}");
+    }
+}
+
 /// A call that ends the fade of a rule of inactivity lets only that rule count again: another rule of inactivity of
 /// the station counts on from the last press.
 #[test]
