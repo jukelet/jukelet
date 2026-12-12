@@ -1381,7 +1381,7 @@
       },
       "Favourites": {
         "additionalProperties": false,
-        "description": "`profile.favourites`: the favourites of a profile, the one it marked last first. They are read, as they are marked,\nby a caller that may act as the profile: one that may view its history, or the owner of a private profile, who may\nactivate it.",
+        "description": "`profile.favourites`: the favourites of a profile, the one it marked last first. They are read by whoever may mark\nthem, with the same permission: a caller that may control playback and act as the profile, as one that may view its\nhistory, or the owner of a private profile, who may activate it.",
         "properties": {
           "profile": {
             "type": "string"
@@ -6583,7 +6583,7 @@
     },
     "/api/v1/queries/profile.favourites": {
       "get": {
-        "description": "Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.",
+        "description": "Who may call it: A caller that may control playback, for a profile whose history it may view or a private profile it may activate.",
         "operationId": "profile.favourites",
         "parameters": [
           {
@@ -6643,7 +6643,7 @@
           }
         ],
         "summary": "`profile.favourites`: the favourites of a profile, the one it marked last first",
-        "x-permission": "view-profile"
+        "x-permission": "control-profile"
       }
     },
     "/api/v1/queries/rules.explain": {

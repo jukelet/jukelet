@@ -653,7 +653,7 @@ export interface paths {
         };
         /**
          * `profile.favourites`: the favourites of a profile, the one it marked last first
-         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         * @description Who may call it: A caller that may control playback, for a profile whose history it may view or a private profile it may activate.
          */
         get: operations["profile.favourites"];
         put?: never;
@@ -1425,9 +1425,9 @@ export interface components {
             profile: string;
         };
         /**
-         * @description `profile.favourites`: the favourites of a profile, the one it marked last first. They are read, as they are marked,
-         *     by a caller that may act as the profile: one that may view its history, or the owner of a private profile, who may
-         *     activate it.
+         * @description `profile.favourites`: the favourites of a profile, the one it marked last first. They are read by whoever may mark
+         *     them, with the same permission: a caller that may control playback and act as the profile, as one that may view its
+         *     history, or the owner of a private profile, who may activate it.
          */
         Favourites: {
             profile: string;

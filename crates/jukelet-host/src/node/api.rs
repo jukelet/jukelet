@@ -206,9 +206,9 @@ impl Node {
         Ok(())
     }
 
-    /// `profile.favourites`: the favourites of a profile, the one it marked last first (F-ACT-14). They are read, as
-    /// they are marked, by a caller that may act as the profile: one that may view its history, or the owner of a
-    /// private profile, who may activate it.
+    /// `profile.favourites`: the favourites of a profile, the one it marked last first (F-ACT-14). They are read by
+    /// whoever may mark them, as their permission says: a caller that may control playback and act as the profile, as
+    /// one that may view its history, or the owner of a private profile, who may activate it.
     pub fn favourites(&self, caller: &Caller, query: &Favourites) -> Result<FavouriteList, Error> {
         crate::permissions::check::<Favourites>(caller, None)?;
         let seen = crate::permissions::may_act_as(caller, &query.profile);
