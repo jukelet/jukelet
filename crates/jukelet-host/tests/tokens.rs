@@ -918,10 +918,19 @@ rules:
     assert_eq!(refused.reason.as_deref(), Some("confirmation-needed"));
     assert_eq!(home.node.run_scene(&token, &run("prepare")), Ok(()));
     assert_eq!(mode(&home), None);
-    // The timer runs out: its rule sends the request and starts the mode, for the household.
+    // The timer runs out: its rule sends the request and starts the mode, for the household. The request goes to a
+    // port of this machine where nothing answers, and what came of it says it was sent.
     ms.fetch_add(5_000, Ordering::Relaxed);
     home.node.advance(std::time::Duration::from_secs(120));
-    home.tick();
+    let mut events = home.tick();
+    home.node
+        .wait_for_requests(std::time::Duration::from_secs(10));
+    events.extend(home.node.take_events());
+    let sent = (events.iter()).any(|event| {
+        matches!(event, jukelet_core::Event::HttpRequestDone { rule: Some(rule), request, .. }
+            if rule.to_string() == "heat" && request.to_string() == "heating")
+    });
+    assert!(sent, "{events:?}");
     assert_eq!(mode(&home).as_deref(), Some("evening"));
 }
 
