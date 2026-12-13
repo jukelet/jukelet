@@ -394,8 +394,8 @@ Rules for packs:
   (threat model 4.6).
 - Import shows: missing plugins, unavailable items per account, the profiles it will be attached to, and elements
   unsupported on this node's capabilities (NF-PLAT-6). Nothing is applied before the administrator confirms.
-- An update replaces the pack's layer. Local changes are overrides in `managed` and stay; the difference of the
-  effective configuration is shown first, including overrides that no longer match.
+- An update replaces the pack's layer. Local changes are overrides in the household's documents and stay (ADR 0044);
+  the difference of the effective configuration is shown first, including overrides that no longer match.
 - Sharing by URL is a download of the archive with a checksum; the community catalogue is [arch].
 
 As built, a pack is read and checked as "Packs as built" in section 10 says, which corrects this draft where it met the
@@ -606,11 +606,11 @@ What the first meeting with a YAML reader (`serde-saphyr` 2.2.0, 2026-11-29) set
   (ADR 0005); `icon: {}` is refused. The draft did not say what a file is relative to or what happens when it cannot
   be read. As built, and decided by the owner on 2026-12-01 (`plan-0.1.md`, section 1, D11):
   - A file is named by its path relative to the folder of the configuration: the folder `jukeletd run` reads, or the
-    folder of the one file it reads; also when the managed layer writes it. Folders are separated by `/`. Refused at
-    the line that writes it: an absolute path, `..`, an empty folder name (`tiles//a.png`), `\` and `:`, an address
-    such as `https://…` (remote pictures are not read yet), and a name that does not end in `.png`, `.jpg` or `.jpeg`
-    (SVG is not read yet). A link inside the folder that leads out of it is not followed; that is found when the
-    file is read.
+    folder of the one file it reads; also when the node writes it into the documents (ADR 0044). Folders are separated
+    by `/`. Refused at the line that writes it: an absolute path, `..`, an empty folder name (`tiles//a.png`), `\` and
+    `:`, an address such as `https://…` (remote pictures are not read yet), and a name that does not end in `.png`,
+    `.jpg` or `.jpeg` (SVG is not read yet). A link inside the folder that leads out of it is not followed; that is
+    found when the file is read.
   - A file is PNG or JPEG, which its first bytes tell, whatever its name says; of at most 8 MiB, 4096 pixels a side
     and 16 megapixels; of an animated PNG the first frame is shown, and the orientation a camera writes into a JPEG is
     not applied. A file that is not there, cannot be read, is of another kind, too large or broken does not make the
@@ -1312,6 +1312,9 @@ profiles:
   F-STAT-2), for the profiles whose history is kept and that do not say `statistics: false`. Without history there are
   no statistics, whatever `statistics` says; it is not refused, so that one layer can switch history off without
   touching the statistics another one switched on.
+- `household.configuration-history` (a boolean, on without it) is another history: the steps of the configuration's
+  changes, kept beside the household's documents so that a change can be looked at and taken back (F-CFG-3,
+  ADR 0044). `false` keeps none on disk; "Layers as built" says what changes then. It is not switched by `history`.
 - A profile without history keeps its progress, the counters of its limits and its favourites all the same (C-06):
   where it left each item, which it finished and where it is in a series. Only the record of what it listened to, and
   the statistics made of it, are not kept.
@@ -1726,13 +1729,13 @@ profiles:
 - The item is pinned to a screen of the library that the profile has: its `home` and the screens of its `screens`.
   With one such screen it is pinned there at once; with several, `@pin-to/<item id>` shows them, each a key named
   as its screen, the home first and the others by their keys. A profile without `screens` is offered its home alone.
-- A pin is a change of the managed layer (ADR 0005), as one made through the API: the placement
+- A pin is a change of the household's documents (ADR 0044), as one made through the API: the placement
   `screens.<screen>.placements.pinned-<item id without "itm_">` with `order` and `item: { source, path }`, and neither
   a label nor an icon, so the tile shows what the item's source and the overrides of `items` give it. The order is
   that of the screen's last placement and 10 (`new-placement: end`, the one rule of F-SCR-4 that is built), and 10 on
-  an empty screen. The household's own files are not touched; the placement is listed among what the managed layer
-  overrides, and dropping it there (the API's `config.change`) takes the tile away again. There is no undo on the
-  device.
+  an empty screen. The placement is written into the document that holds the screen, and is a step of the
+  configuration's history of the kind `node`, which `config.revert` takes back, as does dropping the placement with
+  `config.change`. There is no undo on the device.
 - After the pin the surface is back on the list, and the station says where the item went (the message `pinned`, of
   the kind `pinned`, with the screen's name) in the language and the voice of the profile, if it has a voice.
 - A press that would pin is refused, with its key marked, where:
@@ -1741,8 +1744,9 @@ profiles:
     likewise counted from every placement of the screen, seen or not;
   - the profile may no longer pin, or no longer has the screen that was chosen, because the configuration changed
     while the menu or the choice was open: both are asked again at the press;
-  - the change of the configuration is not made: the node keeps no managed layer, or the document with the placement
-    is not valid, as on a screen with a fixed layout that has no key left for one more placement. The log says why.
+  - the change of the configuration is not made: the node cannot write the configuration's folder or its history, or the
+    configuration with the placement is not valid, as on a screen with a fixed layout that has no key left for one more
+    placement. The log says why.
 - While a pin is being placed, a further press on 📌 or on a screen to pin to is left.
 - Not yet: the other placement rules, a menu on the entries of a series, and pinning from the WebUI or through MCP.
 
@@ -2587,9 +2591,10 @@ integrations:
 
 ### Layers as built
 
-Since milestone 0.1 (2026-11-30) a configuration is read as the layers `defaults`, `files` and `managed`
-(ADR 0005), and since milestone 0.6 (row B2 of `plan-0.6.md`, 2026-12-12) with `packs` between `defaults` and `files`,
-as "Packs as built" says; `subscription` is not built.
+Since milestone 0.1 (2026-11-30) a configuration is read as layers (ADR 0005), since milestone 0.6 (row B2 of
+`plan-0.6.md`, 2026-12-12) with `packs` between `defaults` and `files`, as "Packs as built" says. Since ADR 0044
+(2026-12-13) the layer `managed` is gone, and the layers are `defaults`, `packs` and `files`; `subscription` is not
+built.
 
 - `defaults` is one document inside the program (`crates/jukelet-host/src/config/defaults.yaml`); it says its schema and
   nothing else yet.
@@ -2601,13 +2606,38 @@ as "Packs as built" says; `subscription` is not built.
   config` names with `--packs <folder>`. ADR 0005 writes a layer `packs/<namespace>` for each pack; their keys are in
   their own namespaces and cannot meet, so they are one layer of the merge here, and two documents of two packs never
   define one entity (D364).
-- `managed` is one file: `managed.yaml` in the folder that `jukeletd run --state <folder>` names (ADR 0028),
-  or the file that `--managed <file>` names. It need not exist. The node writes it when the configuration is changed
-  through the API (`config.change`): the edits are made in the document, the layers with it are validated as a whole,
-  the node applies the result, and only then is the document written, whole and in one step. Without a place for it the
-  node refuses such changes. The document is YAML with maps in block style and every other value as JSON; it starts with
-  a comment that says what it is. A person may edit it, and what they write is kept by the next change, apart from
-  comments.
+- A change through the API (`config.change`), the panel's and an assistant's among them, is written into the
+  household's documents in place (ADR 0044): an edit changes the text of the value it names, and every other line,
+  comment and blank line stays as it was. A value is changed in the document that says it. An entity that no document
+  of the household's has yet goes into the document that holds the other entities of its section, if exactly one does,
+  and otherwise into `<section>.yaml` at the top of the configuration's folder, made if it is missing; a configuration
+  of one file takes everything. A removal of what only a pack or the defaults say is written as the marker
+  `{ $remove: true }`. A new value is written plain where it reads back as the same text, and as JSON otherwise. The
+  edits are made, the layers with them are validated as a whole, the node applies the result, and only then are the
+  documents written, each whole, in place of the old one with its permissions; a change the node refuses leaves the
+  documents as they were.
+- Each change is a step of the configuration's history, a journal in the folder `.jukelet` of the configuration's
+  folder, or of the folder of its one file, which the reader of the documents passes over as every name with a dot.
+  `.jukelet/history/<step>.patch` holds a step: a few lines that say who made it, when, how (`start`, `change`,
+  `file`, `node`, `undo`, `revert`, `restore`), in which editing session and why, a blank line, then a unified diff of
+  each document it touched, with paths relative to the configuration's folder, which `patch -p1` and `git apply` read.
+  `.jukelet/last/` holds the documents as the last step left them. A step is written as begun, then the documents,
+  then `last/`, then the step is marked done; a step a power cut cut off is finished or undone when the node starts.
+  A person's edit of a document is told from `last/` and recorded as a step of the kind `file` once the node runs it,
+  and at the start for an edit made while the node was stopped. The API lists the steps (`config.history`), undoes the
+  caller's last step, of an editing session if it names one (`config.undo`), takes one step back (`config.revert`),
+  puts the documents back as they were before a step (`config.restore`) and deletes the history
+  (`config.history-delete`), as [the API's reference](reference/api.md) says.
+- With `household.configuration-history: false` ("History as built") the journal holds a step only while it is
+  written, and the node remembers the last 100 steps made since it started, which `config.undo` takes back;
+  `config.revert` and `config.restore` are refused. Switching it off is the last step recorded;
+  switching it on again starts the history anew, with a step of the kind `start`.
+- The node must be able to write the configuration's folder. Where it cannot, it runs what the documents say, says
+  so in its log, and refuses changes through the API until it can.
+- `jukeletd run --managed <file>`, and without it `managed.yaml` in the state folder, is read only to bring in what an
+  earlier version kept in the layer `managed`: at the start, what it says is written into the documents as one step of
+  the kind `node`, and the file is removed. Where that cannot be done, the file stays and is brought in at a later
+  start, and what it says is not applied until then. `jukelet config` and `jukelet pack import` have no `--managed`.
 - Every document says `schema: 1`, also one that only overrides. A document that is empty or is not a map is refused.
 - The merge follows the table in section 1. Free-form `settings` of a plugin instance are a map like any other and merge
   by key; a list in them is replaced.
@@ -2634,14 +2664,14 @@ as "Packs as built" says; `subscription` is not built.
   only `true` and `false` are booleans (YAML 1.2); `yes`, `no`, `on` and `off` are text.
 - A key of a map is always text, so a screen may be called `1`; a reference to it is a value and is written `home: "1"`.
   The message for `home: 1` is the general one about a wrong type and does not say to quote.
-- A managed file that lies among the documents of the `files` layer is refused, because it would be read as both layers,
-  and so is a folder of packs there.
+- A folder of packs that lies among the documents of the `files` layer is refused, because it would be read as both
+  layers.
     A folder below the configuration folder that the program is not allowed to read is passed over, as a volume's own
   `lost+found` is (the owner's choice, 2026-11-30); `jukeletd run` names it when it starts and `jukelet config check`,
   `show` and `diff` when they read, because a document in it is not part of the configuration. Any other failure to read
   a folder is an error, and the configuration folder itself must be readable. A folder that turns unreadable while a
   node runs takes nothing out of the running configuration: the node reports it and keeps what it runs.
-- While `jukeletd run` runs, it reads the documents of both layers again twice a second and applies a change within
+- While `jukeletd run` runs, it reads the documents again twice a second and applies a change within
   about a second of the last write, as a whole or not at all (S-25). An edit that does not validate is written to the
   program's log with the document, the line and the reason. One that validates and that the node cannot apply, because
   it names a plugin the program does not have or a device that cannot be opened, is written with the instance and the
@@ -2649,13 +2679,14 @@ as "Packs as built" says; `subscription` is not built.
   document that is saved while it is half written is waited for: a change counts when two looks in a row read the same.
   Documents that appear or disappear are changes like any other, and are noticed later than an edit, within about ten
   seconds: the folder is walked at every twentieth look, because it may hold much besides documents.
-- `jukeletd run` names the managed file when it starts and says when it is not there, so that a mistyped path does not
-  pass for a household that changed nothing.
+- `jukeletd run` says when it starts that changes are written into the documents, and names the folder of their
+  history.
 - The program `jukelet` reads the same documents without a node: `jukelet config check` validates them, `jukelet config
   show` prints the effective configuration (as JSON, which is a document of this schema; `--origins` gives the layer,
-  document and line of each value), and `jukelet config diff` lists the overrides of the managed file. An override is
-  one value: where maps merge, each value inside them is listed by itself, a list is one value, and a removal marker is
-  listed as what it removes.
+  document and line of each value), and `jukelet config diff` lists what the household's documents override of the packs
+  and the defaults; what only the household says is no override and is not listed. An override is one value: where maps
+  merge, each value inside them is listed by itself, a list is one value, and a removal marker is listed as what it
+  removes.
 - A mistake of shape (an unknown key, a wrong type, a missing field) is found in the merged document, so its text now
   comes from `serde` and carries the keys that lead to it: `home.yaml:21:5: profiles.family.colour: unknown field …`.
   The path is found with `serde_path_to_error` 0.1.20 (MIT OR Apache-2.0, checked on 2026-11-30), which the build
@@ -2771,15 +2802,15 @@ The layer `packs`:
   of packs, a file or a link, is passed over too, as no pack. The node says in its log, when it starts and whenever the
   files change, what it left out and why, with the file and the line in the pack (D361). `jukelet config check`
   reports the same as problems, and exits with 1: "a node would leave out the pack 'broken' and run the rest".
-- What the layer `managed` says of an entity in the namespace of a pack that is left out, in any section, is left out
-  with the pack: `screens.broken/stories`, which a change of the pack's tile in the panel writes, is not applied, and
-  the pack's notice names it with its line. The file is not touched, and the change is applied again once the pack
-  passes its checks. A household's own entity that names one of the pack's, in either layer, is not left out.
-- A household's document that names what a pack left out defines, as `home: broken/stories`, or that overrides it in
-  the layer `files`, is a problem as one that names what is not there is, and says which pack is left out; it refuses
-  the configuration, so a node does not start with it, or runs on as it was when the files change. Leaving out the
-  household's profile, placement or rule instead would change what the household wrote in ways the program does not
-  choose for it.
+- What the household's documents say of an entity in the namespace of a pack that is left out, in any section, is left
+  out with the pack: `screens.broken/stories`, which a change of the pack's tile in the panel writes, is not applied,
+  and the pack's notice names it with its line. The documents are not touched, and what they say is applied again once
+  the pack passes its checks (until ADR 0044 this held for the layer `managed` only). A household's own entity that
+  names one of the pack's is not left out.
+- A household's document that names what a pack left out defines, as `home: broken/stories`, is a problem as one that
+  names what is not there is, and says which pack is left out; it refuses the configuration, so a node does not start
+  with it, or runs on as it was when the files change. Leaving out the household's profile, placement or rule instead
+  would change what the household wrote in ways the program does not choose for it.
 - A pack that ran and is left out on a change leaves as a removed entity does: its screens leave the surfaces, its
   mode, where it was active, ends, and does not start again when the pack is back. A timer it started is the
   station's and runs on: a sleep timer stops playback at its time.
@@ -2795,7 +2826,7 @@ The layer `packs`:
 - An item or a container of a pack plays from a source of the household's: where the pack writes a plugin in `source`,
   the layer writes the key of the household's source of that plugin. It is the source the household names in
   `packs.<id>.sources.<plugin>`, or else the household's only source of the plugin (D304, D368). The section `packs` is
-  the household's, written in its files or in the managed layer, which wins value by value as everywhere (D369):
+  the household's, written in its files, by hand or through the panel (D369):
 
   ```yaml
   packs:
@@ -2816,7 +2847,7 @@ The layer `packs`:
   noted in the same way, and refuses nothing. An item is the same item from every source of its plugin (ADR 0020), so
   where a story was left is kept when the pack plays from another source, and what plays when a pack leaves goes on to
   its end.
-- The household's files and the managed layer are above the packs and override what a pack says, value by value, as
+- The household's files are above the packs and override what a pack says, value by value, as
   they override the defaults: `screens: { classic-tales/stories: { name: Bajki } }` renames the pack's screen.
 - `jukelet config show --origins` names a pack's file and line for what it says, found as the pack writes it, without
   the namespace; so does a problem of the merged configuration that is in a pack's document.
@@ -2830,7 +2861,7 @@ The import (row B4), `jukelet pack import <folder> <configuration> --state <fold
 - Before anything is written it shows what the pack is (id, version, name, authors, licence, what it brings); for each
   plugin it requires, the household's source it would play from and every `path` and `uri` it names there; the
   capabilities it asks for; what to look at before importing it; which profiles would show its screens, and what each
-  `--attach` adds; and whether a node would run it, read with the household's files, the managed layer and the packs
+  `--attach` adds; and whether a node would run it, read with the household's files and the packs
   there, the pack in its place, as the node reads them, or the problems for which the node would leave it out. A pack
   that a node would leave out is not imported, and one that is in the folder of packs already is not replaced: an update
   is row B6. `--dry-run` shows the preview and writes nothing, and its exit code says whether the pack would be
@@ -2844,31 +2875,33 @@ The import (row B4), `jukelet pack import <folder> <configuration> --state <fold
   HTTP actions, webhooks or pictures by address to list: they are refused or not in the schema. The versions of the
   plugins and the capabilities that the manifest names are listed and not compared: no node says yet which it has.
   Decision D475, put to the owner, built as recommended.
-- It never writes the managed file (D474, put to the owner, built as recommended). A node that runs holds the lock of
-  its state folder, `state.lock`, which the import tries to take: where it is taken, a node runs, and a source chosen
-  with `--source <plugin>=<source>` and the profiles attached with `--attach <profile>` go to it as one `config.change`
-  at `--node` (default `127.0.0.1:7878`), which the node takes whole or not at all and writes to `packs.<id>.sources`
-  and `profiles.<profile>.screens` in its managed layer, with the audit trail. It goes once the pack is in place, as the
-  node checks a change with the packs on disk and a profile's list may name only screens that are there; where the node
+- It never writes the household's documents (D474, put to the owner, built as recommended; since ADR 0044 the node
+  writes the change into the documents, as before into its managed file). A node that runs holds the lock of its state
+  folder, `state.lock`, which the import tries to take: where it is taken, a node runs, and a source chosen with
+  `--source <plugin>=<source>` and the profiles attached with `--attach <profile>` go to it as one `config.change` at
+  `--node` (default `127.0.0.1:7878`), which the node takes whole or not at all and writes to `packs.<id>.sources` and
+  `profiles.<profile>.screens` in the household's documents, as one step of the configuration's history with the
+  description "the pack '<id>' imported", and with the audit trail. It goes once the pack is in place, as the node
+  checks a change with the packs on disk and a profile's list may name only screens that are there; where the node
   refuses it, the pack is taken out again the way it came in, through `.import-<id>`; where no answer comes, the pack
   stays, as the node may have taken the change before its answer was lost, and the import says that it cannot tell. Once
-  the node took it, the managed file of the state folder must hold the change: a node at `--node` that runs on another
-  folder keeps it in its own, and the pack is taken out again, as the API does not say which folder a node runs on; that
-  node keeps what it took, so `--node` names the node of the state folder and no other, until a node can say which
-  folder it runs on before the change is sent. Until the change comes, a node may read the pack and leave it out for
-  want of a source, which its log says, and the node says what the change makes of the pack when it applies it. Where
-  the lock is taken and no node answers at `--node` (`node.overview`), the import is refused, as a restore of a backup
-  holds the lock too. Where the lock is free, or there is no `state.lock` as no node ran yet, no node runs, and
-  `--source` and an `--attach` that changes a profile are refused, as only a node writes its managed file. Whether a
-  node runs is asked before the question and again after it, as a node may have started or stopped meanwhile. The import
-  takes no lock of the state folder and makes no `state.lock`: a node that starts while it copies reads the pack once it
-  is in place, as no node reads a name in the folder of packs that starts with a dot, `.import.lock` and `.import-<id>`
-  among them. Where the system cannot lock the file, the import is refused, as whether a node runs cannot be told. A
-  pack in place that is the one imported file for file, as an import stopped before it gave the node the change leaves
-  it, is not copied again, and the import goes on to the change; where the node refuses it, that pack stays, as this
-  import did not put it there. The other option was for the import to write the managed file itself under the lock,
-  refused while a node runs: two programs would write one file, and the change would not be in the audit trail. The
-  folder of packs is written by imports only.
+  the node took it, the configuration the import names must hold the change: a node at `--node` that runs on other
+  documents writes it into its own, and the pack is taken out again, as the API does not say which folder a node runs
+  on; that node keeps what it took, so `--node` names the node of the state folder and no other, until a node can say
+  which folder it runs on before the change is sent. Until the change comes, a node may read the pack and leave it out
+  for want of a source, which its log says, and the node says what the change makes of the pack when it applies it.
+  Where the lock is taken and no node answers at `--node` (`node.overview`), the import is refused, as a restore of a
+  backup holds the lock too. Where the lock is free, or there is no `state.lock` as no node ran yet, no node runs, and
+  `--source` and an `--attach` that changes a profile are refused, as only a node writes the household's documents.
+  Whether a node runs is asked before the question and again after it, as a node may have started or stopped meanwhile.
+  The import takes no lock of the state folder and makes no `state.lock`: a node that starts while it copies reads the
+  pack once it is in place, as no node reads a name in the folder of packs that starts with a dot, `.import.lock` and
+  `.import-<id>` among them. Where the system cannot lock the file, the import is refused, as whether a node runs cannot
+  be told. A pack in place that is the one imported file for file, as an import stopped before it gave the node the
+  change leaves it, is not copied again, and the import goes on to the change; where the node refuses it, that pack
+  stays, as this import did not put it there. The other option was for the import to write the file itself under the
+  lock, refused while a node runs: two programs would write one file, and the change would not be in the audit trail.
+  The folder of packs is written by imports only.
 - The copy (D477, put to the owner, built as recommended): the pack is copied into `.import-<id>` in the folder of
   packs, a name with a dot that no node reads, made durable, checked again, and renamed to `<id>` in one step, so a node
   that watches the folder sees the pack whole or not at all. Only what a node reads is copied: files and folders whose

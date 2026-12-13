@@ -31,9 +31,9 @@ The layout:
 | Path | Owner | What is there |
 |---|---|---|
 | `/usr/local/bin/jukeletd`, `/usr/local/bin/jukelet` | root | The node and the command line |
-| `/etc/jukelet/` | who edits it; group `jukelet` | The configuration; the node reads it and never writes it |
+| `/etc/jukelet/` | who edits it; group `jukelet` | The configuration; the node reads it, writes what is changed in the WebUI into it, and keeps the history of those changes in `.jukelet/` |
 | `/srv/jukelet/media/` | who fills it; group `jukelet` | The household's local files, if it has any |
-| `/var/lib/jukelet/` | `jukelet` alone | The state folder: `state.db`, `identity.json`, `managed.yaml`, `cache/` |
+| `/var/lib/jukelet/` | `jukelet` alone | The state folder: `state.db`, `identity.json`, `cache/` |
 | `/etc/default/jukelet` | root | Options of the program, if any beyond the unit's |
 
 ## 1. Build the programs
@@ -73,12 +73,14 @@ sudo adduser --system --group --no-create-home --home /var/lib/jukelet jukelet
 sudo usermod --append --groups plugdev,audio jukelet
 ```
 
-The folders of the configuration and the media belong to the person who edits them; the group `jukelet` may read
-them. The set-group bit gives every file and folder made in them later to the group as well. That person joins the
-group, without which the system takes the bit off a folder they make there; it applies from their next login:
+The folders of the configuration and the media belong to the person who edits them. The group `jukelet` may read
+the media, and may read and write the configuration, since the node writes what is changed in the WebUI into it. The
+set-group bit gives every file and folder made in them later to the group as well. That person joins the group,
+without which the system takes the bit off a folder they make there; it applies from their next login:
 
 ```sh
-sudo install -d -o "$USER" -g jukelet -m 2750 /etc/jukelet /srv/jukelet/media
+sudo install -d -o "$USER" -g jukelet -m 2770 /etc/jukelet
+sudo install -d -o "$USER" -g jukelet -m 2750 /srv/jukelet/media
 sudo usermod --append --groups jukelet "$USER"
 ```
 
@@ -105,22 +107,27 @@ Copy the household's configuration into `/etc/jukelet/` and its files into `/srv
 the computer:
 
 ```sh
-rsync -rlt --chmod=D2750,F0640 home/ pi:/etc/jukelet/
+rsync -rlt --chmod=D2770,F0660 home/ pi:/etc/jukelet/
 rsync -rlt --chmod=D2750,F0640 media/ pi:/srv/jukelet/media/
 ```
 
-Without `-a`, the files take the group of the folder, `jukelet`, and not that of the computer's account, which the
-node could not read. Write the folder of the files as the root of the source of local files, as the machine sees it
-(`/srv/jukelet/media`). Check the configuration on the machine, and that the node's account reads all of it (the
-second command lists nothing then):
+Without `-a`, the files take the group of the folder, `jukelet`, and not that of the computer's account, which the node
+could not read or write. Write the folder of the files as the root of the source of local files, as the machine sees it
+(`/srv/jukelet/media`). Check the configuration on the machine, and that the node's account reads all of it (the second
+command lists nothing then):
 
 ```sh
 jukelet config check /etc/jukelet
 (cd / && sudo -u jukelet find /etc/jukelet /srv/jukelet/media \! -readable)
 ```
 
-Keep the configuration in one place: the node applies an edit to `/etc/jukelet` within a second, and a second copy
-edited elsewhere is easily copied over the first. Keeping the folder in Git is a good way to see what changed.
+The node writes a file in place of the old one with the old one's permissions, and a file it makes new is readable and
+writable by the group, so the person who edits the folder can go on editing what the node wrote.
+
+Keep the configuration in one place: the node applies an edit to `/etc/jukelet` within a second, and writes what is
+changed in the WebUI into it, so a second copy edited elsewhere is easily copied over the first. Copy the folder back
+from the machine before you edit it elsewhere. Keeping the folder in Git is a good way to see what changed; the node
+keeps its own history of each change in `/etc/jukelet/.jukelet/`, which Git may leave out.
 
 ## 5. Keep the log
 
@@ -154,7 +161,7 @@ Jukelet is running at http://127.0.0.1:7878
   The local network reaches it at http://192.168.1.20:7878
 
   Its configuration is /etc/jukelet
-  Changes made through it are in /var/lib/jukelet/managed.yaml, which is not there yet
+  Changes made through it are written into its documents, their history into /etc/jukelet/.jukelet
   Speakers on the network fetch its files from http://192.168.1.20:7879/media
 ```
 
@@ -249,9 +256,8 @@ Under "Register the app at Spotify" it shows the steps, and the address to give 
 https://auth.jukelet.org/callback
 ```
 
-The app's settings then show its Client ID. Give it on the same page, when the node keeps changes of its configuration,
-or write it into the configuration as the source's setting `client-id` (section 10 of
-[the configuration schema](config-schema.md)).
+The app's settings then show its Client ID. Give it on the same page, or write it into the configuration as the source's
+setting `client-id` (section 10 of [the configuration schema](config-schema.md)).
 
 Then press **Sign in** beside the account. Spotify asks you to sign in and to agree. Afterwards it sends the browser
 to Jukelet's page at `auth.jukelet.org`, which passes it straight on to this node, and the WebUI shows the account
@@ -294,6 +300,22 @@ sudo systemctl start jukelet
 What the household did between the update and the way back, as the count of a day's stories, is lost with it, and
 an account whose service has replaced its sign-in's token in the meantime must be signed in again. Delete the
 copies once the new version runs as it should.
+
+### Updating from a version that kept `managed.yaml`
+
+An earlier version kept what was changed in the WebUI in `/var/lib/jukelet/managed.yaml` and never wrote
+`/etc/jukelet`. With the new programs in place, let the node write the configuration folder and install the new unit:
+
+```sh
+sudo chmod -R g+w /etc/jukelet
+sudo install -m 0644 jukelet.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl restart jukelet
+```
+
+At its start the node writes what `managed.yaml` says into the configuration's files, as one step of its history, and
+removes `managed.yaml`; its log says so. Where it cannot write the folder, it runs all the same, says why in its log,
+refuses changes from the WebUI, and keeps `managed.yaml` until a later start can bring it in.
 
 ## Moving a node to another machine
 

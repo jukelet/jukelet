@@ -229,7 +229,9 @@ sequenceDiagram
     end
 ```
 
-Changes from the panel, MCP, API and CLI enter at "merge", as change sets against the `managed` layer.
+Changes from the panel, MCP, API and CLI are edits of the household's documents (ADR 0044): they enter at "merge" with
+the documents as edited, and are written into the documents, as one step of the configuration's history, only once the
+node has applied them.
 
 ## 8. Quiet-hours rule
 

@@ -1,14 +1,15 @@
 # Configuration
 
 A node's configuration is text: YAML files that the household writes and keeps, for example in Git. What is
-changed in the WebUI goes to a file of the node's own, so the household's files are never rewritten.
+changed in the WebUI is written into those same files, and kept as a step of their history.
 
 ```mermaid
 flowchart LR
     defaults["1. Built-in defaults"] --> merged
     packs["2. Content packs<br/>packs/ in the state folder"] --> merged
     files["3. The household's files<br/>/etc/jukelet"] --> merged
-    managed["4. Changes made in the WebUI<br/>managed.yaml in the state folder"] --> merged
+    webui["Changes made in the WebUI"] -- "written into" --> files
+    files -. "each change a step" .-> history[(".jukelet/<br/>the history")]
     merged["What the node runs with"]
 ```
 
@@ -25,16 +26,33 @@ A layer with a higher number wins over a lower one.
 - An edit is applied within about a second, without a restart, and a new file is noticed within about ten seconds.
   An edit that is not valid changes nothing: the log names its file and line, and the node goes on as it was.
 
+## Changes made in the WebUI
+
+- A change is written into the file that says the value, and the lines, comments and blank lines around it stay as
+  they were.
+- Something new, as a new screen, goes into the file that holds the other entries of its kind, if exactly one file
+  does, and otherwise into a file of its own at the top of the folder, as `screens.yaml`. A configuration of one file
+  takes everything.
+- Removing something that only a pack or the defaults say is written as `$remove: true` in its place.
+- Each change is a step of the configuration's history, kept in `.jukelet/` in the configuration folder, or beside
+  the file of a configuration of one file. An edit of a file by hand is noticed and kept as a step too. Through the
+  node's API, a person may undo their last change; an administrator may list the steps, take back one, put the files
+  back as they were before a step, or delete the history. The WebUI does not show the history yet.
+- `household: { configuration-history: false }` keeps no history on disk: the last 100 changes since the node started
+  can still be undone, but no step can be taken back otherwise. Switching it on again starts a new history.
+- The node must be able to write the configuration folder. Where it cannot, it runs what the files say, says why in
+  its log, and refuses changes from the WebUI.
+
 ## Checking
 
-The state folder is readable by the node's account only, hence `sudo -u jukelet` where a command reads
-`managed.yaml`.
+The state folder is readable by the node's account only, hence `sudo -u jukelet` where a command reads the packs
+in it.
 
 | Command | What it does |
 |---|---|
 | `jukelet config check /etc/jukelet` | Says whether the configuration is valid, or names the file and line of each problem. Starts nothing. |
-| `sudo -u jukelet jukelet config show /etc/jukelet --managed /var/lib/jukelet/managed.yaml` | Prints what the layers merge to; `--origins` adds the file and line of each value. |
-| `sudo -u jukelet jukelet config diff /etc/jukelet --managed /var/lib/jukelet/managed.yaml` | Lists what the WebUI changed, value by value. |
+| `sudo -u jukelet jukelet config show /etc/jukelet --packs /var/lib/jukelet/packs` | Prints what the layers merge to; `--origins` adds the file and line of each value. |
+| `sudo -u jukelet jukelet config diff /etc/jukelet --packs /var/lib/jukelet/packs` | Lists what the household's files change of the packs and the defaults, value by value. |
 | `jukelet config schema --node 127.0.0.1:7878` | Prints the JSON Schema of the configuration as the running node reads it; `--section rules` prints one section. Without `--node`, the schema of this `jukelet`'s own version, which no node is asked for. |
 
 `config check` does not start the plugins, so an unknown plugin or a wrong plugin setting shows only in the log of
@@ -63,8 +81,8 @@ What leaves with a pack that was running:
 - Its screens leave the decks, which show the home screen of the profile.
 - Its mode, where it was active, ends, and does not start again by itself when the pack is back.
 - A sleep timer it started runs on and stops playback at its time; its rules that waited for its timers are gone.
-- What was changed for it in the WebUI is not applied, and the log names it. The change stays in `managed.yaml` and
-  is applied again once the pack passes its checks.
+- What the household's files change of it is not applied, and the log names it. It stays in the files and is
+  applied again once the pack passes its checks.
 
 A file of the household that names something of a pack that was left out, such as a profile's home screen, is an
 error like any name of something that is not there: the node does not start with it, or goes on as it was.
@@ -73,7 +91,7 @@ error like any name of something that is not there: the node does not start with
 
 A pack names the plugin its stories and series play from, such as `podcasts`, and the node plays them from the
 household's source of that plugin. Where the household has more than one source of it, say which one in any of its
-files; a value set in the WebUI wins, as everywhere:
+files, or in the WebUI:
 
 ```yaml
 packs:
@@ -132,13 +150,17 @@ own network. The node's log says when it reaches the broker, and why it cannot, 
 
 ## The state folder
 
-The node writes only into its state folder, named with `--state` (`/var/lib/jukelet` after the
-[installation](../install.md)); an import of a pack writes there too, into `packs/`. Keep it outside the configuration
-folder.
+Besides the configuration's files and their history in `.jukelet/`, the node writes only into its state folder,
+named with `--state` (`/var/lib/jukelet` after the [installation](../install.md)); an import of a pack writes there
+too, into `packs/`. Keep it outside the configuration folder.
+
+| In the configuration folder | What it is |
+|---|---|
+| `.jukelet/history/` | The steps of the history, one file each: who made it, when and how, and the lines it changed. |
+| `.jukelet/last/` | Copies of the files as the last step left them, by which an edit by hand is noticed. |
 
 | In the state folder | What it is |
 |---|---|
-| `managed.yaml` | The changes made in the WebUI. |
 | `packs/` | The content packs, a folder each. |
 | `state.db` | What the household did: where each story was left, favourites, counts for limits, and what each profile listened to where history is switched on, with its totals. |
 | `identity.json` | PIN hashes, secrets and sign-ins to services. Readable by the node's account only. |
@@ -150,6 +172,6 @@ folder.
 | `state-replacing.json` | A replacement of a damaged `state.db` that the node finishes at its next start. |
 | `state-replaced.json` | How a damaged `state.db` was replaced; shown until removed in the WebUI, or deleted and restarted. |
 
-Without `--state` the node keeps its state in memory only, and refuses changes from the WebUI.
+Without `--state` the node keeps its state in memory only.
 
 What can be written in the files is in the [configuration schema](../config-schema.md).
