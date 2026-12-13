@@ -132,6 +132,7 @@
   - [0041. The documentation site](adr/0041-documentation-site.md)
   - [0042. How the host calls a plugin with a deadline](adr/0042-plugin-calls-with-deadlines.md)
   - [0043. A rule that a person sets off plays for the station's active profile](adr/0043-owner-of-a-rule-s-play.md)
+  - [0044. The configuration is the household's files, with a history of patches](adr/0044-configuration-files-with-a-history.md)
 - [Governance]()
 - [Security policy]()
 - [Releases and support]()
