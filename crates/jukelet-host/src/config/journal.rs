@@ -220,13 +220,14 @@ impl Journal {
         Ok(entries)
     }
 
-    /// An identifier for a new step at the time `now_ms`, or later than that of the last step if the clock went back,
-    /// so that the steps keep their order.
-    pub fn next_id(&self, now_ms: u64) -> std::io::Result<String> {
-        let last = (self.entries()?.last())
-            .and_then(|entry| entry.id.parse::<RecordId>().ok())
-            .map_or(0, RecordId::time_ms);
-        let time = now_ms.max(last + 1);
+    /// An identifier for a new step at the time `now_ms`, or later than that of the last step if the clock went back or
+    /// two steps come in one millisecond, so that the steps keep their order and no two share one. `after` is a step
+    /// that is not in the journal, as one remembered while the history is off.
+    pub fn next_id(&self, now_ms: u64, after: Option<&str>) -> std::io::Result<String> {
+        let time_of = |id: &str| id.parse::<RecordId>().ok().map(RecordId::time_ms);
+        let kept = (self.entries()?.last()).and_then(|entry| time_of(&entry.id));
+        let last = kept.max(after.and_then(time_of));
+        let time = last.map_or(now_ms, |last| now_ms.max(last + 1));
         Ok(RecordId::new(RecordKind::ChangeSet, time, 0, NodeId::new(0)).to_string())
     }
 
@@ -629,9 +630,9 @@ mod tests {
     fn identifiers_keep_their_order_when_the_clock_goes_back() {
         let folder = scratch("order");
         let journal = Journal::of(&folder);
-        let first = journal.next_id(2_000_000).unwrap();
+        let first = journal.next_id(2_000_000, None).unwrap();
         journal.write(&entry(&first, String::new(), true)).unwrap();
-        let second = journal.next_id(1_000_000).unwrap();
+        let second = journal.next_id(1_000_000, None).unwrap();
         assert!(second > first);
     }
 
