@@ -393,7 +393,8 @@ rules:
 
 /// A rule that a press on a key sets off, and whose `play` names a profile, plays into that profile's history, as a
 /// press after a switch to it would: a token presses such a key only where it may act as that profile, and nothing of a
-/// refused press runs. A `play` for the station's active profile or for the household's profile is not held.
+/// refused press runs. A `play` for the station's active profile or for the household's profile that the node makes is
+/// not held.
 #[test]
 fn a_token_presses_no_key_whose_rule_plays_for_a_profile_it_may_not_act_as() {
     use jukelet_api::playback::NowPlaying;
@@ -492,6 +493,116 @@ rules:
         Ok(())
     );
     assert_eq!(playing(&home).1.as_deref(), Some("gran"));
+}
+
+/// The household's profile is a profile of the household's own where `household.profile` names one, or where a profile
+/// is keyed `household`, and it then keeps a history and where to go on as any profile does: a token presses a key
+/// whose rule plays for the household's profile only where it may act as that profile, as it does a key whose rule
+/// names it. The profile the node makes for a household without one keeps neither, and a play for it is not held.
+#[test]
+fn a_token_presses_no_key_whose_rule_plays_for_a_household_profile_it_may_not_act_as() {
+    use jukelet_api::playback::NowPlaying;
+    use jukelet_api::surface::{Gesture, Press, Screen};
+    // The household with `household` and `profile` added: the section of the household, and one more profile.
+    let document = |household: &str, profile: &str| {
+        format!(
+            r#"
+schema: 1
+sources:
+  catalogue: {{ plugin: simulated-source }}
+outputs:
+  browser: {{ plugin: simulated-output }}
+stations:
+  demo:
+    surfaces:
+      - {{ plugin: virtual-surface, settings: {{ rows: 2, columns: 3, size: 72 }} }}
+    output: browser/tab
+    default-profile: mia
+{household}profiles:
+  mia: {{ name: Mia, home: stories }}
+{profile}screens:
+  stories:
+    name: Stories
+    placements:
+      for-all: {{ order: 10, action: volume.step, with: {{ by: 10 }}, label: For all }}
+rules:
+  story-for-all:
+    scope: household
+    when: {{ press: stories/for-all }}
+    then: [{{ do: play, with: {{ item: {{ source: catalogue, path: sam/1 }}, profile: household }} }}]
+"#
+        )
+    };
+    let token = |limited: &[&str]| {
+        with_token(
+            Role::Member,
+            None,
+            &[],
+            &["mia", "family", "household"],
+            &[Scope::Read, Scope::Control],
+            Some(limited),
+        )
+        .unwrap()
+    };
+    let local = Caller::local();
+    // Presses "For all", lets the output take what the press asks for, and says whose is what it plays.
+    let press = |home: &mut Household, caller: &Caller| {
+        let deck = Screen {
+            surface: "deck".parse().unwrap(),
+        };
+        let keys = home.node.screen(&local, &deck).unwrap().keys;
+        let key = keys.iter().position(|key| key.label == "For all");
+        let press = Press {
+            surface: "deck".parse().unwrap(),
+            key: key.unwrap_or_else(|| panic!("no key in {keys:?}")) as u32,
+            gesture: Gesture::Press,
+        };
+        let pressed = home.node.press(caller, &press);
+        home.tick();
+        home.tick();
+        let output = NowPlaying {
+            output: "browser/tab".parse().unwrap(),
+        };
+        let now = home.node.now_playing(&local, &output).unwrap().now;
+        let owner = now.and_then(|now| now.owner.map(|owner| owner.to_string()));
+        (pressed.map_err(|refused| refused.reason), owner)
+    };
+    let cannot = Err(Some("token-cannot-act".to_string()));
+
+    // Without a profile of its own, what the rule plays is the household's that the node makes: Mia's token has it.
+    let mut home = household(&document("", ""));
+    assert_eq!(
+        press(&mut home, &token(&["mia"])),
+        (Ok(()), Some("household".into()))
+    );
+
+    // The household names Family as its profile, or has a profile keyed `household`: Mia's token does not have the rule
+    // play for it, and nothing of the press runs; a token that may act as it does.
+    for (section, profile, own) in [
+        (
+            "household: { profile: family }\n",
+            "  family: { name: Family, home: stories }\n",
+            "family",
+        ),
+        (
+            "",
+            "  household: { name: Home, home: stories }\n",
+            "household",
+        ),
+    ] {
+        let mut home = household(&document(section, profile));
+        assert_eq!(
+            press(&mut home, &token(&["mia"])),
+            (cannot.clone(), None),
+            "{own}"
+        );
+        let both = token(&["mia", own]);
+        assert_eq!(
+            press(&mut home, &both),
+            (Ok(()), Some(own.to_string())),
+            "{own}"
+        );
+    }
 }
 
 /// Rules set off by what a token's press causes, not by the press itself, act for the household, as its standing rules

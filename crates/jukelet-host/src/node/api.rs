@@ -154,7 +154,7 @@ impl Node {
         let reach = self
             .core
             .press_reaches(surface, press.key as usize, gesture);
-        crate::permissions::may_reach(caller, &reach)?;
+        crate::permissions::may_reach(caller, &reach, self.household_of_its_own())?;
         // A client of the API sees the surface's screen, also while the device is dimmed: what it asks for
         // happens, and the device wakes.
         self.step(Input::KeyChosen {
@@ -332,7 +332,7 @@ impl Node {
         if active.is_some_and(|active| !crate::permissions::may_play_as(caller, &active)) {
             return Err(crate::permissions::token_cannot_press(&run.station));
         }
-        crate::permissions::may_reach(caller, &reach)?;
+        crate::permissions::may_reach(caller, &reach, self.household_of_its_own())?;
         crate::permissions::may_send(caller, &reach.requests, || self.config.requests_on_keys())?;
         let before = self.events.len();
         self.step(Input::RunScene {
@@ -367,6 +367,17 @@ impl Node {
             }
             None => Ok(()),
         }
+    }
+
+    /// The household's profile where the household has one of its own, named by `household.profile` or keyed
+    /// `household`, which keeps a history and where to go on as any profile does; none where the node makes it, as it
+    /// does for a household without one.
+    fn household_of_its_own(&self) -> Option<&ConfigKey> {
+        let household = &self.core.household_profile().key;
+        self.config
+            .profiles
+            .contains_key(household)
+            .then_some(household)
     }
 
     /// `series.entries`: a series' list, and how far a profile got in each entry.
