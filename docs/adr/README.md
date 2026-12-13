@@ -48,6 +48,7 @@ project owner accepts them.
 | [0041](0041-documentation-site.md) | The documentation site | One mdBook site at `docs.jukelet.org`, built here, in eight sections by reader; reference generated; plans named only at a fixed revision; changes ADR 0019 – **accepted** 2026-12-12 |
 | [0042](0042-plugin-calls-with-deadlines.md) | How the host calls a plugin with a deadline | A thread for each linked instance, abandoned at a deadline as after a panic; the watchdog as last resort on the Embedded variant; changes ADR 0027 – **accepted** 2026-12-12 |
 | [0043](0043-owner-of-a-rule-s-play.md) | A rule that a person sets off plays for the station's active profile | A rule set off by a press plays for the active profile, other rules without a profile for the household profile; `profile: active` and `profile: household` say either; changes ADR 0014 – **accepted** 2026-12-12 |
+| [0044](0044-configuration-files-with-a-history.md) | The configuration is the household's files, with a history of patches | The program edits the documents in place, keeping comments, live from the panel; a journal of patches beside them records and takes back every change or editing session; the layer `managed` goes; changes ADR 0005 and ADR 0028 – **accepted** 2026-12-13 |
 
 ADRs 0002 to 0019 cover the list required by `bootstrap-prompt.md` section 4.6; 0020 to 0026 were added because
 other decisions depend on them. ADR 0027 was added during milestone M0, when the plugin contract first met its tools.
@@ -65,7 +66,8 @@ of a period of history needed more of the storage port than ADR 0006 gives (D276
 ADR 0041 was added when the owner asked which documentation the project keeps from 1.0 on. ADR 0042 was added
 when the owner asked for the options of containing a plugin call that hangs (D293 and row M4 of
 [`plan-0.5.md`][plan-0.5]). ADR 0043 was added when building ADR 0014's owner of a rule's play showed what it
-costs, and the owner chose another.
+costs, and the owner chose another. ADR 0044 was added when the owner asked that every part
+of the configuration be changed through the panel or MCP while it stays in the household's files.
 
 [plan-0.1]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.1.md
 [plan-0.3]: https://github.com/jukelet/jukelet/blob/2a6a8ceacef1/docs/plan-0.3.md
