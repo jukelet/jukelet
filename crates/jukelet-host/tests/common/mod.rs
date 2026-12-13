@@ -918,10 +918,10 @@ impl Plugins for Simulators {
     }
 }
 
-/// What a program gives its node so that the API can change the configuration: the changes go to the managed layer
-/// (ADR 0005), and the configuration they make is applied with these plugins.
+/// What a program gives its node so that the API can change the configuration: the changes are written into the
+/// household's documents, with their history (ADR 0044), and the configuration they make is applied with these plugins.
 pub struct Kept {
-    pub managed: jukelet_host::config::managed::Managed,
+    pub editor: jukelet_host::config::editor::Editor,
     pub plugins: Simulators,
 }
 
@@ -930,16 +930,46 @@ impl jukelet_host::node::Configuration for Kept {
         &mut self,
         node: &mut Node,
         change: &jukelet_api::config::Change,
+        author: jukelet_host::node::Author,
     ) -> Result<(), jukelet_api::error::Error> {
-        self.managed
-            .change(node, &self.plugins, &change.edits)
+        self.editor
+            .change(node, &self.plugins, change, author)
             .map(|_| ())
     }
     fn overrides(
         &mut self,
         _: &Node,
     ) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error> {
-        self.managed.overrides()
+        self.editor.overrides()
+    }
+    fn history(
+        &mut self,
+        node: &Node,
+        after: Option<&str>,
+    ) -> Result<jukelet_api::config::Steps, jukelet_api::error::Error> {
+        self.editor
+            .history(node.config().configuration_history, after)
+    }
+    fn last_step(
+        &mut self,
+        who: &jukelet_api::audit::Who,
+        session: Option<&str>,
+    ) -> Result<(String, Vec<Vec<String>>), jukelet_api::error::Error> {
+        self.editor.last_step(who, session)
+    }
+    fn take_back(
+        &mut self,
+        node: &mut Node,
+        steps: jukelet_host::node::TakeBack,
+        author: jukelet_host::node::Author,
+    ) -> Result<(), jukelet_api::error::Error> {
+        self.editor
+            .take_back(node, &self.plugins, &steps, author)
+            .map(|_| ())
+    }
+    fn delete_history(&mut self, node: &Node) -> Result<(), jukelet_api::error::Error> {
+        self.editor
+            .delete_history(node.config().configuration_history)
     }
 }
 

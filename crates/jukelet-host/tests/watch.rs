@@ -38,10 +38,9 @@ fn watched(name: &str) -> (PathBuf, Watcher) {
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".state")).unwrap();
     std::fs::write(folder.join("home.yaml"), HOUSEHOLD).unwrap();
-    let managed = folder.join(".state/managed.yaml");
-    let running = Layers::read(&folder, Some(&managed)).unwrap();
+    let running = Layers::read(&folder).unwrap();
     assert!(running.config().is_ok());
-    let watcher = Watcher::start(folder.clone(), Some(managed), INTERVAL, running);
+    let watcher = Watcher::start(folder.clone(), INTERVAL, running);
     (folder, watcher)
 }
 
@@ -136,7 +135,7 @@ fn a_broken_file_is_reported_and_the_fixed_one_is_handed_on() {
 }
 
 #[test]
-fn files_that_come_and_go_and_the_managed_file_are_seen() {
+fn files_that_come_and_go_are_seen() {
     let (folder, watcher) = watched("files");
     // A new document in a folder below.
     std::fs::create_dir(folder.join("screens")).unwrap();
@@ -148,14 +147,6 @@ fn files_that_come_and_go_and_the_managed_file_are_seen() {
     let outcome = next(&watcher);
     assert!(outcome.unwrap().config.screens.contains_key(&key("music")));
 
-    // The managed file appears.
-    save(
-        folder.join(".state/managed.yaml"),
-        "schema: 1\nscreens:\n  stories:\n    placements:\n      sam: { label: Managed }\n",
-    )
-    .unwrap();
-    assert_eq!(label(&next(&watcher)), "Managed");
-
     // A document is deleted.
     std::fs::remove_file(folder.join("screens/music.yaml")).unwrap();
     let outcome = next(&watcher);
@@ -164,6 +155,9 @@ fn files_that_come_and_go_and_the_managed_file_are_seen() {
     // What is not a document changes nothing.
     save(folder.join("notes.txt"), "remember the milk").unwrap();
     save(folder.join(".state/other.yaml"), "not: [yaml").unwrap();
+    // Nor does the history of the configuration, beside the documents.
+    std::fs::create_dir_all(folder.join(".jukelet/last")).unwrap();
+    save(folder.join(".jukelet/last/home.yaml"), "not: [yaml").unwrap();
     nothing(&watcher);
 
     // The last document goes: that is reported, and the node would keep what it runs.

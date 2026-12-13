@@ -256,12 +256,12 @@ fn household(name: &str) -> (std::path::PathBuf, String) {
     (folder, configuration)
 }
 
-/// S-25, third point: a change from the panel does not rewrite the maker's file. It is an override in the
-/// managed layer, the node says that the value is defined in a file, and the listing behind
-/// `jukelet config diff` has the override.
+/// S-25, third point, as ADR 0044 has it: a change from the panel is written into the household's document that says
+/// the value, keeping the rest of it, and is a step of the history beside it; the watcher, told what the node wrote,
+/// finds nothing new, and a person's later edit of the file is applied and recorded as a step of its own.
 #[test]
-fn a_change_through_the_api_is_an_override_in_the_managed_layer() {
-    let (folder, configuration) = household("managed-run");
+fn a_change_through_the_api_is_written_into_the_household_s_document() {
+    let (folder, configuration) = household("change-run");
     let state = folder.join(".state");
     let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
     assert!(node.screen().contains(r#""label":"First""#));
@@ -274,43 +274,22 @@ fn a_change_through_the_api_is_an_override_in_the_managed_layer() {
     );
     // The change is applied when the command answers, not when a watcher notices a file.
     assert!(node.screen().contains(r#""label":"From the panel""#));
-
-    // The maker's file is as it was; the change is in the managed layer.
+    let written = std::fs::read_to_string(folder.join("home.yaml")).unwrap();
     assert_eq!(
-        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
-        configuration
+        written,
+        configuration.replace("label: First", "label: From the panel")
     );
-    let managed = std::fs::read_to_string(state.join("managed.yaml")).unwrap();
-    assert!(managed.contains("label: \"From the panel\""), "{managed}");
-
-    // The node says where the overridden value is defined.
+    // The household's own value overrides no pack and no default.
     let overrides = node.request("GET", "/api/v1/queries/config.overrides", "");
-    assert!(overrides.contains(r#""effect":"changes""#), "{overrides}");
-    assert!(overrides.contains(r#""before":"First""#), "{overrides}");
+    assert!(overrides.contains(r#""overrides":[]"#), "{overrides}");
+    let history = node.request("GET", "/api/v1/queries/config.history", "");
     assert!(
-        overrides.contains(r#""layer":"files""#) && overrides.contains("home.yaml"),
-        "{overrides}"
+        history.contains(r#""how":"start""#) && history.contains(r#""how":"change""#),
+        "{history}"
     );
+    assert!(folder.join(".jukelet/last/home.yaml").is_file());
 
-    // What `jukelet config diff` lists is this, read from the same files.
-    let listed = jukelet_host::config::Layers::read(&folder, Some(&state.join("managed.yaml")))
-        .and_then(|layers| layers.overrides())
-        .unwrap();
-    assert_eq!(listed.len(), 1);
-    assert_eq!(
-        listed[0].change.path,
-        "screens.tunes.placements.first.label"
-    );
-    assert!(
-        listed[0]
-            .below
-            .as_ref()
-            .unwrap()
-            .file
-            .ends_with("home.yaml")
-    );
-
-    // The program wrote the managed file itself: the watcher finds no change in it.
+    // The program wrote the file itself: the watcher finds no change in it.
     std::thread::sleep(Duration::from_millis(2500));
     let log = node.log();
     assert!(log.contains("changed through the API and applied"), "{log}");
@@ -332,38 +311,88 @@ fn a_change_through_the_api_is_an_override_in_the_managed_layer() {
         "{refused}"
     );
     assert_eq!(
-        std::fs::read_to_string(state.join("managed.yaml")).unwrap(),
-        managed
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        written
     );
 
-    // After a restart the node runs the files with the override over them.
+    // After a restart the node runs the file as it was written.
     drop(node);
     let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
     assert!(node.screen().contains(r#""label":"From the panel""#));
 
-    // And the maker's next edit to the file is merged below it: the override still holds, the rest follows.
-    let edited = configuration
-        .replace("label: First", "label: From the maker")
-        .replace("name: Tunes", "name: Melodies");
+    // The maker's next edit to the file is applied, and recorded in the history.
+    let edited = written.replace("name: Tunes", "name: Melodies");
     std::fs::write(folder.join("home.yaml"), edited).unwrap();
-    until("the maker's edit is applied", || {
-        node.log()
-            .contains("the configuration changed and was applied")
+    until("the maker's edit is applied and recorded", || {
+        let log = node.log();
+        log.contains("the configuration changed and was applied")
+            && log.contains("an edit of the configuration's documents was recorded as the step")
     });
     assert!(node.screen().contains(r#""label":"From the panel""#));
+    let history = node.request("GET", "/api/v1/queries/config.history", "");
+    assert!(history.contains(r#""how":"file""#), "{history}");
 }
 
+/// A node started without a state folder changes its documents all the same: the history is beside them.
 #[test]
-fn a_node_started_without_a_place_for_changes_refuses_them() {
-    let (folder, _) = household("managed-none");
+fn a_node_started_without_a_state_folder_changes_its_documents() {
+    let (folder, _) = household("change-no-state");
     let node = start(&folder);
+    let answer = node.ask(
+        "POST",
+        "/api/v1/commands/config.change",
+        r#"{"edits":[{"set":{"path":["screens","tunes","name"],"value":"Melodies"}}]}"#,
+    );
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let written = std::fs::read_to_string(folder.join("home.yaml")).unwrap();
+    assert!(written.contains("name: Melodies"), "{written}");
+}
+
+/// A configuration folder the node may not write, as one an earlier installation made, still runs: the node says why
+/// it keeps no history, refuses a change through the API, and keeps the managed file of an earlier version until it
+/// can bring it in.
+#[cfg(unix)]
+#[test]
+fn a_folder_the_node_may_not_write_still_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let (folder, configuration) = household("read-only");
+    let state = folder.with_file_name("read-only-state");
+    let _ = std::fs::remove_dir_all(&state);
+    std::fs::create_dir_all(&state).unwrap();
+    let managed = state.join("managed.yaml");
+    let earlier =
+        "schema: 1\nscreens:\n  tunes:\n    placements:\n      first: { label: Renamed }\n";
+    std::fs::write(&managed, earlier).unwrap();
+    struct Writable<'a>(&'a Path);
+    impl Drop for Writable<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let _writable = Writable(&folder);
+    // Whoever may write any folder, as root, is not held by this.
+    if std::fs::write(folder.join("probe.yaml"), "").is_ok() {
+        return;
+    }
+    let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
+    until("the node says what it cannot do", || {
+        let log = node.log();
+        log.contains("the history of the configuration cannot be kept")
+            && log.contains("of an earlier version is not brought into the configuration")
+    });
+    assert!(node.screen().contains(r#""label":"First""#));
     let refused = node.ask(
         "POST",
         "/api/v1/commands/config.change",
-        r#"{"edits":[{"drop":{"path":["screens","tunes"]}}]}"#,
+        r#"{"edits":[{"set":{"path":["screens","tunes","name"],"value":"Melodies"}}]}"#,
     );
     assert!(refused.starts_with("HTTP/1.1 503"), "{refused}");
-    assert!(refused.contains("no-managed-layer"), "{refused}");
+    assert_eq!(std::fs::read_to_string(&managed).unwrap(), earlier);
+    assert_eq!(
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        configuration
+    );
 }
 
 /// The packs the household imported are read from the folder `packs` in the node's state folder, each in its
@@ -571,7 +600,7 @@ fn what_a_pack_plays_from_is_said_once_until_it_changes() {
 /// place and then put there in one step, is read by the node within its watch, without a restart, and left out while
 /// the household has not chosen the source it plays from; the household's choice of a source and a profile's screens
 /// with the pack's, which name what is in the pack, go to the node in one change, which it checks with the pack in
-/// place, keeps in its managed layer, and whose outcome for the pack it says once.
+/// place, writes into the household's document, and whose outcome for the pack it says once.
 #[test]
 fn an_imported_pack_is_read_by_the_node_that_runs() {
     let (folder, configuration) = household("packs-imported");
@@ -619,8 +648,8 @@ fn an_imported_pack_is_read_by_the_node_that_runs() {
             r#"{"set":{"path":["profiles","guests","screens"],"value":["tunes","classic-tales/stories"]}}]}"#
         ),
     );
-    let managed = std::fs::read_to_string(state.join("managed.yaml")).unwrap();
-    assert!(managed.contains("classic-tales/stories"), "{managed}");
+    let written = std::fs::read_to_string(folder.join("home.yaml")).unwrap();
+    assert!(written.contains("classic-tales/stories"), "{written}");
     let noted = format!(
         "{place} plays from the household's source 'files' of the plugin 'local-files', and names there 'tune.wav'"
     );
@@ -632,8 +661,9 @@ fn an_imported_pack_is_read_by_the_node_that_runs() {
     assert_eq!(node.log().matches(&noted).count(), 1, "{}", node.log());
 }
 
-/// What the panel changed of a pack that fails its checks is left out with the pack: the node starts without both, says
-/// so, leaves the managed file as it is, and applies the change again once the pack passes its checks.
+/// What the household's documents say of a pack that fails its checks, as the panel writes it, is left out with the
+/// pack: the node starts without both, says so, leaves the document as it is, and applies it again once the pack
+/// passes its checks.
 #[test]
 fn what_the_panel_changed_of_a_pack_left_out_comes_back_with_the_pack() {
     let (folder, _) = household("packs-managed-left-out");
@@ -649,24 +679,24 @@ fn what_the_panel_changed_of_a_pack_left_out_comes_back_with_the_pack() {
     let outward = "schema: 1\nscreens:\n  outward:\n    name: Outward\n    placements:\n      \
                    tunes: { order: 10, screen: tunes }\n";
     std::fs::write(pack.join("outward.yaml"), outward).unwrap();
-    // What renaming the pack's tile in the panel writes.
-    let managed =
+    // What renaming the pack's tile in the panel writes, in a document of the household's own.
+    let renamed =
         "schema: 1\nscreens:\n  broken/stories:\n    placements:\n      wolf: { label: The fox }\n";
-    std::fs::write(state.join("managed.yaml"), managed).unwrap();
+    std::fs::write(folder.join("renamed.yaml"), renamed).unwrap();
 
     let node = start_with(&folder, &["--state".as_ref(), state.as_os_str()]);
     assert!(node.screen().contains(r#""label":"First""#));
     until(
-        "the log names the pack and what the panel changed of it",
+        "the log names the pack and what the household's documents say of it",
         || {
             let log = node.log();
             log.contains(&format!(
-            "{} is left out of the configuration",
-            pack.display()
-        )) && log.contains(
-            "screens.broken/stories: the pack 'broken' is left out, and what was changed for it in the panel is \
-             not applied until it is back",
-        )
+                "{} is left out of the configuration",
+                pack.display()
+            )) && log.contains(
+                "screens.broken/stories: the pack 'broken' is left out, and what the household's documents say of \
+                 it is not applied until it is back",
+            )
         },
     );
     let overrides = |node: &Running| node.request("GET", "/api/v1/queries/config.overrides", "");
@@ -677,7 +707,7 @@ fn what_the_panel_changed_of_a_pack_left_out_comes_back_with_the_pack() {
         overrides(&node).contains(r#""broken/stories","placements","wolf","label""#)
     });
     assert_eq!(
-        std::fs::read_to_string(state.join("managed.yaml")).unwrap(),
-        managed
+        std::fs::read_to_string(folder.join("renamed.yaml")).unwrap(),
+        renamed
     );
 }

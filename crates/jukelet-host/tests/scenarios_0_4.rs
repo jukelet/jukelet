@@ -1484,10 +1484,8 @@ fn s_06_find_an_artist_without_a_phone() {
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("home.yaml"), EXPLORING).unwrap();
-    let managed =
-        jukelet_host::config::managed::Managed::new(&folder, folder.join(".state/managed.yaml"));
-    let written = managed.path().to_path_buf();
-    let config = (jukelet_host::config::Layers::read(&folder, Some(managed.path())))
+    let editor = jukelet_host::config::editor::Editor::new(&folder);
+    let config = (jukelet_host::config::Layers::read(&folder))
         .unwrap()
         .config()
         .unwrap();
@@ -1497,7 +1495,7 @@ fn s_06_find_an_artist_without_a_phone() {
     let deck = plugins.surface.borrow().clone().unwrap();
     let speaker = plugins.output.borrow().clone().unwrap();
     let calls = plugins.calls.clone();
-    node.set_configuration(Box::new(Kept { managed, plugins }));
+    node.set_configuration(Box::new(Kept { editor, plugins }));
     node.take_log();
 
     // The library, and its shelf of artists, more than a page of the deck: the key 🔍 searches it.
@@ -1612,14 +1610,15 @@ fn s_06_find_an_artist_without_a_phone() {
         "{events:?}"
     );
     let name = dream.to_string().replacen("itm_", "pinned-", 1);
-    let layer = std::fs::read_to_string(&written).unwrap();
-    assert!(
-        layer.ends_with(&format!(
-            "schema: 1\nscreens:\n  jazz:\n    placements:\n      {name}:\n        item:\n          \
-             path: \"album/monk-2\"\n          source: \"streaming\"\n        order: 20\n"
-        )),
-        "{layer}"
+    // The placement is written into the household's document that has the screen.
+    let layers = jukelet_host::config::Layers::read(&folder).unwrap();
+    let effective = layers.effective().unwrap();
+    assert_eq!(
+        effective.document()["screens"]["jazz"]["placements"][&name],
+        serde_json::json!({ "item": { "source": "streaming", "path": "album/monk-2" }, "order": 20 })
     );
+    let origin = effective.origin(&format!("screens.jazz.placements.{name}.order"));
+    assert!(origin.unwrap().file.ends_with("home.yaml"));
     assert_eq!(shows(&node).0, monk.to_string(), "back on the list");
 
     // Going back is immediate and asks the source nothing: each of the five screens is as it was, covers too, and
@@ -1984,7 +1983,7 @@ fn s_29_an_alarm_the_node_runs_does_not_hold_up_other_changes() {
              allow (no-alarm)"
         ]
     );
-    // The rule goes, and comes back as the node ran it before, as the managed layer's rollback brings it.
+    // The rule goes, and comes back as the node ran it before, as taking back a refused change brings it.
     assert_eq!(node.apply(&alarm_at(None, "A song"), &plugins), Ok(true));
     assert_eq!(
         node.apply(&alarm_at(Some("13:30"), "A song"), &plugins),

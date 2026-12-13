@@ -1,5 +1,5 @@
 //! The now-playing widget through the node: two decks with keys of different sizes, only the keys that change
-//! sent to a deck, the words the API gives it, a deck that comes back while something plays, and a managed layer
+//! sent to a deck, the words the API gives it, a deck that comes back while something plays, and a document over it
 //! that adds the widget to a hand-written template with one value (ADR 0005).
 
 mod common;
@@ -210,20 +210,20 @@ fn a_deck_that_comes_back_while_something_plays_shows_it() {
     assert_eq!(words(&node)[1], "now playing, Radio, playing");
 }
 
-/// The managed layer adds the widget to a template written in a file, and takes it away again, each with one value
+/// A document over it adds the widget to a template written in a file, and takes it away again, each with one value
 /// (ADR 0005); the change redraws only the keys that change.
 #[test]
-fn a_managed_layer_adds_the_widget_to_a_template_of_a_file_with_one_value() {
+fn a_household_s_document_adds_the_widget_to_a_template_of_a_file_with_one_value() {
     let file = PLAYER.replace(
         "      now: { anchor: bottom-right, widget: now-playing }\n",
         "      back: { anchor: bottom-left, action: nav.back }\n",
     );
-    let layers = |managed: Option<&str>| {
-        let layers = Layers::new().with(Layer::Files, "home.yaml", file.as_str());
-        match managed {
-            Some(managed) => layers.with(Layer::Managed, "managed.yaml", managed),
-            None => layers,
-        }
+    // What the panel wrote over the household's file: the file stands below it, as a pack's documents would.
+    let layers = |changed: Option<&str>| match changed {
+        Some(changed) => Layers::new()
+            .with(Layer::Packs, "home.yaml", file.as_str())
+            .with(Layer::Files, "changed.yaml", changed),
+        None => Layers::new().with(Layer::Files, "home.yaml", file.as_str()),
     };
     let (mut node, plugins, small, large) = started(&file);
     press(&mut node, &small, 0, 0);
@@ -253,7 +253,7 @@ fn a_managed_layer_adds_the_widget_to_a_template_of_a_file_with_one_value() {
     assert_eq!(
         refused.iter().map(ToString::to_string).collect::<Vec<_>>(),
         [
-            "managed.yaml:5:7: templates.player.slots.back: a slot has an action or a widget, not both"
+            "changed.yaml:5:7: templates.player.slots.back: a slot has an action or a widget, not both"
         ]
     );
     let removed = "schema: 1\ntemplates:\n  player:\n    slots:\n      \
@@ -264,7 +264,7 @@ fn a_managed_layer_adds_the_widget_to_a_template_of_a_file_with_one_value() {
     assert_eq!(node.apply(&config, &plugins), Ok(true));
     assert_eq!(words(&node)[3], "now playing, Wielki pożar, playing");
 
-    // Dropping the managed layer brings the file's template back.
+    // Dropping the document over it brings the file's template back.
     let config = layers(None).config().unwrap();
     assert_eq!(node.apply(&config, &plugins), Ok(true));
     assert_eq!(words(&node)[3], "");

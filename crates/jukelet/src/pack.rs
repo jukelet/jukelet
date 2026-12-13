@@ -5,9 +5,9 @@ use crate::Said;
 use crate::config::problems;
 use crate::status::{command_or_reason, query_or_reason};
 use jukelet_api::config::{Change, Edit};
-use jukelet_host::config::managed::{Managed, Refusal};
+use jukelet_host::config::editor::Editor;
 use jukelet_host::config::pack::{self, Checked, PERMITTED};
-use jukelet_host::config::{Diagnostic, Layer, Layers, steers, visible};
+use jukelet_host::config::{Diagnostic, Layers, steers, visible};
 use jukelet_host::storage::lock::{self, NotHeld, STATE_LOCK};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -116,10 +116,8 @@ pub struct Import {
     pub folder: PathBuf,
     /// The household's configuration: a file, or a folder of them.
     pub files: PathBuf,
-    /// The node's state folder, with its folder of packs and its managed file.
+    /// The node's state folder, with its folder of packs.
     pub state: PathBuf,
-    /// The managed file, where it is not `managed.yaml` in the state folder.
-    pub managed: Option<PathBuf>,
     /// The household's source chosen for a plugin of the pack: the plugin, and the source's key.
     pub sources: Vec<(String, String)>,
     /// The profiles that the pack's screens are attached to, of those that list the screens they show.
@@ -150,11 +148,11 @@ const PACKS: &str = "packs";
 /// too: a state folder that is not there, which is not made; a choice of sources or profiles where no node runs; and
 /// a state folder whose lock a program holds where no node answers at `--node`, as a restore of a backup does.
 ///
-/// The import never writes the managed file: the node does, and only one program writes a file. A source chosen with
-/// `--source`, and the pack's screens attached to a profile with `--attach`, are given to the node that runs on the
-/// state folder in one `config.change`, which keeps them in the managed layer, once the pack is in place, as the node
-/// checks a change with the packs that are there; where the node refuses, or takes the change and the managed file of
-/// the state folder does not hold it, as a node that runs on another folder does, the pack is taken out again; where no
+/// The import never writes the household's documents: the node does, and only one program writes a file. A source
+/// chosen with `--source`, and the pack's screens attached to a profile with `--attach`, are given to the node that runs
+/// on the state folder in one `config.change`, which writes them into the household's documents, once the pack is in
+/// place, as the node checks a change with the packs that are there; where the node refuses, or takes the change and
+/// the household's documents do not hold it, as a node that runs on another folder does, the pack is taken out; where no
 /// answer comes, the pack stays, as the node may have taken the change; and where no node runs, they are refused. A
 /// profile without a list of screens has every screen, and is left so. The folder of packs is written by imports only,
 /// and the copy is put in place in one step ([`pack::install`]). The import takes no lock of the state folder, and
@@ -191,7 +189,6 @@ pub fn import(
     }
     let namespace = checked.manifest.namespace.clone();
     let packs = asked.state.join(PACKS);
-    let managed = (asked.managed.clone()).unwrap_or_else(|| asked.state.join("managed.yaml"));
     let at = packs.join(namespace.as_str());
     // A pack in place that is this one file for file, as an import stopped after it put the pack in place leaves it,
     // is not copied again: the import goes on to what it gives the node. Any other is not replaced.
@@ -239,7 +236,7 @@ pub fn import(
         ),
         ..Said::default()
     };
-    let walked = match Layers::find(&asked.files, Some(&managed), Some(&packs))
+    let walked = match Layers::find(&asked.files, Some(&packs))
         .and_then(|walked| walked.with_pack(&asked.folder, &packs, &namespace))
     {
         Ok(walked) => walked,
@@ -260,7 +257,7 @@ pub fn import(
                 "--attach attaches the pack's screens to a profile, and the pack has none".into(),
             );
         }
-        let now = Layers::load(&walked, Some(&managed));
+        let now = Layers::load(&walked);
         let profiles = match now
             .as_ref()
             .map_err(Clone::clone)
@@ -296,8 +293,8 @@ pub fn import(
             let added: Vec<String> = added.into_iter().cloned().collect();
             let _ = writeln!(
                 attached,
-                "--attach {profile}: the profile '{profile}' gets the screens {}, and the node keeps its list of \
-                 screens from then on, over the one in the household's files.",
+                "--attach {profile}: the profile '{profile}' gets the screens {}, written into its list of screens \
+                 in the household's documents.",
                 quoted(&added).unwrap_or_default()
             );
             let list = (listed.iter().cloned())
@@ -311,16 +308,20 @@ pub fn import(
     }
     let with_edits = || -> Result<Layers, Vec<Diagnostic>> {
         if edits.is_empty() {
-            return Layers::load(&walked, Some(&managed));
+            return Layers::load(&walked);
         }
-        let edited = Managed::new(&asked.files, &managed)
-            .with_packs(&packs)
-            .edited(&edits);
-        let text = edited.map_err(|refusal| match refusal {
-            Refusal::Invalid(problems) | Refusal::Unreadable(problems) => problems,
-        })?;
-        let name = managed.display().to_string();
-        Ok(Layers::load(&walked, None)?.with(Layer::Managed, name, text.0))
+        let layers = Layers::load(&walked)?;
+        (Editor::new(&asked.files).with_packs(&packs))
+            .with_edits(&layers, &edits)
+            .map_err(|error| {
+                vec![Diagnostic {
+                    layer: None,
+                    file: None,
+                    position: None,
+                    path: None,
+                    message: error.message,
+                }]
+            })
     };
     let layers = match with_edits() {
         Ok(layers) => layers,
@@ -380,7 +381,7 @@ pub fn import(
     match left_out {
         Some(left_out) => {
             preview.push_str("A node would leave it out:\n");
-            for diagnostic in left_out.problems.iter().chain(&left_out.managed) {
+            for diagnostic in left_out.problems.iter().chain(&left_out.overrides) {
                 let _ = writeln!(preview, "  {}", unplaced(diagnostic, &at));
             }
         }
@@ -452,6 +453,8 @@ pub fn import(
     if let (Ok(_), true) = (&installed, edits_sent) {
         let change = serde_json::to_value(Change {
             edits: edits.clone(),
+            session: None,
+            description: Some(format!("the pack '{namespace}' imported")),
         })
         .expect("a change is data");
         // Only a pack this import put in place is taken out again.
@@ -463,16 +466,16 @@ pub fn import(
             },
         };
         match command_or_reason(&asked.node, "config.change", &change) {
-            // The node that runs on the state folder keeps the change in its managed file.
-            Ok(_) => match kept_here(asked, &managed, &packs, &edits) {
+            // The node that runs on the state folder writes the change into the household's documents.
+            Ok(_) => match kept_here(asked, &packs, &edits) {
                 Ok(true) => {}
                 Ok(false) => {
                     return refused(format!(
                         "the node at {} took {}, and {} does not hold them: it is not the node that runs on {}, \
-                         and keeps them in a managed file of its own, {}; name the node of {} with --node",
+                         and keeps them in documents of its own, {}; name the node of {} with --node",
                         asked.node,
                         kept(asked),
-                        managed.display(),
+                        asked.files.display(),
                         asked.state.display(),
                         withdrawn(),
                         asked.state.display()
@@ -484,7 +487,7 @@ pub fn import(
                          stays in place",
                         asked.node,
                         kept(asked),
-                        managed.display()
+                        asked.files.display()
                     ));
                 }
             },
@@ -502,7 +505,7 @@ pub fn import(
             Err(problem) => {
                 return refused(format!(
                     "{}; whether the node that runs on {} took {} is not known, so the pack stays in place: the \
-                     node's log says whether it runs it, and `jukelet config diff` what its managed layer keeps",
+                     node's log says whether it runs it, and the history of the configuration whether it took them",
                     problem.said,
                     asked.state.display(),
                     kept(asked)
@@ -518,7 +521,10 @@ pub fn import(
             };
             let chosen = match edits_sent {
                 false => String::new(),
-                true => format!(" The node keeps {} in its managed layer.", kept(asked)),
+                true => format!(
+                    " The node wrote {} into the household's documents.",
+                    kept(asked)
+                ),
             };
             let placed = match in_place {
                 true => format!("is in place already, at {}.", at.display()),
@@ -566,16 +572,29 @@ fn answers(asked: &Import) -> Result<(), String> {
     }
 }
 
-/// Whether the managed file of the state folder holds every edit of `edits`, as it does once the node that runs on the
-/// folder took them: a node that answers at `--node` and runs on another folder keeps them in its own.
-fn kept_here(asked: &Import, managed: &Path, packs: &Path, edits: &[Edit]) -> Result<bool, String> {
-    let found = Managed::new(&asked.files, managed)
-        .with_packs(packs)
-        .overrides()
-        .map_err(|error| error.message)?;
+/// Whether the household's documents hold every edit of `edits`, as they do once the node that runs on the state
+/// folder took them: a node that answers at `--node` and runs on other documents writes them there.
+fn kept_here(asked: &Import, packs: &Path, edits: &[Edit]) -> Result<bool, String> {
+    let said = |problems: Vec<Diagnostic>| {
+        (problems.iter().map(ToString::to_string))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let layers = Layers::read_with_packs(&asked.files, Some(packs)).map_err(said)?;
+    let effective = layers.effective().map_err(said)?;
     Ok(edits.iter().all(|edit| match edit {
-        Edit::Set { path, value } => (found.overrides.iter())
-            .any(|kept| kept.path == *path && kept.after.as_ref() == Some(value)),
+        Edit::Set { path, value } => {
+            let mut at = Some(effective.document());
+            let mut found = None;
+            for (depth, key) in path.iter().enumerate() {
+                let here = at.and_then(|map| map.get(key));
+                match depth + 1 == path.len() {
+                    true => found = here,
+                    false => at = here.and_then(Value::as_object),
+                }
+            }
+            found == Some(value)
+        }
         _ => true,
     }))
 }

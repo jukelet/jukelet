@@ -458,8 +458,8 @@ fn shown_on_the_small_deck(node: &Node) -> Vec<String> {
     shown.keys.into_iter().map(|key| key.label).collect()
 }
 
-/// A screen arranged by hand in a file is switched back to the automatic layout by one value in the managed
-/// layer, as a change through the API writes it, and to its variant again when that value is dropped (ADR 0005).
+/// A screen arranged by hand in a file is switched back to the automatic layout by one value in a document
+/// over it, as a change through the API writes it, and to its variant again when that value is dropped (ADR 0005).
 #[test]
 fn an_override_of_the_mode_alone_turns_a_fixed_layout_back_to_automatic() {
     use jukelet_host::config::{Layer, Layers};
@@ -468,12 +468,12 @@ fn an_override_of_the_mode_alone_turns_a_fixed_layout_back_to_automatic() {
         "    name: Bajki\n",
         "    name: Bajki\n    layout:\n      mode: fixed\n      variants:\n        3x2: { sam: [2, 2] }\n",
     );
-    let layers = |managed: Option<&str>| {
-        let layers = Layers::new().with(Layer::Files, "home.yaml", file.as_str());
-        match managed {
-            Some(managed) => layers.with(Layer::Managed, "managed.yaml", managed),
-            None => layers,
-        }
+    // What the panel wrote over the household's file: the file stands below it, as a pack's documents would.
+    let layers = |changed: Option<&str>| match changed {
+        Some(changed) => Layers::new()
+            .with(Layer::Packs, "home.yaml", file.as_str())
+            .with(Layer::Files, "changed.yaml", changed),
+        None => Layers::new().with(Layer::Files, "home.yaml", file.as_str()),
     };
     let mut home = household(&file);
     let sam = drawn(Some("🚒"), "Wielki pożar", Live::Idle);
@@ -521,22 +521,22 @@ fn labels(home: &Household) -> Vec<String> {
     shown(home).keys.into_iter().map(|key| key.text).collect()
 }
 
-/// Each change a managed layer makes to the template over a hand-written file is one value, as a change through
+/// Each change a document over it makes to the template over a hand-written file is one value, as a change through
 /// the API writes it: dropping a slot on a screen, bringing back a slot the file drops, opting a screen out of the
 /// template over the slots the file drops, and moving a slot. The one change that needs two values is taking a
 /// slot out of the template while the file drops it on a screen, because no template would have the slot the
 /// file names (ADR 0005).
 #[test]
-fn a_managed_layer_changes_a_template_of_a_file_with_one_value() {
+fn a_document_over_a_file_changes_a_template_of_a_file_with_one_value() {
     use jukelet_host::config::{Layer, Layers};
 
     let file = with_template();
-    let layers = |managed: Option<&str>| {
-        let layers = Layers::new().with(Layer::Files, "home.yaml", file.as_str());
-        match managed {
-            Some(managed) => layers.with(Layer::Managed, "managed.yaml", managed),
-            None => layers,
-        }
+    // What the panel wrote over the household's file: the file stands below it, as a pack's documents would.
+    let layers = |changed: Option<&str>| match changed {
+        Some(changed) => Layers::new()
+            .with(Layer::Packs, "home.yaml", file.as_str())
+            .with(Layer::Files, "changed.yaml", changed),
+        None => Layers::new().with(Layer::Files, "home.yaml", file.as_str()),
     };
     let mut home = household(&file);
     home.node.take_events();

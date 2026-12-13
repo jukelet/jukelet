@@ -110,6 +110,7 @@ What each permission takes, by role.
 trees, items, behaviours and cards need edit-screens; rules, rule templates, modes and scenes need edit-rules;
 profiles need the permission to manage them; everything else needs administer. `config.overrides` shows a caller the
 overrides of the sections it may edit in the same way, and none of a private profile it may not be told of.
+`config.undo` takes back the caller's own last step, and is checked in the same way for every value that step changed.
 
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell
@@ -131,8 +132,13 @@ of its own.
 | `audit.log` | administer |
 | `behaviour.explain` | signed-in |
 | `config.change` | edit-configuration |
+| `config.history` | administer |
+| `config.history-delete` | administer |
 | `config.overrides` | edit-any |
+| `config.restore` | administer |
+| `config.revert` | administer |
 | `config.schema` | signed-in |
+| `config.undo` | edit-configuration |
 | `counters.reset` | edit-rules |
 | `favourite.set` | control-profile |
 | `history.delete` | edit-rules |

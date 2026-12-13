@@ -42,16 +42,18 @@ fn key(text: &str) -> ConfigKey {
     text.parse().unwrap()
 }
 
-/// The two files of the household, and what was changed through the program on top.
+/// The two files of the household, and a document written over them. The files then stand below it, as a pack's
+/// documents would, so that what it says overrides what they say.
 fn household(managed: &str) -> Layers {
-    let layers = Layers::new()
-        .with(Layer::Files, "devices.yaml", DEVICES)
-        .with(Layer::Files, "library.yaml", LIBRARY);
     if managed.is_empty() {
-        layers
-    } else {
-        layers.with(Layer::Managed, "managed.yaml", managed)
+        return Layers::new()
+            .with(Layer::Files, "devices.yaml", DEVICES)
+            .with(Layer::Files, "library.yaml", LIBRARY);
     }
+    Layers::new()
+        .with(Layer::Packs, "devices.yaml", DEVICES)
+        .with(Layer::Packs, "library.yaml", LIBRARY)
+        .with(Layer::Files, "managed.yaml", managed)
 }
 
 fn problems(layers: &Layers) -> Vec<String> {
@@ -86,7 +88,7 @@ fn the_documents_of_a_layer_are_one_configuration() {
 }
 
 #[test]
-fn the_managed_layer_overrides_the_files_value_by_value() {
+fn a_document_over_the_files_overrides_them_value_by_value() {
     // One label and the order of one placement change, a placement is added, one is removed, a field is
     // removed, and a screen is removed; everything else is the files'.
     let managed = "\
@@ -116,7 +118,7 @@ screens:
         "the overridden placement kept its item"
     );
 
-    // The files are as they were: without the managed layer the household is what its maker wrote.
+    // The files are as they were: without the document over them the household is what its maker wrote.
     assert_eq!(
         placements(&household(""), "stories"),
         ["sam=Sam", "bookworm=Bookworm"]
@@ -125,11 +127,11 @@ screens:
 
 #[test]
 fn a_problem_names_the_document_and_the_line_it_is_written_in() {
-    // A contradiction that an override brings is shown in the managed document.
+    // A contradiction that an override brings is shown in the document over the files.
     let layers = household("schema: 1\nprofiles:\n  family:\n    home: lullabies\n");
     let found = layers.config().unwrap_err();
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].layer, Some(Layer::Managed));
+    assert_eq!(found[0].layer, Some(Layer::Files));
     assert_eq!(
         found[0].to_string(),
         "managed.yaml:4:11: profiles.family.home: there is no screen 'lullabies'"
@@ -138,7 +140,7 @@ fn a_problem_names_the_document_and_the_line_it_is_written_in() {
     // One that removing brings is shown where the value that now points at nothing is written.
     let layers = household("schema: 1\nscreens:\n  stories: { $remove: true }\n");
     let found = layers.config().unwrap_err();
-    assert_eq!(found[0].layer, Some(Layer::Files));
+    assert_eq!(found[0].layer, Some(Layer::Packs));
     assert_eq!(
         found[0].to_string(),
         "library.yaml:5:11: profiles.family.home: there is no screen 'stories'"
@@ -203,9 +205,9 @@ fn a_problem_names_the_document_and_the_line_it_is_written_in() {
             "schema: 1\nscreens:\n  music:\n    name: More music\n",
         )
         .with(
-            Layer::Managed,
+            Layer::Files,
             "managed.yaml",
-            "schema: 1\nscreens: { stories: { $remove: yes } }\n",
+            "schema: 1\nscreens: { other: { $remove: yes } }\n",
         );
     assert_eq!(
         problems(&layers),
@@ -213,9 +215,9 @@ fn a_problem_names_the_document_and_the_line_it_is_written_in() {
             "library.yaml:1:9: schema: this program reads schema 1, the document says 7",
             "more.yaml:3:3: screens.music: this is also in library.yaml; in the layer 'files' it is in one \
              document",
-            "managed.yaml:2:32: screens.stories.$remove: '$remove' is written with 'true' and nothing else; \
+            "managed.yaml:2:30: screens.other.$remove: '$remove' is written with 'true' and nothing else; \
              found \"yes\"",
-            "devices.yaml:8:13: stations.demo.output: there is no output 'kitchen'",
+            "managed.yaml:2:12: screens.other: missing field `name`",
         ]
     );
 }
@@ -259,73 +261,46 @@ fn folder(name: &str) -> PathBuf {
 }
 
 #[test]
-fn layers_are_read_from_a_folder_and_a_managed_file() {
+fn layers_are_read_from_a_folder() {
     let folder = folder("household");
     std::fs::write(folder.join("devices.yaml"), DEVICES).unwrap();
     // Folders inside the folder are looked into, as deep as they go.
     std::fs::create_dir_all(folder.join("screens/children")).unwrap();
     std::fs::write(folder.join("screens/children/library.yml"), LIBRARY).unwrap();
-    // What is not a document of the layer: other files, and files and folders whose name starts with a dot.
+    // What is not a document of the layer: other files, and files and folders whose name starts with a dot, as the
+    // history of the configuration.
     std::fs::write(folder.join("notes.txt"), "not yaml: [").unwrap();
     std::fs::write(folder.join(".draft.yaml"), "not yaml: [").unwrap();
     std::fs::create_dir(folder.join("old.yaml")).unwrap();
-    std::fs::create_dir(folder.join(".state")).unwrap();
-    std::fs::write(folder.join(".state/copy.yaml"), LIBRARY).unwrap();
-    let managed = folder.join(".state/managed.yaml");
-
-    // The folder alone, and with a managed file that does not exist yet.
+    std::fs::create_dir_all(folder.join(".jukelet/last")).unwrap();
+    std::fs::write(folder.join(".jukelet/last/devices.yaml"), DEVICES).unwrap();
     assert_eq!(read(&folder).unwrap().screens.len(), 2);
-    let layers = Layers::read(&folder, Some(&managed)).unwrap();
+    let layers = Layers::read(&folder).unwrap();
     assert_eq!(
         placements(&layers, "stories"),
         ["sam=Sam", "bookworm=Bookworm"]
     );
 
+    // A problem names the file as it was found.
     std::fs::write(
-        &managed,
-        "schema: 1\nscreens:\n  stories:\n    placements:\n      sam: { label: Fireman Sam }\n",
+        folder.join("screens/more.yaml"),
+        "schema: 1\nprofiles:\n  kids: { name: Kids, home: gone }\n",
     )
     .unwrap();
-    let layers = Layers::read(&folder, Some(&managed)).unwrap();
-    assert_eq!(
-        placements(&layers, "stories"),
-        ["sam=Fireman Sam", "bookworm=Bookworm"]
-    );
-
-    // A managed file among the documents would be read as both layers; that is said plainly.
-    std::fs::write(folder.join("screens/managed.yaml"), "schema: 1\n").unwrap();
-    let inside = folder.join("screens/../screens/managed.yaml");
-    let found = Layers::read(&folder, Some(&inside)).unwrap_err();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].layer, Some(Layer::Managed));
-    assert!(
-        found[0]
-            .message
-            .starts_with("the managed file is among the documents of"),
-        "{}",
-        found[0]
-    );
-    std::fs::remove_file(folder.join("screens/managed.yaml")).unwrap();
-
-    // A problem names the file as it was found.
-    std::fs::write(&managed, "schema: 1\nprofiles:\n  family: { home: gone }\n").unwrap();
-    let found = Layers::read(&folder, Some(&managed))
-        .unwrap()
-        .config()
-        .unwrap_err();
+    let found = Layers::read(&folder).unwrap().config().unwrap_err();
     let file = found[0].file.as_deref().unwrap();
     assert!(
-        file.ends_with("managed.yaml") && Path::new(file).is_file(),
+        file.ends_with("more.yaml") && Path::new(file).is_file(),
         "{file}"
     );
-    assert_eq!(found[0].position, Some((3, 19)));
+    assert_eq!(found[0].position, Some((3, 29)));
 }
 
 #[test]
 fn what_cannot_be_read_from_disk_is_reported() {
     let empty = folder("empty");
     std::fs::create_dir(empty.join("inside")).unwrap();
-    let found = Layers::read(&empty, None).unwrap_err();
+    let found = Layers::read(&empty).unwrap_err();
     assert_eq!(found.len(), 1);
     assert!(
         found[0]
@@ -335,18 +310,7 @@ fn what_cannot_be_read_from_disk_is_reported() {
         found[0]
     );
 
-    let found = Layers::read(&empty.join("missing.yaml"), None).unwrap_err();
-    assert!(
-        found[0].message.starts_with("the file cannot be read"),
-        "{}",
-        found[0]
-    );
-
-    // A managed layer that is there and cannot be read is not taken for an empty one.
-    let folder = folder("unreadable");
-    std::fs::write(folder.join("home.yaml"), DEVICES).unwrap();
-    let found = Layers::read(&folder.join("home.yaml"), Some(&folder)).unwrap_err();
-    assert_eq!(found[0].layer, Some(Layer::Managed));
+    let found = Layers::read(&empty.join("missing.yaml")).unwrap_err();
     assert!(
         found[0].message.starts_with("the file cannot be read"),
         "{}",
@@ -411,15 +375,15 @@ fn the_effective_configuration_says_where_its_values_are_written() {
     };
     assert_eq!(
         origin("screens.stories.placements.sam.label"),
-        Some((Layer::Managed, "managed.yaml:8:21".into()))
+        Some((Layer::Files, "managed.yaml:8:21".into()))
     );
     assert_eq!(
         origin("screens.stories.placements.sam.order"),
-        Some((Layer::Files, "library.yaml:11:21".into()))
+        Some((Layer::Packs, "library.yaml:11:21".into()))
     );
     assert_eq!(
         origin("stations.demo.output"),
-        Some((Layer::Files, "devices.yaml:8:13".into()))
+        Some((Layer::Packs, "devices.yaml:8:13".into()))
     );
     assert_eq!(origin("rules.bedtime"), None);
 
@@ -444,13 +408,17 @@ fn the_effective_configuration_says_where_its_values_are_written() {
         listed,
         [
             "screens.gone RemovesNothing at managed.yaml:10:3 below ",
-            "screens.stories.placements.clock.order Adds at managed.yaml:9:23 below ",
             "screens.stories.placements.sam.label Changes at managed.yaml:8:21 below library.yaml:11:32",
             "stations.demo.brightness Removes at managed.yaml:4:5 below devices.yaml:10:17",
         ]
     );
-    assert_eq!(overrides[1].change.effect(), Effect::Adds);
-    // Without a managed layer there is nothing to list.
+    // What the household adds, which nothing below says, is no override.
+    assert!(
+        overrides
+            .iter()
+            .all(|found| found.change.effect() != Effect::Adds)
+    );
+    // Without a document over the files there is nothing to list.
     assert_eq!(household("").overrides().unwrap(), []);
 }
 
@@ -493,7 +461,7 @@ fn a_folder_below_that_may_not_be_read_is_passed_over_and_named() {
         let Some(_locked) = Locked::lock(&below) else {
             return;
         };
-        let layers = Layers::read(&folder, None).expect("the folder is passed over");
+        let layers = Layers::read(&folder).expect("the folder is passed over");
         assert_eq!(layers.config().map(|config| config.screens.len()), Ok(2));
         let passed = layers.passed_over();
         assert_eq!(passed.len(), 1, "{passed:?}");
@@ -503,7 +471,7 @@ fn a_folder_below_that_may_not_be_read_is_passed_over_and_named() {
         );
     }
     // Readable again, the folder is read, and its broken document is a problem like any other.
-    let layers = Layers::read(&folder, None).unwrap();
+    let layers = Layers::read(&folder).unwrap();
     assert_eq!(layers.passed_over(), [] as [String; 0]);
     assert!(layers.config().is_err());
 
@@ -513,7 +481,7 @@ fn a_folder_below_that_may_not_be_read_is_passed_over_and_named() {
     let Some(_locked) = Locked::lock(&below) else {
         return;
     };
-    let found: Vec<String> = Layers::read(&folder, None)
+    let found: Vec<String> = Layers::read(&folder)
         .unwrap_err()
         .iter()
         .map(Diagnostic::to_string)

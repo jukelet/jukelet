@@ -7,7 +7,10 @@ use crate::caller::Caller;
 use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::audit;
 use jukelet_api::behaviour::Explain;
-use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
+use jukelet_api::config::{
+    Change, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete, Overrides,
+    Restore as ConfigRestore, Revert as ConfigRevert, Schema as ConfigSchema, Undo as ConfigUndo,
+};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::history;
@@ -198,6 +201,16 @@ impl Node {
             (Kind::Command, Change::NAME) => {
                 self.change_configuration(caller, &read(input)?).map(json)
             }
+            (Kind::Command, ConfigUndo::NAME) => self.config_undo(caller, &read(input)?).map(json),
+            (Kind::Command, ConfigRevert::NAME) => {
+                self.config_revert(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, ConfigRestore::NAME) => {
+                self.config_restore(caller, &read(input)?).map(json)
+            }
+            (Kind::Command, ConfigHistoryDelete::NAME) => {
+                self.config_history_delete(caller, &read(input)?).map(json)
+            }
             (Kind::Command, Stop::NAME) => self.stop(caller, &read(input)?).map(json),
             (Kind::Command, SetVolume::NAME) => {
                 self.set_output_volume(caller, &read(input)?).map(json)
@@ -254,6 +267,9 @@ impl Node {
             (Kind::Query, Overrides::NAME) => {
                 read::<Overrides>(input)?;
                 self.overrides(caller).map(json)
+            }
+            (Kind::Query, ConfigHistory::NAME) => {
+                self.config_history(caller, &read(input)?).map(json)
             }
             (Kind::Query, ConfigSchema::NAME) => self.config_schema(caller, &read(input)?),
             (Kind::Query, Explain::NAME) => self.explain(caller, &read(input)?).map(json),

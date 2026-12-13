@@ -25,12 +25,11 @@ pub(crate) fn problems(diagnostics: &[Diagnostic], what: &str) -> String {
 }
 
 /// What a person should know about how the configuration was read, with nothing being wrong: the folders
-/// that were passed over, and a managed file that was named and is not there.
-fn notes(layers: Option<&Layers>, managed: Option<&Path>) -> String {
-    let passed: String = (layers.map(Layers::passed_over).unwrap_or_default().iter())
+/// that were passed over.
+fn notes(layers: Option<&Layers>) -> String {
+    (layers.map(Layers::passed_over).unwrap_or_default().iter())
         .map(|line| format!("jukelet: {line}\n"))
-        .collect();
-    passed + &absent(managed)
+        .collect()
 }
 
 /// Lines as the program says them.
@@ -39,18 +38,6 @@ fn said(lines: &[String]) -> String {
         .iter()
         .map(|line| format!("jukelet: {line}\n"))
         .collect()
-}
-
-/// A word about a managed file that was named and is not there. It is no problem, since nothing may have been
-/// changed through the program yet; but a mistyped path must not pass for that.
-fn absent(managed: Option<&Path>) -> String {
-    match managed {
-        Some(path) if !path.exists() => format!(
-            "jukelet: {} is not there; the configuration is read without a managed layer\n",
-            path.display()
-        ),
-        _ => String::new(),
-    }
 }
 
 /// What a node would do with a configuration whose only problems are packs that fail their checks, and what is no pack
@@ -94,13 +81,13 @@ fn verdict(layers: &Layers) -> String {
 
 /// `config check`: whether a node would apply the configuration. A pack that fails its checks is a problem, which a
 /// node would leave out.
-pub fn check(files: &Path, managed: Option<&Path>, packs: Option<&Path>) -> Said {
-    let layers = match Layers::read_with_packs(files, managed, packs) {
+pub fn check(files: &Path, packs: Option<&Path>) -> Said {
+    let layers = match Layers::read_with_packs(files, packs) {
         Ok(layers) => layers,
         Err(diagnostics) => {
             return Said {
                 problems: problems(&diagnostics, "a node would not apply this configuration"),
-                notes: notes(None, managed),
+                notes: notes(None),
                 ..Said::default()
             };
         }
@@ -110,7 +97,7 @@ pub fn check(files: &Path, managed: Option<&Path>, packs: Option<&Path>) -> Said
             let (diagnostics, what) = leaves_out(&running.left_out);
             Said {
                 problems: problems(&diagnostics, &what),
-                notes: notes(Some(&layers), managed) + &said(&running.notes),
+                notes: notes(Some(&layers)) + &said(&running.notes),
                 ..Said::default()
             }
         }
@@ -152,13 +139,13 @@ pub fn check(files: &Path, managed: Option<&Path>, packs: Option<&Path>) -> Said
                     count(config.screens.len(), "screen"),
                     count(config.items.len(), "item"),
                 ),
-                notes: notes(Some(&layers), managed) + &said(&running.notes) + &unshown + &unplayed,
+                notes: notes(Some(&layers)) + &said(&running.notes) + &unshown + &unplayed,
                 ..Said::default()
             }
         }
         Err(diagnostics) => Said {
             problems: problems(&diagnostics, "a node would not apply this configuration"),
-            notes: notes(Some(&layers), managed),
+            notes: notes(Some(&layers)),
             ..Said::default()
         },
     }
@@ -194,13 +181,13 @@ fn leaves<'a>(value: &'a Value, path: String, found: &mut Vec<(String, &'a Value
 
 /// `config show`: the effective configuration, as JSON or as one line per value with where it is written.
 /// The merge is printed also when it is not valid, and then what is wrong with it is said as well.
-pub fn show(files: &Path, managed: Option<&Path>, packs: Option<&Path>, origins: bool) -> Said {
-    let layers = match Layers::read_with_packs(files, managed, packs) {
+pub fn show(files: &Path, packs: Option<&Path>, origins: bool) -> Said {
+    let layers = match Layers::read_with_packs(files, packs) {
         Ok(layers) => layers,
         Err(diagnostics) => {
             return Said {
                 problems: problems(&diagnostics, "there is no configuration to show"),
-                notes: notes(None, managed),
+                notes: notes(None),
                 ..Said::default()
             };
         }
@@ -210,7 +197,7 @@ pub fn show(files: &Path, managed: Option<&Path>, packs: Option<&Path>, origins:
         Err(diagnostics) => {
             return Said {
                 problems: problems(&diagnostics, "there is no configuration to show"),
-                notes: notes(Some(&layers), managed),
+                notes: notes(Some(&layers)),
                 ..Said::default()
             };
         }
@@ -238,7 +225,7 @@ pub fn show(files: &Path, managed: Option<&Path>, packs: Option<&Path>, origins:
     Said {
         out,
         problems,
-        notes: notes(Some(&layers), managed),
+        notes: notes(Some(&layers)),
     }
 }
 
@@ -262,20 +249,20 @@ fn line(found: &Overridden) -> String {
     }
 }
 
-/// `config diff`: what the managed layer overrides, value by value. The overrides are listed also when the
-/// configuration is not valid, and then what is wrong with it is said as well: a marker that is written wrongly
-/// is no override, and an override may be the reason that a node refuses the configuration.
-pub fn diff(files: &Path, managed: &Path, packs: Option<&Path>) -> Said {
+/// `config diff`: what the household's documents override of the packs and the defaults, value by value. The overrides
+/// are listed also when the configuration is not valid, and then what is wrong with it is said as well: a marker that
+/// is written wrongly is no override, and an override may be the reason that a node refuses the configuration.
+pub fn diff(files: &Path, packs: Option<&Path>) -> Said {
     let unlisted = |diagnostics: Vec<Diagnostic>| Said {
         problems: problems(&diagnostics, "the overrides cannot be listed"),
         ..Said::default()
     };
-    let layers = match Layers::read_with_packs(files, Some(managed), packs) {
+    let layers = match Layers::read_with_packs(files, packs) {
         Ok(layers) => layers,
         Err(diagnostics) => return unlisted(diagnostics),
     };
     // A document in a folder that was passed over is not below the overrides that are listed.
-    let notes = notes(Some(&layers), None);
+    let notes = notes(Some(&layers));
     let overrides = match layers.overrides() {
         Ok(overrides) => overrides,
         Err(diagnostics) => {
@@ -297,14 +284,13 @@ pub fn diff(files: &Path, managed: &Path, packs: Option<&Path>) -> Said {
             )
         })
         .count();
-    let name = managed.display();
+    let name = files.display();
     let count = match overrides.len() {
         1 => "1 override".to_string(),
         count => format!("{count} overrides"),
     };
     let _ = match (overrides.len(), idle) {
-        (0, _) if !managed.exists() => writeln!(out, "No overrides: {name} is not there."),
-        (0, _) => writeln!(out, "No overrides in {name}."),
+        (0, _) => writeln!(out, "No overrides: {name} overrides nothing."),
         (_, 0) => writeln!(out, "{count} in {name}."),
         (1, _) => writeln!(out, "{count} in {name}; it changes nothing."),
         (_, 1) => writeln!(out, "{count} in {name}; 1 of them changes nothing."),

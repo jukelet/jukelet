@@ -456,10 +456,10 @@ fn an_icon_changed_under_a_running_node_is_drawn_where_it_is_shown() {
     assert_eq!(node.take_log(), Vec::<String>::new());
 }
 
-/// A managed layer turns a file's emoji into a picture with one value, as a change through the API writes it,
+/// A document over it turns a file's emoji into a picture with one value, as a change through the API writes it,
 /// and dropping that value brings the emoji back (ADR 0005). The picture is read for the running node.
 #[test]
-fn a_managed_layer_turns_an_emoji_into_a_picture_with_one_value() {
+fn a_document_over_a_file_turns_an_emoji_into_a_picture_with_one_value() {
     let folder = folder("layers");
     std::fs::write(
         folder.join("tiles/sam.png"),
@@ -467,12 +467,12 @@ fn a_managed_layer_turns_an_emoji_into_a_picture_with_one_value() {
     )
     .unwrap();
     let file = household_with(&[("Sam", "{ emoji: \"🚒\" }")]);
-    let layers = |managed: Option<&str>| {
-        let layers = Layers::new().with(Layer::Files, "home.yaml", file.as_str());
-        match managed {
-            Some(managed) => layers.with(Layer::Managed, "managed.yaml", managed),
-            None => layers,
-        }
+    // What the panel wrote over the household's file: the file stands below it, as a pack's documents would.
+    let layers = |changed: Option<&str>| match changed {
+        Some(changed) => Layers::new()
+            .with(Layer::Packs, "home.yaml", file.as_str())
+            .with(Layer::Files, "changed.yaml", changed),
+        None => Layers::new().with(Layer::Files, "home.yaml", file.as_str()),
     };
     let (mut node, plugins) = started(&folder, &file);
     assert_eq!(key(&plugins, 0, 0), drawn(Some("🚒"), "Sam", Live::Idle));

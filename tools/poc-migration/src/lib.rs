@@ -23,7 +23,7 @@ fn failed(path: &Path, error: std::io::Error) -> String {
 
 /// Reads a folder of documents as a node does, with the code of `jukelet config check`, and says what it refuses.
 pub fn check(folder: &Path) -> Result<(), String> {
-    let read = jukelet_host::config::Layers::read(folder, None).and_then(|layers| layers.config());
+    let read = jukelet_host::config::Layers::read(folder).and_then(|layers| layers.config());
     read.map(|_| ()).map_err(|problems| {
         (problems.iter())
             .map(|problem| format!("\n  {problem}"))

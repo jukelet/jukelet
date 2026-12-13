@@ -8,9 +8,9 @@
 //! far do, anyone who reaches the API may do; `audit.log` is read only by a caller that may administer the node. An
 //! operation that does what an administrator would want traced writes it to the audit trail with its caller.
 
-use super::Node;
 use super::contain::NOT_SHOWN;
 use super::sign_ins;
+use super::{Author, Configuration, Node, TakeBack};
 use crate::audit;
 use crate::caller::{Caller, ProfileScope};
 use crate::config::schema;
@@ -22,7 +22,10 @@ use jukelet_api::account::{
 };
 use jukelet_api::audit::{Audited, Entry as Audit, Log as AuditLog, Trail};
 use jukelet_api::behaviour::{Explain, Explained, Found};
-use jukelet_api::config::{Change, Overridden, Schema as ConfigSchema};
+use jukelet_api::config::{
+    Change, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete, Overridden, Restore,
+    Revert, Schema as ConfigSchema, StepKind, Steps, Undo,
+};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::history::{
@@ -744,23 +747,42 @@ impl Node {
         })
     }
 
-    /// `config.change`: edits the managed layer and applies what results, as a whole or not at all. A change is
-    /// written to the audit trail by the paths it edits, without the values, once it is found valid and before the
-    /// node runs it (see [`audit::Tracing`]): one the trail cannot record is not made, and one that is then not made
-    /// after all gets a second entry that says so.
+    /// `config.change`: edits the household's documents and applies what results, as a whole or not at all, as one
+    /// step of the history. A change is written to the audit trail by the paths it edits, without the values, once it
+    /// is found valid and before the node runs it (see [`audit::Tracing`]): one the trail cannot record is not made,
+    /// and one that is then not made after all gets a second entry that says so.
     pub fn change_configuration(&mut self, caller: &Caller, change: &Change) -> Result<(), Error> {
         crate::permissions::check::<Change>(caller, None)?;
         crate::permissions::may_edit(caller, &change.edits, self.private_for(caller))?;
+        let author = Author {
+            who: Some(audit::who(caller)),
+            how: StepKind::Change,
+            session: change.session.clone(),
+            description: change.description.clone(),
+        };
         // A change of no edits changes nothing.
         if change.edits.is_empty() {
-            return self.change_managed_layer(change);
+            return self.change_household_documents(change, author);
         }
+        self.config_traced(caller, audit::changed(change), |node| {
+            node.change_household_documents(change, author)
+        })
+    }
+
+    /// Runs `make`, a change of the configuration, with its entry of the audit trail written when the node is first
+    /// asked to apply what it makes (see [`audit::Tracing`]).
+    fn config_traced(
+        &mut self,
+        caller: &Caller,
+        what: Audited,
+        make: impl FnOnce(&mut Self) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         self.tracing = Some(audit::Tracing {
             caller: caller.clone(),
-            what: audit::changed(change),
+            what: what.clone(),
             written: None,
         });
-        let changed = self.change_managed_layer(change);
+        let changed = make(self);
         let written = self.tracing.take().and_then(|tracing| tracing.written);
         match (changed, written) {
             (Ok(()), Some(Some(_))) => Ok(()),
@@ -777,35 +799,166 @@ impl Node {
                 let _ = self.audit(caller, Audited::ConfigNotChanged { entry });
                 Err(refused)
             }
-            // What changes the managed layer made the change without asking the node to run it: written now.
-            (Ok(()), None | Some(None)) => match self.audit(caller, audit::changed(change)) {
+            // What made the change without asking the node to run it: written now.
+            (Ok(()), None | Some(None)) => match self.audit(caller, what) {
                 Some(_) => Ok(()),
                 None => Err(audit::not_audited("the change was made".into())),
             },
         }
     }
 
-    /// Edits the managed layer and applies what results, as a whole or not at all: for `config.change`, and for what
-    /// the node changes there itself, as an item a device pins to a screen, which no caller asks for.
-    pub(super) fn change_managed_layer(&mut self, change: &Change) -> Result<(), Error> {
-        // The node is lent to what changes it, so that for the time of the change it is not the node's.
-        let Some(mut configuration) = self.configuration.take() else {
-            return Err(no_managed_layer());
-        };
-        let changed = configuration.change(self, change);
-        self.configuration = Some(configuration);
-        self.pump();
-        changed
+    /// Edits the household's documents and applies what results, as a whole or not at all: for `config.change`, and
+    /// for what the node changes there itself, as an item a device pins to a screen, which no caller asks for.
+    pub(super) fn change_household_documents(
+        &mut self,
+        change: &Change,
+        author: Author,
+    ) -> Result<(), Error> {
+        self.with_configuration(|configuration, node| configuration.change(node, change, author))
     }
 
-    /// `config.overrides`: what the managed layer overrides in the layers below it, as far as the caller may edit it,
+    /// Lends the node to what changes its configuration, so that for the time of the change it is not the node's.
+    fn with_configuration<T>(
+        &mut self,
+        work: impl FnOnce(&mut Box<dyn Configuration>, &mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let Some(mut configuration) = self.configuration.take() else {
+            return Err(no_configuration_files());
+        };
+        let done = work(&mut configuration, self);
+        self.configuration = Some(configuration);
+        self.pump();
+        done
+    }
+
+    /// `config.history`: the steps of the history of the configuration.
+    pub fn config_history(
+        &mut self,
+        caller: &Caller,
+        query: &ConfigHistory,
+    ) -> Result<Steps, Error> {
+        crate::permissions::check::<ConfigHistory>(caller, None)?;
+        let Some(mut configuration) = self.configuration.take() else {
+            return Err(no_configuration_files());
+        };
+        let steps = configuration.history(self, query.after.as_deref());
+        self.configuration = Some(configuration);
+        steps
+    }
+
+    /// `config.undo`: takes back the caller's last step, as far as the caller may edit what it changed. Answers the
+    /// step it took back.
+    pub fn config_undo(&mut self, caller: &Caller, undo: &Undo) -> Result<String, Error> {
+        crate::permissions::check::<Undo>(caller, None)?;
+        let who = audit::who(caller);
+        let (step, paths) = self.with_configuration(|configuration, _| {
+            configuration.last_step(&who, undo.session.as_deref())
+        })?;
+        let edits: Vec<jukelet_api::config::Edit> = (paths.into_iter())
+            .map(|path| jukelet_api::config::Edit::Drop { path })
+            .collect();
+        crate::permissions::may_edit(caller, &edits, self.private_for(caller))?;
+        let author = Author {
+            who: Some(who),
+            how: StepKind::Undo,
+            session: undo.session.clone(),
+            description: None,
+        };
+        let taken = TakeBack::One(step.clone());
+        self.config_traced(
+            caller,
+            Audited::ConfigUndone { step: step.clone() },
+            |node| {
+                node.with_configuration(|configuration, node| {
+                    configuration.take_back(node, taken, author)
+                })
+            },
+        )?;
+        Ok(step)
+    }
+
+    /// `config.revert`: takes back one step of the history.
+    pub fn config_revert(&mut self, caller: &Caller, revert: &Revert) -> Result<(), Error> {
+        crate::permissions::check::<Revert>(caller, None)?;
+        let author = Author {
+            who: Some(audit::who(caller)),
+            how: StepKind::Revert,
+            session: None,
+            description: None,
+        };
+        let taken = TakeBack::One(revert.step.clone());
+        self.config_traced(
+            caller,
+            Audited::ConfigReverted {
+                step: revert.step.clone(),
+            },
+            |node| {
+                node.with_configuration(|configuration, node| {
+                    configuration.take_back(node, taken, author)
+                })
+            },
+        )
+    }
+
+    /// `config.restore`: brings the documents back to what they were before a step.
+    pub fn config_restore(&mut self, caller: &Caller, restore: &Restore) -> Result<(), Error> {
+        crate::permissions::check::<Restore>(caller, None)?;
+        let author = Author {
+            who: Some(audit::who(caller)),
+            how: StepKind::Restore,
+            session: None,
+            description: None,
+        };
+        let taken = TakeBack::Since(restore.before.clone());
+        self.config_traced(
+            caller,
+            Audited::ConfigRestored {
+                before: restore.before.clone(),
+            },
+            |node| {
+                node.with_configuration(|configuration, node| {
+                    configuration.take_back(node, taken, author)
+                })
+            },
+        )
+    }
+
+    /// `config.history-delete`: deletes the history of the configuration, once the audit trail has recorded that.
+    pub fn config_history_delete(
+        &mut self,
+        caller: &Caller,
+        delete: &ConfigHistoryDelete,
+    ) -> Result<(), Error> {
+        crate::permissions::check::<ConfigHistoryDelete>(caller, None)?;
+        let ConfigHistoryDelete {} = delete;
+        if self.configuration.is_none() {
+            return Err(no_configuration_files());
+        }
+        if self.audit(caller, Audited::ConfigHistoryDeleted).is_none() {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: "the history was not deleted: the audit trail could not record it; the node's log says why"
+                    .into(),
+                reason: Some("not-audited".into()),
+            });
+        }
+        let Some(mut configuration) = self.configuration.take() else {
+            return Err(no_configuration_files());
+        };
+        let deleted = configuration.delete_history(self);
+        self.configuration = Some(configuration);
+        deleted
+    }
+
+    /// `config.overrides`: what the household's documents override of the packs and the defaults, as far as the caller
+    /// may edit it,
     /// section by section as `config.change` lets it: an override of a section it may not edit, or of a profile it may
     /// not be told of, is left out with its values and where they are written. An administrator, and this machine, are
     /// shown every one.
     pub fn overrides(&mut self, caller: &Caller) -> Result<Overridden, Error> {
         crate::permissions::check::<jukelet_api::config::Overrides>(caller, None)?;
         let Some(mut configuration) = self.configuration.take() else {
-            return Err(no_managed_layer());
+            return Err(no_configuration_files());
         };
         let overridden = configuration.overrides(self);
         self.configuration = Some(configuration);
@@ -846,7 +999,7 @@ impl Node {
 
     /// `config.schema`: the JSON Schema of the configuration as this program reads it, whole or one section, with the
     /// program's version. It is the program's, the same whatever the household's configuration says, and also without
-    /// a managed layer.
+    /// files of the configuration.
     pub fn config_schema(
         &self,
         caller: &Caller,
@@ -2546,13 +2699,12 @@ pub(super) fn not_selectable(switch: &SwitchProfile) -> Error {
     }
 }
 
-/// A node that was started without a place for the managed layer keeps no change.
-fn no_managed_layer() -> Error {
+/// A node whose configuration is not read from files keeps no change of it.
+fn no_configuration_files() -> Error {
     Error {
         kind: ErrorKind::Unavailable,
-        message: "this node has no place to keep changes of its configuration; it was started without one"
-            .into(),
-        reason: Some("no-managed-layer".into()),
+        message: "this node has no files to keep changes of its configuration in; it was started without them".into(),
+        reason: Some("no-configuration-files".into()),
     }
 }
 

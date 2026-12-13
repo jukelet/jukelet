@@ -3,8 +3,8 @@
 //!
 //! The state database is copied by SQLite in one read transaction ([`storage::copy`]), so the copy is whole whatever
 //! the node writes meanwhile. The identity data are copied apart from it, into a file readable by its owner only; the
-//! state database never holds them (F-CFG-6). The rest of the folder is not copied: `managed.yaml` and the folder
-//! `packs` are configuration (ADR 0005), which a plain copy of the files keeps whole, as the node writes `managed.yaml`
+//! state database never holds them (F-CFG-6). The rest of the folder is not copied: the folder `packs` is configuration
+//! (ADR 0005), as the household's documents and their history are (ADR 0044), which a plain copy of the files keeps
 //! whole; the cache and the sounds of speech are made again.
 //!
 //! A node holds the lock of its state folder ([`jukelet_host::storage::lock`]) for as long as it runs, and a restore

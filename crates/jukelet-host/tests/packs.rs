@@ -99,11 +99,7 @@ fn pack(folder: &Path, named: &str, documents: &[(&str, &str)]) {
 }
 
 fn read(folder: &Path) -> Result<Layers, Vec<Diagnostic>> {
-    Layers::read_with_packs(
-        &folder.join("home"),
-        Some(&folder.join("state/managed.yaml")),
-        Some(&folder.join("state/packs")),
-    )
+    Layers::read_with_packs(&folder.join("home"), Some(&folder.join("state/packs")))
 }
 
 fn said(diagnostics: &[Diagnostic]) -> Vec<String> {
@@ -166,13 +162,27 @@ fn a_pack_that_names_what_the_household_defines_is_refused_where_it_does() {
         &[("pack.yaml", MANIFEST), ("stories.yaml", &outward)],
     );
     let stories_yaml = folder.join("state/packs/classic-tales/stories.yaml");
+    let home_yaml = folder.join("home/home.yaml");
     let problems = read(&folder).unwrap().config().unwrap_err();
+    // The pack is left out, what the household says of it with it, and what names its screen has nothing to name.
     assert_eq!(
         said(&problems),
-        [format!(
-            "{}:6:34: screens.stories.placements.more.screen: there is no screen 'music'",
-            stories_yaml.display()
-        )]
+        [
+            format!(
+                "{}:6:34: screens.stories.placements.more.screen: there is no screen 'music'",
+                stories_yaml.display()
+            ),
+            format!(
+                "{}:10:3: screens.classic-tales/stories: the pack 'classic-tales' is left out, and what the \
+                 household's documents say of it is not applied until it is back",
+                home_yaml.display()
+            ),
+            format!(
+                "{}:7:33: profiles.family.home: there is no screen 'classic-tales/stories'; it is of the pack \
+                 'classic-tales', which is left out, as it fails its checks",
+                home_yaml.display()
+            ),
+        ]
     );
     assert_eq!(problems[0].layer, Some(Layer::Packs));
 }
@@ -441,21 +451,21 @@ fn a_household_that_names_what_a_pack_left_out_defines_is_told_which_pack() {
     );
 }
 
-/// A household's own document that overrides a pack's screen, where only the keys that lead to the problem name the
-/// pack, is told which pack too.
+/// What a household's own document says of a pack's screen is left out with the pack, as what the panel wrote there
+/// is, and is told with the pack: the household runs without both.
 #[test]
 fn a_household_that_overrides_what_a_pack_left_out_defines_is_told_which_pack() {
     let household =
         format!("{ALONE}  broken/fine:\n    placements:\n      wolf: {{ label: The fox }}\n");
     let folder = folder("overrides-left-out", &household);
     broken(&folder);
-    let problems = said(&read(&folder).unwrap().running().unwrap_err());
+    let running = read(&folder).unwrap().running().unwrap();
     let home_yaml = folder.join("home/home.yaml");
     assert_eq!(
-        problems[1..],
+        said(&running.left_out[0].overrides),
         [format!(
-            "{}:10:3: screens.broken/fine: missing field `name`; it is of the pack 'broken', which is left out, as \
-             it fails its checks",
+            "{}:10:3: screens.broken/fine: the pack 'broken' is left out, and what the household's documents say \
+             of it is not applied until it is back",
             home_yaml.display()
         )]
     );
@@ -472,8 +482,8 @@ modes:
   broken/quiet: { name: Calm }
 ";
 
-/// What the panel changed of a pack that is left out is left out with it, in every section, and the file is as it was:
-/// once the pack passes its checks again, the change is applied again.
+/// What the household's documents say of a pack that is left out, as the panel writes it, is left out with it, in
+/// every section, and the document is as it was: once the pack passes its checks again, it is applied again.
 #[test]
 fn what_the_panel_changed_of_a_pack_left_out_is_left_out_with_it() {
     let folder = folder("managed-left-out", ALONE);
@@ -499,7 +509,7 @@ modes:
             ),
         ],
     );
-    let managed_yaml = folder.join("state/managed.yaml");
+    let managed_yaml = folder.join("home/panel.yaml");
     std::fs::write(&managed_yaml, MANAGED).unwrap();
 
     let layers = read(&folder).unwrap();
@@ -518,12 +528,12 @@ modes:
     );
     let not_applied = |line: u32, column: u32, path: &str| {
         format!(
-            "{}:{line}:{column}: {path}: the pack 'broken' is left out, and what was changed for it in the panel is \
-             not applied until it is back",
+            "{}:{line}:{column}: {path}: the pack 'broken' is left out, and what the household's documents say of \
+             it is not applied until it is back",
             managed_yaml.display()
         )
     };
-    let mut managed = said(&running.left_out[0].managed);
+    let mut managed = said(&running.left_out[0].overrides);
     managed.sort();
     assert_eq!(
         managed,
@@ -829,8 +839,10 @@ fn a_pack_plays_from_the_household_s_source_of_the_plugin_it_names() {
     assert!(layers.running().unwrap().left_out.is_empty());
     assert_eq!(played_from(&layers), ("second".into(), "second".into()));
     std::fs::write(
-        folder.join("state/managed.yaml"),
-        "schema: 1\npacks:\n  classic-tales: { sources: { simulated-source: catalogue } }\n",
+        folder.join("home/home.yaml"),
+        format!(
+            "{second}packs:\n  classic-tales: {{ sources: {{ simulated-source: catalogue }} }}\n"
+        ),
     )
     .unwrap();
     let layers = read(&folder).unwrap();
@@ -1283,7 +1295,7 @@ fn a_pack_is_bound_again_when_the_household_s_sources_change() {
 fn the_folder_of_packs_is_not_among_the_household_s_documents() {
     let folder = folder("among", ALONE);
     let packs = folder.join("home/packs");
-    let problems = Layers::read_with_packs(&folder.join("home"), None, Some(&packs)).unwrap_err();
+    let problems = Layers::read_with_packs(&folder.join("home"), Some(&packs)).unwrap_err();
     assert_eq!(
         said(&problems),
         [format!(
@@ -1294,7 +1306,7 @@ fn the_folder_of_packs_is_not_among_the_household_s_documents() {
         )]
     );
     let hidden = folder.join("home/.state/packs");
-    assert!(Layers::read_with_packs(&folder.join("home"), None, Some(&hidden)).is_ok());
+    assert!(Layers::read_with_packs(&folder.join("home"), Some(&hidden)).is_ok());
 }
 
 #[test]
@@ -1313,7 +1325,6 @@ fn a_pack_that_comes_is_seen_by_the_watcher() {
     let interval = Duration::from_millis(20);
     let watcher = Watcher::start_with_packs(
         folder.join("home"),
-        Some(folder.join("state/managed.yaml")),
         Some(folder.join("state/packs")),
         interval,
         running,

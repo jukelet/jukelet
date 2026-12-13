@@ -132,6 +132,30 @@ pub const REFUSED: &[(&str, &str)] = &[
          conversation",
     ),
     (
+        "config.history",
+        "its steps hold values of the configuration as they are written, which can hold an address with a password",
+    ),
+    (
+        "config.undo",
+        "taking a change of the configuration back changes it, which waits for proposals with a preview and a \
+         confirmation outside the conversation",
+    ),
+    (
+        "config.revert",
+        "taking a change of the configuration back changes it, which waits for proposals with a preview and a \
+         confirmation outside the conversation",
+    ),
+    (
+        "config.restore",
+        "bringing the configuration back to an earlier step changes it, which waits for proposals with a preview and \
+         a confirmation outside the conversation",
+    ),
+    (
+        "config.history-delete",
+        "a deletion of the history of the configuration cannot be undone, and a person confirms it outside the \
+         conversation",
+    ),
+    (
         "counters.reset",
         "resetting a count lifts a limit, which waits for a confirmation outside the conversation",
     ),

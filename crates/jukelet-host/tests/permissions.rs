@@ -98,6 +98,10 @@ fn table(name: &str) -> &'static str {
         "station.start-mode" | "station.stop-mode" => "yyypap",
         // Each edit is checked by its section once the change is read.
         "config.change" | "config.overrides" => "yyypap",
+        // What the step it takes back changed is checked by its section once the step is found.
+        "config.undo" => "yyypap",
+        // The history holds the values as written, of every section; taking back another's step is administration.
+        "config.history" | "config.revert" | "config.restore" | "config.history-delete" => "yyppap",
         "rules.log" | "station.blocked" => "yyppap",
         "audit.log"
         | "account.notices"
@@ -232,6 +236,8 @@ fn example(name: &str) -> Value {
         "config.change" => {
             json!({ "edits": [{ "set": { "path": ["screens", "stories", "name"], "value": "Tales" } }] })
         }
+        "config.revert" => json!({ "step": "chg_01hq3v8k2m9x7c4t6b5n0d1f2g" }),
+        "config.restore" => json!({ "before": "chg_01hq3v8k2m9x7c4t6b5n0d1f2g" }),
         "counters.reset" => json!({ "profile": "family", "counter": "daily" }),
         "favourite.set" => json!({ "profile": "family", "item": item, "favourite": true }),
         "playback.now-playing" | "playback.stop" => json!({ "output": "browser/tab" }),
@@ -284,6 +290,11 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "behaviour.explain" => done(node.explain(caller, &given(name))),
         "config.change" => done(node.change_configuration(caller, &given(name))),
         "config.overrides" => done(node.overrides(caller)),
+        "config.history" => done(node.config_history(caller, &given(name))),
+        "config.undo" => done(node.config_undo(caller, &given(name))),
+        "config.revert" => done(node.config_revert(caller, &given(name))),
+        "config.restore" => done(node.config_restore(caller, &given(name))),
+        "config.history-delete" => done(node.config_history_delete(caller, &given(name))),
         "config.schema" => done(node.config_schema(caller, &given(name))),
         "counters.reset" => done(node.reset_counter(caller, &given(name))),
         "favourite.set" => done(node.set_favourite(caller, &given(name))),
@@ -658,11 +669,11 @@ fn a_change_of_the_configuration_needs_the_grant_of_each_section_it_edits() {
     };
     let member = caller(Who::Member);
     let ada = caller(Who::Administrator);
-    // Not refused for its caller: this node keeps no changes, which is what it answers.
+    // Not refused for its caller: this node has no documents to write a change into, which is what it answers.
     let made = |answer: Result<(), Error>| {
         assert_eq!(
             refused(answer),
-            (ErrorKind::Unavailable, "no-managed-layer".into())
+            (ErrorKind::Unavailable, "no-configuration-files".into())
         );
     };
     made(node.change_configuration(&member, &change(&["screens", "stories"])));

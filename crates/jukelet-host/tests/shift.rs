@@ -238,7 +238,7 @@ fn the_device_gets_the_pixels_of_the_trial_and_the_api_the_centred_tile() {
     assert_ne!(served(&node, 0), sent);
 }
 
-/// The hand-written file moves what both decks are sent one pixel right and down; the managed layer overrides one of
+/// The hand-written file moves what both decks are sent one pixel right and down; the document over it overrides one of
 /// the two values alone, as the owner may try it through the API, and the other stays as the file says. Each change
 /// of the shift sends every key of both decks again, at each deck's size, moved; the images the API serves, and
 /// their hashes, do not change. The same configuration applied again sends nothing, and dropping the override sends
@@ -249,12 +249,12 @@ fn a_shift_changed_on_a_running_node_resends_every_key_and_leaves_the_api_alone(
         &two_sizes(),
         "    hidden-edge: 2\n    shift: { right: 1, down: 1 }\n",
     );
-    let layers = |managed: Option<&str>| {
-        let layers = Layers::new().with(Layer::Files, "home.yaml", file.as_str());
-        match managed {
-            Some(managed) => layers.with(Layer::Managed, "managed.yaml", managed),
-            None => layers,
-        }
+    // What the panel wrote over the household's file: the file stands below it, as a pack's documents would.
+    let layers = |changed: Option<&str>| match changed {
+        Some(changed) => Layers::new()
+            .with(Layer::Packs, "home.yaml", file.as_str())
+            .with(Layer::Files, "changed.yaml", changed),
+        None => Layers::new().with(Layer::Files, "home.yaml", file.as_str()),
     };
     let plugins = Simulators::default();
     let mut node = Node::start(&config(&file), &plugins, None).unwrap();

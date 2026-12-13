@@ -180,7 +180,7 @@ pub fn start(
         // The demo's configuration is inside the program: there is no file to watch.
         Ok((
             node,
-            std::rc::Rc::new(plugins).ticker(None, Default::default()),
+            std::rc::Rc::new(plugins).ticker(None, Default::default(), None),
         ))
     })?;
     let console = std::mem::take(&mut *console.lock().unwrap_or_else(PoisonError::into_inner));

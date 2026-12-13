@@ -39,7 +39,7 @@ fn problems(merged: &Merged) -> Vec<String> {
 fn maps_merge_by_key_and_everything_else_is_replaced() {
     let result = merged(&[
         (
-            Layer::Files,
+            Layer::Packs,
             "home.yaml",
             json!({
                 "schema": 1,
@@ -48,8 +48,8 @@ fn maps_merge_by_key_and_everything_else_is_replaced() {
             }),
         ),
         (
-            Layer::Managed,
-            "managed.yaml",
+            Layer::Files,
+            "upper.yaml",
             json!({
                 "schema": 1,
                 "sources": { "files": { "settings": { "roots": ["/c"], "deep": { "y": 3 } } } },
@@ -97,13 +97,13 @@ fn maps_merge_by_key_and_everything_else_is_replaced() {
 
 #[test]
 fn layers_are_taken_from_the_lowest_whatever_the_order_given() {
-    let managed = (
-        Layer::Managed,
+    let upper = (
+        Layer::Files,
         "m",
-        json!({ "schema": 1, "profiles": { "kid": { "name": "Managed" } } }),
+        json!({ "schema": 1, "profiles": { "kid": { "name": "Upper" } } }),
     );
     let files = (
-        Layer::Files,
+        Layer::Packs,
         "f",
         json!({ "schema": 1, "profiles": { "kid": { "name": "File", "home": "a" } } }),
     );
@@ -113,13 +113,13 @@ fn layers_are_taken_from_the_lowest_whatever_the_order_given() {
         json!({ "schema": 1, "profiles": { "kid": { "name": "Default", "home": "z" } } }),
     );
     for documents in [
-        [managed.clone(), files.clone(), defaults.clone()],
-        [defaults, files, managed],
+        [upper.clone(), files.clone(), defaults.clone()],
+        [defaults, files, upper],
     ] {
         let result = merged(&documents);
         assert_eq!(
             result.document["profiles"]["kid"],
-            json!({ "name": "Managed", "home": "a" })
+            json!({ "name": "Upper", "home": "a" })
         );
     }
 }
@@ -174,10 +174,10 @@ fn a_marker_removes_what_lower_layers_say() {
         "screens": { "stories": { "name": "Stories", "placements": { "sam": { "order": 10 } } }, "music": { "name": "Music" } },
     });
     let result = merged(&[
-        (Layer::Files, "home.yaml", lower.clone()),
+        (Layer::Packs, "home.yaml", lower.clone()),
         (
-            Layer::Managed,
-            "managed.yaml",
+            Layer::Files,
+            "upper.yaml",
             json!({
                 "schema": 1,
                 "stations": { "demo": { "brightness": { "$remove": true }, "dim": { "$remove": true, "after-inactivity": "5m" } } },
@@ -221,12 +221,12 @@ fn a_marker_removes_what_lower_layers_say() {
             json!({ "schema": 1, "screens": { "music": { "name": "M", "$remove": true } } }),
         ),
         (
-            Layer::Files,
+            Layer::Packs,
             "f",
             json!({ "schema": 1, "screens": { "music": { "$remove": true } } }),
         ),
         (
-            Layer::Managed,
+            Layer::Files,
             "m",
             json!({ "schema": 1, "screens": { "music": { "name": "Again" } } }),
         ),
@@ -241,7 +241,7 @@ fn a_marker_removes_what_lower_layers_say() {
 #[test]
 fn a_marker_that_would_mean_nothing_is_refused() {
     let result = merged(&[(
-        Layer::Files,
+        Layer::Packs,
         "home.yaml",
         json!({
             "schema": 1,
@@ -276,12 +276,12 @@ fn a_marker_that_would_mean_nothing_is_refused() {
 fn the_documents_of_a_layer_add_up_and_share_no_entity() {
     let result = merged(&[
         (
-            Layer::Files,
+            Layer::Packs,
             "a.yaml",
             json!({ "schema": 1, "screens": { "stories": { "name": "A" } }, "profiles": { "kid": { "name": "K" } } }),
         ),
         (
-            Layer::Files,
+            Layer::Packs,
             "b.yaml",
             json!({ "schema": 1, "screens": { "music": { "name": "B" } } }),
         ),
@@ -294,24 +294,24 @@ fn the_documents_of_a_layer_add_up_and_share_no_entity() {
 
     let result = merged(&[
         (
-            Layer::Files,
+            Layer::Packs,
             "a.yaml",
             json!({ "schema": 1, "screens": { "stories": { "name": "A" } } }),
         ),
         (
-            Layer::Managed,
+            Layer::Files,
             "m.yaml",
             json!({ "schema": 1, "screens": { "stories": { "name": "M" } } }),
         ),
         (
-            Layer::Files,
+            Layer::Packs,
             "b.yaml",
             json!({ "schema": 1, "screens": { "stories": { "placements": {} }, "music": { "$remove": true } } }),
         ),
     ]);
     assert_eq!(
         problems(&result),
-        ["2: screens.stories: this is also in a.yaml; in the layer 'files' it is in one document"],
+        ["2: screens.stories: this is also in a.yaml; in the layer 'packs' it is in one document"],
         "the same entity in another layer is an override, not a clash"
     );
 }
@@ -320,9 +320,9 @@ fn the_documents_of_a_layer_add_up_and_share_no_entity() {
 fn every_document_says_the_schema_the_program_reads() {
     let result = merged(&[
         (Layer::Defaults, "d", json!({ "schema": 1 })),
-        (Layer::Files, "a.yaml", json!({ "screens": {} })),
-        (Layer::Files, "b.yaml", json!({ "schema": 2 })),
-        (Layer::Managed, "m.yaml", json!({ "schema": "1" })),
+        (Layer::Packs, "a.yaml", json!({ "screens": {} })),
+        (Layer::Packs, "b.yaml", json!({ "schema": 2 })),
+        (Layer::Files, "m.yaml", json!({ "schema": "1" })),
     ]);
     assert_eq!(
         problems(&result),
@@ -348,12 +348,12 @@ fn a_marker_removes_nothing_of_its_own_layer() {
         json!({ "schema": 1, "screens": { "old": { "name": "Old" } } }),
     );
     let stories = (
-        Layer::Files,
+        Layer::Packs,
         "a.yaml",
         json!({ "schema": 1, "screens": { "stories": { "name": "Stories" } } }),
     );
     let music = (
-        Layer::Files,
+        Layer::Packs,
         "z.yaml",
         json!({ "schema": 1, "screens": { "$remove": true, "music": { "name": "Music" } } }),
     );
@@ -370,12 +370,12 @@ fn a_marker_removes_nothing_of_its_own_layer() {
     // A section that only removes leaves no section behind, and one that is written empty is there.
     let result = merged(&[
         (
-            Layer::Files,
+            Layer::Packs,
             "f",
             json!({ "schema": 1, "rules": { "bedtime": {} }, "screens": { "a": {} } }),
         ),
         (
-            Layer::Managed,
+            Layer::Files,
             "m",
             json!({ "schema": 1, "rules": { "$remove": true }, "screens": {}, "profiles": {} }),
         ),
@@ -391,31 +391,31 @@ fn a_marker_removes_nothing_of_its_own_layer() {
 fn a_section_that_is_no_map_is_in_one_document_of_a_layer() {
     // `screens:` with nothing after it is null in YAML: it cannot be added to what another document says.
     let empty = (
-        Layer::Files,
+        Layer::Packs,
         "a.yaml",
         json!({ "schema": 1, "screens": null }),
     );
     let full = (
-        Layer::Files,
+        Layer::Packs,
         "b.yaml",
         json!({ "schema": 1, "screens": { "stories": { "name": "S" } } }),
     );
     assert_eq!(
         problems(&merged(&[empty.clone(), full.clone()])),
-        ["1: screens: this is also in a.yaml; in the layer 'files' it is in one document"]
+        ["1: screens: this is also in a.yaml; in the layer 'packs' it is in one document"]
     );
     assert_eq!(
         problems(&merged(&[full, empty])),
-        ["1: screens: this is also in b.yaml; in the layer 'files' it is in one document"]
+        ["1: screens: this is also in b.yaml; in the layer 'packs' it is in one document"]
     );
     // In a higher layer it replaces, as everything that is not a map does.
     let result = merged(&[
         (
-            Layer::Files,
+            Layer::Packs,
             "f",
             json!({ "schema": 1, "screens": { "a": {} } }),
         ),
-        (Layer::Managed, "m", json!({ "schema": 1, "screens": null })),
+        (Layer::Files, "m", json!({ "schema": 1, "screens": null })),
     ]);
     assert_eq!(problems(&result), [] as [&str; 0]);
     assert_eq!(result.document["screens"], Value::Null);
@@ -426,12 +426,12 @@ fn a_section_that_is_no_map_is_in_one_document_of_a_layer() {
 fn a_key_with_dots_is_found_by_its_document() {
     let result = merged(&[
         (
-            Layer::Files,
+            Layer::Packs,
             "a",
             json!({ "schema": 1, "screens": { "fireman": { "name": "F" } } }),
         ),
         (
-            Layer::Files,
+            Layer::Packs,
             "b",
             json!({ "schema": 1, "screens": { "fireman.sam": { "name": "S", "sam": 1 } } }),
         ),
@@ -460,7 +460,7 @@ fn the_overrides_of_a_document_are_listed_value_by_value() {
             "old": { "name": "Old" },
         },
     });
-    let managed = json!({
+    let upper = json!({
         "schema": 1,
         "stations": { "demo": { "brightness": { "$remove": true }, "surfaces": [], "output": "a/b" } },
         "screens": {
@@ -471,7 +471,7 @@ fn the_overrides_of_a_document_are_listed_value_by_value() {
             "empty": {},
         },
     });
-    let found = overrides(below.as_object().unwrap(), managed.as_object().unwrap());
+    let found = overrides(below.as_object().unwrap(), upper.as_object().unwrap());
     let listed: Vec<(&str, Effect)> = found
         .iter()
         .map(|found| (found.path.as_str(), found.effect()))
@@ -516,12 +516,12 @@ fn the_overrides_account_for_everything_the_merge_changes() {
 
     let below = json!({ "schema": 1, "stations": { "demo": { "output": "a/b" } } });
     // The station was renamed in the files after this override was written.
-    let managed = json!({
+    let upper = json!({
         "schema": 1,
         "stations": { "kitchen": { "brightness": { "$remove": true }, "dim": { "to": { "$remove": true } } } },
         "screens": { "new": { "$remove": true, "placements": {} } },
     });
-    let found = overrides(below.as_object().unwrap(), managed.as_object().unwrap());
+    let found = overrides(below.as_object().unwrap(), upper.as_object().unwrap());
     let listed: Vec<(&str, Effect)> = found
         .iter()
         .map(|found| (found.path.as_str(), found.effect()))
@@ -537,7 +537,7 @@ fn the_overrides_account_for_everything_the_merge_changes() {
             ("stations.kitchen.dim.to", Effect::RemovesNothing),
         ]
     );
-    let result = merged(&[(Layer::Files, "f", below), (Layer::Managed, "m", managed)]);
+    let result = merged(&[(Layer::Packs, "f", below), (Layer::Files, "m", upper)]);
     assert_eq!(result.document["stations"]["kitchen"], json!({ "dim": {} }));
     assert_eq!(
         result.document["screens"]["new"],
@@ -545,10 +545,10 @@ fn the_overrides_account_for_everything_the_merge_changes() {
     );
 
     // A map that only removes what is not there is listed itself: the merge makes an empty station of it.
-    let managed =
+    let upper =
         json!({ "schema": 1, "stations": { "kitchen": { "brightness": { "$remove": true } } } });
     let below = json!({ "schema": 1, "stations": { "demo": { "output": "a/b" } } });
-    let found = overrides(below.as_object().unwrap(), managed.as_object().unwrap());
+    let found = overrides(below.as_object().unwrap(), upper.as_object().unwrap());
     let listed: Vec<(&str, Effect)> = found
         .iter()
         .map(|found| (found.path.as_str(), found.effect()))
@@ -560,6 +560,6 @@ fn the_overrides_account_for_everything_the_merge_changes() {
             ("stations.kitchen.brightness", Effect::RemovesNothing)
         ]
     );
-    let result = merged(&[(Layer::Files, "f", below), (Layer::Managed, "m", managed)]);
+    let result = merged(&[(Layer::Packs, "f", below), (Layer::Files, "m", upper)]);
     assert_eq!(result.document["stations"]["kitchen"], json!({}));
 }

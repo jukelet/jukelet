@@ -1,14 +1,16 @@
 //! The plugins this program is built with (ADR 0004): linked into the binary, and handed to the node by the
 //! name a configuration calls them.
 
-use jukelet_api::config::{Change, Overridden};
+use jukelet_api::config::{Change, Overridden, Steps};
 use jukelet_api::error::Error as Refused;
 use jukelet_domain::id::{ConfigKey, Slug};
-use jukelet_host::config::managed::Managed;
+use jukelet_host::config::editor::Editor;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Config, SourceInstance};
 use jukelet_host::identity::SignIns;
-use jukelet_host::node::{Apart, Configuration, Fuse, Hand, LARGEST_KEY, Node, Plugins, Settings};
+use jukelet_host::node::{
+    Apart, Author, Configuration, Fuse, Hand, LARGEST_KEY, Node, Plugins, Settings, TakeBack,
+};
 use jukelet_host::server::Tick;
 use jukelet_plugin_api::host_api::HostApi;
 use jukelet_plugin_api::host_events::HostEvents;
@@ -496,7 +498,15 @@ impl Linked {
     /// `noted` is what the node said last of its packs ([`jukelet_host::config::Running::notes`]), when it started
     /// and after each change, of the files or through the API ([`Changes::noted`]): a change says only the lines
     /// that changed.
-    pub fn ticker(self: Rc<Self>, watcher: Option<Rc<Watcher>>, noted: Noted) -> Tick {
+    ///
+    /// `editor`, if the node's configuration is changed through the API, records in the history of the configuration
+    /// what a person changed in its documents, once the node applies it.
+    pub fn ticker(
+        self: Rc<Self>,
+        watcher: Option<Rc<Watcher>>,
+        noted: Noted,
+        editor: Option<Shared>,
+    ) -> Tick {
         Box::new(move |node: &mut Node| {
             // What the node logged came before what its plugins did since: a press it handled at the end of the last
             // round is followed by what an output did with it, and what an output reported is handled after this.
@@ -540,8 +550,21 @@ impl Linked {
                 sound.take_log()
             });
             while let Some(outcome) = watcher.as_ref().and_then(|watcher| watcher.next()) {
-                for line in changed(node, &self, outcome, &mut noted.borrow_mut()) {
+                let (lines, applied) = changed(node, &self, outcome, &mut noted.borrow_mut());
+                for line in lines {
                     crate::say(&line);
+                }
+                // What a person wrote is a step of the history once it runs.
+                if applied && let Some(editor) = &editor {
+                    let keep = node.config().configuration_history;
+                    match editor.borrow_mut().noticed_on_disk(keep) {
+                        Ok(Some(line)) => crate::say(&line),
+                        Ok(None) => {}
+                        Err(error) => crate::say(&format!(
+                            "the edit of the configuration's documents was not recorded in its history: {}",
+                            error.message
+                        )),
+                    }
                 }
             }
             #[cfg(feature = "spotify")]
@@ -556,10 +579,15 @@ impl Linked {
 /// through the API, so that neither says again what the other said.
 pub type Noted = Rc<RefCell<Vec<String>>>;
 
-/// What changes the node's configuration through the API (ADR 0005): the managed layer on disk, the plugins a
-/// changed configuration may need, and the watcher of the files, which is told what the program wrote itself.
+/// What changes the household's configuration documents, shared by what changes them through the API and what applies
+/// a change of the files, which records a person's edit in the history.
+pub type Shared = Rc<RefCell<Editor>>;
+
+/// What changes the node's configuration through the API (ADR 0044): the household's documents on disk and their
+/// history, the plugins a changed configuration may need, and the watcher of the files, which is told what the program
+/// wrote itself.
 pub struct Changes {
-    pub managed: Managed,
+    pub editor: Shared,
     pub plugins: Rc<Linked>,
     pub watcher: Rc<Watcher>,
     /// What the node said last of its packs: a change through the API may choose the source a pack plays from, or
@@ -570,16 +598,29 @@ pub struct Changes {
     pub listed: Option<(Config, Overridden)>,
 }
 
-impl Configuration for Changes {
-    fn change(&mut self, node: &mut Node, change: &Change) -> Result<(), Refused> {
-        let (layers, running) = self.managed.change(node, &*self.plugins, &change.edits)?;
+impl Changes {
+    /// After a change the node applied: tells the watcher what the files say now, and says what changed.
+    fn made(&mut self, (layers, running): jukelet_host::config::editor::Made, what: &str) {
         self.watcher.expect(layers);
         // An override that changes nothing changes the list and not the configuration.
         self.listed = None;
-        crate::say("the configuration was changed through the API and applied");
+        crate::say(what);
         for line in packs_said(&running, &mut self.noted.borrow_mut()) {
             crate::say(&line);
         }
+    }
+}
+
+impl Configuration for Changes {
+    fn change(&mut self, node: &mut Node, change: &Change, author: Author) -> Result<(), Refused> {
+        let made = self
+            .editor
+            .borrow_mut()
+            .change(node, &*self.plugins, change, author)?;
+        self.made(
+            made,
+            "the configuration was changed through the API and applied",
+        );
         Ok(())
     }
 
@@ -589,9 +630,46 @@ impl Configuration for Changes {
         {
             return Ok(listed.clone());
         }
-        let listed = self.managed.overrides()?;
+        let listed = self.editor.borrow().overrides()?;
         self.listed = Some((node.config().clone(), listed.clone()));
         Ok(listed)
+    }
+
+    fn history(&mut self, node: &Node, after: Option<&str>) -> Result<Steps, Refused> {
+        let kept = node.config().configuration_history;
+        self.editor.borrow().history(kept, after)
+    }
+
+    fn last_step(
+        &mut self,
+        who: &jukelet_api::audit::Who,
+        session: Option<&str>,
+    ) -> Result<(String, Vec<Vec<String>>), Refused> {
+        self.editor.borrow().last_step(who, session)
+    }
+
+    fn take_back(
+        &mut self,
+        node: &mut Node,
+        steps: TakeBack,
+        author: Author,
+    ) -> Result<(), Refused> {
+        let made = self
+            .editor
+            .borrow_mut()
+            .take_back(node, &*self.plugins, &steps, author)?;
+        self.made(
+            made,
+            "a change of the configuration was taken back and the result applied",
+        );
+        Ok(())
+    }
+
+    fn delete_history(&mut self, node: &Node) -> Result<(), Refused> {
+        let keep = node.config().configuration_history;
+        self.editor.borrow_mut().delete_history(keep)?;
+        crate::say("the history of the configuration was deleted");
+        Ok(())
     }
 }
 
@@ -604,7 +682,7 @@ fn changed(
     plugins: &Linked,
     outcome: jukelet_host::config::watch::Outcome,
     noted: &mut Vec<String>,
-) -> Vec<String> {
+) -> (Vec<String>, bool) {
     const KEPT: &str = "the configuration changed and was not applied; the node runs as before";
     // What the node refuses is not in the text of a document: a plugin the program does not have, a device
     // that cannot be opened. The same text is not tried again, so the line says what brings another try.
@@ -612,7 +690,10 @@ fn changed(
                            and tries again when a file changes";
     let with = |first: &str, reasons: Vec<String>| {
         let reasons = reasons.into_iter().map(|reason| format!("  {reason}"));
-        std::iter::once(first.to_string()).chain(reasons).collect()
+        (
+            std::iter::once(first.to_string()).chain(reasons).collect(),
+            false,
+        )
     };
     match outcome {
         Err(problems) => with(KEPT, problems.iter().map(ToString::to_string).collect()),
@@ -623,9 +704,11 @@ fn changed(
                 Ok(false) => vec!["the configuration is the one that runs".into()],
                 Err(reasons) => return with(REFUSED, reasons),
             };
-            said.into_iter()
+            let said = said
+                .into_iter()
                 .chain(packs_said(&running, noted))
-                .collect()
+                .collect();
+            (said, true)
         }
     }
 }
@@ -1290,7 +1373,7 @@ screens:
         let config = jukelet_host::config::parse(TICKED, "home.yaml").expect("a valid document");
         let plugins = Rc::new(Linked::default());
         let mut node = Node::start(&config, &*plugins, None).expect("the node starts");
-        let mut tick = Rc::clone(&plugins).ticker(None, Default::default());
+        let mut tick = Rc::clone(&plugins).ticker(None, Default::default(), None);
         tick(&mut node);
         let caller = jukelet_host::caller::Caller::local();
         let outputs = node.overview(&caller).unwrap().outputs;

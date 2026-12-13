@@ -56,8 +56,8 @@ describe("what was changed through the node", () => {
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Changed here" })).toBeNull());
   });
 
-  it("shows nothing on a node that keeps no changes", async () => {
-    const fetch = node([[503, { kind: "unavailable", message: "no place", reason: "no-managed-layer" }]]);
+  it("shows nothing on a node without the household's documents", async () => {
+    const fetch = node([[503, { kind: "unavailable", message: "no documents", reason: "no-configuration-files" }]]);
     const { container } = render(Overrides);
     await waitFor(() => expect(fetch).toHaveBeenCalled());
     expect(container.textContent?.trim()).toBe("");

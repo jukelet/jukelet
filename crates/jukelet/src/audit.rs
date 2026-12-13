@@ -83,6 +83,16 @@ fn what(what: &Audited) -> String {
         Audited::ConfigNotChanged { entry } => {
             format!("the change of the configuration of entry {entry} was not made after all")
         }
+        Audited::ConfigUndone { step } => {
+            format!("undid the step {step} of the configuration's history")
+        }
+        Audited::ConfigReverted { step } => {
+            format!("took back the step {step} of the configuration's history")
+        }
+        Audited::ConfigRestored { before } => {
+            format!("brought the configuration back to what it was before the step {before}")
+        }
+        Audited::ConfigHistoryDeleted => "deleted the history of the configuration".into(),
         Audited::SignedIn { source, account } => {
             format!("signed in the account {account} of the source {source}")
         }

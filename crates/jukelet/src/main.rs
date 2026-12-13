@@ -2,7 +2,7 @@
 //!
 //! `jukelet config` reads the documents of a configuration from disk, as `jukeletd run` does, and needs no
 //! running node: `check` says whether they would be applied, `show` prints what they merge to, and `diff`
-//! lists what the managed layer overrides (ADR 0005); `schema` prints the JSON Schema they are written to, this
+//! lists what the household's documents override of the packs and the defaults (ADR 0044); `schema` prints the JSON Schema they are written to, this
 //! program's or a node's (F-CFG-2). `jukelet status` asks a running node what it has,
 //! `jukelet matrix` which of the items it knows of its sources each of its outputs plays (F-OUT-5),
 //! `jukelet counters reset` sets a count of a limit to 0 there (D108), and `jukelet rules log` prints what its rules
@@ -30,12 +30,12 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>]
-       jukelet config show [--effective] <configuration> [--managed <file>] [--packs <folder>] [--origins]
-       jukelet config diff <configuration> --managed <file> [--packs <folder>]
+Usage: jukelet config check <configuration> [--packs <folder>]
+       jukelet config show [--effective] <configuration> [--packs <folder>] [--origins]
+       jukelet config diff <configuration> [--packs <folder>]
        jukelet config schema [--section <section>] [--node <host:port>]
        jukelet pack check <folder>
-       jukelet pack import <folder> <configuration> --state <folder> [--managed <file>]
+       jukelet pack import <folder> <configuration> --state <folder>
                            [--source <plugin>=<source>]... [--attach <profile>]... [--dry-run | --yes]
                            [--node <host:port>]
        jukelet status [--node <host:port>]
@@ -58,7 +58,7 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
                  with file and line. Nothing is started and nothing is changed.
   config show    Print the effective configuration: what the layers merge to. It is printed as JSON, which
                  is YAML too. With --origins, one line per value, with the document and line that says it.
-  config diff    List what the managed file overrides in the configuration, value by value.
+  config diff    List what the household's documents override of the packs and the defaults, value by value.
   config schema  Print the JSON Schema of the configuration, with which an editor of YAML checks and completes
                  it: the whole, or with --section one section, as rules, with the definitions it uses. Without
                  --node it is this program's and no node is asked; with --node it is that node's, the one that
@@ -111,10 +111,9 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
 
   <configuration>   A file, or a folder with every *.yaml and *.yml file in and below it.
   <folder>          A pack's folder: pack.yaml at the top, and every other *.yaml and *.yml file in and below it.
-  --managed <file>  The file with what was changed through the program; it need not exist.
   --packs <folder>  The folder of the content packs the household imported, one folder for each, named after
                     its namespace; a node keeps it in its state folder as packs. It need not exist.
-  --state <folder>  The node's state folder, as jukeletd run is given it: its packs and managed.yaml.
+  --state <folder>  The node's state folder, as jukeletd run is given it, with its packs.
   --node <host:port>
                     Where the node's API listens (default 127.0.0.1:7878).
 ";
@@ -124,18 +123,15 @@ Usage: jukelet config check <configuration> [--managed <file>] [--packs <folder>
 enum Command {
     Check {
         files: PathBuf,
-        managed: Option<PathBuf>,
         packs: Option<PathBuf>,
     },
     Show {
         files: PathBuf,
-        managed: Option<PathBuf>,
         packs: Option<PathBuf>,
         origins: bool,
     },
     Diff {
         files: PathBuf,
-        managed: PathBuf,
         packs: Option<PathBuf>,
     },
     Schema {
@@ -211,7 +207,7 @@ impl Said {
 
 /// The arguments of `pack import`, after its name.
 fn import<'a>(mut arguments: impl Iterator<Item = &'a str>) -> Result<Command, String> {
-    let (mut folders, mut state, mut managed) = (Vec::new(), None, None);
+    let (mut folders, mut state) = (Vec::new(), None);
     let (mut sources, mut attach, mut confirm, mut node) = (
         Vec::new(),
         Vec::new(),
@@ -224,11 +220,6 @@ fn import<'a>(mut arguments: impl Iterator<Item = &'a str>) -> Result<Command, S
                 state = Some(PathBuf::from(
                     arguments.next().ok_or("--state needs a value")?,
                 ))
-            }
-            "--managed" => {
-                managed = Some(PathBuf::from(
-                    arguments.next().ok_or("--managed needs a value")?,
-                ));
             }
             "--node" => node = arguments.next().ok_or("--node needs a value")?.into(),
             "--source" => {
@@ -277,7 +268,6 @@ fn import<'a>(mut arguments: impl Iterator<Item = &'a str>) -> Result<Command, S
         files,
         state: state
             .ok_or("pack import needs --state: the state folder of the node it imports into")?,
-        managed,
         sources,
         attach,
         node,
@@ -547,13 +537,9 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
             if !["check", "show", "diff"].contains(&action) {
                 return Err(format!("there is no command 'config {action}'"));
             }
-            let (mut files, mut managed, mut packs, mut origins) = (None, None, None, false);
+            let (mut files, mut packs, mut origins) = (None, None, false);
             while let Some(argument) = arguments.next() {
                 match argument {
-                    "--managed" => {
-                        let path = arguments.next().ok_or("--managed needs a value")?;
-                        managed = Some(PathBuf::from(path));
-                    }
                     "--packs" => {
                         let path = arguments.next().ok_or("--packs needs a value")?;
                         packs = Some(PathBuf::from(path));
@@ -576,23 +562,13 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                 "config {action} needs a configuration: a file or a folder"
             ))?;
             Ok(match action {
-                "check" => Command::Check {
-                    files,
-                    managed,
-                    packs,
-                },
+                "check" => Command::Check { files, packs },
                 "show" => Command::Show {
                     files,
-                    managed,
                     packs,
                     origins,
                 },
-                _ => Command::Diff {
-                    files,
-                    managed: managed
-                        .ok_or("config diff needs --managed: the file with the overrides")?,
-                    packs,
-                },
+                _ => Command::Diff { files, packs },
             })
         }
         Some(other) => Err(format!("there is no command '{other}'")),
@@ -619,22 +595,13 @@ fn main() -> ExitCode {
             out: format!("jukelet {}\n", env!("CARGO_PKG_VERSION")),
             ..Said::default()
         },
-        Ok(Command::Check {
-            files,
-            managed,
-            packs,
-        }) => config::check(&files, managed.as_deref(), packs.as_deref()),
+        Ok(Command::Check { files, packs }) => config::check(&files, packs.as_deref()),
         Ok(Command::Show {
             files,
-            managed,
             packs,
             origins,
-        }) => config::show(&files, managed.as_deref(), packs.as_deref(), origins),
-        Ok(Command::Diff {
-            files,
-            managed,
-            packs,
-        }) => config::diff(&files, &managed, packs.as_deref()),
+        }) => config::show(&files, packs.as_deref(), origins),
+        Ok(Command::Diff { files, packs }) => config::diff(&files, packs.as_deref()),
         Ok(Command::Schema { section, node }) => {
             config::schema(section.as_deref(), node.as_deref())
         }
@@ -786,24 +753,21 @@ mod tests {
             command("config check home.d"),
             Ok(Command::Check {
                 files: "home.d".into(),
-                managed: None,
                 packs: None
             })
         );
         assert_eq!(
-            command("config show --effective --managed m.yaml home.yaml --origins"),
+            command("config show --effective home.yaml --origins"),
             Ok(Command::Show {
                 files: "home.yaml".into(),
-                managed: Some("m.yaml".into()),
                 packs: None,
                 origins: true
             })
         );
         assert_eq!(
-            command("config diff home.d --managed m.yaml"),
+            command("config diff home.d"),
             Ok(Command::Diff {
                 files: "home.d".into(),
-                managed: "m.yaml".into(),
                 packs: None
             })
         );
@@ -811,7 +775,6 @@ mod tests {
             command("config show home.d --packs state/packs --origins"),
             Ok(Command::Show {
                 files: "home.d".into(),
-                managed: None,
                 packs: Some("state/packs".into()),
                 origins: true
             })
@@ -821,8 +784,8 @@ mod tests {
             Err("--packs needs a value".into())
         );
         assert_eq!(
-            command("config diff home.d"),
-            Err("config diff needs --managed: the file with the overrides".into())
+            command("config diff home.d --managed m.yaml"),
+            Err("config diff has no option '--managed'".into())
         );
         assert_eq!(
             command("config diff --effective home.d"),
@@ -940,7 +903,6 @@ mod tests {
                 folder: "tales".into(),
                 files: "home.yaml".into(),
                 state: "state".into(),
-                managed: None,
                 sources: vec![("podcasts".into(), "feeds".into())],
                 attach: vec!["mia".into()],
                 node: "127.0.0.1:7878".into(),

@@ -73,7 +73,12 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `account_sign-out` | A person signs an account out, with `jukelet accounts sign-out`. |
 | `audit_log` | The audit trail says who changed what on the node, for an administrator to read. |
 | `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
+| `config_history` | Its steps hold values of the configuration as they are written, which can hold an address with a password. |
+| `config_history-delete` | A deletion of the history of the configuration cannot be undone, and a person confirms it outside the conversation. |
 | `config_overrides` | Its answer holds values of the configuration as they are written, which can hold an address with a password. |
+| `config_restore` | Bringing the configuration back to an earlier step changes it, which waits for proposals with a preview and a confirmation outside the conversation. |
+| `config_revert` | Taking a change of the configuration back changes it, which waits for proposals with a preview and a confirmation outside the conversation. |
+| `config_undo` | Taking a change of the configuration back changes it, which waits for proposals with a preview and a confirmation outside the conversation. |
 | `counters_reset` | Resetting a count lifts a limit, which waits for a confirmation outside the conversation. |
 | `history_delete` | A deletion of history cannot be undone, and a person confirms it outside the conversation. |
 | `node_clear-state-replaced` | It deletes a file of the node's state, for whoever looks after the node to do from the WebUI. |

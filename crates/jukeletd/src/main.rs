@@ -50,21 +50,25 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--mad
                  there finds nothing, unless a test answers it.
   run            Start a node with a configuration and the devices of this machine. The configuration is
                  a file, or a folder with every *.yaml and *.yml file in and below it. An edit to it is
-                 applied while the node runs, or reported and left out if it is not valid. Its WebUI and
+                 applied while the node runs, or reported and left out if it is not valid. What the
+                 panel and the API change is written into it, keeping what is written around it, and
+                 each change is kept in its history, in .jukelet beside the documents. Its WebUI and
                  API answer this machine and its local network: a person there signs in with a name and
                  a password; a program of this machine may do everything without. A node without users
                  prints a setup code, with which the first, an administrator, is made in the WebUI.
   --state <folder>
-                 Where the node keeps what it writes itself: managed.yaml, the changes made through
-                 the panel and the API, which override the configuration value by value, packs,
-                 the content packs the household imported, one folder for each named after its
-                 namespace, below what the configuration says, state.db, the state of the household,
-                 backups, the node's own snapshots of it, one a day with the newest seven kept,
-                 and cache, what the sources said of their items, which may be deleted. Without it the node keeps no such change and refuses
-                 them, and keeps its state in memory only. Keep it outside the
-                 configuration folder, or below a folder there whose name starts with a dot.
+                 Where the node keeps what it writes itself: packs, the content packs the household
+                 imported, one folder for each named after its namespace, below what the
+                 configuration says, state.db, the state of the household, backups, the node's own
+                 snapshots of it, one a day with the newest seven kept, and cache, what the sources
+                 said of their items, which may be deleted. Without it the node keeps its state in
+                 memory only. Keep it outside the configuration folder, or below a folder there whose
+                 name starts with a dot. The managed.yaml an earlier version kept there is written
+                 into the configuration at the start, and removed.
   --managed <file>
-                 That one file by its own path, in place of managed.yaml in --state.
+                 The managed.yaml of an earlier version by its own path, in place of the one in
+                 --state: what it says is written into the configuration at the start, and it is
+                 removed.
   --port <port>  The port of the WebUI and the API (default 7878; 0 picks a free one).
   --loopback     Serve the WebUI and the API to this machine only, on its loopback address, as before
                  the first user is set up on a machine that others share.
@@ -113,8 +117,9 @@ Usage: jukeletd demo [--port <port>] [--dir <folder>] [--require-sign-in] [--mad
                  of webhooks and sign-ins of accounts), readable only by the user who runs it. Keep
                  that one as a password. The copy of the state never holds the identity data, and a
                  node restored without them has no PIN, secret, webhook or sign-in. Nothing else of
-                 the folder is copied: managed.yaml and packs are configuration, kept with it, so
-                 copy them as files; the cache and the sounds of speech are made again.
+                 the folder is copied: packs are configuration, kept with it, so copy them as files,
+                 with the configuration and its history in .jukelet; the cache and the sounds of
+                 speech are made again.
   restore        Put back what backup copied: the state database from the file of --from, the
                  identity data from the file of --identity. Each is checked first and replaces what
                  the folder has. A history deleted after the copy was taken is deleted again in it,
@@ -537,7 +542,8 @@ fn parse(arguments: &[String]) -> Result<Command, String> {
                     "--hooks needs --state: the tokens of webhooks are kept in the node's state folder".into(),
                 );
             }
-            // The managed layer is a file in the node's folder, unless it is named by itself.
+            // What an earlier version changed through the API was kept in a file of the node's folder, unless it was
+            // named by itself; it is written into the configuration at the start.
             let managed = managed.or(state
                 .as_ref()
                 .map(|folder: &PathBuf| folder.join("managed.yaml")));

@@ -27,33 +27,15 @@ screens:
     name: Music
 ";
 
-const MANAGED: &str = "\
-schema: 1
-stations:
-  demo:
-    brightness: { $remove: true }
-    output: browser/tab
-screens:
-  stories:
-    placements:
-      sam: { label: Fireman Sam }
-      clock: { order: 30, label: Clock }
-  gone: { $remove: true }
-";
-
-/// A folder of a test with the household in it and, outside what the layer of files reads, a managed file.
-fn folder(name: &str, household: &str, managed: Option<&str>) -> (PathBuf, PathBuf) {
+/// A folder of a test with the household's document `home.yaml` in it, and an empty state folder `.state`.
+fn folder(name: &str, household: &str) -> PathBuf {
     let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("cli")
         .join(name);
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".state")).unwrap();
     std::fs::write(folder.join("home.yaml"), household).unwrap();
-    let file = folder.join(".state/managed.yaml");
-    if let Some(managed) = managed {
-        std::fs::write(&file, managed).unwrap();
-    }
-    (folder, file)
+    folder
 }
 
 /// As [`jukelet`], with what a person types.
@@ -133,29 +115,14 @@ fn jukelet(folder: &Path, arguments: &[&str]) -> (Option<i32>, String, String) {
 
 #[test]
 fn check_says_whether_a_node_would_apply_the_configuration() {
-    let (valid, _) = folder("check", HOUSEHOLD, Some(MANAGED));
+    let valid = folder("check", HOUSEHOLD);
     assert_eq!(
-        jukelet(
-            &valid,
-            &["config", "check", ".", "--managed", ".state/managed.yaml"]
-        ),
+        jukelet(&valid, &["config", "check", "."]),
         (
             Some(0),
             "The configuration is valid: 1 source, 1 output, 2 screens with 1 item.\n".into(),
             String::new()
         )
-    );
-    // A managed file that was named and is not there is no problem, and is not passed over in silence: a
-    // mistyped path would check another configuration than the node runs.
-    let (code, out, said) = jukelet(
-        &valid,
-        &["config", "check", ".", "--managed", ".state/mangaed.yaml"],
-    );
-    assert_eq!(code, Some(0), "{said}");
-    assert!(out.starts_with("The configuration is valid"));
-    assert_eq!(
-        said,
-        "jukelet: .state/mangaed.yaml is not there; the configuration is read without a managed layer\n"
     );
     // One file is a configuration as well as a folder.
     assert_eq!(
@@ -167,7 +134,7 @@ fn check_says_whether_a_node_would_apply_the_configuration() {
     let broken = HOUSEHOLD
         .replace("home: stories", "home: lullabies")
         .replace("output: browser/tab", "output: kitchen/tab");
-    let (broken, _) = folder("check-broken", &broken, None);
+    let broken = folder("check-broken", &broken);
     assert_eq!(
         jukelet(&broken, &["config", "check", "home.yaml"]),
         (
@@ -196,7 +163,7 @@ fn check_says_which_icon_files_cannot_be_shown() {
         "item: { source: files, path: sam.mp3 }, icon: { file: tiles/sam.png } }\n      \
          radio: { order: 20, label: Radio, icon: { file: tiles/radio.jpg, emoji: \"📻\" } }",
     );
-    let (folder, _) = folder("check-pictures", &household, None);
+    let folder = folder("check-pictures", &household);
     std::fs::create_dir_all(folder.join("tiles")).unwrap();
     std::fs::write(folder.join("tiles/radio.jpg"), "not a picture").unwrap();
     let (code, out, said) = jukelet(&folder, &["config", "check", "home.yaml"]);
@@ -219,7 +186,7 @@ fn check_says_which_recordings_cannot_be_played() {
          - {{ language: pl, text: Dobranoc., file: recordings/dobranoc.wav }}\n    \
          - {{ language: en, text: Good night., file: recordings/good-night.wav }}\n"
     );
-    let (folder, _) = folder("check-recordings", &household, None);
+    let folder = folder("check-recordings", &household);
     std::fs::create_dir_all(folder.join("recordings")).unwrap();
     std::fs::write(folder.join("recordings/dobranoc.wav"), "RIFF").unwrap();
     let (code, out, said) = jukelet(&folder, &["config", "check", "home.yaml"]);
@@ -232,10 +199,35 @@ fn check_says_which_recordings_cannot_be_played() {
     );
 }
 
+/// What the household's document says, after [`HOUSEHOLD`], of the screens of the pack `classic-tales`: it renames
+/// one, says again a label the pack has, takes one placement away and another that the pack does not have, and adds a
+/// placement of its own to another screen. Its first line starts on the line of the quote, as a `\` at the end of a
+/// line would take the indentation of the next away.
+const OVERRIDES: &str = "  classic-tales/stories:
+    name: Bajki
+    placements:
+      grimm: { label: Grimm }
+      tales: { $remove: true }
+      gone: { $remove: true }
+  classic-tales/grimm:
+    placements:
+      own: { order: 40, label: Own, item: { source: files, path: own.mp3 } }
+";
+
+/// A folder of a test with the household's document, [`HOUSEHOLD`] and then `overrides` below its screens, and the
+/// pack `classic-tales` imported into `.state/packs`.
+fn over_the_pack(name: &str, overrides: &str) -> PathBuf {
+    let folder = folder(name, &format!("{HOUSEHOLD}{overrides}"));
+    import_the_pack(&folder);
+    folder
+}
+
+/// S-25: what the household's documents say merges over the packs, and each value is shown with the document and the
+/// line that says it.
 #[test]
 fn show_prints_what_the_layers_merge_to_and_where_each_value_is_written() {
-    let (folder, _) = folder("show", HOUSEHOLD, Some(MANAGED));
-    let arguments = ["config", "show", ".", "--managed", ".state/managed.yaml"];
+    let folder = over_the_pack("show", OVERRIDES);
+    let arguments = ["config", "show", ".", "--packs", ".state/packs"];
     let (code, out, problems) = jukelet(&folder, &arguments);
     assert_eq!((code, problems.as_str()), (Some(0), ""));
     // ADR 0005 writes the command as `config show --effective`.
@@ -244,150 +236,189 @@ fn show_prints_what_the_layers_merge_to_and_where_each_value_is_written() {
         "show",
         "--effective",
         ".",
-        "--managed",
-        ".state/managed.yaml",
+        "--packs",
+        ".state/packs",
     ];
     assert_eq!(jukelet(&folder, &as_written).1, out);
     // JSON is YAML too: what is printed is a document of the configuration.
     let effective: serde_json::Value = serde_json::from_str(&out).expect("the output is JSON");
+    let stories = &effective["screens"]["classic-tales/stories"];
+    assert_eq!(stories["name"], "Bajki");
+    assert_eq!(stories["placements"]["grimm"]["order"], 10);
+    assert!(stories["placements"].get("tales").is_none(), "{out}");
+    assert_eq!(
+        effective["screens"]["classic-tales/grimm"]["placements"]["own"]["label"],
+        "Own"
+    );
     assert_eq!(
         effective["screens"]["stories"]["placements"]["sam"]["label"],
-        "Fireman Sam"
+        "Sam"
     );
-    assert_eq!(
-        effective["screens"]["stories"]["placements"]["sam"]["order"],
-        10
-    );
-    assert!(effective["stations"]["demo"].get("brightness").is_none());
 
     let (code, out, _) = jukelet(&folder, &[&arguments[..], &["--origins"]].concat());
     assert_eq!(code, Some(0));
     let lines: Vec<&str> = out.lines().collect();
-    assert!(
-        lines.contains(
-            &"screens.stories.placements.sam.label: \"Fireman Sam\"  # managed: .state/managed.yaml:9:21"
-        ),
-        "{out}"
-    );
-    assert!(
-        lines.contains(&"screens.stories.placements.sam.order: 10  # files: ./home.yaml:17:21"),
-        "{out}"
-    );
-    assert!(lines.contains(
-        &"sources.files.settings.roots: [\"/media/stories\"]  # files: ./home.yaml:3:45"
-    ));
-    assert!(lines.contains(&"schema: 1"), "{out}");
+    for line in [
+        "screens.classic-tales/stories.name: \"Bajki\"  # files: ./home.yaml:21:11",
+        "screens.classic-tales/stories.placements.grimm.label: \"Grimm\"  # files: ./home.yaml:23:23",
+        "screens.classic-tales/stories.placements.grimm.order: 10  \
+         # packs: .state/packs/classic-tales/screens/stories.yaml:6:23",
+        "screens.stories.placements.sam.order: 10  # files: ./home.yaml:17:21",
+        "sources.files.settings.roots: [\"/media/stories\"]  # files: ./home.yaml:3:45",
+        "schema: 1",
+    ] {
+        assert!(lines.contains(&line), "{line} is not in:\n{out}");
+    }
 
     // A merge that is not valid is shown, with what is wrong with it.
-    std::fs::write(
-        folder.join(".state/managed.yaml"),
-        "schema: 1\nprofiles:\n  family: { home: gone }\n",
-    )
-    .unwrap();
+    let broken = format!("{HOUSEHOLD}{OVERRIDES}").replace("home: stories", "home: gone");
+    std::fs::write(folder.join("home.yaml"), broken).unwrap();
     let (code, out, problems) = jukelet(&folder, &arguments);
     assert_eq!(code, Some(1));
     assert!(out.contains("\"home\": \"gone\""), "{out}");
-    assert!(
-        problems.starts_with(
-            ".state/managed.yaml:3:19: profiles.family.home: there is no screen 'gone'\n"
-        ),
-        "{problems}"
+    assert_eq!(
+        problems,
+        "./home.yaml:12:33: profiles.family.home: there is no screen 'gone'\n\
+         1 problem; a node would not apply this configuration\n"
     );
 }
 
-/// S-25, third point, as far as reading goes: `jukelet config diff` lists the overrides of the managed layer.
+/// S-25, third point, as far as reading goes: `jukelet config diff` lists what the household's documents override of
+/// the packs. What only the household says is no override and is not listed.
 #[test]
-fn diff_lists_the_overrides_of_the_managed_layer() {
-    let (folder, _) = folder("diff", HOUSEHOLD, Some(MANAGED));
-    let arguments = ["config", "diff", ".", "--managed", ".state/managed.yaml"];
+fn diff_lists_what_the_household_overrides_of_the_packs() {
+    let folder = over_the_pack("diff", OVERRIDES);
+    let arguments = ["config", "diff", ".", "--packs", ".state/packs"];
     assert_eq!(
         jukelet(&folder, &arguments),
         (
             Some(0),
-            ".state/managed.yaml:11:3: screens.gone: removes nothing; there is no such value\n\
-             .state/managed.yaml:10:34: screens.stories.placements.clock.label: adds \"Clock\"\n\
-             .state/managed.yaml:10:23: screens.stories.placements.clock.order: adds 30\n\
-             .state/managed.yaml:9:21: screens.stories.placements.sam.label: \"Sam\" (./home.yaml:17:32) -> \
-             \"Fireman Sam\"\n\
-             .state/managed.yaml:4:5: stations.demo.brightness: removes 70 (./home.yaml:10:17)\n\
-             .state/managed.yaml:5:13: stations.demo.output: \"browser/tab\" is what the configuration says \
-             already (./home.yaml:8:13)\n\
-             6 overrides in .state/managed.yaml; 2 of them change nothing.\n"
+            "./home.yaml:21:11: screens.classic-tales/stories.name: \"Stories\" \
+             (.state/packs/classic-tales/screens/stories.yaml:4:11) -> \"Bajki\"\n\
+             ./home.yaml:25:7: screens.classic-tales/stories.placements.gone: removes nothing; there is no such value\n\
+             ./home.yaml:23:23: screens.classic-tales/stories.placements.grimm.label: \"Grimm\" is what the \
+             configuration says already (.state/packs/classic-tales/screens/stories.yaml:6:34)\n\
+             ./home.yaml:24:7: screens.classic-tales/stories.placements.tales: removes \
+             {\"explore\":\"classic-tales/tales\",\"label\":\"All tales\",\"ord... \
+             (.state/packs/classic-tales/screens/stories.yaml:7:7)\n\
+             4 overrides in .; 2 of them change nothing.\n"
                 .into(),
             String::new()
         )
     );
-
-    std::fs::write(folder.join(".state/managed.yaml"), "schema: 1\n").unwrap();
+    // Without the packs, nothing is below what the household says of them but its removals.
     assert_eq!(
-        jukelet(&folder, &arguments).1,
-        "No overrides in .state/managed.yaml.\n"
+        jukelet(&folder, &["config", "diff", "."]).1,
+        "./home.yaml:25:7: screens.classic-tales/stories.placements.gone: removes nothing; there is no such value\n\
+         ./home.yaml:24:7: screens.classic-tales/stories.placements.tales: removes nothing; there is no such value\n\
+         2 overrides in .; 2 of them change nothing.\n"
     );
-    std::fs::remove_file(folder.join(".state/managed.yaml")).unwrap();
+
+    // A household that says nothing of a pack overrides nothing.
+    std::fs::write(folder.join("home.yaml"), HOUSEHOLD).unwrap();
     assert_eq!(
-        jukelet(&folder, &arguments).1,
-        "No overrides: .state/managed.yaml is not there.\n"
+        jukelet(
+            &folder,
+            &["config", "diff", "home.yaml", "--packs", ".state/packs"]
+        ),
+        (
+            Some(0),
+            "No overrides: home.yaml overrides nothing.\n".into(),
+            String::new()
+        )
     );
 
     // One override that changes nothing.
+    let household = |overrides: &str| format!("{HOUSEHOLD}{overrides}");
     std::fs::write(
-        folder.join(".state/managed.yaml"),
-        "schema: 1\nscreens:\n  music: { name: Music }\n",
+        folder.join("home.yaml"),
+        household("  classic-tales/stories: { name: Stories }\n"),
     )
     .unwrap();
-    assert!(
-        jukelet(&folder, &arguments)
-            .1
-            .ends_with("\n1 override in .state/managed.yaml; it changes nothing.\n")
+    assert_eq!(
+        jukelet(&folder, &arguments).1,
+        "./home.yaml:20:34: screens.classic-tales/stories.name: \"Stories\" is what the configuration says already \
+         (.state/packs/classic-tales/screens/stories.yaml:4:11)\n\
+         1 override in .; it changes nothing.\n"
     );
 
-    // An override of a station that the files no longer have: the merge makes an empty station of it, which
-    // is listed, and what a node says to it is said too.
+    // An override of a screen that the pack does not have: the merge makes a screen of it, which a node refuses,
+    // and that is said too.
     std::fs::write(
-        folder.join(".state/managed.yaml"),
-        "schema: 1\nstations:\n  kitchen:\n    brightness: { $remove: true }\n",
+        folder.join("home.yaml"),
+        household("  classic-tales/lost:\n    placements:\n      wolf: { $remove: true }\n"),
     )
     .unwrap();
-    let (code, out, problems) = jukelet(&folder, &arguments);
-    assert_eq!(code, Some(1));
     assert_eq!(
-        out,
-        ".state/managed.yaml:3:3: stations.kitchen: adds {}\n\
-         .state/managed.yaml:4:5: stations.kitchen.brightness: removes nothing; there is no such value\n\
-         2 overrides in .state/managed.yaml; 1 of them changes nothing.\n"
-    );
-    assert!(
-        problems.contains("stations.kitchen: missing field `output`\n"),
-        "{problems}"
+        jukelet(&folder, &arguments),
+        (
+            Some(1),
+            "./home.yaml:22:7: screens.classic-tales/lost.placements.wolf: removes nothing; there is no such value\n\
+             1 override in .; it changes nothing.\n"
+                .into(),
+            "./home.yaml:20:3: screens.classic-tales/lost: missing field `name`\n\
+             1 problem; a node would not apply this configuration\n"
+                .into()
+        )
     );
 
     // A marker that is written wrongly is no override, and is not left out in silence.
     std::fs::write(
-        folder.join(".state/managed.yaml"),
-        "schema: 1\nscreens:\n  music: { $remove: 1 }\n  stories: { name: Tales }\n",
+        folder.join("home.yaml"),
+        household(
+            "  classic-tales/grimm: { $remove: 1 }\n  classic-tales/stories: { name: Tales }\n",
+        ),
     )
     .unwrap();
-    let (code, out, problems) = jukelet(&folder, &arguments);
+    let file = ["config", "diff", "home.yaml", "--packs", ".state/packs"];
+    let (code, out, problems) = jukelet(&folder, &file);
     assert_eq!(code, Some(1));
-    assert!(
-        out.contains("screens.stories.name: \"Stories\" (./home.yaml:15:11) -> \"Tales\""),
-        "{out}"
+    assert_eq!(
+        out,
+        "home.yaml:21:34: screens.classic-tales/stories.name: \"Stories\" \
+         (.state/packs/classic-tales/screens/stories.yaml:4:11) -> \"Tales\"\n\
+         1 override in home.yaml.\n"
     );
     assert!(
         problems.contains(
-            "screens.music.$remove: '$remove' is written with 'true' and nothing else; found 1"
+            "screens.classic-tales/grimm.$remove: '$remove' is written with 'true' and nothing else; found 1"
         ),
         "{problems}"
     );
 
-    // A managed file that is not YAML cannot be listed.
-    std::fs::write(folder.join(".state/managed.yaml"), "screens: [\n").unwrap();
+    // A document that is not YAML cannot be listed.
+    std::fs::write(folder.join("home.yaml"), "screens: [\n").unwrap();
     let (code, out, problems) = jukelet(&folder, &arguments);
     assert_eq!((code, out.as_str()), (Some(1), ""));
     assert!(
         problems.contains("the overrides cannot be listed"),
         "{problems}"
     );
+}
+
+/// The program's own layer of managed values is gone (ADR 0044): what the node changes it writes into the household's
+/// documents, which these commands read. A command line that still names a managed file is refused, and not read as
+/// another configuration than a node runs.
+#[test]
+fn the_commands_have_no_managed_file() {
+    let folder = folder("no-managed", HOUSEHOLD);
+    for command in [
+        &["config", "check", "."][..],
+        &["config", "show", "."],
+        &["config", "diff", "."],
+        &["pack", "import", "handed", ".", "--state", ".state"],
+    ] {
+        let arguments = [command, &["--managed", ".state/managed.yaml"]].concat();
+        let (code, out, said) = jukelet(&folder, &arguments);
+        assert_eq!((code, out.as_str()), (Some(2), ""), "{said}");
+        let named = command[..2].join(" ");
+        assert!(
+            said.starts_with(&format!(
+                "jukelet: {named} has no option '--managed'\n\nUsage: "
+            )),
+            "{said}"
+        );
+    }
 }
 
 #[test]
@@ -541,15 +572,14 @@ fn status_says_what_a_running_node_has_and_does() {
 fn a_folder_that_was_passed_over_is_named() {
     use std::os::unix::fs::PermissionsExt;
 
-    let (folder, _) = folder("passed-over", HOUSEHOLD, Some(MANAGED));
+    let folder = folder("passed-over", HOUSEHOLD);
     let below = folder.join("lost+found");
     std::fs::create_dir(&below).unwrap();
     std::fs::set_permissions(&below, std::fs::Permissions::from_mode(0o000)).unwrap();
     let may_read = std::fs::read_dir(&below).is_ok();
-    let managed = ["--managed", ".state/managed.yaml"];
     let said: Vec<(Option<i32>, String, String)> = ["check", "show", "diff"]
         .iter()
-        .map(|action| jukelet(&folder, &[&["config", action, "."][..], &managed].concat()))
+        .map(|action| jukelet(&folder, &["config", action, "."]))
         .collect();
     std::fs::set_permissions(&below, std::fs::Permissions::from_mode(0o755)).unwrap();
     if may_read {
@@ -623,6 +653,19 @@ fn pack(name: &str, files: &[(&str, &str)]) -> PathBuf {
     folder
 }
 
+/// Puts the made-up pack into the folder of packs of the state folder `.state` of a test's folder, as an import does.
+fn import_the_pack(folder: &Path) {
+    for (file, text) in [
+        ("pack.yaml", PACK_MANIFEST),
+        ("screens/stories.yaml", PACK_SCREENS),
+        ("more.yml", PACK_MORE),
+    ] {
+        let path = folder.join(".state/packs/classic-tales").join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
 #[test]
 fn pack_check_says_whether_a_pack_may_be_imported() {
     let folder = pack(
@@ -662,16 +705,8 @@ It plays from the household's source of the plugin 'podcasts' what it names ther
 
 #[test]
 fn the_config_commands_read_the_packs_imported_in_their_namespaces() {
-    let (folder, _) = folder("packs", HOUSEHOLD, None);
-    for (file, text) in [
-        ("pack.yaml", PACK_MANIFEST),
-        ("screens/stories.yaml", PACK_SCREENS),
-        ("more.yml", PACK_MORE),
-    ] {
-        let path = folder.join(".state/packs/classic-tales").join(file);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
+    let folder = folder("packs", HOUSEHOLD);
+    import_the_pack(&folder);
     let arguments = ["config", "check", ".", "--packs", ".state/packs"];
     let (code, _, problems) = jukelet(&folder, &arguments);
     assert_eq!((code, problems.as_str()), (Some(0), ""));
@@ -2048,7 +2083,7 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
     let household = HOUSEHOLD
         .replace("outputs:", "  feeds: { plugin: podcasts }\noutputs:")
         .replacen("screens:", GUESTS, 1);
-    let (folder, _) = folder("pack-import", &household, None);
+    let folder = folder("pack-import", &household);
     let handed = handed_over(&folder);
     let handed = handed.to_str().unwrap();
     let import = |more: &[&str]| {
@@ -2071,7 +2106,7 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
         "'family' and 'guests'",
         false,
         "--attach guests: the profile 'guests' gets the screens 'classic-tales/grimm' and 'classic-tales/stories', \
-         and the node keeps its list of screens from then on, over the one in the household's files.\n\
+         written into its list of screens in the household's documents.\n\
          --attach family: the profile 'family' has every screen, and is left so; nothing is attached to it.\n",
     );
     assert_eq!(out, previewed(plays) + &attached + "A node would run it.\n");
@@ -2122,7 +2157,11 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
         std::fs::read_to_string(at.join("icons/wolf.png")).unwrap(),
         "a picture"
     );
-    assert!(!folder.join(".state/managed.yaml").exists());
+    // The import writes none of the household's documents: what it asks to keep, the node writes there.
+    assert_eq!(
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        household
+    );
     let arguments = ["config", "check", ".", "--packs", ".state/packs"];
     let (code, _, notes) = jukelet(&folder, &arguments);
     assert_eq!(
@@ -2176,7 +2215,7 @@ fn pack_import_shows_the_pack_and_imports_it_only_when_asked() {
 #[test]
 fn pack_import_shows_what_steers_a_terminal_escaped() {
     let household = HOUSEHOLD.replace("outputs:", "  feeds: { plugin: podcasts }\noutputs:");
-    let (folder, _) = folder("pack-import-steering", &household, None);
+    let folder = folder("pack-import-steering", &household);
     let handed = handed_over(&folder);
     let manifest = PACK_MANIFEST
         .replace("Classic fairy tales,", "\"Classic tales\\e[8m, read on\",")
@@ -2250,11 +2289,11 @@ fn pack_import_shows_what_steers_a_terminal_escaped() {
 }
 
 /// Something that answers `config.change` as a node does, with `status` and `body`, and keeps each request it is sent;
-/// with `keeps`, it writes a managed file as a node that takes a change does, before it answers a command.
+/// with `keeps`, it writes a household's document as a node that takes a change does, before it answers a command.
 fn changing(
     status: &'static str,
     body: &'static str,
-    keeps: Option<(PathBuf, &'static str)>,
+    keeps: Option<(PathBuf, String)>,
 ) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap().to_string();
@@ -2328,7 +2367,7 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
             "  feeds: { plugin: podcasts }\n  old-feeds: { plugin: podcasts }\noutputs:",
         )
         .replacen("screens:", GUESTS, 1);
-    let (folder, _) = folder("pack-import-source", &household, None);
+    let folder = folder("pack-import-source", &household);
     let handed = handed_over(&folder);
     let handed = handed.to_str().unwrap();
     let import = |more: &[&str]| {
@@ -2417,8 +2456,8 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         problems,
         format!(
             "jukelet: what answers at {silent} is not a Jukelet node; whether the node that runs on .state took the \
-             sources chosen is not known, so the pack stays in place: the node's log says whether it runs it, and \
-             `jukelet config diff` what its managed layer keeps\n"
+             sources chosen is not known, so the pack stays in place: the node's log says whether it runs it, and the \
+             history of the configuration whether it took them\n"
         )
     );
     assert!(pack.join("pack.yaml").exists());
@@ -2438,7 +2477,7 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
     );
     assert!(pack.join("pack.yaml").exists());
     std::fs::remove_dir_all(&pack).unwrap();
-    // A node that takes the change and does not keep it in the managed file of the state folder runs on another.
+    // A node that takes the change and does not write it into the household's documents runs on others.
     let (elsewhere, _) = changing("200 OK", "null", None);
     let (code, _, problems) =
         import(&["--yes", "--source", "podcasts=feeds", "--node", &elsewhere]);
@@ -2446,16 +2485,19 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
     assert_eq!(
         problems,
         format!(
-            "jukelet: the node at {elsewhere} took the sources chosen, and .state/managed.yaml does not hold them: it \
-             is not the node that runs on .state, and keeps them in a managed file of its own, so the pack is taken \
-             out again and nothing is imported; name the node of .state with --node\n"
+            "jukelet: the node at {elsewhere} took the sources chosen, and . does not hold them: it is not the node \
+             that runs on .state, and keeps them in documents of its own, so the pack is taken out again and nothing \
+             is imported; name the node of .state with --node\n"
         )
     );
     assert!(!pack.exists());
     // The source chosen and the profile attached go to the node as one change, which it takes whole or not at all.
-    let managed = "schema: 1\npacks:\n  classic-tales:\n    sources:\n      podcasts: feeds\nprofiles:\n  guests:\n    \
-                   screens: [music, classic-tales/grimm, classic-tales/stories]\n";
-    let keeps = Some((folder.join(".state/managed.yaml"), managed));
+    // The node writes the change into the household's document, where the import then finds it.
+    let written = household.replace(
+        "screens: [music]",
+        "screens: [music, classic-tales/grimm, classic-tales/stories]",
+    ) + "packs:\n  classic-tales:\n    sources:\n      podcasts: feeds\n";
+    let keeps = Some((folder.join("home.yaml"), written.clone()));
     let (node, asked) = changing("200 OK", "null", keeps);
     let arguments = [
         "--yes",
@@ -2471,8 +2513,8 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
     assert!(
         out.ends_with(
             "The pack classic-tales 1.2.0 is imported into .state/packs/classic-tales: the node that runs reads it \
-             within about ten seconds. The node keeps the sources chosen and the profiles attached in its managed \
-             layer.\n"
+             within about ten seconds. The node wrote the sources chosen and the profiles attached into the \
+             household's documents.\n"
         ),
         "{out}"
     );
@@ -2483,7 +2525,8 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
             "GET /api/v1/queries/node.overview HTTP/1.1",
             "GET /api/v1/queries/node.overview HTTP/1.1",
             concat!(
-                r#"POST /api/v1/commands/config.change HTTP/1.1{"edits":["#,
+                r#"POST /api/v1/commands/config.change HTTP/1.1"#,
+                r#"{"description":"the pack 'classic-tales' imported","edits":["#,
                 r#"{"set":{"path":["packs","classic-tales","sources","podcasts"],"value":"feeds"}},"#,
                 r#"{"set":{"path":["profiles","guests","screens"],"#,
                 r#""value":["music","classic-tales/grimm","classic-tales/stories"]}}]}"#
@@ -2491,15 +2534,20 @@ fn pack_import_leaves_the_choice_of_a_source_to_the_node_that_runs() {
         ]
     );
     assert!(folder.join(".state/packs/classic-tales/pack.yaml").exists());
-    // Run again, as after an answer that was lost, the import finds the pack in place and gives the node the change.
-    let keeps = Some((folder.join(".state/managed.yaml"), managed));
+    assert_eq!(
+        std::fs::read_to_string(folder.join("home.yaml")).unwrap(),
+        written
+    );
+    // Run again, as after an answer that was lost, the import finds the pack in place and gives the node the change,
+    // which the household's document holds already.
+    let keeps = Some((folder.join("home.yaml"), written));
     let (node, _) = changing("200 OK", "null", keeps);
     let (code, out, problems) = import(&["--yes", "--source", "podcasts=feeds", "--node", &node]);
     assert_eq!((code, problems.as_str()), (Some(0), ""), "{out}");
     assert!(
         out.ends_with(
-            "The pack classic-tales 1.2.0 is in place already, at .state/packs/classic-tales. The node keeps the \
-             sources chosen in its managed layer.\n"
+            "The pack classic-tales 1.2.0 is in place already, at .state/packs/classic-tales. The node wrote the \
+             sources chosen into the household's documents.\n"
         ),
         "{out}"
     );
