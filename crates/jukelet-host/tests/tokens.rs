@@ -1045,6 +1045,147 @@ rules:
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// A token's steps of the household's documents are its own, as the audit trail names it with its user: `config.undo`
+/// with the token takes back the token's last step and none of its user's, and its user signed in takes back none of
+/// the token's. A token's undo is held as its change is: one after which a key would send a request that no key sends
+/// needs a person's confirmation, and nothing of it is made.
+#[test]
+fn a_token_takes_back_only_its_own_steps_of_the_configuration() {
+    use jukelet_api::audit::Who;
+    use jukelet_api::config::{Change, Edit, History, Undo};
+    use jukelet_host::config::Layers;
+    use jukelet_host::config::editor::Editor;
+    let document = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: mia
+profiles:
+  mia: { name: Mia, home: stories }
+http-requests:
+  doorbell: { method: POST, url: "http://192.0.2.10/ring" }
+screens:
+  stories:
+    name: Stories
+    placements:
+      sam: { order: 10, item: { source: catalogue, path: sam/1 }, label: Sam }
+      bell: { order: 20, label: Bell, gestures: { press: { action: http.request, with: { request: doorbell } } } }
+"#;
+    let folder = folder("undo");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), document).unwrap();
+    let editor = Editor::new(&folder);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let ada = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
+    let token = with_token(
+        Role::Administrator,
+        None,
+        &[],
+        &[],
+        &[Scope::Administration],
+        None,
+    )
+    .unwrap();
+    let set = |path: &[&str], value: Value| Change {
+        edits: vec![Edit::Set {
+            path: path.iter().map(|key| (*key).into()).collect(),
+            value,
+        }],
+        session: None,
+        description: None,
+    };
+    let name = ["profiles", "mia", "name"];
+    let label = ["screens", "stories", "placements", "sam", "label"];
+    let written = || std::fs::read_to_string(folder.join("home.yaml")).unwrap();
+    let nothing_left = |answer: Result<String, jukelet_api::error::Error>| {
+        assert_eq!(
+            answer.unwrap_err().reason.as_deref(),
+            Some("nothing-to-undo")
+        );
+    };
+    let undo = Undo { session: None };
+
+    // Ada renames a profile signed in, then her token relabels a key.
+    node.change_configuration(&ada, &set(&name, json!("Mimi")))
+        .unwrap();
+    node.change_configuration(&token, &set(&label, json!("Sam the cat")))
+        .unwrap();
+    let steps = (node.config_history(&Caller::local(), &History { after: None }))
+        .unwrap()
+        .steps;
+    let by: Vec<_> = (steps.iter().rev().take(2).rev())
+        .map(|step| step.who.clone())
+        .collect();
+    assert_eq!(
+        by,
+        [
+            Some(Who::User {
+                name: "ada".into(),
+                token: None,
+            }),
+            Some(Who::User {
+                name: "ada".into(),
+                token: Some("assistant".into()),
+            }),
+        ]
+    );
+    // The token takes back its own step, and not hers.
+    node.config_undo(&token, &undo).unwrap();
+    assert!(!written().contains("Sam the cat") && written().contains("Mimi"));
+    nothing_left(node.config_undo(&token, &undo));
+    // Signed in, she takes back her own step, and not the token's.
+    node.change_configuration(&token, &set(&label, json!("Sam the cat")))
+        .unwrap();
+    node.config_undo(&ada, &undo).unwrap();
+    assert!(written().contains("Sam the cat") && !written().contains("Mimi"));
+    nothing_left(node.config_undo(&ada, &undo));
+
+    // The token takes the doorbell off its only key, and may not put it back by an undo: no key sends it now.
+    let bell = Change {
+        edits: vec![Edit::Drop {
+            path: ["screens", "stories", "placements", "bell"]
+                .map(String::from)
+                .to_vec(),
+        }],
+        session: None,
+        description: None,
+    };
+    node.change_configuration(&token, &bell).unwrap();
+    let before = written();
+    assert!(!before.contains("doorbell }"), "{before}");
+    let refused = node.config_undo(&token, &undo).unwrap_err();
+    assert_eq!(
+        refused.reason.as_deref(),
+        Some("confirmation-needed"),
+        "{}",
+        refused.message
+    );
+    assert!(
+        refused.message.contains("'doorbell'"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(written(), before);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[test]
 fn a_call_made_with_a_token_is_refused_what_a_person_confirms_first() {
     let every = [Scope::Read, Scope::Control, Scope::Administration];

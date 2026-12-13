@@ -36,8 +36,9 @@ A layer with a higher number wins over a lower one.
 - Removing something that only a pack or the defaults say is written as `$remove: true` in its place.
 - Each change is a step of the configuration's history, kept in `.jukelet/` in the configuration folder, or beside
   the file of a configuration of one file. An edit of a file by hand is noticed and kept as a step too. Through the
-  node's API, a person may undo their last change; an administrator may list the steps, take back one, put the files
-  back as they were before a step, or delete the history. The WebUI does not show the history yet.
+  node's API, a person may undo their last change, and a program that calls with a token its own; an administrator,
+  signed in, may list the steps, take back one, put the files back as they were before a step, or delete the history.
+  The WebUI does not show the history yet.
 - `household: { configuration-history: false }` keeps no history on disk: the last 100 changes since the node started
   can still be undone, but no step can be taken back otherwise. Switching it on again starts a new history.
 - The node must be able to write the configuration folder. Where it cannot, it runs what the files say, says why in
