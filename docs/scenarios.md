@@ -293,9 +293,10 @@ A maker edits the configuration file and saves it with an unknown item reference
 - The change is rejected as a whole; the running configuration is unchanged; the panel and the CLI show the file,
   line and reason.
 - After the fix, the change applies without a restart and affected screens redraw.
-- A later change to the same screen from the panel does not rewrite the maker's file: it is stored as an override
-  in the managed layer, the panel shows that the screen is defined in a file, and `jukelet config diff` lists the
-  override.
+- A later change to the same screen from the panel is written into the maker's file in place: the lines, comments
+  and blank lines around it stay as they were. The change is kept as a step of the configuration's history, from
+  which it can be taken back, and `jukelet config diff` lists what the household's files override of the packs and
+  the defaults.
 
 Requirements: F-CFG-1, F-CFG-2, F-CFG-4. Milestone: 0.1.
 

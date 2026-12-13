@@ -109,10 +109,12 @@ demo.
 
 `cargo run -p jukeletd -- run <file>` starts a node with the configuration in a file and the devices attached to this
 machine. A folder in place of the file is read as every `*.yaml` and `*.yml` file in and below it. `--state <folder>`
-names where the node keeps what it writes itself: `managed.yaml`, the changes made through the API, which override the
-files value by value and never rewrite them (the layers of ADR 0005; `docs/config-schema.md`, section 10), and
-`state.db`, the SQLite database of the state the node keeps (ADR 0006). Without it the node refuses such changes and
-keeps its state in memory. `jukeletd pin <profile> --state <folder>` reads a PIN of four digits from standard input,
+names where the node keeps what it writes itself: `packs`, and `state.db`, the SQLite database of the state the node
+keeps (ADR 0006); without it the node keeps its state in memory. A change made through the API is written into the
+configuration's own documents in place, keeping their comments, and kept as a step of their history in `.jukelet/`
+beside them (ADR 0044; "Layers as built" in `docs/config-schema.md`, section 10). The `managed.yaml` of an earlier
+version, in the state folder or named with `--managed <file>`, is written into the documents at the start and
+removed. `jukeletd pin <profile> --state <folder>` reads a PIN of four digits from standard input,
 without showing it when that is a terminal, and keeps its Argon2id hash in `identity.json` in that folder, readable by
 its owner only, for a profile whose configuration says `switch: { pin: required }`; `--clear` takes it away.
 `jukeletd user password <name> --state <folder>` gives a user of the node a new password, read the same way (asked
@@ -120,8 +122,8 @@ twice on a terminal) and kept as a hash beside the PINs: the way back to a lost 
 whoever can log in to the machine, and the only one; a running node takes it at once.
 `jukeletd backup --state <folder> --to <file>` copies `state.db`, also while a node runs on the folder, whole as it was
 at one moment, and `--identity <file>` copies `identity.json` into a file readable by its owner only.
-Nothing else of the folder is copied: `managed.yaml` is configuration, which the node writes whole, so copy it as a file
-with the configuration; the cache and `speech` are made again. `jukeletd restore --state <folder> --from <file>` (and
+Nothing else of the folder is copied: `packs` is configuration, so copy it as files with the configuration and its
+history in `.jukelet/`; the cache and `speech` are made again. `jukeletd restore --state <folder> --from <file>` (and
 `--identity <file>`) checks the copies and puts them back; it is refused while a node runs on the folder, which the node
 holds through the lock of `state.lock`, and where that file cannot be locked (NFS without its lock manager), where a
 node runs without the lock and says so. Before it puts the state database back, it deletes again in the copy each
@@ -194,9 +196,10 @@ A speaker plays plain HTTP streams; a live one as a radio station. The plugin li
 port the system chooses, so a firewall on the node must let the speakers reach it; without events it asks them. The
 output suite runs on a real speaker by hand, as `plugins/sonos/tests/speaker.rs` says; it makes sound.
 
-`cargo run -p jukelet -- config check <file or folder> [--managed <file>]` reads a configuration as a node would
+`cargo run -p jukelet -- config check <file or folder> [--packs <folder>]` reads a configuration as a node would
 and says whether it is valid, with the file and line of every problem; `config show` prints what the layers merge
-to (`--origins` adds where each value is written), `config diff` lists what the managed file overrides, `pack check
+to (`--origins` adds where each value is written), `config diff` lists what the household's documents override of
+the packs and the defaults, `pack check
 <folder>` reads a content pack and says whether it could be imported, and `status` asks a running node what it has.
 `cargo run -p jukelet` alone prints the usage.
 

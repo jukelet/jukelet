@@ -83,8 +83,8 @@ and a state view).
   with tags, embedded artwork and change watching (F-SRC-2).
 - Screens, automatic and fixed layouts, templates with fixed slots, navigation with history and paging
   (ADR 0011); icons from all sources (F-TILE-1); badges; live now-playing widget; busy indicator with timeout.
-- Configuration layers `defaults`, `files`, `managed`; validation; atomic apply without restart (ADR 0005);
-  the CLI for configuration and diagnostics.
+- Configuration layers `defaults`, `files`, `managed` (`managed` replaced by ADR 0044); validation; atomic apply
+  without restart (ADR 0005); the CLI for configuration and diagnostics.
 - Volume handling as in the PoC (presses summed, one call, a ceiling).
 - Play and pause (F-ACT-3) as an action for tiles and template slots, as the PoC has them (added by the owner on
   2026-12-01).

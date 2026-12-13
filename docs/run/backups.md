@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    config["The configuration folder<br/>and managed.yaml"] -- "copy as files, or keep in Git" --> safe[(A safe place)]
+    config["The configuration folder<br/>with .jukelet/"] -- "copy as files, or keep in Git" --> safe[(A safe place)]
     state["state.db and identity.json"] -- "jukeletd backup" --> safe
     safe -- "jukeletd restore, with the node stopped" --> state
     state -- "the node itself, daily" --> snapshots["backups/ in the state folder"]
@@ -12,8 +12,7 @@ flowchart LR
 
 | What | How |
 |---|---|
-| The configuration folder (`/etc/jukelet`) | Copy it, or keep it in Git. |
-| `managed.yaml` in the state folder | Copy it as a file, below. |
+| The configuration folder (`/etc/jukelet`) | Copy it, or keep it in Git. It holds what was changed in the WebUI, and its history in `.jukelet/`. |
 | `state.db` and `identity.json` | `jukeletd backup`, below. |
 | `cache/` and `speech/` | Nothing: the node makes them again. |
 | `backups/` in the state folder | Nothing more: the node's own snapshots, below. |
@@ -32,12 +31,9 @@ Then, each time, with the day in the names, as a backup never replaces a file:
 sudo -u jukelet jukeletd backup --state /var/lib/jukelet \
     --to /var/backups/jukelet/state-$(date +%F).db \
     --identity /var/backups/jukelet/identity-$(date +%F).json
-sudo install -o jukelet -g jukelet -m 600 /var/lib/jukelet/managed.yaml \
-    /var/backups/jukelet/managed-$(date +%F).yaml
 ```
 
-The last command is needed only once something was changed in the WebUI: until then there is no `managed.yaml`.
-Copy that folder off the machine, with the configuration. A copy of `identity.json` holds the household's PIN
+Copy that folder off the machine, with the configuration folder. A copy of `identity.json` holds the household's PIN
 hashes, secrets and sign-ins to services: keep it like a password. `jukeletd backup` makes it readable by its
 owner only.
 
@@ -68,14 +64,14 @@ under which it would be kept, numbered … at this moment, is taken": delete the
 node again. Otherwise it starts from the newest snapshot that passes the check: what `state.db` kept since that snapshot
 is lost (the plays, progress, favourites, counts of limits and modes), and a history deleted since is back, until it is
 deleted again. `state-replaced` says so under `undone`, with what the node's clock read when the snapshot was taken.
-What was changed in the WebUI is in `managed.yaml` and stays. When the disk has less space free than the copy of that
-snapshot needs, with the same room to spare, the node does not start, changes nothing and says in its log how much space
-it needs: free that much and start the node again. A snapshot that does not pass is left, and goes in its turn as newer
-ones are taken. With none that passes, the node starts from a new state, without progress, favourites or counters; PINs,
-passwords and sign-ins are in `identity.json` and stay. It says so in its log, and `jukeletd query node.overview` shows
-it under `state-replaced`, as the WebUI does, until someone removes the notice in the WebUI, which deletes
-`state-replaced.json` from the state folder, or you delete that file and the node starts again. The node keeps the
-newest three damaged files. They hold the household's state as well: delete them once nobody needs to look at them.
+What was changed in the WebUI is in the configuration folder and stays. When the disk has less space free than the copy
+of that snapshot needs, with the same room to spare, the node does not start, changes nothing and says in its log how
+much space it needs: free that much and start the node again. A snapshot that does not pass is left, and goes in its
+turn as newer ones are taken. With none that passes, the node starts from a new state, without progress, favourites or
+counters; PINs, passwords and sign-ins are in `identity.json` and stay. It says so in its log, and `jukeletd query
+node.overview` shows it under `state-replaced`, as the WebUI does, until someone removes the notice in the WebUI, which
+deletes `state-replaced.json` from the state folder, or you delete that file and the node starts again. The node keeps
+the newest three damaged files. They hold the household's state as well: delete them once nobody needs to look at them.
 Before it sets a damaged file aside, the node gives `state.db` a second name, `state.db.second-name`, for a moment, to
 learn whether the disk allows it. After a power cut in that moment the file may be left in the state folder, holding the
 household's state as `state.db` does; the node deletes it when it next starts.
@@ -118,14 +114,15 @@ sudo systemctl stop jukelet
 sudo -u jukelet jukeletd restore --state /var/lib/jukelet \
     --from /var/backups/jukelet/state-2026-12-01.db \
     --identity /var/backups/jukelet/identity-2026-12-01.json
-sudo install -o jukelet -g jukelet -m 600 /var/backups/jukelet/managed-2026-12-01.yaml \
-    /var/lib/jukelet/managed.yaml
 sudo systemctl start jukelet
 ```
 
-`restore` checks both copies before it puts them back; `managed.yaml` is put back as a plain file. A restore stopped
-half-way, as by a power cut, leaves the old `state.db` or the copy in its place, whole, and may leave the copy beside
-it as `state.db.restored`: the node deletes that file when it next starts.
+`restore` checks both copies before it puts them back. A restore stopped half-way, as by a power cut, leaves the old
+`state.db` or the copy in its place, whole, and may leave the copy beside it as `state.db.restored`: the node deletes
+that file when it next starts.
+
+The configuration folder is put back as files, with its `.jukelet/` folder if the copy has one. Where the files differ
+from what that history last saw, the node keeps the difference as a step of the history when it starts.
 
 A copy taken before a [history](history.md) was deleted still holds what was deleted. `restore` deletes it again: before
 it replaces `state.db`, it reads there which histories were deleted, and deletes again in the copy each one that the
