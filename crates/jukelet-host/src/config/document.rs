@@ -43,9 +43,13 @@ impl Documents {
     /// they say is written as the removal marker of ADR 0005. Nothing is changed if one edit cannot be made.
     pub fn edit(&mut self, edits: &[Edit], below: &Map<String, Value>) -> Result<(), String> {
         let mut parsed: BTreeMap<PathBuf, Document> = BTreeMap::new();
+        // Each document as the parser writes it before the edits, so that one the edits left alone is kept as it is
+        // written, byte for byte, whatever the parser would make of it.
+        let mut before: BTreeMap<PathBuf, String> = BTreeMap::new();
         for (path, text) in &self.texts {
             let document = Document::from_str(text)
                 .map_err(|error| format!("{} cannot be edited: {error}", path.display()))?;
+            before.insert(path.clone(), document.to_string());
             parsed.insert(path.clone(), document);
         }
         for edit in edits {
@@ -53,6 +57,9 @@ impl Documents {
         }
         for (path, document) in parsed {
             let mut text = document.to_string();
+            if before.get(&path) == Some(&text) {
+                continue;
+            }
             if !text.ends_with('\n') {
                 text.push('\n');
             }
@@ -482,5 +489,20 @@ screens:
             read(&documents.texts()[&PathBuf::from("/home.yaml")])["rules"],
             json!({ "bedtime": { "template": "quiet-hours" } })
         );
+    }
+
+    /// A document the edits do not touch stays as it is written, byte for byte, without a newline at its end too.
+    #[test]
+    fn a_document_an_edit_does_not_touch_stays_as_written() {
+        let profiles = "schema: 1\nprofiles:\n  family:   { name: Family, home: stories }";
+        let mut documents = folder(&[("screens.yaml", STORIES), ("profiles.yaml", profiles)]);
+        documents
+            .edit(
+                &[set(&["screens", "stories", "name"], json!("Tales"))],
+                &Map::new(),
+            )
+            .unwrap();
+        assert_eq!(text(&documents, "profiles.yaml"), profiles);
+        assert!(text(&documents, "screens.yaml").contains("Tales"));
     }
 }
