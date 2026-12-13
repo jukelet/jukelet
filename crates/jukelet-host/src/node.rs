@@ -239,22 +239,67 @@ pub trait KeptSignIns {
     fn forget(&self, source: &str, account: &str) -> Result<bool, String>;
 }
 
-/// What keeps the node's managed layer and changes it (ADR 0005). The program that runs the node gives it one
-/// if it has a place for the layer: changing the configuration needs the files and the plugins, which are the
-/// program's.
+/// What changes the household's configuration documents and keeps the history of their changes (ADR 0005,
+/// ADR 0044). The program that runs the node gives it one if it reads the configuration from files: changing it needs
+/// the files and the plugins, which are the program's.
 pub trait Configuration {
-    /// Makes the edits in the managed layer and has the node apply what results, or changes nothing.
+    /// Makes the edits in the household's documents and has the node apply what results, as one step of the
+    /// history made by `author`, or changes nothing.
     fn change(
         &mut self,
         node: &mut Node,
         change: &jukelet_api::config::Change,
+        author: Author,
     ) -> Result<(), jukelet_api::error::Error>;
-    /// What the managed layer overrides. It is given the node, whose configuration says whether what was
-    /// listed before still holds; the node's thread should not read files for every question.
+    /// What the household's documents override of the packs and the defaults. It is given the node, whose
+    /// configuration says whether what was listed before still holds; the node's thread should not read files for
+    /// every question.
     fn overrides(
         &mut self,
         node: &Node,
     ) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error>;
+    /// The steps of the history after the step `after`, oldest first.
+    fn history(
+        &mut self,
+        node: &Node,
+        after: Option<&str>,
+    ) -> Result<jukelet_api::config::Steps, jukelet_api::error::Error>;
+    /// The last step of `who` that is not taken back, of the session `session` if it names one, with the paths it
+    /// edited: what `config.undo` takes back.
+    fn last_step(
+        &mut self,
+        who: &jukelet_api::audit::Who,
+        session: Option<&str>,
+    ) -> Result<(String, Vec<Vec<String>>), jukelet_api::error::Error>;
+    /// Takes back steps of the history and has the node apply what results, as one step made by `author`, or changes
+    /// nothing.
+    fn take_back(
+        &mut self,
+        node: &mut Node,
+        steps: TakeBack,
+        author: Author,
+    ) -> Result<(), jukelet_api::error::Error>;
+    /// Deletes every step of the history; a node that keeps it begins it again from the documents as they are.
+    fn delete_history(&mut self, node: &Node) -> Result<(), jukelet_api::error::Error>;
+}
+
+/// Who made a step of the history of the configuration, and how (ADR 0044).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Author {
+    /// The caller of the API who made it; nothing for what the node did itself.
+    pub who: Option<jukelet_api::audit::Who>,
+    pub how: jukelet_api::config::StepKind,
+    pub session: Option<String>,
+    pub description: Option<String>,
+}
+
+/// Which steps of the history of the configuration to take back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TakeBack {
+    /// One step, by its identifier: `config.undo` and `config.revert`.
+    One(String),
+    /// The step and every later one, newest first: `config.restore`.
+    Since(String),
 }
 
 /// Something a plugin reported, with the plugin it came from.
@@ -1140,7 +1185,7 @@ pub struct Node {
     replaced_rules: jukelet_core::rules::Rules,
     /// What changes the configuration through the API, if the program gave the node one.
     configuration: Option<Box<dyn Configuration>>,
-    /// The change of the managed layer a caller asked for, while the configuration makes it: written to the audit
+    /// The change of the configuration a caller asked for, while the configuration makes it: written to the audit
     /// trail when the node is first asked to apply it (see [`Node::apply`]).
     tracing: Option<audit::Tracing>,
     sources: BTreeMap<ConfigKey, SourceInstance>,
@@ -4981,7 +5026,7 @@ impl Node {
         Some((known.source.clone(), known.external.clone()))
     }
 
-    /// Places an item on a screen of the library, as a change of the managed layer of the configuration (ADR 0005,
+    /// Places an item on a screen of the library, as a change of the household's configuration documents (ADR 0044,
     /// F-EXP-6): the placement `placement` of `screen`, with this order and the item as its source names it. Whether
     /// it was placed; why not is said in the log.
     fn pin(&mut self, item: ItemId, screen: &ConfigKey, placement: &Slug, order: i32) -> bool {
@@ -5009,8 +5054,16 @@ impl Node {
         });
         let change = jukelet_api::config::Change {
             edits: vec![jukelet_api::config::Edit::Set { path, value }],
+            session: None,
+            description: Some(format!("pinned '{external}' to the screen '{screen}'")),
         };
-        match self.change_managed_layer(&change) {
+        let author = Author {
+            who: None,
+            how: jukelet_api::config::StepKind::Node,
+            session: None,
+            description: change.description.clone(),
+        };
+        match self.change_household_documents(&change, author) {
             Ok(()) => {
                 self.log.push(format!(
                     "the item '{external}' of the source '{source}' was pinned to the screen '{screen}'"

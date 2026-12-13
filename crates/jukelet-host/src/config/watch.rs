@@ -69,22 +69,16 @@ fn trouble(message: &str) -> Vec<Diagnostic> {
 }
 
 impl Watcher {
-    /// Starts watching the layers [`Layers::read`] reads from `files` and `managed`, looking once every
-    /// `interval`. `running` is what was read when the node started: only what differs from it is handed on.
-    pub fn start(
-        files: PathBuf,
-        managed: Option<PathBuf>,
-        interval: Duration,
-        running: Layers,
-    ) -> Self {
-        Self::start_with_packs(files, managed, None, interval, running)
+    /// Starts watching the layers [`Layers::read`] reads from `files`, looking once every `interval`. `running` is
+    /// what was read when the node started: only what differs from it is handed on.
+    pub fn start(files: PathBuf, interval: Duration, running: Layers) -> Self {
+        Self::start_with_packs(files, None, interval, running)
     }
 
     /// Starts watching as [`Watcher::start`] does, and the layer `packs` in the folder `packs` too
     /// ([`Layers::read_with_packs`]): a pack that comes, goes or changes is a change like an edit of a file.
     pub fn start_with_packs(
         files: PathBuf,
-        managed: Option<PathBuf>,
         packs: Option<PathBuf>,
         interval: Duration,
         running: Layers,
@@ -95,9 +89,9 @@ impl Watcher {
             looks += 1;
             let walked = match documents.take() {
                 Some(known) if looks % WALK != 0 && !walk => known,
-                _ => Layers::find(&files, managed.as_deref(), packs.as_deref())?,
+                _ => Layers::find(&files, packs.as_deref())?,
             };
-            let found = Layers::load(&walked, managed.as_deref());
+            let found = Layers::load(&walked);
             // After a document that cannot be read, the next look walks again: it may have been removed.
             documents = found.is_ok().then_some(walked);
             found

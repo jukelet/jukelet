@@ -80,17 +80,17 @@ fn a_hidden_edge_is_read_and_a_value_that_cannot_be_one_is_refused_at_its_line()
     );
 }
 
-/// The managed layer sets the edge over a hand-written file with one value, as the owner may try it through the API;
+/// A document over it sets the edge over a hand-written file with one value, as the owner may try it through the API;
 /// every key of both decks is drawn again inside it, at each deck's size, and dropping the value draws them as before.
 #[test]
 fn a_hidden_edge_set_on_a_running_node_draws_every_key_again_inside_it() {
     let file = two_sizes();
-    let layers = |managed: Option<&str>| {
-        let layers = Layers::new().with(Layer::Files, "home.yaml", file.as_str());
-        match managed {
-            Some(managed) => layers.with(Layer::Managed, "managed.yaml", managed),
-            None => layers,
-        }
+    // What the panel wrote over the household's file: the file stands below it, as a pack's documents would.
+    let layers = |changed: Option<&str>| match changed {
+        Some(changed) => Layers::new()
+            .with(Layer::Packs, "home.yaml", file.as_str())
+            .with(Layer::Files, "changed.yaml", changed),
+        None => Layers::new().with(Layer::Files, "home.yaml", file.as_str()),
     };
     let plugins = Simulators::default();
     let mut node = Node::start(&config(&file), &plugins, None).unwrap();

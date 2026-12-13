@@ -67,7 +67,7 @@ fn expect(migration: &Migration, name: &str) {
 
 /// Reads a folder as `jukelet config check` does, with the library it uses, and returns the configuration.
 fn checked(folder: &Path) -> jukelet_host::config::Config {
-    let layers = Layers::read(folder, None)
+    let layers = Layers::read(folder)
         .unwrap_or_else(|problems| panic!("the documents are not read: {}", lines(&problems)));
     layers
         .config()

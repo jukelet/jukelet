@@ -727,6 +727,11 @@ pub struct HouseholdDocument {
     /// How long the node keeps history (F-STAT-5).
     #[serde(default)]
     pub retention: Option<RetentionDocument>,
+    /// Whether the node keeps a history of the changes of the configuration beside the household's documents, which
+    /// lets a change be looked at and taken back (F-CFG-3): on without it. It is not the history of what was
+    /// listened to, which `history` switches.
+    #[serde(default)]
+    pub configuration_history: Option<bool>,
 }
 
 /// How long the node keeps history, as written: `90d`, `3y`.
@@ -1970,6 +1975,8 @@ pub struct Config {
     /// The household's switches of history and statistics and how long history is kept (F-STAT-1, F-STAT-5). Each
     /// profile has the switches that apply to it ([`Profile::history`], [`Profile::statistics`]).
     pub history: HistorySettings,
+    /// Whether the node keeps a history of the changes of the configuration (ADR 0044).
+    pub configuration_history: bool,
 }
 
 /// The household's switches of history and statistics, and how long history is kept (F-STAT-1, F-STAT-5, ADR 0017).
@@ -4529,6 +4536,9 @@ pub fn validate_with(
                 .filter_map(|(key, steps)| Some((key.clone(), steps.clone()?)))
                 .collect(),
             history,
+            configuration_history: (document.household.as_ref())
+                .and_then(|household| household.configuration_history)
+                .unwrap_or(true),
         }),
         false => Err(problems),
     }

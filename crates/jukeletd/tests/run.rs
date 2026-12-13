@@ -108,9 +108,10 @@ fn a_node_runs_from_a_configuration_file() {
     assert_eq!(answer.matches(r#""tile":"#).count(), 15, "{answer}");
 }
 
-/// The layers of ADR 0005 from disk: the documents of a folder, and over them what the program changed.
+/// The documents of a folder, and the file in which an earlier version kept what was changed through the API: what
+/// it says is written into the document that says the value, at the start, and the file is removed (ADR 0044).
 #[test]
-fn a_node_runs_from_a_folder_of_documents_and_a_managed_file() {
+fn a_node_runs_from_a_folder_of_documents_and_brings_in_an_earlier_managed_file() {
     let (folder, file) = folder("run-layers", CONFIGURATION);
     // The one file becomes two documents: the devices, and the screens.
     let written = std::fs::read_to_string(&file).unwrap();
@@ -151,6 +152,9 @@ fn a_node_runs_from_a_folder_of_documents_and_a_managed_file() {
     assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
     assert!(answer.contains(r#""label":"Renamed""#), "{answer}");
     assert!(!answer.contains(r#""label":"First""#), "{answer}");
+    assert!(!managed.exists());
+    let screens = std::fs::read_to_string(folder.join("screens.yml")).unwrap();
+    assert!(screens.contains("label: Renamed"), "{screens}");
 }
 
 #[test]

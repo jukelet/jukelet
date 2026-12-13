@@ -245,7 +245,7 @@ pub fn may_edit(
 }
 
 /// Whether `caller` may edit the value at `path` of the configuration, by the section it is in, as [`may_edit`] lets an
-/// edit there that makes no profile private: what of the managed layer `config.overrides` shows it.
+/// edit there that makes no profile private: what of the household's overrides `config.overrides` shows it.
 pub fn may_edit_at(caller: &Caller, path: &[String], private: impl Fn(&str) -> bool) -> bool {
     let edit = Edit::Drop {
         path: path.to_vec(),

@@ -644,6 +644,8 @@ fn the_configuration_is_changed_by_edits_and_its_overrides_are_listed() {
                 path: label.clone(),
             },
         ],
+        session: None,
+        description: None,
     };
     is_written_as(
         &change,
@@ -653,6 +655,11 @@ fn the_configuration_is_changed_by_edits_and_its_overrides_are_listed() {
             { "drop": { "path": ["screens", "stories", "name"] } },
         ] }),
     );
+    // A change of the panel names its editing session, and may say what it does.
+    let labelled = json!({ "edits": [], "session": "panel-1", "description": "renamed a screen" });
+    let labelled = serde_json::from_value::<Change>(labelled).unwrap();
+    assert_eq!(labelled.session.as_deref(), Some("panel-1"));
+    assert_eq!(labelled.description.as_deref(), Some("renamed a screen"));
     assert!(serde_json::from_value::<Change>(json!({})).is_err());
     assert!(serde_json::from_value::<Change>(json!({ "edits": [{ "rename": {} }] })).is_err());
     assert!(

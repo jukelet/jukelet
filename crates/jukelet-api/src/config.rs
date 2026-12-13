@@ -1,8 +1,9 @@
-//! Configuration: what was changed through the program, and changing it (ADR 0005).
+//! Configuration: changing it, and the history of its changes (ADR 0005, ADR 0044).
 //!
-//! A household's configuration is layers of documents. What a person wrote in files the program only reads;
-//! what is changed through this API goes to the layer `managed`, which lies over the files and overrides them
-//! value by value. A change here never rewrites a file.
+//! A household's configuration is layers of documents: the defaults of the release, the packs, and the household's
+//! own documents above them. A change here edits the household's documents in place, keeping their comments and
+//! layout, and is applied at once. The node keeps each change as a step of a history beside the documents, unless
+//! the household switches that off, so that a change can be looked at and taken back.
 
 use crate::{Kind, Operation, Permission};
 use alloc::string::String;
@@ -11,14 +12,22 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// `config.change`: change the managed layer. All edits are made together; the configuration that results is
-/// validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong. What
-/// each section takes, with its options, patterns, ranges and defaults, is in `config.schema`.
+/// `config.change`: change the household's documents. All edits are made together; the configuration that results
+/// is validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.
+/// What each section takes, with its options, patterns, ranges and defaults, is in `config.schema`. The change is one
+/// step of the history.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Change {
     /// The edits, made in this order.
     pub edits: Vec<Edit>,
+    /// The editing session the change belongs to, as the caller names it: the panel names one for each time a person
+    /// edits, so that the history shows their steps together and `config.undo` takes back their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// What the change does, in a few words for the history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
 }
 
 impl Operation for Change {
@@ -28,24 +37,27 @@ impl Operation for Change {
     type Output = ();
 }
 
-/// One edit of the managed layer.
+/// One edit of the household's documents.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Edit {
-    /// Put a value at a path, in place of what the managed layer has there. The value overrides what the
-    /// layers below say; a map merges with theirs, and the map `{ "$remove": true }` removes what they say.
+    /// Put a value at a path, in place of what the household's documents say there: in the document that says it,
+    /// or, for something new, in the one that holds the other entities of its section. A map is put key by key, so
+    /// that what the documents say of the keys it keeps stays as written. The value overrides what the packs and the
+    /// defaults say; a map merges with theirs, and the map `{ "$remove": true }` removes what they say.
     Set {
         /// The keys that lead to the value: `["screens", "stories", "placements", "sam", "label"]`.
         path: Vec<String>,
         value: Value,
     },
-    /// Take what the managed layer has at a path out of it, so that the layers below show again. Dropping
-    /// what is not there changes nothing.
+    /// Take what the household's documents say at a path out of them, so that what the packs and the defaults say
+    /// shows again. Dropping what is not there changes nothing.
     Drop { path: Vec<String> },
 }
 
-/// `config.overrides`: what the managed layer overrides in the layers below it, value by value. A caller is shown the
-/// overrides of the sections it may edit, as `config.change` lets it, and none of a profile it may not be told of.
+/// `config.overrides`: what the household's documents override of the packs and the defaults, value by value. A caller
+/// is shown the overrides of the sections it may edit, as `config.change` lets it, and none of a profile it may not be
+/// told of.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Overrides {}
@@ -77,14 +89,14 @@ impl Operation for Schema {
     type Output = Value;
 }
 
-/// The overrides of the managed layer.
+/// The overrides of the household's documents.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Overridden {
     pub overrides: Vec<Override>,
 }
 
-/// One value that the managed layer says.
+/// One value that the household's documents say over what the packs or the defaults say.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Override {
@@ -94,7 +106,7 @@ pub struct Override {
     /// What the layers below say there, if they say anything.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub before: Option<Value>,
-    /// What the managed layer puts there; nothing where it removes.
+    /// What the household's documents put there; nothing where they remove.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<Value>,
     /// Where the value below is written, if there is one: the panel shows that it is defined in a file.
@@ -120,7 +132,7 @@ pub enum Effect {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Place {
-    /// The layer: `defaults`, `packs`, `files` or `managed`.
+    /// The layer: `defaults`, `packs` or `files`.
     pub layer: String,
     /// The document: a file's path on the node.
     pub document: String,
@@ -129,4 +141,154 @@ pub struct Place {
     pub line: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column: Option<u64>,
+}
+
+/// `config.history`: the steps of the history of the configuration, oldest first (ADR 0044). Each says who made it,
+/// how, and what it changed in the household's documents, as a unified diff. `after` gives only the steps after the
+/// one it names, which an earlier answer gave; at most a hundred come in one answer. An answer of a node that keeps
+/// no history has no steps.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigHistory")]
+pub struct History {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+impl Operation for History {
+    const NAME: &'static str = "config.history";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::Administer;
+    type Output = Steps;
+}
+
+/// Steps of the history of the configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigSteps")]
+pub struct Steps {
+    pub steps: Vec<Step>,
+    /// Whether the node keeps the history now (`household.configuration-history`).
+    pub kept: bool,
+    /// The step to ask `after` to read on from, when the history has more than this answer gave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_after: Option<String>,
+}
+
+/// One step of the history of the configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigStep")]
+pub struct Step {
+    /// The step's identifier (`chg_` and 26 base-32 digits), in the order of the steps.
+    pub id: String,
+    /// When, in UTC as RFC 3339 writes it, by the clock of the node's machine.
+    pub at: String,
+    /// Who made it, for a step of a caller of the API; missing for a person's edit of a document and for what the
+    /// node did itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<crate::audit::Who>,
+    pub how: StepKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The steps that this one takes back, for an undo, a revert or a restore.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub takes_back: Vec<String>,
+    /// The keys that lead to what the step edited, as the caller named them; empty for a person's edit of a document.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<Vec<String>>,
+    /// What the step changed in the household's documents, as a unified diff with their paths relative to the
+    /// configuration's folder.
+    pub patch: String,
+}
+
+/// How a step of the history was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+#[schemars(rename = "ConfigStepKind")]
+pub enum StepKind {
+    /// Where the history begins: the documents as they were when the node first kept it, or when the household
+    /// switched it on again or deleted it. Nothing before it can be restored.
+    Start,
+    /// A change through the API (`config.change`), the panel's and an assistant's among them.
+    Change,
+    /// A person's edit of a document, seen when the node applied the configuration it gives.
+    File,
+    /// What the node did itself: an item pinned from a device, or the documents of an earlier version brought over.
+    Node,
+    /// `config.undo`.
+    Undo,
+    /// `config.revert`.
+    Revert,
+    /// `config.restore`.
+    Restore,
+}
+
+/// `config.undo`: take back the caller's last step that is not taken back yet, of the editing session `session` if
+/// it names one. It is refused when another step changed the same lines of a document since, or when what results is
+/// not valid. The undo is a step of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigUndo")]
+pub struct Undo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+impl Operation for Undo {
+    const NAME: &'static str = "config.undo";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::EditConfiguration;
+    /// The step that the undo took back.
+    type Output = String;
+}
+
+/// `config.revert`: take back one step of the history, whoever made it, by applying its patch in reverse to the
+/// documents as they are now. It is refused when a later step changed the same lines, or when what results is not
+/// valid. The revert is a step of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigRevert")]
+pub struct Revert {
+    pub step: String,
+}
+
+impl Operation for Revert {
+    const NAME: &'static str = "config.revert";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
+    type Output = ();
+}
+
+/// `config.restore`: bring the household's documents back to what they were before a step, by taking back that step
+/// and every later one, newest first. It is refused for a step before where the history begins, and when what results
+/// is not valid. The restore is a step of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigRestore")]
+pub struct Restore {
+    pub before: String,
+}
+
+impl Operation for Restore {
+    const NAME: &'static str = "config.restore";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
+    type Output = ();
+}
+
+/// `config.history-delete`: delete every step of the history of the configuration. The documents stay as they are;
+/// a node that keeps the history begins it again from them.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigHistoryDelete")]
+pub struct HistoryDelete {}
+
+impl Operation for HistoryDelete {
+    const NAME: &'static str = "config.history-delete";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::Administer;
+    type Output = ();
 }

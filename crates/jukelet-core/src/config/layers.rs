@@ -1,4 +1,4 @@
-//! The layers of a configuration and their merge (ADR 0005).
+//! The layers of a configuration and their merge (ADR 0005, ADR 0044).
 //!
 //! The truth of a configuration is an ordered set of documents. Each belongs to a [`Layer`]; the **effective**
 //! document is what [`merge`] makes of them, and only that is read into the model and validated. A document is
@@ -35,10 +35,9 @@ pub enum Layer {
     /// The packs the household imported, each in its namespace. ADR 0005 writes a layer `packs/<namespace>` for each;
     /// their keys cannot meet, as each pack's are in its own namespace, so they are one layer here.
     Packs,
-    /// What a person wrote with an editor; the program only reads it.
+    /// The household's own documents: what a person writes with an editor, and what the panel, MCP, the API and the
+    /// command line change in them (ADR 0044).
     Files,
-    /// What the panel, MCP, the API and the CLI changed.
-    Managed,
 }
 
 impl Layer {
@@ -49,7 +48,6 @@ impl Layer {
             Layer::Defaults => "defaults",
             Layer::Packs => "packs",
             Layer::Files => "files",
-            Layer::Managed => "managed",
         }
     }
 }

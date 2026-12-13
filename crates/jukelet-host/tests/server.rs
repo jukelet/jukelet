@@ -1084,8 +1084,8 @@ fn the_server_serves_every_operation_of_the_api() {
             Some("no-such-operation"),
             "{name} is in the API and not served"
         );
-        // This node was given no place for its managed layer, which is what the operations on it answer.
-        let no_place = served.status == 503 && reason.as_deref() == Some("no-managed-layer");
+        // This node was started without the household's documents, which is what the operations on them answer.
+        let no_place = served.status == 503 && reason.as_deref() == Some("no-configuration-files");
         assert!(
             matches!(served.status, 200 | 400) || no_place,
             "{name}: {}",

@@ -699,6 +699,13 @@
     "HouseholdDocument": {
       "additionalProperties": false,
       "properties": {
+        "configuration-history": {
+          "description": "Whether the node keeps a history of the changes of the configuration beside the household's documents, which\nlets a change be looked at and taken back (F-CFG-3): on without it. It is not the history of what was\nlistened to, which `history` switches.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "finished-rule": {
           "anyOf": [
             {

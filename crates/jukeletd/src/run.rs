@@ -5,7 +5,7 @@ use crate::plugins::{Changes, Linked};
 use jukelet_api::node::StateReplaced;
 use jukelet_host::cache::{self, Cache};
 use jukelet_host::clock::SystemClock;
-use jukelet_host::config::managed::Managed;
+use jukelet_host::config::editor::Editor;
 use jukelet_host::config::watch::Watcher;
 use jukelet_host::config::{Layers, LeftOut, folder_of};
 use jukelet_host::identity::Identity;
@@ -83,7 +83,6 @@ pub fn run(
     let banner = banner(
         (&server.local_address().to_string(), network.as_deref()),
         files,
-        managed,
         (media.as_deref(), hooks.as_deref()),
     );
     // Whoever started the program may have stopped reading; the node is what matters.
@@ -100,24 +99,18 @@ pub fn run(
 /// How a listener of every interface is named while the machine has no address on a local network to name it by.
 const EVERY_INTERFACE: &str = "0.0.0.0:";
 
-/// What the program says when it runs: where this machine reaches it, and the local network, if it does. It names the
-/// managed file and says when it is not there: a mistyped path must not pass for a household that changed nothing yet.
+/// What the program says when it runs: where this machine reaches it, and the local network, if it does, and where
+/// the history of its configuration is kept.
 fn banner(
     (address, network): (&str, Option<&str>),
     files: &Path,
-    managed: Option<&Path>,
     (media, hooks): (Option<&str>, Option<&str>),
 ) -> String {
-    let changes = match managed {
-        Some(path) if path.exists() => {
-            format!("  Changes made through it are in {}\n", path.display())
-        }
-        Some(path) => format!(
-            "  Changes made through it are in {}, which is not there yet\n",
-            path.display()
-        ),
-        None => "  Changes cannot be made through it: it was started without --state\n".into(),
-    };
+    let history = Editor::new(files).journal_folder();
+    let changes = format!(
+        "  Changes made through it are written into its documents, their history into {}\n",
+        history.display()
+    );
     let speakers = media.map_or(String::new(), |media| match media.strip_prefix(EVERY_INTERFACE) {
         Some(port) => format!(
             "  Speakers on the network fetch its files from port {port} of this machine's address on the local \
@@ -149,7 +142,9 @@ fn banner(
 }
 
 /// Reads the configuration and starts a server with the node on this machine. The configuration is the
-/// layers of ADR 0005: `files` is a file or the documents of a folder, `managed` a file that need not exist.
+/// layers of ADR 0005: `files` is a file or the documents of a folder, which the API changes in place, with their
+/// history beside them (ADR 0044). `managed` is the file in which an earlier version kept what was changed through the
+/// API: what it says is written into the documents at the start, and the file is removed.
 /// With `state`, the node keeps its state in the database `state.db` in that folder (ADR 0006, ADR 0028), which is
 /// created with the folder when there is none; without it, the node keeps its state in memory. The node reads the
 /// machine's clock, and never trusts it with `untrusted_clock` (ADR 0018). Its users are kept with the identity data of
@@ -171,7 +166,39 @@ pub fn start(
     // A replacement is said with the state folder whose record of it the node clears when asked.
     let replaced = replaced.zip(state.map(Path::to_path_buf));
     let packs = state.map(|folder| folder.join(PACKS_FOLDER));
-    let layers = Layers::read_with_packs(files, managed, packs.as_deref()).map_err(said)?;
+    let mut editor = Editor::new(files);
+    if let Some(packs) = &packs {
+        editor = editor.with_packs(packs);
+    }
+    // A step of the configuration's history that a power cut cut off is finished or undone first, and what a person
+    // changed while the node was stopped is recorded, before anything reads the documents to run them.
+    let keep = (Layers::read_with_packs(files, packs.as_deref()).ok())
+        .and_then(|layers| layers.running().ok())
+        .is_none_or(|running| running.config.configuration_history);
+    // A folder the node may not write is no reason not to run what it says: the node runs it, and says why a change
+    // through the API is refused until the folder can be written.
+    match editor.start(keep) {
+        Ok(said) => said.iter().for_each(|line| crate::say(line)),
+        Err(error) => crate::say(&format!(
+            "the history of the configuration cannot be kept: {}; a change through the API is refused until it can",
+            error.message
+        )),
+    }
+    // The file an earlier version kept is removed only once what it says is in the documents; until then it stays,
+    // and is brought in at a later start.
+    if let Some(old) = managed {
+        match editor.fold_in(old, |_| Ok(())) {
+            Ok(Some(line)) => crate::say(&line),
+            Ok(None) => {}
+            Err(error) => crate::say(&format!(
+                "{} of an earlier version is not brought into the configuration, and what it says is not applied: \
+                 {}; it stays, and is brought in when the node starts once that can be done",
+                old.display(),
+                error.message
+            )),
+        }
+    }
+    let layers = Layers::read_with_packs(files, packs.as_deref()).map_err(said)?;
     for line in layers.passed_over() {
         crate::say(line);
     }
@@ -186,22 +213,7 @@ pub fn start(
     let noted = running.notes;
     let config = running.config;
     // From now on the files are watched: a change is applied without a restart, or not at all (S-25).
-    let watcher = Watcher::start_with_packs(
-        files.into(),
-        managed.map(Into::into),
-        packs.clone(),
-        LOOK,
-        layers,
-    );
-
-    // With a place for the managed layer, the API can change the configuration; without one it refuses.
-    let managed = managed.map(|path| {
-        let managed = Managed::new(files, path);
-        match &packs {
-            Some(packs) => managed.with_packs(packs),
-            None => managed,
-        }
-    });
+    let watcher = Watcher::start_with_packs(files.into(), packs.clone(), LOOK, layers);
 
     // Picture files are named relative to the folder of the configuration.
     let folder = folder_of(files);
@@ -288,16 +300,15 @@ pub fn start(
         }
         let watcher = Rc::new(watcher);
         let noted: crate::plugins::Noted = Rc::new(std::cell::RefCell::new(noted));
-        if let Some(managed) = managed {
-            node.set_configuration(Box::new(Changes {
-                managed,
-                plugins: plugins.clone(),
-                watcher: watcher.clone(),
-                noted: noted.clone(),
-                listed: None,
-            }));
-        }
-        Ok((node, plugins.ticker(Some(watcher), noted)))
+        let editor = Rc::new(std::cell::RefCell::new(editor));
+        node.set_configuration(Box::new(Changes {
+            editor: editor.clone(),
+            plugins: plugins.clone(),
+            watcher: watcher.clone(),
+            noted: noted.clone(),
+            listed: None,
+        }));
+        Ok((node, plugins.ticker(Some(watcher), noted, Some(editor))))
     })?;
     let console = std::mem::take(&mut *console.lock().unwrap_or_else(PoisonError::into_inner));
     Ok((server, console))
@@ -333,66 +344,35 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn the_banner_says_whether_the_managed_file_is_there() {
-        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fn the_banner_says_where_the_node_is_reached_and_where_its_history_is() {
         let said = banner(
             ("127.0.0.1:7878", Some("192.0.2.10:7878")),
             Path::new("home.d"),
-            None,
             (None, None),
         );
         assert!(said.starts_with(
             "Jukelet is running at http://127.0.0.1:7878\n  The local network reaches it at http://192.0.2.10:7878\n"
         ));
-        let said = banner(
-            ("127.0.0.1:7878", None),
-            Path::new("home.d"),
-            None,
-            (None, None),
-        );
+        let said = banner(("127.0.0.1:7878", None), Path::new("home.d"), (None, None));
         assert!(said.contains("Only this machine reaches it"), "{said}");
         let said = banner(
             ("127.0.0.1:7878", Some("0.0.0.0:7878")),
             Path::new("home.d"),
-            None,
             (None, None),
         );
         assert!(
             said.contains("at port 7878 of this machine's address there, which it has none of yet"),
             "{said}"
         );
-        let said = banner(
-            ("127.0.0.1:7878", None),
-            Path::new("home.d"),
-            None,
-            (None, None),
-        );
+        let said = banner(("127.0.0.1:7878", None), Path::new("home.d"), (None, None));
         assert!(
             said.contains("Its configuration is home.d\n")
-                && said.contains("Changes cannot be made through it")
-        );
-
-        let said = banner(
-            ("a", None),
-            Path::new("home.d"),
-            Some(&here.join("Cargo.toml")),
-            (None, None),
-        );
-        assert!(said.contains("Cargo.toml\n"), "{said}");
-        let said = banner(
-            ("a", None),
-            Path::new("home.d"),
-            Some(&here.join("mangaed.yaml")),
-            (None, None),
-        );
-        assert!(
-            said.contains("mangaed.yaml, which is not there yet\n"),
+                && said.contains("their history into .jukelet\n"),
             "{said}"
         );
         let said = banner(
             ("a", None),
             Path::new("home.d"),
-            None,
             (Some("192.0.2.10:7879"), Some("192.0.2.10:7880")),
         );
         assert!(
@@ -405,7 +385,6 @@ mod tests {
         let said = banner(
             ("a", None),
             Path::new("home.d"),
-            None,
             (Some("0.0.0.0:7879"), Some("0.0.0.0:7880")),
         );
         let unnamed = "of this machine's address on the local network, which it has none of yet\n";

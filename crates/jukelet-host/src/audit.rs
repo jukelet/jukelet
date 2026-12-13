@@ -50,9 +50,9 @@ pub fn write_local(store: &mut dyn Store, what: Audited) -> Result<u64, StoreErr
         .ok_or_else(|| StoreError::Failed("the store gave the entry no position".into()))
 }
 
-/// A change of the managed layer that a caller asked for, while the configuration makes it. Its entry is written when
-/// the node is first asked to apply it: after the change was found valid and its document was made ready beside the
-/// managed one, before the node runs it and before the document takes its place. A change the trail cannot record is
+/// A change of the configuration that a caller asked for, while the configuration makes it. Its entry is written when
+/// the node is first asked to apply it: after the change was found valid and its documents were written, before the
+/// node runs it and before the step of the history is finished. A change the trail cannot record is
 /// therefore not made, and one that is made always has its entry; one that is then not made after all gets a second
 /// entry that says so.
 pub(crate) struct Tracing {
@@ -86,7 +86,7 @@ pub(crate) fn not_audited(made: String) -> Error {
     }
 }
 
-/// What a change of the managed layer did, by the path of each edit: the values it set are content and stay out.
+/// What a change of the configuration did, by the path of each edit: the values it set are content and stay out.
 pub(crate) fn changed(change: &Change) -> Audited {
     Audited::ConfigChanged {
         edits: (change.edits.iter())

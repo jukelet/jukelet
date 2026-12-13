@@ -198,7 +198,7 @@ export const overrides = (): Promise<Override[]> =>
   query<Schemas["Overridden"]>("config.overrides").then(
     (answer) => answer.overrides,
   );
-/** Changes the managed layer: all edits together, applied as a whole or not at all. */
+/** Changes the household's documents: all edits together, applied as a whole or not at all. */
 export const change = (edits: Edit[]): Promise<void> =>
   command("config.change", { edits });
 

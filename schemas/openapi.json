@@ -60,7 +60,7 @@
         "type": "object"
       },
       "AuditEdit": {
-        "description": "One edit of a change of the managed layer, by its path alone.",
+        "description": "One edit of a change of the configuration, by its path alone.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -89,7 +89,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "What the managed layer had at the path was taken out of it.",
+            "description": "What the household's documents said at the path was taken out of them.",
             "properties": {
               "drop": {
                 "additionalProperties": false,
@@ -196,7 +196,7 @@
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "The managed layer of the configuration was changed (`config.change`): its edits, in their order, by the path\neach set or dropped, without the values set. The entry is written once the change is found valid, before the\nnode runs it; a change the trail cannot record is not made. Should the change then not be made after all, an\nentry `config-not-changed` follows.",
+            "description": "The household's configuration documents were changed (`config.change`): its edits, in their order, by the path\neach set or dropped, without the values set. The entry is written once the change is found valid, before the\nnode runs it; a change the trail cannot record is not made. Should the change then not be made after all, an\nentry `config-not-changed` follows.",
             "properties": {
               "edits": {
                 "items": {
@@ -217,7 +217,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "The change of the managed layer that the entry at the position `entry` says was not made after all: the node\ncould not run it, or could not keep it and went back. The managed layer is as it was before it.",
+            "description": "The change of the configuration that the entry at the position `entry` says was not made after all: the node\ncould not run it, or could not keep it and went back. The documents are as they were before it.",
             "properties": {
               "entry": {
                 "format": "uint64",
@@ -232,6 +232,74 @@
             "required": [
               "kind",
               "entry"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A caller's step of the history of the configuration was taken back (`config.undo`), by the step's identifier.\nWritten as `config-changed` is.",
+            "properties": {
+              "kind": {
+                "const": "config-undone",
+                "type": "string"
+              },
+              "step": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A step of the history of the configuration was taken back (`config.revert`). Written as `config-changed` is.",
+            "properties": {
+              "kind": {
+                "const": "config-reverted",
+                "type": "string"
+              },
+              "step": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The configuration was brought back to what it was before a step (`config.restore`). Written as `config-changed`\nis.",
+            "properties": {
+              "before": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "config-restored",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "before"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The history of the configuration was deleted (`config.history-delete`). Written before it is deleted; a\ndeletion the trail cannot record is not made.",
+            "properties": {
+              "kind": {
+                "const": "config-history-deleted",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
             ],
             "type": "object"
           },
@@ -768,14 +836,28 @@
       },
       "Change": {
         "additionalProperties": false,
-        "description": "`config.change`: change the managed layer. All edits are made together; the configuration that results is\nvalidated as a whole and applied without a restart, or nothing is changed and the error says what is wrong. What\neach section takes, with its options, patterns, ranges and defaults, is in `config.schema`.",
+        "description": "`config.change`: change the household's documents. All edits are made together; the configuration that results\nis validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.\nWhat each section takes, with its options, patterns, ranges and defaults, is in `config.schema`. The change is one\nstep of the history.",
         "properties": {
+          "description": {
+            "description": "What the change does, in a few words for the history.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "edits": {
             "description": "The edits, made in this order.",
             "items": {
               "$ref": "#/components/schemas/Edit"
             },
             "type": "array"
+          },
+          "session": {
+            "description": "The editing session the change belongs to, as the caller names it: the panel names one for each time a person\nedits, so that the history shows their steps together and `config.undo` takes back their own.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -876,6 +958,199 @@
             "type": "string"
           }
         ]
+      },
+      "ConfigHistory": {
+        "additionalProperties": false,
+        "description": "`config.history`: the steps of the history of the configuration, oldest first (ADR 0044). Each says who made it,\nhow, and what it changed in the household's documents, as a unified diff. `after` gives only the steps after the\none it names, which an earlier answer gave; at most a hundred come in one answer. An answer of a node that keeps\nno history has no steps.",
+        "properties": {
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "ConfigHistoryDelete": {
+        "additionalProperties": false,
+        "description": "`config.history-delete`: delete every step of the history of the configuration. The documents stay as they are;\na node that keeps the history begins it again from them.",
+        "type": "object"
+      },
+      "ConfigRestore": {
+        "additionalProperties": false,
+        "description": "`config.restore`: bring the household's documents back to what they were before a step, by taking back that step\nand every later one, newest first. It is refused for a step before where the history begins, and when what results\nis not valid. The restore is a step of its own.",
+        "properties": {
+          "before": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "before"
+        ],
+        "type": "object"
+      },
+      "ConfigRevert": {
+        "additionalProperties": false,
+        "description": "`config.revert`: take back one step of the history, whoever made it, by applying its patch in reverse to the\ndocuments as they are now. It is refused when a later step changed the same lines, or when what results is not\nvalid. The revert is a step of its own.",
+        "properties": {
+          "step": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "type": "object"
+      },
+      "ConfigStep": {
+        "additionalProperties": false,
+        "description": "One step of the history of the configuration.",
+        "properties": {
+          "at": {
+            "description": "When, in UTC as RFC 3339 writes it, by the clock of the node's machine.",
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "how": {
+            "$ref": "#/components/schemas/ConfigStepKind"
+          },
+          "id": {
+            "description": "The step's identifier (`chg_` and 26 base-32 digits), in the order of the steps.",
+            "type": "string"
+          },
+          "patch": {
+            "description": "What the step changed in the household's documents, as a unified diff with their paths relative to the\nconfiguration's folder.",
+            "type": "string"
+          },
+          "paths": {
+            "description": "The keys that lead to what the step edited, as the caller named them; empty for a person's edit of a document.",
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "takes-back": {
+            "description": "The steps that this one takes back, for an undo, a revert or a restore.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "who": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditWho"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who made it, for a step of a caller of the API; missing for a person's edit of a document and for what the\nnode did itself."
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "how",
+          "patch"
+        ],
+        "type": "object"
+      },
+      "ConfigStepKind": {
+        "description": "How a step of the history was made.",
+        "oneOf": [
+          {
+            "const": "start",
+            "description": "Where the history begins: the documents as they were when the node first kept it, or when the household\nswitched it on again or deleted it. Nothing before it can be restored.",
+            "type": "string"
+          },
+          {
+            "const": "change",
+            "description": "A change through the API (`config.change`), the panel's and an assistant's among them.",
+            "type": "string"
+          },
+          {
+            "const": "file",
+            "description": "A person's edit of a document, seen when the node applied the configuration it gives.",
+            "type": "string"
+          },
+          {
+            "const": "node",
+            "description": "What the node did itself: an item pinned from a device, or the documents of an earlier version brought over.",
+            "type": "string"
+          },
+          {
+            "const": "undo",
+            "description": "`config.undo`.",
+            "type": "string"
+          },
+          {
+            "const": "revert",
+            "description": "`config.revert`.",
+            "type": "string"
+          },
+          {
+            "const": "restore",
+            "description": "`config.restore`.",
+            "type": "string"
+          }
+        ]
+      },
+      "ConfigSteps": {
+        "additionalProperties": false,
+        "description": "Steps of the history of the configuration.",
+        "properties": {
+          "kept": {
+            "description": "Whether the node keeps the history now (`household.configuration-history`).",
+            "type": "boolean"
+          },
+          "more-after": {
+            "description": "The step to ask `after` to read on from, when the history has more than this answer gave.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/ConfigStep"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "kept"
+        ],
+        "type": "object"
+      },
+      "ConfigUndo": {
+        "additionalProperties": false,
+        "description": "`config.undo`: take back the caller's last step that is not taken back yet, of the editing session `session` if\nit names one. It is refused when another step changed the same lines of a document since, or when what results is\nnot valid. The undo is a step of its own.",
+        "properties": {
+          "session": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
       },
       "CounterCount": {
         "additionalProperties": false,
@@ -1061,11 +1336,11 @@
         "type": "object"
       },
       "Edit": {
-        "description": "One edit of the managed layer.",
+        "description": "One edit of the household's documents.",
         "oneOf": [
           {
             "additionalProperties": false,
-            "description": "Put a value at a path, in place of what the managed layer has there. The value overrides what the\nlayers below say; a map merges with theirs, and the map `{ \"$remove\": true }` removes what they say.",
+            "description": "Put a value at a path, in place of what the household's documents say there: in the document that says it,\nor, for something new, in the one that holds the other entities of its section. A map is put key by key, so\nthat what the documents say of the keys it keeps stays as written. The value overrides what the packs and the\ndefaults say; a map merges with theirs, and the map `{ \"$remove\": true }` removes what they say.",
             "properties": {
               "set": {
                 "additionalProperties": false,
@@ -1093,7 +1368,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "Take what the managed layer has at a path out of it, so that the layers below show again. Dropping\nwhat is not there changes nothing.",
+            "description": "Take what the household's documents say at a path out of them, so that what the packs and the defaults say\nshows again. Dropping what is not there changes nothing.",
             "properties": {
               "drop": {
                 "additionalProperties": false,
@@ -2665,7 +2940,7 @@
       },
       "Overridden": {
         "additionalProperties": false,
-        "description": "The overrides of the managed layer.",
+        "description": "The overrides of the household's documents.",
         "properties": {
           "overrides": {
             "items": {
@@ -2681,10 +2956,10 @@
       },
       "Override": {
         "additionalProperties": false,
-        "description": "One value that the managed layer says.",
+        "description": "One value that the household's documents say over what the packs or the defaults say.",
         "properties": {
           "after": {
-            "description": "What the managed layer puts there; nothing where it removes."
+            "description": "What the household's documents put there; nothing where they remove."
           },
           "before": {
             "description": "What the layers below say there, if they say anything."
@@ -2719,7 +2994,7 @@
       },
       "Overrides": {
         "additionalProperties": false,
-        "description": "`config.overrides`: what the managed layer overrides in the layers below it, value by value. A caller is shown the\noverrides of the sections it may edit, as `config.change` lets it, and none of a profile it may not be told of.",
+        "description": "`config.overrides`: what the household's documents override of the packs and the defaults, value by value. A caller\nis shown the overrides of the sections it may edit, as `config.change` lets it, and none of a profile it may not be\ntold of.",
         "type": "object"
       },
       "Overview": {
@@ -2744,7 +3019,7 @@
             "type": "string"
           },
           "layer": {
-            "description": "The layer: `defaults`, `packs`, `files` or `managed`.",
+            "description": "The layer: `defaults`, `packs` or `files`.",
             "type": "string"
           },
           "line": {
@@ -5110,7 +5385,271 @@
             "session": []
           }
         ],
-        "summary": "`config.change`: change the managed layer",
+        "summary": "`config.change`: change the household's documents",
+        "x-permission": "edit-configuration"
+      }
+    },
+    "/api/v1/commands/config.history-delete": {
+      "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "operationId": "config.history-delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigHistoryDelete"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`config.history-delete`: delete every step of the history of the configuration",
+        "x-permission": "administer"
+      }
+    },
+    "/api/v1/commands/config.restore": {
+      "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "operationId": "config.restore",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`config.restore`: bring the household's documents back to what they were before a step, by taking back that step and every later one, newest first",
+        "x-permission": "administer"
+      }
+    },
+    "/api/v1/commands/config.revert": {
+      "post": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "operationId": "config.revert",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigRevert"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`config.revert`: take back one step of the history, whoever made it, by applying its patch in reverse to the documents as they are now",
+        "x-permission": "administer"
+      }
+    },
+    "/api/v1/commands/config.undo": {
+      "post": {
+        "description": "Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.",
+        "operationId": "config.undo",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigUndo"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "antiForgery": [],
+            "session": []
+          }
+        ],
+        "summary": "`config.undo`: take back the caller's last step that is not taken back yet, of the editing session `session` if it names one",
         "x-permission": "edit-configuration"
       }
     },
@@ -6984,6 +7523,74 @@
         "x-permission": "signed-in"
       }
     },
+    "/api/v1/queries/config.history": {
+      "get": {
+        "description": "Who may call it: A caller that may administer the node: an administrator.",
+        "operationId": "config.history",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSteps"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "summary": "`config.history`: the steps of the history of the configuration, oldest first (ADR 0044)",
+        "x-permission": "administer"
+      }
+    },
     "/api/v1/queries/config.overrides": {
       "get": {
         "description": "Who may call it: A caller that may edit any part of the configuration.",
@@ -7036,7 +7643,7 @@
             "session": []
           }
         ],
-        "summary": "`config.overrides`: what the managed layer overrides in the layers below it, value by value",
+        "summary": "`config.overrides`: what the household's documents override of the packs and the defaults, value by value",
         "x-permission": "edit-any"
       }
     },

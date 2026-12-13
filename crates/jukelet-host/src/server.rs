@@ -55,7 +55,10 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::behaviour::Explain;
-use jukelet_api::config::{Change, Overrides, Schema as ConfigSchema};
+use jukelet_api::config::{
+    Change, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete, Overrides,
+    Restore as ConfigRestore, Revert as ConfigRevert, Schema as ConfigSchema, Undo as ConfigUndo,
+};
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
@@ -175,6 +178,26 @@ enum Call {
     AccountNotices(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
+    ConfigHistory(
+        ConfigHistory,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    ConfigUndo(
+        ConfigUndo,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    ConfigRevert(
+        ConfigRevert,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    ConfigRestore(
+        ConfigRestore,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    ConfigHistoryDelete(
+        ConfigHistoryDelete,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
     ConfigSchema(
         ConfigSchema,
         oneshot::Sender<Result<serde_json::Value, Error>>,
@@ -698,6 +721,21 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
             drop(answer.send(node.change_configuration(caller, &change)))
         }
         Call::ConfigOverrides(answer) => drop(answer.send(node.overrides(caller).map(json))),
+        Call::ConfigHistory(query, answer) => {
+            drop(answer.send(node.config_history(caller, &query).map(json)))
+        }
+        Call::ConfigUndo(undo, answer) => {
+            drop(answer.send(node.config_undo(caller, &undo).map(json)))
+        }
+        Call::ConfigRevert(revert, answer) => {
+            drop(answer.send(node.config_revert(caller, &revert).map(json)))
+        }
+        Call::ConfigRestore(restore, answer) => {
+            drop(answer.send(node.config_restore(caller, &restore).map(json)))
+        }
+        Call::ConfigHistoryDelete(delete, answer) => {
+            drop(answer.send(node.config_history_delete(caller, &delete).map(json)))
+        }
         Call::ConfigSchema(query, answer) => drop(answer.send(node.config_schema(caller, &query))),
         Call::Explain(query, answer) => drop(answer.send(node.explain(caller, &query).map(json))),
         Call::ExplainRules(query, answer) => {
@@ -1031,6 +1069,32 @@ async fn command(
                 .into_response_or_error(),
             Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
         },
+        ConfigUndo::NAME => match serde_json::from_slice::<ConfigUndo>(&body) {
+            Ok(command) => answer(&api, caller, |reply| Call::ConfigUndo(command, reply))
+                .await
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        ConfigRevert::NAME => match serde_json::from_slice::<ConfigRevert>(&body) {
+            Ok(command) => answer(&api, caller, |reply| Call::ConfigRevert(command, reply))
+                .await
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        ConfigRestore::NAME => match serde_json::from_slice::<ConfigRestore>(&body) {
+            Ok(command) => answer(&api, caller, |reply| Call::ConfigRestore(command, reply))
+                .await
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        ConfigHistoryDelete::NAME => match serde_json::from_slice::<ConfigHistoryDelete>(&body) {
+            Ok(command) => answer(&api, caller, |reply| {
+                Call::ConfigHistoryDelete(command, reply)
+            })
+            .await
+            .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
         Stop::NAME => match serde_json::from_slice::<Stop>(&body) {
             Ok(stop) => answer(&api, caller, |reply| Call::Stop(stop, reply))
                 .await
@@ -1298,6 +1362,10 @@ async fn query(
         },
         Overrides::NAME => match read::<Overrides>(&uri) {
             Ok(Overrides {}) => answer(&api, caller, Call::ConfigOverrides).await,
+            Err(error) => Err(error),
+        },
+        ConfigHistory::NAME => match read::<ConfigHistory>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::ConfigHistory(query, reply)).await,
             Err(error) => Err(error),
         },
         ConfigSchema::NAME => match read::<ConfigSchema>(&uri) {

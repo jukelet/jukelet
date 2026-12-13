@@ -1,0 +1,844 @@
+//! Changes through the API are written into the household's own documents, in place, as steps of a history that
+//! takes them back (ADR 0044, S-25): the change is applied as a whole or not at all, what a person wrote around it
+//! stays, and each step is a patch beside the documents.
+
+mod common;
+
+use common::*;
+use jukelet_api::audit::Who;
+use jukelet_api::config::{
+    Change, Edit, History, HistoryDelete, Restore, Revert, Step, StepKind, Undo,
+};
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_domain::tile::Live;
+use jukelet_host::caller::Caller;
+use jukelet_host::config::Layers;
+use jukelet_host::config::editor::Editor;
+use jukelet_host::config::journal::{self, Entry, Journal};
+use jukelet_host::node::{Author, Node};
+use jukelet_host::server::{Server, Tick};
+use jukelet_plugin_simulators::VirtualSurface;
+use serde_json::{Value, json};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+fn set(path: &[&str], value: Value) -> Edit {
+    Edit::Set {
+        path: path.iter().map(|key| (*key).into()).collect(),
+        value,
+    }
+}
+
+fn change(edits: &[Edit]) -> Change {
+    Change {
+        edits: edits.to_vec(),
+        session: None,
+        description: None,
+    }
+}
+
+fn author(how: StepKind) -> Author {
+    Author {
+        who: Some(Who::Local),
+        how,
+        session: None,
+        description: None,
+    }
+}
+
+const RADIO: [&str; 5] = ["screens", "stories", "placements", "radio", "label"];
+const ALBUM: [&str; 5] = ["screens", "stories", "placements", "album", "label"];
+
+/// The household of the tests, as a person wrote it, with a comment.
+fn written() -> String {
+    format!("# The family's jukebox.{HOUSEHOLD}")
+}
+
+/// A folder of a test with the household in `home.yaml`.
+fn folder(name: &str, household: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("editor")
+        .join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("home.yaml"), household).unwrap();
+    folder
+}
+
+fn home_yaml(folder: &Path) -> String {
+    std::fs::read_to_string(folder.join("home.yaml")).unwrap()
+}
+
+/// A node that runs the household of a folder, with its plugins and what changes its documents.
+struct Running {
+    node: Node,
+    plugins: Simulators,
+    editor: Editor,
+    folder: PathBuf,
+    surface: Rc<RefCell<VirtualSurface>>,
+}
+
+fn running(name: &str, household: &str) -> Running {
+    let folder = folder(name, household);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    node.take_events();
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    Running {
+        node,
+        plugins,
+        editor,
+        folder,
+        surface,
+    }
+}
+
+impl Running {
+    fn change(&mut self, edits: &[Edit]) -> Result<Layers, Error> {
+        let made = self.editor.change(
+            &mut self.node,
+            &self.plugins,
+            &change(edits),
+            author(StepKind::Change),
+        );
+        made.map(|(layers, _)| layers)
+    }
+
+    fn steps(&self) -> Vec<Step> {
+        let kept = self.node.config().configuration_history;
+        self.editor.history(kept, None).unwrap().steps
+    }
+
+    fn kinds(&self) -> Vec<StepKind> {
+        self.steps().iter().map(|step| step.how).collect()
+    }
+
+    /// What the second key of the deck shows: the radio's tile.
+    fn radio(&self) -> Option<jukelet_plugin_api::surface::Image> {
+        self.surface.borrow().image("deck", 0, 1).cloned()
+    }
+
+    /// Gives the node what changes its documents, for what the node's API does with it.
+    fn kept(self) -> (Node, PathBuf, Rc<RefCell<VirtualSurface>>) {
+        let Running {
+            mut node,
+            plugins,
+            editor,
+            folder,
+            surface,
+        } = self;
+        node.set_configuration(Box::new(Kept { editor, plugins }));
+        (node, folder, surface)
+    }
+}
+
+/// S-25, third point, as ADR 0044 has it: a change from the panel is written into the household's document that says
+/// the value, and only that value changes; the comment a person wrote stays, and the step is in the history.
+#[test]
+fn a_change_is_written_into_the_household_s_document_and_kept_as_a_step() {
+    let mut home = running("change", &written());
+    let layers = home
+        .change(&[set(&RADIO, json!("Trójka"))])
+        .expect("the change is made");
+
+    assert_eq!(home.radio(), drawn(None, "Trójka", Live::Idle));
+    let now = home_yaml(&home.folder);
+    assert_eq!(
+        now,
+        written().replace(r#"label: "Radio""#, "label: Trójka"),
+        "only the value changed"
+    );
+    // What was written is what a node reads at its next start, and what the change returned.
+    assert_eq!(Layers::read(&home.folder).unwrap(), layers);
+    assert_eq!(layers.config().as_ref(), Ok(home.node.config()));
+
+    // The history begins where the node first kept it, and the change is its step, a patch of the document.
+    assert_eq!(home.kinds(), [StepKind::Start, StepKind::Change]);
+    let step = &home.steps()[1];
+    assert_eq!(step.paths, [RADIO.map(String::from).to_vec()]);
+    assert_eq!(step.who, Some(Who::Local));
+    assert!(
+        step.patch.starts_with("--- a/home.yaml\n+++ b/home.yaml\n"),
+        "{}",
+        step.patch
+    );
+    assert!(step.patch.contains(
+        r#"-      radio: { order: 20, item: { source: catalogue, path: trojka }, label: "Radio" }"#
+    ));
+    let kept = home
+        .folder
+        .join(".jukelet/history")
+        .join(format!("{}.patch", step.id));
+    assert!(std::fs::read_to_string(kept).unwrap().contains(&step.patch));
+    assert_eq!(
+        std::fs::read_to_string(home.folder.join(".jukelet/last/home.yaml")).unwrap(),
+        now
+    );
+    // The history is passed over where the documents are read.
+    assert_eq!(
+        Layers::read(&home.folder)
+            .unwrap()
+            .household_documents()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_change_that_is_not_valid_or_cannot_be_applied_changes_nothing() {
+    let mut home = running("refused", &written());
+    let sent = home.surface.borrow().received("deck");
+
+    // Edits are made together: the label is not changed when the profile's screen is not there.
+    let refused = home
+        .change(&[
+            set(&RADIO, json!("Trójka")),
+            set(&["profiles", "family", "home"], json!("nowhere")),
+        ])
+        .unwrap_err();
+    assert_eq!(
+        (refused.kind, refused.reason.as_deref()),
+        (ErrorKind::Validation, Some("invalid-configuration"))
+    );
+    assert!(
+        refused
+            .message
+            .contains("profiles.family.home: there is no screen 'nowhere'"),
+        "{}",
+        refused.message
+    );
+
+    // A configuration that is valid and that the node cannot apply: the program has no such plugin.
+    let refused = home
+        .change(&[set(
+            &["outputs", "kitchen"],
+            json!({ "plugin": "no-such-plugin" }),
+        )])
+        .unwrap_err();
+    assert_eq!(
+        (refused.kind, refused.reason.as_deref()),
+        (ErrorKind::Unavailable, Some("not-applied"))
+    );
+    assert!(
+        refused
+            .message
+            .contains("the plugin 'no-such-plugin' is not available"),
+        "{}",
+        refused.message
+    );
+
+    // An edit that cannot be made in the document.
+    let refused = home.change(&[set(&[], json!(1))]).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Validation);
+
+    assert_eq!(home_yaml(&home.folder), written(), "nothing was written");
+    assert_eq!(home.kinds(), [StepKind::Start], "and nothing recorded");
+    let left: Vec<_> = std::fs::read_dir(home.folder.join(".jukelet/history"))
+        .unwrap()
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().ends_with(".patch"))
+        .map(|entry| entry.file_name())
+        .collect();
+    assert_eq!(
+        left,
+        [] as [std::ffi::OsString; 0],
+        "nor left beside its place"
+    );
+    assert_eq!(
+        home.surface.borrow().received("deck"),
+        sent,
+        "nothing was redrawn after all"
+    );
+    assert_eq!(home.radio(), drawn(None, "Radio", Live::Idle));
+}
+
+/// Documents that cannot be written are found before the node is asked: nothing changes, not for a moment.
+#[cfg(unix)]
+#[test]
+fn a_change_that_cannot_be_kept_is_not_made() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut home = running("unkept", &written());
+    let history = home.folder.join(".jukelet/history");
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(history.join("probe"), "").is_ok() {
+        // Whoever runs this test may write everywhere, as root does; there is nothing to try then.
+        return;
+    }
+    let before = home.node.config().clone();
+    let sent = home.surface.borrow().received("deck");
+    let refused = home.change(&[set(&RADIO, json!("Trójka"))]).unwrap_err();
+    std::fs::set_permissions(&history, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert_eq!(
+        (refused.kind, refused.reason.as_deref()),
+        (ErrorKind::Unavailable, Some("not-kept"))
+    );
+    assert!(
+        refused.message.ends_with("nothing was changed"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(home.node.config(), &before);
+    assert_eq!(home.surface.borrow().received("deck"), sent);
+    assert_eq!(home.node.take_events(), []);
+    assert_eq!(home_yaml(&home.folder), written());
+}
+
+/// "Undo" takes back the last step and, again, the one before; a restore brings the documents back to what they were
+/// before a step, through every later one, undos included; each is a step of its own.
+#[test]
+fn steps_are_undone_reverted_and_restored() {
+    let mut home = running("undo", &written());
+    home.change(&[set(&RADIO, json!("Trójka"))]).unwrap();
+    home.change(&[set(&ALBUM, json!("Album"))]).unwrap();
+    let after_both = home_yaml(&home.folder);
+    let (mut node, folder, _) = home.kept();
+    let local = Caller::local();
+    let steps = |node: &mut Node| {
+        node.config_history(&local, &History { after: None })
+            .unwrap()
+            .steps
+    };
+    let ids: Vec<String> = steps(&mut node)
+        .iter()
+        .map(|step| step.id.clone())
+        .collect();
+
+    let undone = node.config_undo(&local, &Undo { session: None }).unwrap();
+    assert_eq!(undone, ids[2]);
+    assert!(!home_yaml(&folder).contains("Album"));
+    let undone = node.config_undo(&local, &Undo { session: None }).unwrap();
+    assert_eq!(
+        undone, ids[1],
+        "an undo is passed over, and the step before is taken back"
+    );
+    assert_eq!(home_yaml(&folder), written());
+    let last = steps(&mut node).pop().unwrap();
+    assert_eq!(
+        (last.how, last.takes_back),
+        (StepKind::Undo, vec![ids[1].clone()])
+    );
+    // Nothing is left to undo.
+    let none = node
+        .config_undo(&local, &Undo { session: None })
+        .unwrap_err();
+    assert_eq!(none.reason.as_deref(), Some("nothing-to-undo"));
+
+    // A revert takes one step back: the undo of the radio's label, which brings it again.
+    let undo_of_radio = steps(&mut node).pop().unwrap().id;
+    node.config_revert(
+        &local,
+        &Revert {
+            step: undo_of_radio,
+        },
+    )
+    .unwrap();
+    assert!(home_yaml(&folder).contains("label: Trójka"));
+    assert!(!home_yaml(&folder).contains("Album"));
+
+    // A restore before the second step brings back what was there before it: the radio's label without the album's.
+    node.config_restore(
+        &local,
+        &Restore {
+            before: ids[2].clone(),
+        },
+    )
+    .unwrap();
+    assert!(home_yaml(&folder).contains("label: Trójka"));
+    // And before the first, the household as it was written.
+    node.config_restore(
+        &local,
+        &Restore {
+            before: ids[1].clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(home_yaml(&folder), written());
+    // Nothing before the start of the history.
+    let refused = node
+        .config_restore(
+            &local,
+            &Restore {
+                before: ids[0].clone(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("history-begins"));
+    let unknown = node
+        .config_revert(
+            &local,
+            &Revert {
+                step: "chg_nothing".into(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(unknown.reason.as_deref(), Some("no-such-step"));
+    let _ = after_both;
+}
+
+/// A person's edit is a step of its own, and a step whose lines a person changed since is not taken back.
+#[test]
+fn a_step_whose_lines_were_changed_since_is_not_taken_back() {
+    let mut home = running("conflict", &written());
+    home.change(&[set(&RADIO, json!("Trójka"))]).unwrap();
+    let edited = home_yaml(&home.folder).replace("label: Trójka", "label: Jedynka");
+    std::fs::write(home.folder.join("home.yaml"), &edited).unwrap();
+    let noticed = home.editor.noticed_on_disk(true).unwrap();
+    assert!(noticed.unwrap().contains("recorded as the step"));
+    assert_eq!(
+        home.kinds(),
+        [StepKind::Start, StepKind::Change, StepKind::File]
+    );
+    let step = home.steps()[1].id.clone();
+    let refused = home
+        .editor
+        .take_back(
+            &mut home.node,
+            &home.plugins,
+            &jukelet_host::node::TakeBack::One(step.clone()),
+            author(StepKind::Revert),
+        )
+        .unwrap_err();
+    assert_eq!(
+        (refused.kind, refused.reason.as_deref()),
+        (ErrorKind::Conflict, Some("changed-since"))
+    );
+    assert!(refused.message.contains(&step), "{}", refused.message);
+    assert_eq!(home_yaml(&home.folder), edited);
+}
+
+/// `household.configuration-history: false`: no step is kept, and "undo" takes back what was done since the start
+/// only; a revert is refused. Switching it off is the last step kept.
+#[test]
+fn without_the_history_only_the_steps_since_the_start_are_undone() {
+    let mut home = running("no-history", &written());
+    home.change(&[set(&["household", "configuration-history"], json!(false))])
+        .unwrap();
+    assert_eq!(home.kinds(), [StepKind::Start, StepKind::Change]);
+    assert!(!home.folder.join(".jukelet/last").exists());
+    home.change(&[set(&RADIO, json!("Trójka"))]).unwrap();
+    let kept = journal::Journal::of(&home.folder).entries().unwrap();
+    assert_eq!(kept.len(), 2, "the step is not kept");
+    let listed = home.editor.history(false, None).unwrap();
+    assert!(!listed.kept);
+    assert_eq!(listed.steps.len(), 3, "and is remembered");
+
+    let (mut node, folder, _) = home.kept();
+    let local = Caller::local();
+    node.config_undo(&local, &Undo { session: None }).unwrap();
+    assert!(!home_yaml(&folder).contains("Trójka"));
+    let refused = node
+        .config_revert(
+            &local,
+            &Revert {
+                step: kept[1].id.clone(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("no-history"));
+    // What is kept stays until it is deleted.
+    node.config_history_delete(&local, &HistoryDelete {})
+        .unwrap();
+    assert!(Journal::of(&folder).entries().unwrap().is_empty());
+}
+
+/// A step that a power cut cut off is finished at the start when every document is as it leaves them, and undone
+/// otherwise.
+#[test]
+fn a_step_cut_off_is_finished_or_undone_at_the_start() {
+    let folder = folder("cut-off", &written());
+    std::fs::write(folder.join("rules.yaml"), "schema: 1\nrules: {}\n").unwrap();
+    let mut editor = Editor::new(&folder);
+    editor.start(true).unwrap();
+    let journal = Journal::of(&folder);
+    let before = journal.last().unwrap().unwrap();
+    let mut after = before.clone();
+    after.insert(
+        "home.yaml".into(),
+        written().replace(r#""Radio""#, "Trójka"),
+    );
+    after.insert("rules.yaml".into(), "schema: 1\nrules: { }\n".into());
+    let begun = |id: &str| Entry {
+        id: id.into(),
+        at: "2026-12-13T21:00:00Z".into(),
+        who: None,
+        how: StepKind::Change,
+        session: None,
+        description: None,
+        takes_back: Vec::new(),
+        paths: Vec::new(),
+        patch: journal::diff(&before, &after),
+        done: false,
+    };
+
+    // Cut off after the first of two documents: undone.
+    journal
+        .write(&begun("chg_0zzzzzzzzzzzzzzzzzzzzzzzzz"))
+        .unwrap();
+    std::fs::write(folder.join("home.yaml"), &after[Path::new("home.yaml")]).unwrap();
+    let said = editor.start(true).unwrap();
+    assert!(said[0].ends_with("was cut off and is undone"), "{said:?}");
+    assert_eq!(home_yaml(&folder), written());
+    assert_eq!(journal.entries().unwrap().len(), 1);
+
+    // Cut off after both: finished.
+    journal
+        .write(&begun("chg_0zzzzzzzzzzzzzzzzzzzzzzzzz"))
+        .unwrap();
+    for (path, text) in &after {
+        std::fs::write(folder.join(path), text).unwrap();
+    }
+    let said = editor.start(true).unwrap();
+    assert!(said[0].ends_with("cut off, was finished"), "{said:?}");
+    assert_eq!(journal.last().unwrap(), Some(after));
+    assert!(journal.entries().unwrap().iter().all(|entry| entry.done));
+}
+
+/// The file in which an earlier version kept what was changed through the API is written into the documents as a step
+/// of the node, and removed.
+#[test]
+fn the_managed_layer_of_an_earlier_version_is_written_into_the_documents() {
+    let folder = folder("fold-in", &written());
+    let old = folder.join(".state/managed.yaml");
+    std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+    std::fs::write(
+        &old,
+        "schema: 1\nscreens:\n  stories:\n    placements:\n      radio:\n        label: \"Trójka\"\n\
+         profiles:\n  kids: { name: Kids, home: stories }\n",
+    )
+    .unwrap();
+    let mut editor = Editor::new(&folder);
+    editor.start(true).unwrap();
+    let said = editor.fold_in(&old, |_| Ok(())).unwrap();
+    assert!(
+        said.unwrap()
+            .contains("was written into the household's documents")
+    );
+    assert!(!old.exists());
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    assert!(config.profiles.keys().any(|key| key.to_string() == "kids"));
+    let now = home_yaml(&folder);
+    assert!(now.starts_with("# The family's jukebox."), "{now}");
+    assert!(now.contains("label: Trójka"), "{now}");
+    let steps = editor.history(true, None).unwrap().steps;
+    assert_eq!(steps.last().unwrap().how, StepKind::Node);
+    // There is nothing to bring in a second time.
+    assert_eq!(editor.fold_in(&old, |_| Ok(())).unwrap(), None);
+}
+
+#[test]
+fn the_api_changes_the_configuration_and_keeps_its_history() {
+    let folder = folder("api", &written());
+    let server = Server::start("127.0.0.1:0".parse().unwrap(), move |_media| {
+        let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let layers = Layers::read(&folder).map_err(said)?;
+        let plugins = Simulators::default();
+        let mut node = Node::start(&layers.config().map_err(said)?, &plugins, None)?;
+        let mut editor = Editor::new(&folder);
+        editor.start(true).map_err(|error| vec![error.message])?;
+        node.set_configuration(Box::new(Kept { editor, plugins }));
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .expect("the server starts");
+    let at = server.address();
+    let label = |at| {
+        get(at, "/api/v1/queries/surface.screen?surface=deck").json()["keys"][1]["label"].clone()
+    };
+    assert_eq!(label(at), "Radio");
+    assert_eq!(
+        get(at, "/api/v1/queries/node.overview").json()["keeps-changes"],
+        true
+    );
+    // Nothing overrides a pack or a default.
+    assert_eq!(
+        get(at, "/api/v1/queries/config.overrides").json(),
+        json!({ "overrides": [] })
+    );
+
+    let change = json!({
+        "edits": [{ "set": { "path": RADIO, "value": "Trójka" } }],
+        "session": "panel-1",
+        "description": "renamed the radio",
+    });
+    let made = post(at, "/api/v1/commands/config.change", change);
+    assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+    assert_eq!(label(at), "Trójka");
+    let history = get(at, "/api/v1/queries/config.history").json();
+    assert_eq!(history["kept"], true);
+    let step = &history["steps"][1];
+    assert_eq!(
+        (
+            step["how"].clone(),
+            step["session"].clone(),
+            step["description"].clone()
+        ),
+        (
+            json!("change"),
+            json!("panel-1"),
+            json!("renamed the radio")
+        )
+    );
+    assert_eq!(step["who"], json!({ "kind": "local" }));
+
+    let undone = post(
+        at,
+        "/api/v1/commands/config.undo",
+        json!({ "session": "panel-1" }),
+    );
+    assert_eq!(
+        undone.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&undone.body)
+    );
+    assert_eq!(undone.json(), step["id"]);
+    assert_eq!(label(at), "Radio");
+
+    // A change that is not valid is refused with what is wrong, and changes nothing.
+    let broken = json!({ "edits": [
+        { "set": { "path": ["profiles", "family", "home"], "value": "nowhere" } },
+    ] });
+    let refused = post(at, "/api/v1/commands/config.change", broken);
+    assert_eq!(refused.status, 400);
+    assert_eq!(refused.json()["reason"], "invalid-configuration");
+    let unknown = post(
+        at,
+        "/api/v1/commands/config.revert",
+        json!({ "step": "chg_nothing" }),
+    );
+    assert_eq!(unknown.json()["reason"], "no-such-step");
+
+    let deleted = post(at, "/api/v1/commands/config.history-delete", json!({}));
+    assert_eq!(
+        deleted.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&deleted.body)
+    );
+    let history = get(at, "/api/v1/queries/config.history").json();
+    assert_eq!(history["steps"].as_array().unwrap().len(), 1);
+    assert_eq!(history["steps"][0]["how"], "start");
+}
+
+#[test]
+fn a_node_without_files_refuses_changes() {
+    let server = Server::start("127.0.0.1:0".parse().unwrap(), |_media| {
+        let config = jukelet_host::config::parse(HOUSEHOLD, "home.yaml").unwrap();
+        let node = Node::start(&config, &Simulators::default(), None)?;
+        Ok((node, Box::new(|_: &mut Node| {}) as Tick))
+    })
+    .unwrap();
+    let at = server.address();
+    let change = json!({ "edits": [{ "set": { "path": RADIO, "value": "Trójka" } }] });
+    for refused in [
+        post(at, "/api/v1/commands/config.change", change),
+        get(at, "/api/v1/queries/config.overrides"),
+        get(at, "/api/v1/queries/config.history"),
+        post(at, "/api/v1/commands/config.undo", json!({})),
+    ] {
+        assert_eq!(refused.status, 503);
+        assert_eq!(refused.json()["kind"], "unavailable");
+        assert_eq!(refused.json()["reason"], "no-configuration-files");
+    }
+}
+
+/// A household whose one profile may pin what it finds in the tree of the simulated catalogue.
+const EXPLORING: &str = r#"
+schema: 1
+sources:
+  catalogue: { plugin: simulated-source }
+outputs:
+  browser: { plugin: simulated-output }
+stations:
+  demo:
+    surfaces:
+      - { plugin: virtual-surface, settings: { rows: 2, columns: 3, size: 72 } }
+    output: browser/tab
+    default-profile: family
+profiles:
+  family: { name: Rodzina, home: stories, exploration: { pin-items: true } }
+screens:
+  stories:
+    name: Stories
+    placements:
+      all: { order: 10, explore: catalogue, label: Everything }
+      sam: { order: 20, explore: catalogue/sam }
+"#;
+
+/// The screen the deck shows, and the labels of its keys that have one.
+fn deck(node: &Node) -> (String, Vec<String>) {
+    let shown = node
+        .screen(
+            &Caller::local(),
+            &jukelet_api::surface::Screen {
+                surface: "deck".parse().unwrap(),
+            },
+        )
+        .expect("the deck shows a screen");
+    let labels = (shown.keys.iter())
+        .map(|key| key.label.clone())
+        .filter(|label| !label.is_empty())
+        .collect();
+    (shown.screen.to_string(), labels)
+}
+
+/// Opens the folder of the tree, holds the key of its one entry until its menu opens, and presses "pin".
+fn pin_the_entry(
+    node: &mut Node,
+    surface: &Rc<RefCell<VirtualSurface>>,
+) -> Vec<jukelet_core::Event> {
+    surface.borrow_mut().press("deck", 0, 1).unwrap();
+    node.pump();
+    assert_eq!(deck(node).0, "@tree/catalogue/sam");
+    surface.borrow_mut().hold("deck", 0, 1).unwrap();
+    node.pump();
+    node.advance(std::time::Duration::from_millis(700));
+    surface.borrow_mut().release("deck", 0, 1).unwrap();
+    node.pump();
+    let menu = format!("@menu/{}", item("sam/1"));
+    assert_eq!(deck(node).0, menu);
+    node.take_events();
+    surface.borrow_mut().press("deck", 0, 2).unwrap();
+    node.pump();
+    node.take_events()
+}
+
+/// S-06, last point: "pin" on the menu of an item places it on the library screen, after the screen's last
+/// placement, written into the household's document that has the screen.
+#[test]
+fn an_item_pinned_from_exploration_is_a_placement_in_the_household_s_document() {
+    let folder = folder("pin", EXPLORING);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let editor = Editor::new(&folder);
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    node.take_events();
+
+    let events = pin_the_entry(&mut node, &surface);
+    let fire = item("sam/1");
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            jukelet_core::Event::ItemPinned { item, screen, .. }
+                if *item == fire && screen.to_string() == "stories"
+        )),
+        "{events:?}"
+    );
+    // The surface is back on the list the item was found on.
+    assert_eq!(
+        deck(&node),
+        ("@tree/catalogue/sam".into(), vec!["Wielki pożar".into()])
+    );
+    let name = fire.to_string().replacen("itm_", "pinned-", 1);
+    let written = home_yaml(&folder);
+    assert!(
+        written.starts_with(EXPLORING),
+        "the rest is as it was: {written}"
+    );
+    assert!(
+        written.ends_with(&format!(
+            "      {name}:\n        item:\n          source: catalogue\n          path: sam/1\n        order: 30\n"
+        )) || written.contains(&format!("      {name}:")),
+        "{written}"
+    );
+    let read = Layers::read(&folder).unwrap().config().unwrap();
+    assert_eq!(&read, node.config());
+    assert_eq!(
+        node.take_log(),
+        ["the item 'sam/1' of the source 'catalogue' was pinned to the screen 'stories'"]
+    );
+
+    // The library screen has the item after its other keys, under the item's own name.
+    surface.borrow_mut().press("deck", 0, 0).unwrap();
+    node.pump();
+    assert_eq!(
+        deck(&node),
+        (
+            "stories".into(),
+            ["Everything", "sam", "Wielki pożar"]
+                .map(String::from)
+                .to_vec()
+        )
+    );
+
+    // A screen that has the item is not given it again: the key is refused and nothing is written.
+    let events = pin_the_entry(&mut node, &surface);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            jukelet_core::Event::ItemNotPinned {
+                why: jukelet_core::NotPinned::AlreadyThere,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    assert_eq!(home_yaml(&folder), written);
+}
+
+#[test]
+fn a_node_that_keeps_no_changes_refuses_a_pin_and_says_why() {
+    let mut home = household(EXPLORING);
+    home.node.take_log();
+    let events = pin_the_entry(&mut home.node, &home.surface);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            jukelet_core::Event::ItemNotPinned {
+                why: jukelet_core::NotPinned::NotKept,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    // The menu stays, and the log says what the node lacks.
+    assert!(deck(&home.node).0.starts_with("@menu/"));
+    let log = home.node.take_log();
+    assert!(
+        log.len() == 1
+            && log[0].starts_with(
+                "the item 'sam/1' of the source 'catalogue' was not pinned to the screen 'stories': "
+            ),
+        "{log:?}"
+    );
+}
+
+/// "Pin" pressed twice before the node looks at its devices pins once: the second press is taken while the first
+/// is being placed, and is left.
+#[test]
+fn a_second_press_on_pin_waits_until_the_first_is_answered() {
+    let folder = folder("pin-twice", EXPLORING);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let surface = plugins.surface.borrow().clone().unwrap();
+    let editor = Editor::new(&folder);
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+
+    surface.borrow_mut().press("deck", 0, 1).unwrap();
+    node.pump();
+    surface.borrow_mut().hold("deck", 0, 1).unwrap();
+    node.pump();
+    node.advance(std::time::Duration::from_millis(700));
+    surface.borrow_mut().release("deck", 0, 1).unwrap();
+    node.pump();
+    node.take_events();
+    surface.borrow_mut().press("deck", 0, 2).unwrap();
+    surface.borrow_mut().press("deck", 0, 2).unwrap();
+    node.pump();
+    let events = node.take_events();
+    let pinned = (events.iter())
+        .filter(|event| matches!(event, jukelet_core::Event::ItemPinned { .. }))
+        .count();
+    let refused =
+        (events.iter()).any(|event| matches!(event, jukelet_core::Event::ItemNotPinned { .. }));
+    assert!(pinned == 1 && !refused, "{events:?}");
+    assert_eq!(deck(&node).0, "@tree/catalogue/sam");
+}

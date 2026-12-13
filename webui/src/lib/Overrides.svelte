@@ -1,7 +1,7 @@
 <script lang="ts">
-  // What was changed through the node (ADR 0005, S-25). Such a change never rewrites a document a person
-  // wrote: it lies over it in the managed layer. The list says for each value where it is defined, so that
-  // whoever wrote the file knows that the panel overrides it, and can take the override back.
+  // What the household's documents override of the packs and the defaults (S-25). The list says for each value
+  // where the pack or the default says it, so that the household knows what it changed of them, and can take the
+  // override back: the value is taken out of its document, and what the pack says shows again.
   import * as api from "./api";
   import type { Override } from "./api";
 
@@ -23,8 +23,8 @@
       },
       (error: unknown) => {
         overrides = [];
-        // A node without a managed layer has nothing to list, and that is no problem of this page.
-        const expected = error instanceof api.ApiError && error.reason === "no-managed-layer";
+        // A node without the household's documents has nothing to list, and that is no problem of this page.
+        const expected = error instanceof api.ApiError && error.reason === "no-configuration-files";
         problem = expected ? undefined : error instanceof Error ? error.message : String(error);
       },
     );

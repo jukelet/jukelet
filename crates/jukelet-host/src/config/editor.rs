@@ -1,0 +1,670 @@
+//! Changing the household's configuration documents, with the history of their changes (ADR 0044).
+//!
+//! What the panel, MCP, the API and the command line change is written into the household's own documents, in place,
+//! keeping what a person wrote around it ([`super::document`]). Each change is one step of the history, a patch in the
+//! journal beside the documents ([`super::journal`]), and is taken back by applying patches in reverse. A step is
+//! validated as a whole with the packs and the defaults, and the documents are written only once the node has
+//! applied what they say; a step the node refuses leaves the documents as they were.
+//!
+//! The household chooses whether the history is kept (`household.configuration-history`). Without it the journal
+//! holds a step only while it is being written, and the steps made since the node started are remembered so that
+//! `config.undo` can take them back.
+
+use super::document::Documents;
+use super::journal::{self, Entry, Journal, Outcome, Texts};
+use super::{Diagnostic, Layers, Running, Written};
+use crate::node::{Author, Node, Plugins, TakeBack};
+use jukelet_api::audit::Who;
+use jukelet_api::config::{
+    Change, Edit, Effect as Told, Overridden, Override as ToldOverride, Place, StepKind, Steps,
+};
+use jukelet_api::error::{Error, ErrorKind};
+use jukelet_core::config::Config;
+use jukelet_core::config::layers::{Effect, REMOVE};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// How many steps one answer of `config.history` holds at most.
+pub const STEPS_AT_ONCE: usize = 100;
+
+/// How many steps a node without the history remembers for `config.undo`.
+const REMEMBERED: usize = 100;
+
+/// What changes the household's documents of one configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Editor {
+    /// The configuration: one file, or a folder of documents.
+    files: PathBuf,
+    /// The folder of the layer `packs`, if the node reads one.
+    packs: Option<PathBuf>,
+    /// The steps made since the node started while the history is not kept, oldest first.
+    remembered: Vec<Entry>,
+}
+
+/// A change made: the layers as they are now, for whoever watches the files, and what runs of them.
+pub type Made = (Layers, Running);
+
+impl Editor {
+    /// What changes the configuration that [`Layers::read`] reads from `files`.
+    pub fn new(files: impl Into<PathBuf>) -> Self {
+        Editor {
+            files: files.into(),
+            packs: None,
+            remembered: Vec::new(),
+        }
+    }
+
+    /// The same, over the layer `packs` too, read from the folder `packs` ([`Layers::read_with_packs`]).
+    #[must_use]
+    pub fn with_packs(mut self, packs: impl Into<PathBuf>) -> Self {
+        self.packs = Some(packs.into());
+        self
+    }
+
+    /// The folder the history is kept in and the documents' paths in it are relative to: the configuration's folder,
+    /// or the folder of its one file.
+    #[must_use]
+    pub fn folder(&self) -> PathBuf {
+        match self.files.is_dir() {
+            true => self.files.clone(),
+            false => (self.files.parent()).map_or_else(PathBuf::new, Path::to_path_buf),
+        }
+    }
+
+    /// The journal of the configuration.
+    #[must_use]
+    pub fn journal(&self) -> Journal {
+        Journal::of(&self.folder())
+    }
+
+    /// The folder the history of the configuration is kept in.
+    #[must_use]
+    pub fn journal_folder(&self) -> PathBuf {
+        self.folder().join(journal::FOLDER)
+    }
+
+    /// The layers as they are on disk, and the household's documents among them by their relative paths.
+    pub fn read(&self) -> Result<(Layers, Texts), Error> {
+        let layers = Layers::read_with_packs(&self.files, self.packs.as_deref())
+            .map_err(|problems| unreadable(&problems))?;
+        let texts = self.texts(&layers);
+        Ok((layers, texts))
+    }
+
+    /// The household's documents of `layers` by their paths relative to [`Editor::folder`].
+    #[must_use]
+    pub fn texts(&self, layers: &Layers) -> Texts {
+        let folder = self.folder();
+        (layers.household_documents().into_iter())
+            .map(|(name, text)| {
+                let path = PathBuf::from(&name);
+                let relative = path
+                    .strip_prefix(&folder)
+                    .map_or(path.clone(), Path::to_path_buf);
+                (relative, text)
+            })
+            .collect()
+    }
+
+    /// The name a document is read under, from its relative path.
+    fn name(&self, relative: &Path) -> String {
+        self.folder().join(relative).display().to_string()
+    }
+
+    /// Makes ready what the node starts with: finishes or undoes a step that a power cut or a failure cut off, and
+    /// records what a person changed in the documents while the node was stopped. Answers lines for the log.
+    pub fn start(&mut self, keep: bool) -> Result<Vec<String>, Error> {
+        let journal = self.journal();
+        let (_, current) = self.read()?;
+        let (back, mut said) = journal
+            .recover(&current)
+            .map_err(|error| self.not_kept(&error))?;
+        if !back.is_empty() {
+            self.write(&back).map_err(|error| self.not_kept(&error))?;
+        }
+        let (_, current) = self.read()?;
+        if let Some(line) = self
+            .catch_up(&current, keep)
+            .map_err(|error| self.not_kept(&error))?
+        {
+            said.push(line);
+        }
+        Ok(said)
+    }
+
+    /// Records what a person changed in the documents since the last step, as a step of its own, once the node runs
+    /// what they say: for the configuration a change of the files gave. Answers a line for the log, if it recorded one.
+    pub fn noticed(&mut self, layers: &Layers, keep: bool) -> Result<Option<String>, Error> {
+        let current = self.texts(layers);
+        self.catch_up(&current, keep)
+            .map_err(|error| self.not_kept(&error))
+    }
+
+    /// Records what a person changed in the documents as they are on disk now, as [`Editor::noticed`] does: for a
+    /// change of the files that the node applied.
+    pub fn noticed_on_disk(&mut self, keep: bool) -> Result<Option<String>, Error> {
+        let (_, current) = self.read()?;
+        self.catch_up(&current, keep)
+            .map_err(|error| self.not_kept(&error))
+    }
+
+    /// Brings the history up to the documents as they are: a step of the kind `file` for what a person changed, or the
+    /// step where the history begins if there is none to compare with. Without the history, it forgets the documents
+    /// the last step left, so that switching it on again starts anew.
+    fn catch_up(&mut self, current: &Texts, keep: bool) -> std::io::Result<Option<String>> {
+        let journal = self.journal();
+        if !keep {
+            journal.forget_last()?;
+            return Ok(None);
+        }
+        let (how, patch) = match journal.last()? {
+            None => (StepKind::Start, String::new()),
+            Some(last) if last != *current => (StepKind::File, journal::diff(&last, current)),
+            Some(_) => return Ok(None),
+        };
+        let entry = Entry {
+            id: journal.next_id(now_ms())?,
+            at: utc(now_ms()),
+            who: None,
+            how,
+            session: None,
+            description: None,
+            takes_back: Vec::new(),
+            paths: Vec::new(),
+            patch,
+            done: true,
+        };
+        journal.write(&entry)?;
+        journal.set_last(current)?;
+        Ok(Some(match how {
+            StepKind::Start => format!(
+                "the history of the configuration begins with the step {}",
+                entry.id
+            ),
+            _ => format!(
+                "an edit of the configuration's documents was recorded as the step {}",
+                entry.id
+            ),
+        }))
+    }
+
+    /// Makes a change: edits the household's documents, validates the configuration that results as a whole, has the
+    /// node apply it, and writes the documents, as one step of the history.
+    pub fn change(
+        &mut self,
+        node: &mut Node,
+        plugins: &dyn Plugins,
+        change: &Change,
+        author: Author,
+    ) -> Result<Made, Error> {
+        let (layers, current) = self.read()?;
+        let keep = node.config().configuration_history;
+        self.catch_up(&current, keep)
+            .map_err(|error| self.not_kept(&error))?;
+        let after = self.edited(&layers, &current, &change.edits)?;
+        let paths = (change.edits.iter())
+            .map(|edit| match edit {
+                Edit::Set { path, .. } | Edit::Drop { path } => path.clone(),
+            })
+            .collect();
+        let step = Step {
+            author,
+            paths,
+            takes_back: Vec::new(),
+        };
+        self.make(&layers, &current, &after, step, keep, |config| {
+            applied(node, plugins, config)
+        })
+    }
+
+    /// The layers as they would be after the edits, nothing written and nothing validated beyond the edits: for what
+    /// shows a change before a node makes it, as `jukelet pack import` does.
+    pub fn with_edits(&self, layers: &Layers, edits: &[Edit]) -> Result<Layers, Error> {
+        let current = self.texts(layers);
+        let after = self.edited(layers, &current, edits)?;
+        let names: BTreeMap<String, String> = (after.iter())
+            .map(|(path, text)| (self.name(path), text.clone()))
+            .collect();
+        Ok(layers.with_household_documents(&names))
+    }
+
+    /// The household's documents as they are after the edits.
+    fn edited(&self, layers: &Layers, current: &Texts, edits: &[Edit]) -> Result<Texts, Error> {
+        let below = layers
+            .below_household()
+            .map_err(|problems| unreadable(&problems))?;
+        let folder = (self.files.is_dir()).then(PathBuf::new);
+        let mut documents = Documents::new(folder, current.clone());
+        documents
+            .edit(edits, &below)
+            .map_err(|reason| invalid(&[reason]))?;
+        Ok(documents.texts().clone())
+    }
+
+    /// Makes a step that takes `current` to `after`: validates the configuration of `after`, writes the step as begun,
+    /// writes the documents, has `apply` run the configuration, then records the step as done. Should the node refuse,
+    /// the documents are written back as they were and the step is taken out.
+    fn make(
+        &mut self,
+        layers: &Layers,
+        current: &Texts,
+        after: &Texts,
+        step: Step,
+        kept: bool,
+        apply: impl FnOnce(&Config) -> Result<(), Error>,
+    ) -> Result<Made, Error> {
+        let names: BTreeMap<String, String> = (after.iter())
+            .map(|(path, text)| (self.name(path), text.clone()))
+            .collect();
+        let layers = layers.with_household_documents(&names);
+        let running = layers.running().map_err(|problems| {
+            invalid(&problems.iter().map(ToString::to_string).collect::<Vec<_>>())
+        })?;
+        // A step that changes no document changes nothing to record; the node is still given what the files say.
+        if after == current {
+            apply(&running.config)?;
+            return Ok((layers, running));
+        }
+        // Switching the history on starts it here; switching it off is the last step it records.
+        let keep = kept || running.config.configuration_history;
+        let journal = self.journal();
+        let folder = self.folder();
+        let io = |error: std::io::Error| not_kept(&folder, &error);
+        if keep && journal.last().map_err(io)?.is_none() {
+            self.catch_up(current, true).map_err(io)?;
+        }
+        let mut entry = Entry {
+            id: journal.next_id(now_ms()).map_err(io)?,
+            at: utc(now_ms()),
+            who: step.author.who,
+            how: step.author.how,
+            session: step.author.session,
+            description: step.author.description,
+            takes_back: step.takes_back,
+            paths: step.paths,
+            patch: journal::diff(current, after),
+            done: false,
+        };
+        journal.write(&entry).map_err(io)?;
+        let back: Outcome = (current.keys().chain(after.keys()))
+            .map(|path| (path.clone(), current.get(path).cloned()))
+            .collect();
+        let forth: Outcome = (current.keys().chain(after.keys()))
+            .map(|path| (path.clone(), after.get(path).cloned()))
+            .collect();
+        let undone = |editor: &Self| {
+            // Should this fail as well, the step is still begun, and the next start finishes or undoes it.
+            if editor.write(&back).is_ok() {
+                let _ = journal.remove(&entry.id);
+            }
+        };
+        if let Err(error) = self.write(&forth) {
+            undone(self);
+            return Err(not_kept(&folder, &error));
+        }
+        if let Err(refused) = apply(&running.config) {
+            undone(self);
+            return Err(refused);
+        }
+        // The documents are written and the node runs them. What follows only records that; should it fail, the step
+        // stays begun, and the next start finds the documents as the step leaves them and finishes it.
+        entry.done = true;
+        if keep {
+            if journal.set_last(after).is_ok() {
+                let _ = journal.write(&entry);
+            }
+            if !running.config.configuration_history {
+                let _ = journal.forget_last();
+            }
+        } else {
+            let _ = journal.remove(&entry.id);
+            self.remembered.push(entry);
+            let over = self.remembered.len().saturating_sub(REMEMBERED);
+            self.remembered.drain(..over);
+        }
+        Ok((layers, running))
+    }
+
+    /// Writes documents, each whole, and removes those the outcome has nothing for.
+    fn write(&self, outcome: &Outcome) -> std::io::Result<()> {
+        let folder = self.folder();
+        for (path, text) in outcome {
+            let at = folder.join(path);
+            match text {
+                Some(text) => {
+                    if std::fs::read_to_string(&at).ok().as_ref() != Some(text) {
+                        journal::write_whole(&at, text)?;
+                    }
+                }
+                None => match std::fs::remove_file(&at) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error);
+                    }
+                    _ => {}
+                },
+            }
+        }
+        Ok(())
+    }
+
+    /// Every step there is, kept or remembered, in their order.
+    fn steps(&self) -> Result<Vec<Entry>, Error> {
+        let mut entries = self
+            .journal()
+            .entries()
+            .map_err(|error| self.not_kept(&error))?;
+        entries.retain(|entry| entry.done);
+        entries.extend(self.remembered.iter().cloned());
+        Ok(entries)
+    }
+
+    /// The steps after the step `after`, oldest first, as many as one answer holds.
+    pub fn history(&self, kept: bool, after: Option<&str>) -> Result<Steps, Error> {
+        let steps = self.steps()?;
+        let from = match after {
+            None => 0,
+            Some(after) => (steps.iter().position(|step| step.id == after))
+                .map(|at| at + 1)
+                .ok_or_else(|| no_step(after))?,
+        };
+        let page: Vec<_> = steps[from..].iter().take(STEPS_AT_ONCE).collect();
+        let more_after = (steps.len() > from + STEPS_AT_ONCE)
+            .then(|| page.last().map(|step| step.id.clone()))
+            .flatten();
+        Ok(Steps {
+            steps: page.into_iter().map(Entry::step).collect(),
+            kept,
+            more_after,
+        })
+    }
+
+    /// The last step that `config.undo` takes back for `who`: the last step of the session `session` made by `who`,
+    /// or, without a session, the last step of the history that a caller of the API or the node made. A step that was
+    /// taken back, and an undo, are passed over, so that undoing again goes further back.
+    pub fn last_step(
+        &self,
+        who: &Who,
+        session: Option<&str>,
+    ) -> Result<(String, Vec<Vec<String>>), Error> {
+        let steps = self.steps()?;
+        let taken: Vec<&String> = steps.iter().flat_map(|step| &step.takes_back).collect();
+        let found = (steps.iter().rev())
+            .filter(|step| !taken.contains(&&step.id))
+            .filter(|step| !matches!(step.how, StepKind::Start | StepKind::File | StepKind::Undo))
+            .find(|step| match session {
+                Some(session) => {
+                    step.session.as_deref() == Some(session) && step.who.as_ref() == Some(who)
+                }
+                None => true,
+            });
+        let Some(step) = found else {
+            return Err(Error {
+                kind: ErrorKind::Conflict,
+                message: match session {
+                    Some(session) => format!("the session '{session}' has no step left to undo"),
+                    None => "the history has no step left to undo".into(),
+                },
+                reason: Some("nothing-to-undo".into()),
+            });
+        };
+        Ok((step.id.clone(), step.paths.clone()))
+    }
+
+    /// Takes back steps: applies their patches in reverse to the documents as they are, newest first, and makes that a
+    /// step of its own.
+    pub fn take_back(
+        &mut self,
+        node: &mut Node,
+        plugins: &dyn Plugins,
+        which: &TakeBack,
+        author: Author,
+    ) -> Result<Made, Error> {
+        let kept = node.config().configuration_history;
+        if !kept && author.how != StepKind::Undo {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: "the household does not keep the history of its configuration \
+                          (household.configuration-history), so only the steps since the node started can be undone"
+                    .into(),
+                reason: Some("no-history".into()),
+            });
+        }
+        let (layers, current) = self.read()?;
+        self.catch_up(&current, kept)
+            .map_err(|error| self.not_kept(&error))?;
+        let steps = self.steps()?;
+        let at =
+            |id: &str| (steps.iter().position(|step| step.id == id)).ok_or_else(|| no_step(id));
+        let taken: Vec<&Entry> = match which {
+            TakeBack::One(id) => vec![&steps[at(id)?]],
+            TakeBack::Since(id) => steps[at(id)?..].iter().rev().collect(),
+        };
+        if let Some(start) = taken.iter().find(|step| step.how == StepKind::Start) {
+            return Err(Error {
+                kind: ErrorKind::Conflict,
+                message: format!(
+                    "the step {} is where the history begins; nothing before it can be brought back",
+                    start.id
+                ),
+                reason: Some("history-begins".into()),
+            });
+        }
+        let mut after = current.clone();
+        for step in &taken {
+            let outcome = journal::apply(&step.patch, &after, true).map_err(|why| Error {
+                kind: ErrorKind::Conflict,
+                message: format!("the step {} cannot be taken back: {why}", step.id),
+                reason: Some("changed-since".into()),
+            })?;
+            journal::settle(&mut after, &outcome);
+        }
+        let mut paths: Vec<Vec<String>> = Vec::new();
+        for path in taken.iter().flat_map(|step| &step.paths) {
+            if !paths.contains(path) {
+                paths.push(path.clone());
+            }
+        }
+        let step = Step {
+            author,
+            paths,
+            takes_back: taken.iter().map(|step| step.id.clone()).collect(),
+        };
+        self.make(&layers, &current, &after, step, kept, |config| {
+            applied(node, plugins, config)
+        })
+    }
+
+    /// Deletes every step of the history; with the history kept, it begins again from the documents as they are.
+    pub fn delete_history(&mut self, keep: bool) -> Result<(), Error> {
+        let journal = self.journal();
+        journal.clear().map_err(|error| self.not_kept(&error))?;
+        self.remembered.clear();
+        let (_, current) = self.read()?;
+        self.catch_up(&current, keep)
+            .map_err(|error| self.not_kept(&error))?;
+        Ok(())
+    }
+
+    /// Writes what the file `old`, the layer `managed` of an earlier version, says into the household's documents, as
+    /// one step of the node, and removes the file. The configuration that results must be valid; `apply` gives it to
+    /// the node, if the node runs already. Answers a line for the log, or nothing if there is no such file.
+    pub fn fold_in(
+        &mut self,
+        old: &Path,
+        apply: impl FnOnce(&Config) -> Result<(), Error>,
+    ) -> Result<Option<String>, Error> {
+        let text = match std::fs::read_to_string(old) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(self.not_kept(&error)),
+        };
+        let written = Written {
+            layer: jukelet_core::config::layers::Layer::Files,
+            name: old.display().to_string(),
+            text,
+            namespace: None,
+        };
+        let content = written
+            .content()
+            .map_err(|diagnostic| unreadable(&[diagnostic]))?;
+        let mut edits = Vec::new();
+        for (section, value) in content {
+            if section != "schema" {
+                leaves(vec![section], value, &mut edits);
+            }
+        }
+        let (layers, current) = self.read()?;
+        let after = self.edited(&layers, &current, &edits)?;
+        let keep = (layers
+            .running()
+            .map(|running| running.config.configuration_history))
+        .unwrap_or(true);
+        let paths = (edits.iter())
+            .map(|edit| match edit {
+                Edit::Set { path, .. } | Edit::Drop { path } => path.clone(),
+            })
+            .collect();
+        let step = Step {
+            author: Author {
+                who: None,
+                how: StepKind::Node,
+                session: None,
+                description: Some(format!(
+                    "what {} said, from an earlier version of Jukelet, brought into the household's documents",
+                    old.display()
+                )),
+            },
+            paths,
+            takes_back: Vec::new(),
+        };
+        self.catch_up(&current, keep)
+            .map_err(|error| self.not_kept(&error))?;
+        self.make(&layers, &current, &after, step, keep, apply)?;
+        std::fs::remove_file(old).map_err(|error| self.not_kept(&error))?;
+        Ok(Some(format!(
+            "what {} said was written into the household's documents, and the file was removed",
+            old.display()
+        )))
+    }
+
+    /// What the household's documents override of the packs and the defaults, as the API tells it.
+    pub fn overrides(&self) -> Result<Overridden, Error> {
+        let found = Layers::read_with_packs(&self.files, self.packs.as_deref())
+            .and_then(|layers| layers.overrides())
+            .map_err(|problems| unreadable(&problems))?;
+        let overrides = found.into_iter().map(|found| ToldOverride {
+            effect: match found.change.effect() {
+                Effect::Adds => Told::Adds,
+                Effect::Changes => Told::Changes,
+                Effect::Removes => Told::Removes,
+                Effect::ChangesNothing => Told::ChangesNothing,
+                Effect::RemovesNothing => Told::RemovesNothing,
+            },
+            path: found.change.keys,
+            before: found.change.before,
+            after: found.change.after,
+            defined: found.below.map(|below| Place {
+                layer: below.layer.name().into(),
+                document: below.file,
+                line: below.position.map(|(line, _)| line),
+                column: below.position.map(|(_, column)| column),
+            }),
+        });
+        Ok(Overridden {
+            overrides: overrides.collect(),
+        })
+    }
+
+    fn not_kept(&self, error: &std::io::Error) -> Error {
+        not_kept(&self.folder(), error)
+    }
+}
+
+/// The documents or the history in `folder` cannot be written.
+fn not_kept(folder: &Path, error: &std::io::Error) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: format!(
+            "the change cannot be kept in {}: {error}; nothing was changed",
+            folder.display()
+        ),
+        reason: Some("not-kept".into()),
+    }
+}
+
+/// What a step is besides what it changes.
+struct Step {
+    author: Author,
+    paths: Vec<Vec<String>>,
+    takes_back: Vec<String>,
+}
+
+/// Has the node run a configuration.
+fn applied(node: &mut Node, plugins: &dyn Plugins, config: &Config) -> Result<(), Error> {
+    node.apply(config, plugins)
+        .map(|_| ())
+        .map_err(|reasons| Error {
+            kind: ErrorKind::Unavailable,
+            message: reasons.join("\n"),
+            reason: Some("not-applied".into()),
+        })
+}
+
+/// The edits that put every value of a map, key by key, as the layer `managed` merged it over the documents below.
+fn leaves(path: Vec<String>, value: Value, edits: &mut Vec<Edit>) {
+    match value {
+        Value::Object(map) if !map.is_empty() && !map.contains_key(REMOVE) => {
+            for (key, value) in map {
+                let mut deeper = path.clone();
+                deeper.push(key);
+                leaves(deeper, value, edits);
+            }
+        }
+        value => edits.push(Edit::Set { path, value }),
+    }
+}
+
+/// The node cannot read its own documents as they are on disk now.
+fn unreadable(problems: &[Diagnostic]) -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: (problems.iter().map(ToString::to_string))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        reason: Some("unreadable-configuration".into()),
+    }
+}
+
+/// A change that cannot be made, or a configuration that is not valid.
+fn invalid(problems: &[String]) -> Error {
+    Error {
+        kind: ErrorKind::Validation,
+        message: problems.join("\n"),
+        reason: Some("invalid-configuration".into()),
+    }
+}
+
+fn no_step(id: &str) -> Error {
+    Error {
+        kind: ErrorKind::Validation,
+        message: format!("the history has no step '{id}'"),
+        reason: Some("no-such-step".into()),
+    }
+}
+
+/// The time now, in milliseconds since 1970.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+/// A moment, in milliseconds since 1970, in UTC as RFC 3339 writes it, to the second.
+fn utc(millis: u64) -> String {
+    let seconds = i64::try_from(millis / 1000).unwrap_or(i64::MAX);
+    (jiff::Timestamp::from_second(seconds)).map_or_else(
+        |_| String::new(),
+        |at| at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string(),
+    )
+}

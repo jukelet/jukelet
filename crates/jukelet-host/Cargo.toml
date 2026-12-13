@@ -40,6 +40,8 @@ serde = { workspace = true }
 serde-saphyr = { workspace = true }
 serde_path_to_error = { workspace = true }
 web-time = { workspace = true }
+yaml-edit = { workspace = true, optional = true }
+diffy = { workspace = true, optional = true }
 
 # Opens picture files folder by folder without following a link or waiting on a pipe, lists the machine's addresses
 # and their networks for the listeners, and asks how much room the disk of the state has (`statvfs`).
@@ -59,7 +61,7 @@ libc = { workspace = true }
 [features]
 default = ["native"]
 # The parts that need an operating system: the HTTP server, SQLite, the HTTPS client and the stream proxy.
-native = ["dep:axum", "dep:rusqlite", "dep:ureq", "dep:rustls", "dep:futures-core", "dep:rustls-native-certs", "dep:tokio", "dep:tokio-util", "dep:socket2"]
+native = ["dep:axum", "dep:rusqlite", "dep:ureq", "dep:rustls", "dep:futures-core", "dep:rustls-native-certs", "dep:tokio", "dep:tokio-util", "dep:socket2", "dep:yaml-edit", "dep:diffy"]
 # What tests and benchmarks need and a program must not call, such as `Node::wait_for_pictures`, which blocks the
 # node's thread. This crate's own tests and benchmarks have it through the dev-dependency on the crate below.
 test-support = []

@@ -94,10 +94,90 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `config.change`: change the managed layer
+         * `config.change`: change the household's documents
          * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
          */
         post: operations["config.change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/config.history-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `config.history-delete`: delete every step of the history of the configuration
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
+        post: operations["config.history-delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/config.restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `config.restore`: bring the household's documents back to what they were before a step, by taking back that step and every later one, newest first
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
+        post: operations["config.restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/config.revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `config.revert`: take back one step of the history, whoever made it, by applying its patch in reverse to the documents as they are now
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
+        post: operations["config.revert"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/config.undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `config.undo`: take back the caller's last step that is not taken back yet, of the editing session `session` if it names one
+         * @description Who may call it: A caller with the permission each edit needs by the section it changes: screens, templates, series, collections, trees, items, behaviours and cards need the permission to edit screens; rules, rule templates, modes and scenes the permission to edit rules; profiles the permission to manage them, which a member has for the profiles that are no user's private ones; everything else the permission to administer the node.
+         */
+        post: operations["config.undo"];
         delete?: never;
         options?: never;
         head?: never;
@@ -644,6 +724,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/config.history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `config.history`: the steps of the history of the configuration, oldest first (ADR 0044)
+         * @description Who may call it: A caller that may administer the node: an administrator.
+         */
+        get: operations["config.history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/config.overrides": {
         parameters: {
             query?: never;
@@ -652,7 +752,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `config.overrides`: what the managed layer overrides in the layers below it, value by value
+         * `config.overrides`: what the household's documents override of the packs and the defaults, value by value
          * @description Who may call it: A caller that may edit any part of the configuration.
          */
         get: operations["config.overrides"];
@@ -1075,7 +1175,7 @@ export interface components {
             /** @description When it ends by itself, in UTC as RFC 3339 writes it; none when it ends only when it is stopped. */
             until?: string | null;
         };
-        /** @description One edit of a change of the managed layer, by its path alone. */
+        /** @description One edit of a change of the configuration, by its path alone. */
         AuditEdit: {
             set: {
                 path: string[];
@@ -1133,6 +1233,21 @@ export interface components {
             entry: number;
             /** @constant */
             kind: "config-not-changed";
+        } | {
+            /** @constant */
+            kind: "config-undone";
+            step: string;
+        } | {
+            /** @constant */
+            kind: "config-reverted";
+            step: string;
+        } | {
+            before: string;
+            /** @constant */
+            kind: "config-restored";
+        } | {
+            /** @constant */
+            kind: "config-history-deleted";
         } | {
             account: string;
             /** @constant */
@@ -1288,13 +1403,21 @@ export interface components {
             unplayable: components["schemas"]["Unplayable"][];
         };
         /**
-         * @description `config.change`: change the managed layer. All edits are made together; the configuration that results is
-         *     validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong. What
-         *     each section takes, with its options, patterns, ranges and defaults, is in `config.schema`.
+         * @description `config.change`: change the household's documents. All edits are made together; the configuration that results
+         *     is validated as a whole and applied without a restart, or nothing is changed and the error says what is wrong.
+         *     What each section takes, with its options, patterns, ranges and defaults, is in `config.schema`. The change is one
+         *     step of the history.
          */
         Change: {
+            /** @description What the change does, in a few words for the history. */
+            description?: string | null;
             /** @description The edits, made in this order. */
             edits: components["schemas"]["Edit"][];
+            /**
+             * @description The editing session the change belongs to, as the caller names it: the panel names one for each time a person
+             *     edits, so that the history shows their steps together and `config.undo` takes back their own.
+             */
+            session?: string | null;
         };
         /**
          * @description `node.clear-state-replaced`: clears what `state-replaced` of `node.overview` says, once whoever looks after the
@@ -1353,6 +1476,78 @@ export interface components {
         };
         /** @description How far a time can be relied on (ADR 0018). */
         Confidence: "trusted" | "uncertain";
+        /**
+         * @description `config.history`: the steps of the history of the configuration, oldest first (ADR 0044). Each says who made it,
+         *     how, and what it changed in the household's documents, as a unified diff. `after` gives only the steps after the
+         *     one it names, which an earlier answer gave; at most a hundred come in one answer. An answer of a node that keeps
+         *     no history has no steps.
+         */
+        ConfigHistory: {
+            after?: string | null;
+        };
+        /**
+         * @description `config.history-delete`: delete every step of the history of the configuration. The documents stay as they are;
+         *     a node that keeps the history begins it again from them.
+         */
+        ConfigHistoryDelete: Record<string, never>;
+        /**
+         * @description `config.restore`: bring the household's documents back to what they were before a step, by taking back that step
+         *     and every later one, newest first. It is refused for a step before where the history begins, and when what results
+         *     is not valid. The restore is a step of its own.
+         */
+        ConfigRestore: {
+            before: string;
+        };
+        /**
+         * @description `config.revert`: take back one step of the history, whoever made it, by applying its patch in reverse to the
+         *     documents as they are now. It is refused when a later step changed the same lines, or when what results is not
+         *     valid. The revert is a step of its own.
+         */
+        ConfigRevert: {
+            step: string;
+        };
+        /** @description One step of the history of the configuration. */
+        ConfigStep: {
+            /** @description When, in UTC as RFC 3339 writes it, by the clock of the node's machine. */
+            at: string;
+            description?: string | null;
+            how: components["schemas"]["ConfigStepKind"];
+            /** @description The step's identifier (`chg_` and 26 base-32 digits), in the order of the steps. */
+            id: string;
+            /**
+             * @description What the step changed in the household's documents, as a unified diff with their paths relative to the
+             *     configuration's folder.
+             */
+            patch: string;
+            /** @description The keys that lead to what the step edited, as the caller named them; empty for a person's edit of a document. */
+            paths?: string[][];
+            session?: string | null;
+            /** @description The steps that this one takes back, for an undo, a revert or a restore. */
+            "takes-back"?: string[];
+            /**
+             * @description Who made it, for a step of a caller of the API; missing for a person's edit of a document and for what the
+             *     node did itself.
+             */
+            who?: components["schemas"]["AuditWho"] | null;
+        };
+        /** @description How a step of the history was made. */
+        ConfigStepKind: "start" | "change" | "file" | "node" | "undo" | "revert" | "restore";
+        /** @description Steps of the history of the configuration. */
+        ConfigSteps: {
+            /** @description Whether the node keeps the history now (`household.configuration-history`). */
+            kept: boolean;
+            /** @description The step to ask `after` to read on from, when the history has more than this answer gave. */
+            "more-after"?: string | null;
+            steps: components["schemas"]["ConfigStep"][];
+        };
+        /**
+         * @description `config.undo`: take back the caller's last step that is not taken back yet, of the editing session `session` if
+         *     it names one. It is refused when another step changed the same lines of a document since, or when what results is
+         *     not valid. The undo is a step of its own.
+         */
+        ConfigUndo: {
+            session?: string | null;
+        };
         /** @description A counter's count for the profile today (F-RULE-1). */
         CounterCount: {
             /**
@@ -1462,7 +1657,7 @@ export interface components {
             /** @description The attached surfaces that can be named in the API, in the order of their names, each name once. */
             surfaces: string[];
         };
-        /** @description One edit of the managed layer. */
+        /** @description One edit of the household's documents. */
         Edit: {
             set: {
                 /** @description The keys that lead to the value: `["screens", "stories", "placements", "sam", "label"]`. */
@@ -2066,13 +2261,13 @@ export interface components {
             /** @description The services whose content it plays with a client of its own. */
             services: string[];
         };
-        /** @description The overrides of the managed layer. */
+        /** @description The overrides of the household's documents. */
         Overridden: {
             overrides: components["schemas"]["Override"][];
         };
-        /** @description One value that the managed layer says. */
+        /** @description One value that the household's documents say over what the packs or the defaults say. */
         Override: {
-            /** @description What the managed layer puts there; nothing where it removes. */
+            /** @description What the household's documents put there; nothing where they remove. */
             after?: unknown;
             /** @description What the layers below say there, if they say anything. */
             before?: unknown;
@@ -2083,8 +2278,9 @@ export interface components {
             path: string[];
         };
         /**
-         * @description `config.overrides`: what the managed layer overrides in the layers below it, value by value. A caller is shown the
-         *     overrides of the sections it may edit, as `config.change` lets it, and none of a profile it may not be told of.
+         * @description `config.overrides`: what the household's documents override of the packs and the defaults, value by value. A caller
+         *     is shown the overrides of the sections it may edit, as `config.change` lets it, and none of a profile it may not be
+         *     told of.
          */
         Overrides: Record<string, never>;
         /** @description `node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet. */
@@ -2095,7 +2291,7 @@ export interface components {
             column?: number | null;
             /** @description The document: a file's path on the node. */
             document: string;
-            /** @description The layer: `defaults`, `packs`, `files` or `managed`. */
+            /** @description The layer: `defaults`, `packs` or `files`. */
             layer: string;
             /**
              * Format: uint64
@@ -3122,6 +3318,210 @@ export interface operations {
                 };
                 content: {
                     "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "config.history-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigHistoryDelete"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "config.restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigRestore"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "config.revert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigRevert"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "config.undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigUndo"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
@@ -4501,6 +4901,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Explained"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "config.history": {
+        parameters: {
+            query?: {
+                after?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigSteps"];
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`). */

@@ -84,14 +84,25 @@ pub enum Who {
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 #[schemars(rename = "AuditWhat")]
 pub enum Audited {
-    /// The managed layer of the configuration was changed (`config.change`): its edits, in their order, by the path
+    /// The household's configuration documents were changed (`config.change`): its edits, in their order, by the path
     /// each set or dropped, without the values set. The entry is written once the change is found valid, before the
     /// node runs it; a change the trail cannot record is not made. Should the change then not be made after all, an
     /// entry `config-not-changed` follows.
     ConfigChanged { edits: Vec<Edited> },
-    /// The change of the managed layer that the entry at the position `entry` says was not made after all: the node
-    /// could not run it, or could not keep it and went back. The managed layer is as it was before it.
+    /// The change of the configuration that the entry at the position `entry` says was not made after all: the node
+    /// could not run it, or could not keep it and went back. The documents are as they were before it.
     ConfigNotChanged { entry: u64 },
+    /// A caller's step of the history of the configuration was taken back (`config.undo`), by the step's identifier.
+    /// Written as `config-changed` is.
+    ConfigUndone { step: String },
+    /// A step of the history of the configuration was taken back (`config.revert`). Written as `config-changed` is.
+    ConfigReverted { step: String },
+    /// The configuration was brought back to what it was before a step (`config.restore`). Written as `config-changed`
+    /// is.
+    ConfigRestored { before: String },
+    /// The history of the configuration was deleted (`config.history-delete`). Written before it is deleted; a
+    /// deletion the trail cannot record is not made.
+    ConfigHistoryDeleted,
     /// An account of a source was signed in, by the account's name in the configuration.
     SignedIn {
         #[schemars(with = "String")]
@@ -158,13 +169,13 @@ pub enum Audited {
     },
 }
 
-/// One edit of a change of the managed layer, by its path alone.
+/// One edit of a change of the configuration, by its path alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 #[schemars(rename = "AuditEdit")]
 pub enum Edited {
     /// A value was put at the path.
     Set { path: Vec<String> },
-    /// What the managed layer had at the path was taken out of it.
+    /// What the household's documents said at the path was taken out of them.
     Drop { path: Vec<String> },
 }

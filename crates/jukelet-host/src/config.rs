@@ -1,11 +1,16 @@
-//! Reading configuration documents from YAML files and merging their layers (ADR 0005).
+//! Reading configuration documents from YAML files and merging their layers (ADR 0005, ADR 0044).
 //!
 //! The model, its validation and the merge of layers are the core's ([`jukelet_core::config`]); this module is
 //! the YAML and the files in front of them. A configuration is the documents of its [`Layers`]; what runs is
 //! their merge. A configuration that cannot be read or does not validate is reported with the document, the
 //! place and the reason (S-25), and nothing of it is applied.
 
-pub mod managed;
+#[cfg(feature = "native")]
+pub mod document;
+#[cfg(feature = "native")]
+pub mod editor;
+#[cfg(feature = "native")]
+pub mod journal;
 pub mod pack;
 pub mod schema;
 pub mod watch;
@@ -73,9 +78,9 @@ pub struct LeftOut {
     /// Whether it is a pack's folder.
     pub pack: bool,
     pub problems: Vec<Diagnostic>,
-    /// What the layer `managed` says of the pack's own entities, which is left out with the pack, the file as it is:
-    /// a change made for them in the panel, applied again once the pack passes its checks.
-    pub managed: Vec<Diagnostic>,
+    /// What the household's documents say of the pack's own entities, which is left out with the pack, the documents
+    /// as they are: a change made for them in the panel, applied again once the pack passes its checks.
+    pub overrides: Vec<Diagnostic>,
 }
 
 impl LeftOut {
@@ -97,7 +102,7 @@ impl LeftOut {
             false => format!("No pack is read from {}:", self.path.display()),
         };
         let problems = (self.problems.iter())
-            .chain(&self.managed)
+            .chain(&self.overrides)
             .map(|problem| format!("  {problem}"));
         // A pack's names and the names of its files are someone else's text.
         (std::iter::once(first).chain(problems))
@@ -109,7 +114,7 @@ impl LeftOut {
     #[must_use]
     pub fn said(&self) -> Vec<Diagnostic> {
         (self.problems.iter())
-            .chain(&self.managed)
+            .chain(&self.overrides)
             .cloned()
             .collect()
     }
@@ -120,7 +125,7 @@ impl LeftOut {
             path,
             pack: true,
             problems,
-            managed: Vec::new(),
+            overrides: Vec::new(),
         }
     }
 
@@ -136,7 +141,7 @@ impl LeftOut {
                 path: None,
                 message,
             }],
-            managed: Vec::new(),
+            overrides: Vec::new(),
         }
     }
 }
@@ -383,15 +388,37 @@ impl Layers {
         self
     }
 
+    /// The same layers with the household's documents as `texts` says them, by their names: a document changed, one
+    /// added at the end of the layer `files`, and one left out where `texts` does not have it.
+    #[must_use]
+    pub fn with_household_documents(&self, texts: &BTreeMap<String, String>) -> Self {
+        let mut layers = self.clone();
+        layers.documents.retain(|document| {
+            document.layer != Layer::Files || texts.contains_key(&document.name)
+        });
+        for document in &mut layers.documents {
+            if document.layer == Layer::Files {
+                document.text.clone_from(&texts[&document.name]);
+            }
+        }
+        for (name, text) in texts {
+            let known = (layers.documents.iter())
+                .any(|document| document.layer == Layer::Files && document.name == *name);
+            if !known {
+                layers = layers.with(Layer::Files, name.clone(), text.clone());
+            }
+        }
+        layers
+    }
+
     /// Reads the layers from disk. The layer `files` is one file, or every file in a folder and in the folders
-    /// inside it whose name ends in `.yaml` or `.yml`; names that start with a dot are passed over. The layer
-    /// `managed` is one file, which need not exist: nothing was changed through the program yet. A managed
-    /// file that lies where the layer `files` finds it is refused. A folder below that the program may not
-    /// read is passed over; [`Layers::passed_over`] names such folders.
+    /// inside it whose name ends in `.yaml` or `.yml`; names that start with a dot are passed over, as the history of
+    /// the configuration in `.jukelet` is. A folder below that the program may not read is passed over;
+    /// [`Layers::passed_over`] names such folders.
     ///
     /// Nothing is checked here beyond that the files can be read; [`Layers::config`] does the rest.
-    pub fn read(files: &Path, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
-        Self::read_with_packs(files, managed, None)
+    pub fn read(files: &Path) -> Result<Self, Vec<Diagnostic>> {
+        Self::read_with_packs(files, None)
     }
 
     /// Reads the layers from disk as [`Layers::read`] does, and the layer `packs` from the folder `packs`: each folder in
@@ -399,12 +426,8 @@ impl Layers {
     /// after its namespace. A folder of packs that is not there holds none. A pack that cannot be read, and whatever
     /// else is in the folder of packs but a name that starts with a dot, is not an error here: a node leaves it out
     /// ([`Layers::running`]), and [`Layers::config`] reports it.
-    pub fn read_with_packs(
-        files: &Path,
-        managed: Option<&Path>,
-        packs: Option<&Path>,
-    ) -> Result<Self, Vec<Diagnostic>> {
-        Self::load(&Self::find(files, managed, packs)?, managed)
+    pub fn read_with_packs(files: &Path, packs: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
+        Self::load(&Self::find(files, packs)?)
     }
 
     /// Finds the documents of the layer `files`: the file itself, or the documents in and below a folder, in
@@ -414,11 +437,7 @@ impl Layers {
     /// A folder below that the program is not allowed to read is passed over and noted, as a volume's own
     /// `lost+found` is (the owner's choice, 2026-11-30). Every other failure to read a folder is an error, and
     /// so is a configuration folder that has no document, which then names the folders that were passed over.
-    pub fn find(
-        files: &Path,
-        managed: Option<&Path>,
-        packs: Option<&Path>,
-    ) -> Result<Walked, Vec<Diagnostic>> {
+    pub fn find(files: &Path, packs: Option<&Path>) -> Result<Walked, Vec<Diagnostic>> {
         let problem = |layer, path: &Path, message: String| Diagnostic {
             layer: Some(layer),
             file: Some(path.display().to_string()),
@@ -461,19 +480,7 @@ impl Layers {
         } else {
             walked.documents.push(files.to_path_buf());
         }
-        // A managed file that the walk found would be a document of both layers, and the clash between its
-        // two readings would be reported as if the person had written an entity twice.
-        if let Some(managed) = managed
-            && among_documents(files, managed)
-        {
-            let message = format!(
-                "the managed file is among the documents of {}; keep it outside, or below a folder whose \
-                 name starts with a dot",
-                files.display()
-            );
-            return Err(vec![problem(Layer::Managed, managed, message)]);
-        }
-        // So would a pack's documents, as the household's and in their namespace. Whether a document straight in
+        // A pack's documents that the walk found would be read twice, as the household's and in their namespace. Whether a document straight in
         // the folder of packs would be found tells whether any below it would.
         if let Some(packs) = packs
             && among_documents(files, &packs.join(pack::MANIFEST))
@@ -568,8 +575,8 @@ impl Layers {
         &self.passed_over
     }
 
-    /// Reads the documents a walk found as the layer `files`, and the managed file if it is there.
-    pub fn load(walked: &Walked, managed: Option<&Path>) -> Result<Self, Vec<Diagnostic>> {
+    /// Reads the documents a walk found as the layer `files`, and the packs it found.
+    pub fn load(walked: &Walked) -> Result<Self, Vec<Diagnostic>> {
         let unreadable = |layer, path: &Path, error: std::io::Error| Diagnostic {
             layer: Some(layer),
             file: Some(path.display().to_string()),
@@ -602,13 +609,6 @@ impl Layers {
                     layers.documents.extend(documents);
                 }
                 Err(problems) => layers.left_out.push(LeftOut::pack(at.clone(), problems)),
-            }
-        }
-        if let Some(path) = managed {
-            match std::fs::read_to_string(path) {
-                Ok(text) => layers = layers.with(Layer::Managed, path.display().to_string(), text),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => problems.push(unreadable(Layer::Managed, path, error)),
             }
         }
         if problems.is_empty() {
@@ -712,7 +712,7 @@ impl Layers {
     }
 
     /// The configuration a node runs: the merge of the layers without the packs that fail their checks, each left out
-    /// whole with what the layer `managed` says of its entities ([`Layers::contents`]), read and validated as
+    /// whole with what the household's documents say of its entities ([`Layers::contents`]), read and validated as
     /// [`Layers::config`] does. What is wrong with the rest is an error, which says so where it names something of a
     /// pack that is left out, in its message or in the keys that lead to it; it comes after what is wrong with those
     /// packs.
@@ -811,8 +811,8 @@ impl Layers {
     /// valid YAML, one that `jukelet pack check` would refuse, one whose namespace is also the key of a source or a
     /// tree of the household's, as `explore: <namespace>/…` would name a node of both, and one that plays from a plugin
     /// whose source of the household's cannot be told ([`Layers::bound`]). A pack is left out whole: its documents stand
-    /// as documents that say nothing, and the entities of its namespace in the layer `managed`, which the panel
-    /// changed, are left out with it. A document of the household's that is not valid YAML gives one diagnostic, and
+    /// as documents that say nothing, and the entities of its namespace in the household's documents, which the
+    /// panel changed or a person wrote over the pack's, are left out with it. A document of the household's that is not valid YAML gives one diagnostic, and
     /// nothing further is looked at.
     fn contents(&self) -> Result<Contents, Vec<Diagnostic>> {
         let mut diagnostics = Vec::new();
@@ -916,7 +916,7 @@ impl Layers {
         if let Some(household) = &household {
             notes.extend(self.unread(household, &left_out));
         }
-        self.leave_out_managed(&mut contents, &mut left_out);
+        self.leave_out_overrides(&mut contents, &mut left_out);
         left_out.sort_by(|one, other| one.path.cmp(&other.path));
         Ok((
             contents,
@@ -962,13 +962,13 @@ impl Layers {
         notes
     }
 
-    /// Takes out of the documents of the layer `managed`, in `contents`, every entity in the namespace of a pack that
-    /// is left out, and says it with the pack. What the panel changed of a pack's screen or mode cannot stand without
-    /// the pack's own, and a node runs without the pack; the file is not touched, so the change is applied again
+    /// Takes out of the household's documents, in `contents`, every entity in the namespace of a pack that is left
+    /// out, and says it with the pack. What the panel changed of a pack's screen or mode cannot stand without the
+    /// pack's own, and a node runs without the pack; the documents are not touched, so the change is applied again
     /// once the pack passes its checks. A household's own entity that names one of the pack's is not taken out.
-    fn leave_out_managed(&self, contents: &mut [Map<String, Value>], left_out: &mut [LeftOut]) {
+    fn leave_out_overrides(&self, contents: &mut [Map<String, Value>], left_out: &mut [LeftOut]) {
         for (document, content) in self.documents.iter().zip(contents.iter_mut()) {
-            if document.layer != Layer::Managed {
+            if document.layer != Layer::Files {
                 continue;
             }
             let mut found = None;
@@ -989,11 +989,11 @@ impl Layers {
                     let places = found.get_or_insert_with(|| places(&document.text));
                     let path = format!("{section}.{key}");
                     let message = format!(
-                        "the pack '{}' is left out, and what was changed for it in the panel is not applied until \
-                         it is back",
+                        "the pack '{}' is left out, and what the household's documents say of it is not applied \
+                         until it is back",
                         left_out[pack].namespace().unwrap_or_default()
                     );
-                    left_out[pack].managed.push(Diagnostic {
+                    left_out[pack].overrides.push(Diagnostic {
                         position: shown(places, &path, &message),
                         path: Some(path),
                         ..document.diagnostic(None, message)
@@ -1205,7 +1205,8 @@ impl Layers {
         })
     }
 
-    /// The merge of the layers as they are written, which the overrides of the layer `managed` are said against.
+    /// The merge of the layers as they are written, which the overrides of the household's documents are said
+    /// against.
     fn written(&self) -> Result<Effective<'_>, Vec<Diagnostic>> {
         let (merged, _) = self.merged()?;
         Ok(Effective {
@@ -1215,28 +1216,50 @@ impl Layers {
         })
     }
 
-    /// What the documents of the layer `managed` say against the layers below it, value by value: the
-    /// overrides that ADR 0005 has the CLI list. Each comes with where it is written and, if it changes or
-    /// removes a value, with where that value is written.
-    pub fn overrides(&self) -> Result<Vec<Overridden>, Vec<Diagnostic>> {
-        let (contents, _) = self.contents()?;
-        let below = Layers {
+    /// The layers below the household's documents: the defaults and the packs.
+    fn below(&self) -> Layers {
+        Layers {
             documents: (self.documents.iter())
-                .filter(|document| document.layer < Layer::Managed)
+                .filter(|document| document.layer < Layer::Files)
                 .cloned()
                 .collect(),
             passed_over: Vec::new(),
             left_out: Vec::new(),
             packs: self.packs.clone(),
-        };
+        }
+    }
+
+    /// What the defaults and the packs say, merged as they are written: what the household's documents override.
+    pub fn below_household(&self) -> Result<Map<String, Value>, Vec<Diagnostic>> {
+        Ok(self.below().written()?.merged.document)
+    }
+
+    /// The household's documents, by the names they were read under (their paths), with their text.
+    #[must_use]
+    pub fn household_documents(&self) -> BTreeMap<String, String> {
+        (self.documents.iter())
+            .filter(|document| document.layer == Layer::Files)
+            .map(|document| (document.name.clone(), document.text.clone()))
+            .collect()
+    }
+
+    /// What the household's documents say against the packs and the defaults, value by value: the overrides that
+    /// the CLI lists. Each comes with where it is written and, if it changes or removes a value, with where that
+    /// value is written. A household's entity that no pack or default has is no override.
+    pub fn overrides(&self) -> Result<Vec<Overridden>, Vec<Diagnostic>> {
+        let (contents, _) = self.contents()?;
+        let below = self.below();
         let below = below.written()?;
         let mut found = Vec::new();
         for (document, content) in self.documents.iter().zip(&contents) {
-            if document.layer != Layer::Managed {
+            if document.layer != Layer::Files {
                 continue;
             }
             let places = places(&document.text);
             for change in overrides(&below.merged.document, content) {
+                if change.effect() == Effect::Adds {
+                    continue;
+                }
                 let at = Written::at(document, place(&places, &change.path));
                 let under = change
                     .before
@@ -1273,7 +1296,7 @@ impl fmt::Display for Origin {
     }
 }
 
-/// One override of the layer `managed`.
+/// One override of the household's documents over the packs or the defaults.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Overridden {
     pub change: Override,
@@ -1366,10 +1389,10 @@ pub fn visible(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Whether a managed file at this path is, or would be once it is written, a document of the layer `files`.
-/// It is decided from the path and not from what is on disk, so that a managed file which does not exist yet
-/// is refused before the program writes it where the layer of files reads.
-fn among_documents(files: &Path, managed: &Path) -> bool {
+/// Whether a file at this path is, or would be once it is written, a document of the layer `files`. It is decided from
+/// the path and not from what is on disk, so that a file which does not exist yet is refused before it is written where
+/// the layer of files reads.
+fn among_documents(files: &Path, path: &Path) -> bool {
     /// The path with its nearest part that exists made canonical, and the rest as it is written.
     fn resolved(path: &Path) -> PathBuf {
         let mut rest = Vec::new();
@@ -1394,15 +1417,15 @@ fn among_documents(files: &Path, managed: &Path) -> bool {
     let Ok(files) = files.canonicalize() else {
         return false;
     };
-    let managed = resolved(managed);
+    let path = resolved(path);
     if !files.is_dir() {
-        return files == managed;
+        return files == path;
     }
-    let Ok(inside) = managed.strip_prefix(&files) else {
+    let Ok(inside) = path.strip_prefix(&files) else {
         return false;
     };
     let document =
-        (managed.extension()).is_some_and(|extension| extension == "yaml" || extension == "yml");
+        (path.extension()).is_some_and(|extension| extension == "yaml" || extension == "yml");
     let hidden =
         (inside.components()).any(|part| part.as_os_str().to_string_lossy().starts_with('.'));
     document && !hidden
@@ -1517,7 +1540,7 @@ pub fn folder_of(files: &Path) -> PathBuf {
 
 /// Reads and validates the configuration in a file, or in the files of a folder (see [`Layers::read`]).
 pub fn read(path: impl AsRef<Path>) -> Result<Config, Vec<Diagnostic>> {
-    Layers::read(path.as_ref(), None)?.config()
+    Layers::read(path.as_ref())?.config()
 }
 
 /// Reads and validates a configuration that is one document. `file` names it in diagnostics.

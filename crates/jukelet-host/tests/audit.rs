@@ -14,7 +14,7 @@ use jukelet_core::storage::{Entry, MemoryStore, Purge, Record, Store, StoreError
 use jukelet_domain::id::ConfigKey;
 use jukelet_host::caller::{Caller, Grants, Role};
 use jukelet_host::config::Layers;
-use jukelet_host::config::managed::Managed;
+use jukelet_host::config::editor::Editor;
 use jukelet_host::config::parse;
 use jukelet_host::node::Node;
 use jukelet_host::server::{Server, Tick};
@@ -33,7 +33,7 @@ fn path(keys: &[&str]) -> Vec<String> {
     keys.iter().map(|key| (*key).into()).collect()
 }
 
-/// A node that runs [`HOUSEHOLD`] from a folder of the test, with a managed layer that `config.change` changes.
+/// A node that runs [`HOUSEHOLD`] from a folder of the test, whose documents `config.change` changes.
 fn managed(name: &str) -> Node {
     managed_keeping(name, None).0
 }
@@ -46,18 +46,15 @@ fn managed_keeping(name: &str, store: Option<Box<dyn Store>>) -> (Node, PathBuf)
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("home.yaml"), HOUSEHOLD).unwrap();
-    let managed = Managed::new(&folder, folder.join(".state/managed.yaml"));
-    let config = Layers::read(&folder, Some(managed.path()))
-        .unwrap()
-        .config()
-        .unwrap();
+    let editor = Editor::new(&folder);
+    let config = Layers::read(&folder).unwrap().config().unwrap();
     let plugins = Simulators::default();
     let mut node = match store {
         Some(store) => Node::start_keeping(&folder.join("node"), store, &config, &plugins, None),
         None => Node::start(&config, &plugins, None),
     }
     .expect("the node starts");
-    node.set_configuration(Box::new(Kept { managed, plugins }));
+    node.set_configuration(Box::new(Kept { editor, plugins }));
     (node, folder)
 }
 
@@ -125,6 +122,8 @@ fn a_change_of_the_configuration_is_written_by_its_paths_without_its_values() {
                 path: path(&["stations", "demo", "brightness"]),
             },
         ],
+        session: None,
+        description: None,
     };
     node.change_configuration(&Caller::local(), &change)
         .expect("the change is made");
@@ -150,19 +149,30 @@ fn a_change_of_the_configuration_is_written_by_its_paths_without_its_values() {
             path: path(&["profiles", "family", "home"]),
             value: json!("nowhere"),
         }],
+        session: None,
+        description: None,
     };
     let refused = node
         .change_configuration(&Caller::local(), &broken)
         .unwrap_err();
     assert_eq!(refused.kind, ErrorKind::Validation);
-    node.change_configuration(&Caller::local(), &Change { edits: Vec::new() })
-        .unwrap();
+    node.change_configuration(
+        &Caller::local(),
+        &Change {
+            edits: Vec::new(),
+            session: None,
+            description: None,
+        },
+    )
+    .unwrap();
     assert_eq!(said(&mut node).len(), 1);
 
     // A user's change says the user.
     let mum = user("mum", Role::Member);
     let back = Change {
         edits: vec![Edit::Drop { path: path(&RADIO) }],
+        session: None,
+        description: None,
     };
     node.change_configuration(&mum, &back).unwrap();
     assert_eq!(
@@ -193,6 +203,8 @@ fn a_change_the_node_cannot_run_is_written_and_then_said_not_made() {
                     path: kitchen.clone(),
                     value: json!({ "plugin": "no-such-plugin" }),
                 }],
+                session: None,
+                description: None,
             },
         )
         .unwrap_err();
@@ -226,6 +238,8 @@ fn a_change_the_trail_cannot_record_is_not_made() {
             path: path(&RADIO),
             value: json!("Trójka"),
         }],
+        session: None,
+        description: None,
     };
     let refused = node
         .change_configuration(&Caller::local(), &change)
@@ -924,13 +938,13 @@ fn the_api_answers_audit_log_from_this_machine() {
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("home.yaml"), HOUSEHOLD).unwrap();
-    let managed = Managed::new(&folder, folder.join(".state/managed.yaml"));
+    let editor = Editor::new(&folder);
     let server = Server::start("127.0.0.1:0".parse().unwrap(), move |_media| {
         let said = |problems: Vec<_>| problems.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let layers = Layers::read(&folder, Some(managed.path())).map_err(said)?;
+        let layers = Layers::read(&folder).map_err(said)?;
         let plugins = Simulators::default();
         let mut node = Node::start(&layers.config().map_err(said)?, &plugins, None)?;
-        node.set_configuration(Box::new(Kept { managed, plugins }));
+        node.set_configuration(Box::new(Kept { editor, plugins }));
         Ok((node, Box::new(|_: &mut Node| {}) as Tick))
     })
     .expect("the server starts");
