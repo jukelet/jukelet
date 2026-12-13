@@ -110,18 +110,18 @@ user's acting profile, and is refused (`token-cannot-act`) while it may not act 
 active on its station, so a token's press is refused (`token-cannot-act`) while a profile it may not act as is active
 there, and so is its switch to such a profile. A token's press is refused before any of it runs where it would make such
 a profile active, by what its key stands for, by a step of the key's list or of a scene, or by a digit of a PIN, and
-where a rule that a press on the key sets off would make one active or play for one it names (`token-cannot-act`); and
-where such a rule would start or stop a mode (`confirmation-needed`). A token's `scene.run` is held as its press is,
-before any step runs: refused while a profile it may not act as is active on the station, and where a step would make
-such a profile active (`token-cannot-act`) or send one of the household's HTTP requests that no key sends, as one a rule
-sends at night (`confirmation-needed`). A token's scene is checked by its own steps, and its press by what it does and
-by the rules that the press itself sets off. Rules set off by what a press or a scene causes, as an item that starts to
-play, a profile that becomes active or a timer that one of its steps starts and that runs out, are not held to the
-token: they are the household's rules, and act as they do whoever pressed or ran the scene. So a token runs a scene that
-only starts a timer, and the rule that the timer sets off may send a request that no key sends or start a mode. A
-token's `playback.stop` and `playback.set-volume` are not held to the profile active on the station, as they play
-nothing into a history; its volume key and a scene that only sets the volume are, as every press and scene of a token
-is.
+where a rule that a press on the key sets off would make one active or play for one, by name or as the household's
+profile where the household has one of its own (`token-cannot-act`); and where such a rule would start or stop a mode
+(`confirmation-needed`). A token's `scene.run` is held as its press is, before any step runs: refused while a profile it
+may not act as is active on the station, and where a step would make such a profile active (`token-cannot-act`) or send
+one of the household's HTTP requests that no key sends, as one a rule sends at night (`confirmation-needed`). A token's
+scene is checked by its own steps, and its press by what it does and by the rules that the press itself sets off. Rules
+set off by what a press or a scene causes, as an item that starts to play, a profile that becomes active or a timer that
+one of its steps starts and that runs out, are not held to the token: they are the household's rules, and act as they do
+whoever pressed or ran the scene. So a token runs a scene that only starts a timer, and the rule that the timer sets off
+may send a request that no key sends or start a mode. A token's `playback.stop` and `playback.set-volume` are not held
+to the profile active on the station, as they play nothing into a history; its volume key and a scene that only sets the
+volume are, as every press and scene of a token is.
 
 A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,

@@ -170,16 +170,26 @@ pub fn token_cannot_press(station: &ConfigKey) -> Error {
 /// Whether `caller` may have a station do what a press or a scene would reach, asked before any of it runs, by a press
 /// and by a scene alike ([`Reach`]): any caller without a token. A token is refused a start or a stop of a mode
 /// (`confirmation-needed`), as `station.start-mode` and `station.stop-mode`, and a switch to a profile it may not act as
-/// or a rule's `play` for one by name (`token-cannot-act`, [`may_play_as`]), as `profile.switch`. The refusal does not
-/// name the profile, which may be one the token may not know of.
-pub fn may_reach(caller: &Caller, reach: &Reach) -> Result<(), Error> {
+/// or a rule's `play` for one (`token-cannot-act`, [`may_play_as`]), as `profile.switch`: by name, or as the
+/// household's profile where the household has one of its own, `household`, which keeps a history and where to go on
+/// as any profile does. The profile the node makes for a household without one keeps neither, and a play for it is not
+/// held. The refusal does not name the profile, which may be one the token may not know of.
+pub fn may_reach(
+    caller: &Caller,
+    reach: &Reach,
+    household: Option<&ConfigKey>,
+) -> Result<(), Error> {
     if caller.token().is_none() {
         return Ok(());
     }
     if reach.modes {
         return Err(confirmation_needed("a start or a stop of a mode"));
     }
-    match (reach.profiles.iter()).all(|profile| may_play_as(caller, profile)) {
+    let household = household.filter(|_| reach.household);
+    match (reach.profiles.iter())
+        .chain(household)
+        .all(|profile| may_play_as(caller, profile))
+    {
         true => Ok(()),
         false => Err(not_permitted(
             "token-cannot-act",
