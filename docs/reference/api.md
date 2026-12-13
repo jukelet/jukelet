@@ -188,6 +188,8 @@ trees, items, behaviours and cards need edit-screens; rules, rule templates, mod
 profiles need the permission to manage them; everything else needs administer. `config.overrides` shows a caller the
 overrides of the sections it may edit in the same way, and none of a private profile it may not be told of.
 `config.undo` takes back the caller's own last step, and is checked in the same way for every value that step changed.
+A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
+signed in or with another token, and its user signed in none of the token's.
 
 `view-profile` and `control-profile` are checked for the profile a call names once it is read. A profile the caller may
 not view, or act as, is answered exactly as a key that is no profile, `no-such-profile`, so that a call does not tell
