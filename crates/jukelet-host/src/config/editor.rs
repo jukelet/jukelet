@@ -164,7 +164,7 @@ impl Editor {
             Some(_) => return Ok(None),
         };
         let entry = Entry {
-            id: journal.next_id(now_ms())?,
+            id: journal.next_id(now_ms(), self.last_remembered())?,
             at: utc(now_ms()),
             who: None,
             how,
@@ -275,7 +275,9 @@ impl Editor {
             self.catch_up(current, true).map_err(io)?;
         }
         let mut entry = Entry {
-            id: journal.next_id(now_ms()).map_err(io)?,
+            id: journal
+                .next_id(now_ms(), self.last_remembered())
+                .map_err(io)?,
             at: utc(now_ms()),
             who: step.author.who,
             how: step.author.how,
@@ -348,6 +350,11 @@ impl Editor {
         Ok(())
     }
 
+    /// The identifier of the newest step remembered and not kept in the journal, as while the history is off.
+    fn last_remembered(&self) -> Option<&str> {
+        self.remembered.last().map(|entry| entry.id.as_str())
+    }
+
     /// Every step there is, kept or remembered, in their order.
     fn steps(&self) -> Result<Vec<Entry>, Error> {
         let mut entries = self
@@ -392,18 +399,14 @@ impl Editor {
         let found = (steps.iter().rev())
             .filter(|step| !taken.contains(&&step.id))
             .filter(|step| !matches!(step.how, StepKind::Start | StepKind::File | StepKind::Undo))
-            .find(|step| match session {
-                Some(session) => {
-                    step.session.as_deref() == Some(session) && step.who.as_ref() == Some(who)
-                }
-                None => true,
-            });
+            .filter(|step| step.who.as_ref() == Some(who))
+            .find(|step| session.is_none_or(|session| step.session.as_deref() == Some(session)));
         let Some(step) = found else {
             return Err(Error {
                 kind: ErrorKind::Conflict,
                 message: match session {
                     Some(session) => format!("the session '{session}' has no step left to undo"),
-                    None => "the history has no step left to undo".into(),
+                    None => "the history has no step of yours left to undo".into(),
                 },
                 reason: Some("nothing-to-undo".into()),
             });
@@ -611,10 +614,13 @@ fn applied(node: &mut Node, plugins: &dyn Plugins, config: &Config) -> Result<()
         })
 }
 
-/// The edits that put every value of a map, key by key, as the layer `managed` merged it over the documents below.
+/// The edits that put every value of a map, key by key, as the layer `managed` merged it over the documents below. An
+/// empty map merged into what was below it changed nothing there, so it is no edit: put whole, it would take out what
+/// the documents say at its place.
 fn leaves(path: Vec<String>, value: Value, edits: &mut Vec<Edit>) {
     match value {
-        Value::Object(map) if !map.is_empty() && !map.contains_key(REMOVE) => {
+        Value::Object(map) if map.is_empty() => {}
+        Value::Object(map) if !map.contains_key(REMOVE) => {
             for (key, value) in map {
                 let mut deeper = path.clone();
                 deeper.push(key);

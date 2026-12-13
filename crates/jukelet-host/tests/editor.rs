@@ -309,6 +309,20 @@ fn steps_are_undone_reverted_and_restored() {
         .map(|step| step.id.clone())
         .collect();
 
+    // Another caller has no step of its own to undo: an undo takes back only the caller's own steps.
+    let other = Caller::user(
+        "ada",
+        jukelet_host::caller::Role::Administrator,
+        None,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let refused = node
+        .config_undo(&other, &Undo { session: None })
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("nothing-to-undo"));
+
     let undone = node.config_undo(&local, &Undo { session: None }).unwrap();
     assert_eq!(undone, ids[2]);
     assert!(!home_yaml(&folder).contains("Album"));
@@ -427,11 +441,22 @@ fn without_the_history_only_the_steps_since_the_start_are_undone() {
     let listed = home.editor.history(false, None).unwrap();
     assert!(!listed.kept);
     assert_eq!(listed.steps.len(), 3, "and is remembered");
+    // Two steps in one millisecond, neither kept, still have identifiers of their own.
+    home.change(&[set(&ALBUM, json!("Album"))]).unwrap();
+    home.change(&[set(&ALBUM, json!("Another"))]).unwrap();
+    let ids: std::collections::BTreeSet<String> = (home.editor.history(false, None).unwrap().steps)
+        .into_iter()
+        .map(|step| step.id)
+        .collect();
+    assert_eq!(ids.len(), 5);
 
     let (mut node, folder, _) = home.kept();
     let local = Caller::local();
-    node.config_undo(&local, &Undo { session: None }).unwrap();
+    for _ in 0..3 {
+        node.config_undo(&local, &Undo { session: None }).unwrap();
+    }
     assert!(!home_yaml(&folder).contains("Trójka"));
+    assert!(!home_yaml(&folder).contains("Album"));
     let refused = node
         .config_revert(
             &local,
@@ -509,9 +534,14 @@ fn the_managed_layer_of_an_earlier_version_is_written_into_the_documents() {
     std::fs::write(
         &old,
         "schema: 1\nscreens:\n  stories:\n    placements:\n      radio:\n        label: \"Trójka\"\n\
-         profiles:\n  kids: { name: Kids, home: stories }\n",
+         profiles:\n  kids: { name: Kids, home: stories }\n  family: {}\n",
     )
     .unwrap();
+    let family = |folder: &Path| {
+        let layers = Layers::read(folder).unwrap();
+        layers.effective().unwrap().document()["profiles"]["family"].clone()
+    };
+    let before = family(&folder);
     let mut editor = Editor::new(&folder);
     editor.start(true).unwrap();
     let said = editor.fold_in(&old, |_| Ok(())).unwrap();
@@ -525,6 +555,8 @@ fn the_managed_layer_of_an_earlier_version_is_written_into_the_documents() {
     let now = home_yaml(&folder);
     assert!(now.starts_with("# The family's jukebox."), "{now}");
     assert!(now.contains("label: Trójka"), "{now}");
+    // An empty map changed nothing of what it was merged into, and takes nothing out.
+    assert_eq!(family(&folder), before);
     let steps = editor.history(true, None).unwrap().steps;
     assert_eq!(steps.last().unwrap().how, StepKind::Node);
     // There is nothing to bring in a second time.
