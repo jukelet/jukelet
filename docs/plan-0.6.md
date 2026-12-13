@@ -745,3 +745,12 @@ in the workspace for `jukelet-api`. Three types had a hand-written `Deserialize`
 - **D489**, **Where a reader is pointed to it:** `config.change`'s description, which the API's documents, the
   WebUI's types and a tool for it carry, and the bridge's instructions name `config.schema`. The coordinator's
   request on 2026-12-12, from the owner.
+
+### E. The configuration's files with a history (ADR 0044, F-CFG-3)
+
+The household's YAML documents are the configuration, and a change from the WebUI, the API or MCP is written into
+them in place, with a history of patches beside them. The layer `managed` goes.
+
+| id | what is built | needs hardware | state |
+|---|---|---|---|
+| E1 | Documents edited in place with `yaml-edit`, keeping comments (`config/document.rs`); the journal of patches in `.jukelet/` with its recovery after a cut-off step (`config/journal.rs`); the editor that makes a step, notices a person's edit as a step `file`, takes steps back and brings in an earlier `managed.yaml` (`config/editor.rs`); `config.history`, `config.undo`, `config.revert`, `config.restore`, `config.history-delete` and their audit entries; `household.configuration-history`; the layer `managed` and `--managed` of `jukelet` removed, `jukeletd --managed` kept to bring an earlier file in; the Linux unit writes `/etc/jukelet`. **Serves** F-CFG-3, S-25 | no | built: tests of the editor (in place with comments, refusals, undo by session, revert, restore, a conflict, the history off, a cut-off step, the earlier file brought in), of the journal, of a node that may not write its folder and still runs, and of every operation's permission. Not built: a WebUI for the history and undo; the coalescing of a burst of edits into one step (about two seconds); MCP tools for the new operations, which are refused there as `config.change` is. Not verified: a node on the Pi with the new unit; the upgrade of an installation whose `/etc/jukelet` is not writable by the group, which the install page describes |
