@@ -77,6 +77,8 @@ struct Kept {
     /// For `token.make`: when the token it makes would end, in seconds since 1970, as the node worked it out when the
     /// call was kept ([`crate::node::Node::token_ends`]).
     token_ends: Option<u64>,
+    /// Whether the token that asked was told what came of it, once it was over.
+    fetched: bool,
 }
 
 impl Kept {
@@ -155,11 +157,19 @@ fn over(state: State) -> bool {
     )
 }
 
-/// Makes room for one more call in `kept`: what came of calls that are over gives way, the oldest first; calls that
-/// wait or are being made do not. Answers whether there is room.
+/// Whether what came of a call may give way to another call before it is forgotten: it is over, and it was not made, or
+/// the token that asked was told what came of it. What a call answered, as a new token's secret, or why it failed, is
+/// the asking token's alone, and the calls of others do not take it away before the token learned it.
+fn may_give_way(call: &Kept) -> bool {
+    over(call.state) && (call.fetched || !matches!(call.state, State::Done | State::Failed))
+}
+
+/// Makes room for one more call in `kept`: what came of calls that may give way does, the oldest first; calls that
+/// wait or are being made, and what came of a call its token has not learned yet, do not. Answers whether there is
+/// room.
 fn make_room(kept: &mut Vec<Kept>) -> bool {
     while kept.len() >= KEPT_MOST {
-        match kept.iter().position(|call| over(call.state)) {
+        match kept.iter().position(may_give_way) {
             Some(oldest) => drop(kept.remove(oldest)),
             None => return false,
         }
@@ -330,7 +340,8 @@ pub(super) async fn hold(
             false => Err(Error {
                 kind: ErrorKind::Conflict,
                 message: format!(
-                    "{KEPT_MOST} calls wait for a person, or are being made, already: a person answers them first"
+                    "{KEPT_MOST} calls wait for a person, are being made, or hold what the token that asked has not \
+                     learned yet, already: a person answers them first, or the tokens learn what came of theirs"
                 ),
                 reason: Some("too-many-pending".into()),
             }),
@@ -383,6 +394,7 @@ pub(super) async fn hold(
         assistant: asked.assistant,
         target,
         token_ends,
+        fetched: false,
     };
     {
         let mut kept = api.confirmations.lock();
@@ -431,12 +443,17 @@ fn carries_access(name: &str, arguments: &Value) -> Option<Error> {
 pub(super) fn list(api: &Api, caller: &Caller, asked: &Asked, query: &List) -> Listed {
     tidied(api);
     let bearer = asked.bearer.as_deref().map(Hashed::of);
-    let kept = api.confirmations.lock();
+    let mut kept = api.confirmations.lock();
     Listed {
-        confirmations: (kept.iter())
+        confirmations: (kept.iter_mut())
             .filter(|call| call.seen_by(caller, bearer.as_ref()))
             .filter(|call| query.id.as_ref().is_none_or(|id| *id == call.id))
-            .map(|call| call.told(caller, bearer.as_ref()))
+            .map(|call| {
+                if over(call.state) && call.asked_by(caller, bearer.as_ref()) {
+                    call.fetched = true;
+                }
+                call.told(caller, bearer.as_ref())
+            })
             .collect(),
     }
 }
@@ -801,6 +818,7 @@ mod tests {
             assistant: false,
             target: None,
             token_ends: None,
+            fetched: false,
         }
     }
 
@@ -856,9 +874,40 @@ mod tests {
         let mut kept: Vec<Kept> = (0..KEPT_MOST - 1)
             .map(|n| call(&format!("w{n}"), State::Pending, start))
             .collect();
-        kept.insert(1, call("done", State::Done, start));
+        let mut done = call("done", State::Done, start);
+        done.fetched = true;
+        kept.insert(1, done);
         assert!(make_room(&mut kept));
         assert!(!kept.iter().any(|call| call.id == "done"));
+    }
+
+    /// What a made call answered, as a new token's secret, or why it failed, does not give way to the calls of others
+    /// before the token that asked was told it: a full table then takes no more calls. What was not made gives way.
+    #[test]
+    fn what_a_token_has_not_learned_does_not_give_way() {
+        let start = Instant::now();
+        let full = |last: Kept| -> Vec<Kept> {
+            let mut kept: Vec<Kept> = (0..KEPT_MOST - 1)
+                .map(|n| call(&format!("w{n}"), State::Pending, start))
+                .collect();
+            kept.insert(0, last);
+            kept
+        };
+        for state in [State::Done, State::Failed] {
+            let mut made = call("made", state, start);
+            made.decided = Some((start, 0));
+            made.result = Some(serde_json::json!({ "secret": "jukelet-made-up" }));
+            let mut kept = full(made);
+            assert!(!make_room(&mut kept), "{state:?}");
+            assert!(kept.iter().any(|call| call.id == "made"), "{state:?}");
+            kept[0].fetched = true;
+            assert!(make_room(&mut kept), "{state:?}");
+            assert!(!kept.iter().any(|call| call.id == "made"), "{state:?}");
+        }
+        for state in [State::Denied, State::Expired] {
+            let mut kept = full(call("ended", state, start));
+            assert!(make_room(&mut kept), "{state:?}");
+        }
     }
 
     /// Only the token that asked is given what the call answered, and another token of its user does not see it.
