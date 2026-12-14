@@ -68,8 +68,9 @@ struct Kept {
 }
 
 impl Kept {
-    /// What `caller` is told of it: the answer of the call only if the caller is the token that asked.
-    fn told(&self, caller: &Caller) -> Confirmation {
+    /// What `caller`, which carries the token of the hash `bearer` if it carries one, is told of it: the answer of the
+    /// call only if the caller is the token that asked.
+    fn told(&self, caller: &Caller, bearer: Option<&Hashed>) -> Confirmation {
         let utc = |unix: u64| crate::node::utc(unix.saturating_mul(1000));
         Confirmation {
             id: self.id.clone(),
@@ -82,22 +83,23 @@ impl Kept {
             state: self.state,
             decided_by: self.decided_by.clone(),
             decided: self.decided.map(|(_, unix)| utc(unix)),
-            result: (self.result.clone()).filter(|_| self.asked_by(caller)),
+            result: (self.result.clone()).filter(|_| self.asked_by(caller, bearer)),
             error: self.error.clone(),
         }
     }
 
-    /// Whether `caller` is the token that asked for it.
-    fn asked_by(&self, caller: &Caller) -> bool {
-        caller.token() == Some(self.token.as_str())
-            && caller.user_name() == Some(self.user.as_str())
+    /// Whether `caller`, which carries the token of the hash `bearer`, is the token that asked for it: the same secret,
+    /// not only the same name, so that a token made later under the name of a revoked one is not given what the
+    /// revoked one asked for.
+    fn asked_by(&self, caller: &Caller, bearer: Option<&Hashed>) -> bool {
+        caller.token().is_some() && bearer == Some(&self.hashed)
     }
 
-    /// Whether `caller` may see it: the token that asked; the token's user, signed in; or one that may administer the
-    /// node. Another token of the same user does not see it.
-    fn seen_by(&self, caller: &Caller) -> bool {
+    /// Whether `caller` may see it: the token that asked, by its secret; the token's user, signed in; or one that may
+    /// administer the node. Another token of the same user, also one of the same name, does not see it.
+    fn seen_by(&self, caller: &Caller, bearer: Option<&Hashed>) -> bool {
         match caller.token() {
-            Some(_) => self.asked_by(caller),
+            Some(_) => self.asked_by(caller, bearer),
             None => caller.grants().administer || caller.user_name() == Some(self.user.as_str()),
         }
     }
@@ -220,10 +222,11 @@ pub(super) async fn hold(
         );
     };
     tidied(api);
+    let hashed = Hashed::of(secret);
     let room = |kept: &mut Vec<Kept>| -> Result<(), Error> {
         let waiting = |call: &&Kept| call.state == State::Pending;
         let of_token = (kept.iter().filter(waiting))
-            .filter(|call| call.token == token && call.user == user)
+            .filter(|call| call.hashed == hashed)
             .count();
         if of_token >= PENDING_MOST_A_TOKEN {
             return Err(Error {
@@ -269,7 +272,7 @@ pub(super) async fn hold(
         arguments,
         user: user.to_owned(),
         token: token.to_owned(),
-        hashed: Hashed::of(secret),
+        hashed: hashed.clone(),
         asked: api.access.clock.instant(),
         asked_unix: api.access.clock.unix(),
         state: State::Pending,
@@ -296,15 +299,16 @@ pub(super) async fn hold(
     })
 }
 
-/// `confirmation.list`: the calls `caller` may see, the oldest first.
-pub(super) fn list(api: &Api, caller: &Caller, query: &List) -> Listed {
+/// `confirmation.list`: the calls `caller` may see, the oldest first; `asked` says which token's secret it carries.
+pub(super) fn list(api: &Api, caller: &Caller, asked: &Asked, query: &List) -> Listed {
     tidied(api);
+    let bearer = asked.bearer.as_deref().map(Hashed::of);
     let kept = api.confirmations.lock();
     Listed {
         confirmations: (kept.iter())
-            .filter(|call| call.seen_by(caller))
+            .filter(|call| call.seen_by(caller, bearer.as_ref()))
             .filter(|call| query.id.as_ref().is_none_or(|id| *id == call.id))
-            .map(|call| call.told(caller))
+            .map(|call| call.told(caller, bearer.as_ref()))
             .collect(),
     }
 }
@@ -348,7 +352,9 @@ fn take(api: &Api, caller: &Caller, id: &str, state: State) -> Result<Kept, Box<
     }
     tidied(api);
     let mut kept = api.confirmations.lock();
-    let Some(call) = (kept.iter_mut()).find(|call| call.id == id && call.seen_by(caller)) else {
+    // Only a person answers, so no token's secret decides what the caller sees.
+    let Some(call) = (kept.iter_mut()).find(|call| call.id == id && call.seen_by(caller, None))
+    else {
         return Err(Box::new(no_such(id)));
     };
     if call.state != State::Pending {
@@ -470,7 +476,7 @@ pub(super) async fn approve(api: &Api, caller: &Caller, asked: &Asked, id: &str)
         }
     }
     put(api, &call);
-    Json(call.told(caller)).into_response()
+    Json(call.told(caller, None)).into_response()
 }
 
 /// `confirmation.deny`: says no to the call `id`, which is then never made.
@@ -490,7 +496,7 @@ pub(super) async fn deny(api: &Api, caller: &Caller, id: &str) -> Response {
         put(api, &call);
         return not_traced();
     }
-    Json(call.told(caller)).into_response()
+    Json(call.told(caller, None)).into_response()
 }
 
 /// The caller of the token whose secret hashes to `hashed`, as the token and its user are now; none for a token that
@@ -569,9 +575,17 @@ mod tests {
             .unwrap();
         let bob = user("bob", crate::caller::Role::Member);
         let admin = user("eve", crate::caller::Role::Administrator);
-        assert!(done.told(&token).result.is_some());
-        assert!(done.told(&ada).result.is_none());
-        assert!(done.seen_by(&ada) && done.seen_by(&admin) && done.seen_by(&token));
-        assert!(!done.seen_by(&other) && !done.seen_by(&bob));
+        let asked = Hashed::of("jukelet-made-up");
+        let another = Hashed::of("jukelet-made-up-too");
+        assert!(done.told(&token, Some(&asked)).result.is_some());
+        assert!(done.told(&ada, None).result.is_none());
+        assert!(done.seen_by(&ada, None) && done.seen_by(&admin, None));
+        assert!(done.seen_by(&token, Some(&asked)));
+        assert!(!done.seen_by(&other, Some(&another)) && !done.seen_by(&bob, None));
+        // A token of the same name and user, made after the one that asked was revoked, carries another secret: it is
+        // not the token that asked, and is neither shown the call nor given its answer.
+        assert!(!done.seen_by(&token, Some(&another)));
+        assert!(done.told(&token, Some(&another)).result.is_none());
+        assert!(!done.seen_by(&token, None));
     }
 }

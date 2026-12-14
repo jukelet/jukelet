@@ -1530,7 +1530,7 @@ async fn query(
     }
     let answer = match name.as_str() {
         confirmation::List::NAME => match read::<confirmation::List>(&uri) {
-            Ok(query) => Ok(json(confirmations::list(&api, &caller, &query))),
+            Ok(query) => Ok(json(confirmations::list(&api, &caller, &asked, &query))),
             Err(error) => Err(error),
         },
         SessionStatus::NAME => {
