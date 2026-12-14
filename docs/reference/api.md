@@ -193,10 +193,11 @@ What each permission takes, by role.
 trees, items, behaviours and cards need edit-screens; rules, rule templates, modes and scenes need edit-rules;
 profiles need the permission to manage them; everything else needs administer. `config.overrides` shows a caller the
 overrides of the sections it may edit in the same way, and none of a private profile it may not be told of.
-`config.get` shows the configuration so, whole or one section: where it names such a profile elsewhere, the key reads
-`private`. It leaves out what can grant access (a header's text, a value under a member named as a password, a token,
-a secret or a key, and what the log leaves out of an address) and lists each such value in `withheld`; its `revision`
-changes with every change of the household's documents, a person's edit of a file too.
+`config.get` shows the configuration so, whole or one section, taking a profile the files make private as private
+before the node runs it: where a value names such a profile elsewhere, the key reads `private`. It leaves out what can
+grant access (a header's text, a value in a plugin's settings under a member named as a password, a token, a secret or
+a key, and what the log leaves out of an address) and lists each such value in `withheld`, a list as a whole; its
+`revision` changes with every change of the documents it is merged from, a person's edit of a file too.
 `config.undo` takes back the caller's own last step, and is checked in the same way for every value that step changed.
 A token's steps are its own, as the audit trail names it with its user: the token takes back none that its user made
 signed in or with another token, and its user signed in none of the token's.
