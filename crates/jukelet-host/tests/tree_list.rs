@@ -588,3 +588,61 @@ fn the_way_a_node_was_just_listed_through_is_kept() {
         ["tale"]
     );
 }
+
+/// When the node has learnt ways to as many nodes as it keeps, the ways learnt from other listings are given up, and
+/// not those of the page just listed: each node of it may be opened through it.
+#[test]
+fn the_ways_of_a_page_are_kept_past_the_most_nodes() {
+    use jukelet_plugin_simulators::Node as Entry;
+    let document = format!(
+        "{HOUSEHOLD}rules:\n  kid-explores-kids:\n    scope: {{ profile: kid }}\n    then:\n      - restrict: \
+         {{ explore: deny, nodes: [catalogue], except: [catalogue/kids] }}\n"
+    )
+    .replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source, requests-per-second: 1000 }\n",
+    );
+    let (mut node, plugins) = start(&document);
+    plugins.changed.set(Some(|| {
+        let tale = |id: &str| {
+            Entry::folder(
+                id,
+                id,
+                vec![Entry::track(
+                    &format!("{id}-tale"),
+                    "A tale",
+                    stream("https://service.example/tale"),
+                )],
+            )
+        };
+        // Nine nodes of 455 child nodes each, as a node lists at most 500 child nodes.
+        let lots = |shelf: usize| {
+            let lots = (1..=455)
+                .map(|index| tale(&format!("lot-{shelf}-{index}")))
+                .collect();
+            Entry::folder(&format!("lots-{shelf}"), "Lots", lots)
+        };
+        let mut shelves = vec![Entry::folder(
+            "kids",
+            "Kids",
+            vec![tale("one"), tale("two")],
+        )];
+        shelves.extend((1..=9).map(lots));
+        jukelet_plugin_simulators::SimulatedSource::new(shelves)
+    }));
+    // The ways to the 4095 nodes below the nine are learnt.
+    for shelf in 1..=9 {
+        let last = ListTree {
+            cursor: Some("454".into()),
+            limit: Some(1),
+            ..list("catalogue", Some(&format!("lots-{shelf}")))
+        };
+        assert_eq!(nodes(&listed(&mut node, &last)).len(), 1);
+    }
+    let kids = listed(&mut node, &by("kid", list("catalogue", Some("kids"))));
+    assert_eq!(nodes(&kids), [("one", "one"), ("two", "two")]);
+    for shown in ["one", "two"] {
+        let opened = listed(&mut node, &by("kid", list("catalogue", Some(shown))));
+        assert_eq!(paths(&opened), [format!("{shown}-tale")]);
+    }
+}

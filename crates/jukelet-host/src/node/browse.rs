@@ -320,14 +320,20 @@ impl Node {
                 .collect(),
         };
         ways.truncate(ROUTES_A_NODE);
-        for child in &nodes {
-            let at = NodeAt {
+        let children: std::collections::BTreeSet<NodeAt> = (nodes.iter())
+            .map(|child| NodeAt {
                 source: node.source.clone(),
                 node: Some(child.key.clone()),
-            };
-            if self.tree_routes.len() >= ROUTED_NODES && !self.tree_routes.contains_key(&at) {
-                self.tree_routes.clear();
-            }
+            })
+            .collect();
+        // Past the most nodes with ways, the ways to the nodes not shown now are forgotten, those to the nodes shown kept.
+        let learnt = (children.iter())
+            .filter(|at| !self.tree_routes.contains_key(at))
+            .count();
+        if self.tree_routes.len() + learnt > ROUTED_NODES {
+            self.tree_routes.retain(|at, _| children.contains(at));
+        }
+        for at in children {
             // The ways it was just listed through are kept as the latest, giving up the oldest past the most kept.
             let known = self.tree_routes.entry(at).or_default();
             known.retain(|way| !ways.contains(way));
