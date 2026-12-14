@@ -31,7 +31,7 @@ are those of that commit. Three things found then:
 Taken as recommended, as section 2 of [`plan-0.5.md`](plan-0.5.md) says (the owner, 2026-12-11): a row builds what
 is recommended and says so in its pull request, and the owner confirms or changes it afterwards. They are the
 numbered points under each stage's table, D298 to D310 and D430 to D437, and those rows added later (D420 to D424 in
-A1; D425 to D427 for what an integration is shown; D428, D429, D505 and D506 in A2).
+A1; D425 to D427 for what an integration is shown; D428, D429, D505 and D506 in A2; D560 to D569 in C4).
 
 ## 3. Stages
 
@@ -547,7 +547,7 @@ flowchart LR
 | C1 | `jukelet mcp [--node <host:port>]`: the stdio bridge, as a subcommand of the CLI. JSON-RPC written by hand, both eras. A tool for each query and command D432 offers, generated from the API's operations and schemas; a test fails for an operation that is neither offered nor refused with a reason. Each offered query is also a resource. What the node refuses comes back as the tool's error in the API's own words; a refused tool is refused without asking the node. No key of the PIN screen is pressed. What the node says is framed as data and bounded. The pages are `docs/run/assistant.md` and the generated `docs/reference/mcp-tools.md`. **Serves** F-MCP-2 and F-MCP-4 in part, F-MCP-6 (stdio). **Files** `crates/jukelet/src/mcp.rs`, `crates/jukelet/src/mcp/catalogue.rs`, `crates/jukelet/tests/mcp.rs`, `docs/run/assistant.md`, `docs/reference/mcp-tools.md`. **Needs** – | no | built (2026-12-12): 18 tools, 15 queries and three commands; 5 resources, for the queries that need no field, and 12 templates, for those that take fields. The methods are `server/discover`, `initialize`, `ping` (also before `initialize`), `tools/list`, `tools/call`, `resources/list`, `resources/templates/list` and `resources/read`. A query that answers `pending` is asked again for up to ten seconds. A line from the assistant is at most 1 MiB; a text of an answer at most 1000 characters, an answer at most 100 kB. Tests: the protocol against a made-up node (each method, both eras, malformed and over-long requests, the PIN screen, the bounds), the built program as a subprocess against a made-up node, against a node over the simulators (a press, a stop, a refusal, a profile with a PIN whose screen is not pressed) and with no node running. By hand on 2026-12-11: Claude Code 2.1.346 with Haiku against `jukeletd demo` probed with `server/discover`, spoke 2026-07-28, listed the tools, read the screen, pressed a key, read what played and stopped it. Not verified: a client that opens with `initialize`; an assistant on the Raspberry Pi. Then (2026-12-12) the test of tool descriptions also refuses a row named on its own ("row B6"), as the review of the bridge's pull request asked |
 | C2 | The operations F-MCP-2 lacks: play an item on an output for a profile, pause and resume, next and previous; the volume comes with A2. Each goes through the checks a press goes through, and is then offered to the local assistant (D432). **Serves** F-MCP-2. **Files** `crates/jukelet-api/src/playback.rs`, `node/api.rs`, `server.rs`, `crates/jukelet/src/mcp/catalogue.rs`. **Shared** `schemas/*.json`, `api-types.ts`. **Needs** –; serialise with every other row that changes the API | no | not started |
 | C3 | The adapter in `jukeletd`: Streamable HTTP at `/mcp` on the LAN, a bearer token on every request, `Origin` checked. C1's protocol moves to a crate both use, or the bridge relays (D430). **Serves** F-MCP-6, NF-SEC-8. **Needs** the users and tokens rows of `plan-0.4.md` | no | not started |
-| C4 | The bridge with a token from its configuration (ADR 0023) in place of the local caller, ending D431's interim state. The tools are listed by the token's scopes, and D432's lists give way to them. **Serves** F-MCP-5. **Needs** row B5 of `plan-0.4.md` on `main` (every command and query checked against a role) and a token a program can carry | no | not started |
+| C4 | The bridge with a token from its configuration (ADR 0023) in place of the local caller, ending D431's interim state. The tools are listed by the token's scopes, and D432's lists give way to them. **Serves** F-MCP-5. **Needs** row B5 of `plan-0.4.md` on `main` (every command and query checked against a role) and a token a program can carry | no | built (2026-12-14), on `feat/mcp-bridge-token`, not reviewed: `jukelet mcp --token-file <file>` reads the secret of a token from a file of its owner alone, refuses one that others may read or change and one that holds anything but a secret, and sends it as `Authorization: Bearer` with every request (D560); without the flag it is the machine's local caller as before (D561). With a token it offers the tools of its catalogue whose operations the node says the token may call, from a new field `operations` of `session.status`, which the node fills with `permissions::callable`, each operation `permissions::permit` lets the caller call, for every caller but one who has not signed in (D562, D563): an additive change of the API, so `schemas/openapi.json` and `api-types.ts` changed and C2 is to regenerate them after it, or it after C2. The catalogue's lists stay the most an assistant is offered (D564); a tool of them that the token may not call is not listed, and its call is refused as an error of the request without asking its operation (D565). `session.status` is asked for each list and each call, and a list with a token is not kept (`cacheScope` `private`, `ttlMs` 0; D566); a token the node refuses, or no node, offers nothing, and says why in the node's words (D567). The guards of the PIN screen and of private profiles hold with a token too (D568), and so do the framing and the bounds of C1. The page of the tools has a column of the scope each tool needs, by the node's own check (D569), and `docs/run/assistant.md` says how to give the bridge a token. Tests: `jukelet-host/tests/tokens.rs` (the operations of a token of each scope, of a guest's token, and of a signed-in user), `tests/permissions.rs` (a session's status names its operations); unit tests of the bridge (a list by the token's operations and not kept, a call and a resource the token may not have refused without asking them, a token the node refuses), of the file (its secret shown nowhere, a file others may read refused, a secret with a line end or a space refused); and the built program against a node over the simulators that takes no program of its machine without signing in, with real tokens made by `token.make`: one of `read` and `control` that is offered the press and not `account_notices`, presses, reads what plays and stops it; one of `read` alone that is offered no command and whose press is refused before the node is asked; the program without a token refused by that node (`not-signed-in`); a token's file of mode 0644 refused before the program speaks; neither secret on standard output or standard error. **Not built:** `destructiveHint` (C5); a notice to the client when what the token may call changes (`listChanged`); a screen of the WebUI or a command to make a token, so a user makes one with the API while signed in. **Not verified:** a real assistant with a token, by hand; a node on another machine of the local network; Windows, where the file's mode is not checked |
 | C5 | Confirmation outside the conversation: a privileged tool answers "confirmation pending", and a person confirms in the WebUI. Destructive tools are marked in their descriptions and with `destructiveHint`. **Serves** F-MCP-7, F-MCP-5, S-24. **Needs** C4 | no | not started |
 | C6 | Commands that change the device one thing at a time, in place of a change of the configuration that an assistant writes (D550): add a key to a screen, take it away or move it; bind an action to a key's gesture; change a behaviour; and the like, each named in the household's terms and checked as `config.change` is. Each is one step of the configuration's history, so `config.undo` takes it back, and each is offered to the assistant as its own tool; `config.change` stays refused to it (D432). The WebUI's panel uses the same commands. **Serves** F-MCP-3, F-MCP-5, S-05. **Needs** C5 for the commands that wait for a confirmation; the list of commands is to be put to the owner | no | not started |
 | C7 | The resources of F-MCP-4 that no query gives yet (the configuration, its schema, profiles, statistics), and subscriptions to what plays, from the event stream. **Serves** F-MCP-4. **Needs** C3 | no | not started |
@@ -567,7 +567,9 @@ flowchart LR
   ADR 0023 says "stdio transport: the bridge runs as the local user and uses a token from its configuration."; here
   the bridge carries no token and the node takes it for an administrator. Agreed by the owner 2026-12-12 as an
   interim state. C4 moves the bridge to a token from its configuration once row B5 of `plan-0.4.md` is on `main`.
-  Reason: nothing can sign a request today, and the guard admits only the machine itself.
+  Reason: nothing can sign a request today, and the guard admits only the machine itself. **Ended by C4**
+  (2026-12-14): with `--token-file` the bridge is the token's user within its scopes (D560); without it, it keeps the
+  local caller, as the owner decided on 2026-12-12 (D561).
 - **D432**, **What a local assistant may call:** the queries `OFFERED_QUERIES` names, those of the household's
   state. Of the commands, `surface.press`, `playback.stop` and `favourite.set`, which do what a key does and can be
   undone. The rest are refused, each with a reason the assistant is told. An operation added to the API is offered
@@ -590,6 +592,11 @@ flowchart LR
     (F-CFG-10), so `setup.*` and `user.*` are refused, their queries too;
   - `audit.log` is for an administrator to read, as its documentation says;
   - editing progress and `series.restart` cannot be undone from the device.
+
+  **Changed by C4** (2026-12-14): with a token the lists no longer stand in for the node's permissions. They are the
+  most an assistant is offered, and the node's answer of what the token may call decides within them (D564); the
+  reasons above stay those of what is offered to no assistant until a confirmation outside the conversation exists.
+  Without a token they decide alone, as before.
 - **D433**, **Tool names:** the operation's name with `.` as `_` (`playback_now-playing`). Reason: MCP allows dots,
   but the Claude API takes `^[a-zA-Z0-9_-]{1,128}$` (platform.claude.com, read 2026-12-11), and Claude Code replaces
   other characters with `_`. No operation's name has an `_`, so the mapping goes both ways.
@@ -628,6 +635,62 @@ flowchart LR
 
   Open: the list of commands; whether a command can be asked for a preview without applying it (F-MCP-3 asks for
   one); which of them wait for a confirmation (C5). Proposed below.
+- **D560**, **Where the bridge's token comes from:** a file, named with `--token-file <file>`, that holds the secret
+  alone, on a line. On Unix a file whose mode lets its group or others read or write it is refused, as SSH refuses a
+  key, and so is a file of more than 4 KiB or one that holds anything but `jukelet-` and letters and digits, which also
+  keeps a line end out of the request's header. Nothing said of a refused file quotes it, and the secret is shown
+  nowhere (`Secret`'s `Debug` hides it). Taken as recommended, to be put to the owner. Reasons: an argument holding the
+  secret would be seen by every account of the machine in the list of processes; an assistant's file of MCP servers,
+  which also holds the environment it gives a server, is often kept in a project's repository, while a path names no
+  secret; and a file of the owner alone is how the API's page already tells a program to keep a secret. The other
+  option was an environment variable, `JUKELET_TOKEN`, which the files of MCP clients also take; it is left out so
+  that there is one way.
+- **D561**, **The bridge without a token:** the machine's local caller and the catalogue's lists, as C1 built them,
+  as the owner decided on 2026-12-12 ("`jukelet mcp` without a token keeps the loopback caller"). Nothing is written to
+  standard error about it; `docs/run/assistant.md` says what each way is to the node. Taken as recommended, to be put
+  to the owner.
+- **D562**, **How the bridge learns what a token may call:** the node says it. `session.status` answers a new field,
+  `operations`: the names of the operations the caller may call, each that `permissions::permit` lets it call, given to
+  every caller but one who has not signed in (who is told only that, and keeps its answer as before). It is a change
+  of the API, additive and optional, and the one C4 makes; it changes `schemas/openapi.json` and `api-types.ts`, so it
+  is serialised with C2. Taken as recommended, to be put to the owner. Reasons: the node alone knows the token's
+  scopes, its user's role now and what a person confirms first, and the bridge holds only the secret. The other
+  options were the token's scopes in `session.status`, from which the bridge would work the permissions out again with
+  `jukelet-host`'s code and could drift from the node, and a query of its own, which would need its permission, its
+  `BY_TOKEN`, a place in the catalogue and its documentation for the same answer.
+- **D563**, **How far `operations` goes:** as far as an operation's permission says before the call is read, as
+  `permit` decides. One that names a profile, a station or a section of the configuration may still be refused for
+  it, in the node's words: a token without `read` is offered `history_list` and is refused for every profile. Taken as
+  recommended, to be put to the owner. Reason: what a call names is the node's to judge when it reads the call, and an
+  operation such as `series.entries` answers without a profile what it refuses with one.
+- **D564**, **The catalogue with a token:** the most an assistant is offered. A tool is offered when its operation is
+  on `OFFERED_QUERIES` or `OFFERED_COMMANDS` and the node says the token may call it; `REFUSED` keeps its reasons for
+  every token. Taken as recommended, to be put to the owner. Reasons: each offered operation needs a rule for private
+  profiles (D375 to D377 of `plan-0.5.md`) and C1's framing, which only the catalogue's operations have; what
+  `REFUSED` names that a token could call (`config.change`, `config.overrides`, `station.switch-profile`, `audit.log`,
+  `user.list`, `token.list`, the progress of series) waits for C5's confirmation and C6's proposals, or holds values
+  and identity data that would go to a model; and C8 is the row that makes every operation a tool under its scope.
+- **D565**, **A tool the token may not call:** not listed; a call of it is an error of the request, "Tool not offered:
+  `<tool>`: the token this program calls the node with may not call it", and a resource of it is not found, as for a
+  tool the catalogue refuses, without asking its operation. Taken as recommended, to be put to the owner. Reason: one
+  answer for what is not offered, and a client that kept an older list learns at once.
+- **D566**, **When the bridge asks what the token may call:** for each list and each call, one `session.status` more
+  on the loopback. A list made with a token is not kept (`cacheScope` `private`, `ttlMs` 0), and no `listChanged`
+  notice is sent. Taken as recommended, to be put to the owner. Reasons: a token is revoked, ends or loses what its
+  user loses at any time, and a request to the node on the same machine costs little next to a model's turn.
+- **D567**, **A token the node refuses, or no node:** a list is an error of the request (`-32603`) that says the node
+  did not say what the token may call, with the node's words; a call is the tool's error with the node's refusal, as
+  any refusal of C1 is; a resource's read is an error of the request. The token is not checked when the program
+  starts. Taken as recommended, to be put to the owner. Reasons: an assistant often starts before the node, and C1
+  already answers a node that does not answer request by request.
+- **D568**, **The guards with a token:** those of the PIN screen and of private profiles stay, although the node hides
+  from a token the profiles it may not view. Taken as recommended, to be put to the owner. Reasons: a token's user may
+  view private profiles, an administrator every one; an assistant is not in the room; and a PIN that the caller enters
+  itself confirms nothing (ADR 0023), whoever the caller is.
+- **D569**, **The scope each tool needs, on the page of the tools:** a column worked out by the node's own
+  `permissions::permit` for an administrator's token of each scope alone, `any` where every scope does. Taken as
+  recommended, to be put to the owner. Reason: F-MCP-5 asks for scopes an administrator chooses, and a column made
+  from the check cannot differ from it.
 
 **C6's commands, proposed (2026-12-14), to be put to the owner.** Each command names its entity by key, as the
 configuration does, and makes its change in the household's documents as `config.change` would, as one step of the
@@ -681,7 +744,6 @@ D550 it is `dry-run` and then the same command, and S-05's wording is the owner'
 Decided by the owner on 2026-12-14: the commands are named `tile.*`, and "tile" is to be the one word for it
 everywhere (the configuration, the API, the documents), a row of its own; one tool per command. Open: whether
 `dry-run`'s images are needed before a surface can be shown in the WebUI.
-
 **Not built in this stage's first row:** subscriptions, prompts, completions and logging; cancelling a call, since
 each call is answered before the next is read; `outputSchema`.
 
