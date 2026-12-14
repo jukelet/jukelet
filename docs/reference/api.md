@@ -154,6 +154,8 @@ signed in, and nothing of them is kept to be shown.
 A token asks for another token only with the scope `administration`, else it is refused at once
 (`administration-needed`) and nothing waits; and the token it asks for gives no more than it does itself, no other scope
 and no profile it does not have, and ends no later than it does, else the approved call fails (`token-gives-more`).
+Without `days`, it ends after 90 days or when the asking token ends, whichever is sooner; with `days` that would outlive
+the asking token, it fails. While it waits, `confirmation.list` gives the end it would have as `token-ends`.
 
 ### Confirmations
 
