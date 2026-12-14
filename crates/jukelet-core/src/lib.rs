@@ -3573,6 +3573,23 @@ impl Core {
         reach
     }
 
+    /// What a press with `gesture` on the key `key` of `surface` would reach now, as one value: where the surface is
+    /// and the cell it shows at the key, the key's placement and item, its words as drawn, and what the press and the
+    /// rules it sets off reach ([`press_reaches`](Self::press_reaches)). Two values are equal only where the press
+    /// would reach the same at both moments, so that a host that keeps a press to be made later makes it only if it
+    /// still reaches what it reached when it was kept. None for a surface no station has.
+    pub fn press_target(&self, surface: SurfaceId, key: usize, gesture: Gesture) -> Option<String> {
+        let s = (self.surfaces.get(&surface)).and_then(|station| self.station(station))?;
+        let navigation = &self.stations[s].navigation;
+        Some(format!(
+            "{:?} {:?} {:?} {:?}",
+            navigation.shown_at(surface, key),
+            navigation.place(surface, key),
+            navigation.tile_name(surface, key),
+            self.press_reaches(surface, key, gesture),
+        ))
+    }
+
     /// The items placed on the pages of library screens that the surfaces show now, in the order of the surfaces and
     /// their keys: those whose tiles are in sight, the only ones of the setup a host asks its sources to describe by
     /// itself (D230). Each is given once. A station without a surface, and a page no surface shows, shows nothing; what

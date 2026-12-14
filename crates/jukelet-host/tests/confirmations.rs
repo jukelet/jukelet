@@ -13,7 +13,8 @@ use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::time::Duration;
 
-/// The household with a mode, and a key whose press sets off a rule that starts it.
+/// The household with a mode, a key whose press sets off a rule that starts it, and a key beside it that opens another
+/// screen.
 const WITH_A_MODE: &str = r#"
 schema: 1
 sources:
@@ -33,6 +34,11 @@ screens:
     name: Stories
     placements:
       calm: { order: 10, item: { source: catalogue, path: sam/1 }, label: Calm }
+      more: { order: 20, screen: quiet, label: More }
+  quiet:
+    name: Quiet
+    placements:
+      rain: { order: 10, item: { source: catalogue, path: sam/2 }, label: Rain }
 modes:
   evening:
     name: Evening
@@ -325,6 +331,59 @@ fn a_token_s_press_that_would_start_a_mode_waits_and_a_denial_makes_nothing() {
         json!({ "output": "browser/tab" }),
     );
     assert_eq!(stop.status, 200, "{}", String::from_utf8_lossy(&stop.body));
+}
+
+/// A press that waits for a person is made only while its key reaches what it reached when it was kept: approved as it
+/// was, it starts the mode; approved after the surface turned to another screen, where the key does something else the
+/// person never saw, it fails, and says why to the person and the token.
+#[test]
+fn an_approved_press_is_made_only_while_its_key_reaches_the_same() {
+    let press = |at, headers: &[String], key: u32| {
+        let surface = query(at, headers, "node.overview").json()["surfaces"][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        command(
+            at,
+            headers,
+            "surface.press",
+            json!({ "surface": surface, "key": key }),
+        )
+    };
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let id = waiting(&press(at, &assistant, 0));
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.json()["state"],
+        "done",
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(active_mode(at, &ada)["key"], "evening");
+    drop(server);
+
+    let server = serve(AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let id = waiting(&press(at, &assistant, 0));
+    // The person turns the surface to another screen, where the key shows something else.
+    assert_eq!(press(at, &ada, 1).status, 200);
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.json()["state"],
+        "failed",
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(approved.json()["error"]["reason"], "press-changed");
+    assert_eq!(active_mode(at, &ada), Value::Null);
+    let told = confirmation(at, &assistant, &id).unwrap();
+    assert_eq!(told["state"], "failed");
+    assert_eq!(told["error"]["reason"], "press-changed");
 }
 
 /// S-24: a call nobody answers ends after a quarter of an hour, and is then not made.

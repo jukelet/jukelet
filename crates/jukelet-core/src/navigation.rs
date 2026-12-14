@@ -23,6 +23,7 @@ use crate::rules::{Denial, Exploration, FeedbackBadge, PlayDenials};
 use crate::series::AllSeries;
 use crate::{Effect, Event, Output, SurfaceId, Transport};
 use alloc::collections::BTreeMap;
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -919,6 +920,14 @@ impl Navigation {
             }
             _ => Some((library, None, None)),
         }
+    }
+
+    /// Where the surface is, the screen and its page, and the cell it shows at `key` there; none for a surface not
+    /// attached or a page that is not there.
+    pub(crate) fn shown_at(&self, surface: SurfaceId, key: usize) -> Option<String> {
+        let shown = self.surfaces.get(&surface)?;
+        let (_, page) = resolve(&self.screens, &shown.trail.at, shown.grid)?;
+        Some(format!("{:?} {:?}", shown.trail.at, page.cells.get(key)))
     }
 
     /// The words of the key the surface shows at `key`, as it was last drawn: its label, which for an item is the item's

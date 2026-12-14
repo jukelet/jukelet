@@ -18,17 +18,19 @@
 //! command traces it, with the token as who did it.
 
 use super::access::Asked;
-use super::{Api, Ask, respond};
+use super::{Api, Ask, Call, respond};
 use crate::caller::Caller;
 use crate::users::Hashed;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
+use jukelet_api::Operation;
 use jukelet_api::audit::Audited;
 use jukelet_api::confirmation::{
     BODY_MOST, Confirmation, Confirmations as Listed, KEPT_MINUTES, KEPT_MOST, List,
     PENDING_MINUTES, PENDING_MOST_A_TOKEN, State,
 };
 use jukelet_api::error::{Error, ErrorKind};
+use jukelet_api::surface::Press;
 use serde_json::Value;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -67,6 +69,8 @@ struct Kept {
     error: Option<Error>,
     /// Whether an assistant called it over MCP: then it is held to the assistant's guards again when it is approved.
     assistant: bool,
+    /// For a press, what its key reached when it was kept: the press is made only while the key reaches the same.
+    press: Option<String>,
 }
 
 impl Kept {
@@ -278,6 +282,19 @@ pub(super) async fn hold(
     if let Err(full) = room(&mut api.confirmations.lock()) {
         return respond(&full);
     }
+    // What a press reaches is kept with it, for the person confirms what the key does now, not what it does later.
+    let press = match name == Press::NAME {
+        true => match serde_json::from_value::<Press>(arguments.clone()) {
+            Ok(press) => {
+                super::answer(api, caller.clone(), |reply| Call::PressTarget(press, reply))
+                    .await
+                    .ok()
+                    .flatten()
+            }
+            Err(_) => None,
+        },
+        false => None,
+    };
     // Written before the call is kept: a call the trail cannot have waits for no one.
     let what = Audited::ConfirmationAsked {
         id: id.clone(),
@@ -301,6 +318,7 @@ pub(super) async fn hold(
         result: None,
         error: None,
         assistant: asked.assistant,
+        press,
     };
     {
         let mut kept = api.confirmations.lock();
@@ -490,7 +508,9 @@ async fn decided(api: &Api, caller: &Caller, asked: &Asked, mut call: Kept) -> O
     let made = token_caller(api, &call.hashed)
         .await
         .and_then(|token| match token {
-            Some(token) => token.confirmed_by(caller).map_err(|cannot| Error {
+            Some(token) => (token.confirmed_by(caller))
+                .map(|token| token.confirming_press(call.press.clone()))
+                .map_err(|cannot| Error {
                 kind: ErrorKind::Permission,
                 message: format!(
                     "the call acts as the profile '{}', which the person who approved it may not act as",
@@ -643,6 +663,7 @@ mod tests {
             result: None,
             error: None,
             assistant: false,
+            press: None,
         }
     }
 
