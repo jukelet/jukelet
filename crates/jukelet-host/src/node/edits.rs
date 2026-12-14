@@ -185,17 +185,22 @@ impl Node {
         // what it removes away are not asked, as they give nothing, and a refusal of them would tell of a profile the
         // caller may not see.
         crate::permissions::may_edit_granted(caller, &checked, self.private_for(caller))?;
+        // The tiles `screen.get` shows this caller as `private`: an edit that names one, as a renumbering of the order
+        // or a variant of a fixed layout does, is left out of the answer as an edit of a hidden profile is.
+        let private = commands::private_tiles(&written.merged, &|profile| hidden.contains(profile));
         let answer = |made: bool, step: Option<String>, patch: String| {
             let named = named_by(&edits, &written.merged, &patch, &profiles, &hidden);
             let (patch, patch_withheld, profiles) = shown_patch(patch, named, &profiles, &hidden);
+            let (withheld, shown): (Vec<&Edit>, Vec<&Edit>) = (edits.iter()).partition(|edit| {
+                names_hidden(edit, &hidden)
+                    || tiles_of(edit).iter().any(|tile| private.contains(tile))
+            });
             Edited {
                 key: key.clone(),
                 made,
                 step,
-                edits: (edits.iter())
-                    .filter(|edit| !names_hidden(edit, &hidden))
-                    .cloned()
-                    .collect(),
+                edits: shown.into_iter().cloned().collect(),
+                edits_withheld: u32::try_from(withheld.len()).unwrap_or(u32::MAX),
                 patch,
                 patch_withheld,
                 profiles,
@@ -602,6 +607,31 @@ fn is_marker(map: &serde_json::Map<String, Value>) -> bool {
     map.len() == 1 && map.get(jukelet_core::config::layers::REMOVE) == Some(&Value::Bool(true))
 }
 
+/// The tiles an edit names, by their screen's key and their own: in its path, as a field of a tile or its cell in a
+/// variant, and in its value, where it writes a screen, its placements, its layout or a variant whole.
+fn tiles_of(edit: &Edit) -> BTreeSet<(String, String)> {
+    let mut written = Value::Null;
+    match edit {
+        Edit::Set { path, value } => put(&mut written, path, value),
+        Edit::Drop { path } => put(&mut written, path, &Value::Null),
+    }
+    let mut tiles = BTreeSet::new();
+    let screens = written.get("screens").and_then(Value::as_object);
+    for (screen, value) in screens.into_iter().flatten() {
+        let placements = value.get("placements").and_then(Value::as_object);
+        let variants = (value.get("layout"))
+            .and_then(|layout| layout.get("variants"))
+            .and_then(Value::as_object);
+        let cells = (variants.into_iter().flatten())
+            .filter_map(|(_, variant)| variant.as_object())
+            .flat_map(|variant| variant.keys());
+        for tile in (placements.into_iter().flatten().map(|(tile, _)| tile)).chain(cells) {
+            tiles.insert((screen.clone(), tile.clone()));
+        }
+    }
+    tiles
+}
+
 /// Whether an edit names a profile `hidden` says the caller may not be told of, by its path or its value.
 fn names_hidden(edit: &Edit, hidden: &BTreeSet<String>) -> bool {
     let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
@@ -648,6 +678,16 @@ fn named_by(
                     named.insert(profile.clone());
                 }
                 _ => profiles_named(value, &mut named),
+            }
+        }
+        // A tile an edit names elsewhere than in itself, as its cell in a variant, names what the tile names.
+        for (screen, tile) in tiles_of(edit) {
+            let placement = (merged.get("screens"))
+                .and_then(|screens| screens.get(&screen))
+                .and_then(|screen| screen.get("placements"))
+                .and_then(|placements| placements.get(&tile));
+            if let Some(placement) = placement {
+                profiles_named(placement, &mut named);
             }
         }
     }

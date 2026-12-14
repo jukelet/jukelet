@@ -384,6 +384,10 @@ impl Operation for HistoryDelete {
     type Output = ();
 }
 
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
 /// What a command that changes the configuration one thing at a time did, or with `dry-run` would do: `screen.*`,
 /// `tile.*` and `behaviour.set` and `behaviour.clear`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -398,8 +402,14 @@ pub struct Edited {
     /// and for a change that changed nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<String>,
-    /// The edits of the household's documents the command is made of, as `config.change` takes them.
+    /// The edits of the household's documents the command is made of, as `config.change` takes them, but for those
+    /// that name a profile the caller may not be told of, or a tile that names one, which `screen.get` shows as
+    /// `private`: those are left out, and counted in `edits-withheld`.
     pub edits: Vec<Edit>,
+    /// How many of the command's edits are left out of `edits`, as they name a profile the caller may not be told
+    /// of or a tile that names one. The change is made all the same.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub edits_withheld: u32,
     /// The lines of the household's documents that the change makes and takes away, as a unified diff without the
     /// lines around them, with their paths relative to the configuration's folder; empty where nothing changes, and
     /// where it is withheld.

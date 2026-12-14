@@ -1458,3 +1458,76 @@ fn a_private_profile_is_answered_as_one_there_is_not() {
     assert_eq!(private[0].1.as_deref(), Some("no-such-profile"));
     assert_eq!(home(&folder), written);
 }
+
+/// A tile `screen.get` shows as `private` is not told of by the edits of another change that reach it: the renumbering
+/// of a move, and the variants of a screen made fixed. Those edits are left out of the answer and counted, and the
+/// patch is withheld; the change is made all the same.
+#[test]
+fn the_edits_of_a_change_do_not_tell_of_a_private_tile() {
+    let written = WRITTEN
+        .replace(
+            "  leo:\n",
+            "  dad: { name: Dad, home: music, visibility: private }\n  leo:\n",
+        )
+        .replace(
+            "      zebra:",
+            "      papa:\n        order: 11\n        label: Papa\n        item: { source: streaming, path: tune }\n        behaviours: { profiles: { dad: { core.next: group } } }\n      zebra:",
+        );
+    let folder = folder("private-renumbered");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let told = |answer: &Edited| {
+        let told = serde_json::to_string(answer).unwrap();
+        assert!(!told.contains("papa") && !told.contains("dad"), "{told}");
+        assert!(answer.edits_withheld > 0 && answer.patch_withheld, "{told}");
+    };
+
+    // Zebra goes after tune, where there is no room before the private tile: every tile is numbered anew.
+    let moved = node
+        .tile_move(
+            &member,
+            &MoveTile {
+                screen: key("music"),
+                tile: key("zebra"),
+                at: TilePosition::After(key("tune")),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap();
+    told(&moved);
+    assert!(home(&folder).contains("order: 30"), "{}", home(&folder));
+
+    // The music screen made fixed is given a variant with every tile in it, the private one too.
+    let fixed = node
+        .screen_update(
+            &member,
+            &UpdateScreen {
+                screen: key("music"),
+                name: None,
+                template: None,
+                layout: Some(LayoutMode::Fixed),
+                unset: Vec::new(),
+                dry_run: false,
+                session: None,
+                description: None,
+            },
+        )
+        .unwrap();
+    told(&fixed);
+    assert!(home(&folder).contains("papa: [1,3]"), "{}", home(&folder));
+}

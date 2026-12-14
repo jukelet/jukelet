@@ -1327,6 +1327,36 @@ fn content_of(placement: &Map<String, Value>) -> Option<TileContent> {
 /// `screen.get`: a screen of the library and its tiles as written, in the screen's order. A tile that names a profile
 /// `hidden` says the caller may not be told of is shown as `private`, with its order and nothing else of it: its key,
 /// label and icon would be the profile's as often as not.
+/// Whether a tile names a profile `hidden` says the caller may not be told of: such a tile is shown as `private`.
+fn is_private(placement: &Map<String, Value>, hidden: &dyn Fn(&str) -> bool) -> bool {
+    let mut named = BTreeSet::new();
+    profiles_named(&Value::Object(placement.clone()), &mut named);
+    named.iter().any(|profile| hidden(profile))
+}
+
+/// The tiles of every screen, by the screen's key and the tile's, that [`screen_details`] shows as `private` to a
+/// caller who may not be told of the profiles `hidden` says.
+pub fn private_tiles(
+    written: &Written,
+    hidden: &dyn Fn(&str) -> bool,
+) -> BTreeSet<(String, String)> {
+    let mut private = BTreeSet::new();
+    for (screen_key, screen) in screens(written).into_iter().flatten() {
+        let Some(screen) = screen.as_object() else {
+            continue;
+        };
+        for (tile, placement) in placements(screen).into_iter().flatten() {
+            if placement
+                .as_object()
+                .is_some_and(|placement| is_private(placement, hidden))
+            {
+                private.insert((screen_key.clone(), tile.clone()));
+            }
+        }
+    }
+    private
+}
+
 pub fn screen_details(
     written: &Written,
     key: &str,
@@ -1354,7 +1384,7 @@ pub fn screen_details(
                 .collect();
             let mut named = BTreeSet::new();
             profiles_named(&Value::Object(placement.clone()), &mut named);
-            if named.iter().any(|profile| hidden(profile)) {
+            if is_private(placement, hidden) {
                 return Some(TileDetails {
                     tile: PRIVATE.parse().ok()?,
                     order: tile.order,
