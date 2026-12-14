@@ -2,7 +2,9 @@
 //! (`/api/v1/stream`, a WebSocket), followed for the outputs watched, as the same caller the program asks the node as.
 //! Each change of an output watched is followed by a read of its resources, under every guard of a read, and only a
 //! resource whose read shows other than when the client was last told is told, never what
-//! ([`jukelet_host::mcp::subscriptions`]).
+//! ([`jukelet_host::mcp::subscriptions`]). So is each change of a station's profiles, the active one or those it
+//! offers, as the configuration changes them too: whose session an output plays is named by a read only where a
+//! station offers that profile, so every output watched is read again.
 //!
 //! The stream is opened once something is watched and closed once nothing is. It gives the state of each output when
 //! it is subscribed to, which is read like a change: a change made after the client began to watch and before the
@@ -26,14 +28,32 @@ const PATIENCE: Duration = Duration::from_secs(2);
 
 type Socket = tungstenite::WebSocket<TcpStream>;
 
-/// Follows the node at `node`, as the token of `bearer` where one is given, for what `watched` watches, reads a
-/// resource watched with `seen` as the client would, and calls `tell` with each notice, until `stop` is set. What
-/// fails is not said: the assistant reads the resource itself and is told there why the node does not answer.
+/// What the watcher reads of the node, as the client would: a resource watched, and the stations.
+pub trait Reads {
+    /// What a read of the resource `uri` shows now.
+    fn seen(&mut self, uri: &str) -> Value;
+    /// The node's stations by their keys.
+    fn stations(&mut self) -> Vec<String>;
+}
+
+impl Reads for jukelet_host::mcp::Server {
+    fn seen(&mut self, uri: &str) -> Value {
+        jukelet_host::mcp::Server::seen(self, uri)
+    }
+
+    fn stations(&mut self) -> Vec<String> {
+        jukelet_host::mcp::Server::stations(self)
+    }
+}
+
+/// Follows the node at `node`, as the token of `bearer` where one is given, for what `watched` watches, reads with
+/// `reader` as the client would, and calls `tell` with each notice, until `stop` is set. What fails is not said: the
+/// assistant reads the resource itself and is told there why the node does not answer.
 pub fn follow(
     node: &str,
     bearer: Option<&str>,
     watched: &Shared,
-    seen: &mut dyn FnMut(&str) -> Value,
+    reader: &mut dyn Reads,
     tell: &dyn Fn(&[Value]),
     stop: &AtomicBool,
 ) {
@@ -64,9 +84,14 @@ pub fn follow(
             },
         };
         if outputs != subscribed {
+            // The stations as they are when the stream is opened or what is watched changes.
+            let stations = (reader.stations().into_iter())
+                .filter_map(|station| station.parse().ok())
+                .map(|station| Topic::Station { station });
             let topics: Vec<Topic> = (outputs.iter())
                 .filter_map(|output| output.parse().ok())
                 .map(|output| Topic::Playback { output })
+                .chain(stations)
                 .collect();
             let subscribe = Subscribe {
                 topics,
@@ -84,11 +109,19 @@ pub fn follow(
                 let Ok(message) = serde_json::from_str::<Message>(&text) else {
                     continue;
                 };
-                let Event::PlaybackChanged { playing } = message.event else {
-                    continue;
-                };
                 // What is watched may have changed since; the notices are of what is watched now.
-                let notices = told(watched, &playing.output.to_string(), seen);
+                let outputs: BTreeSet<String> = match message.event {
+                    Event::PlaybackChanged { playing } => [playing.output.to_string()].into(),
+                    Event::ProfileChanged { .. } => watched
+                        .lock()
+                        .map(|watched| watched.outputs())
+                        .unwrap_or_default(),
+                    _ => continue,
+                };
+                let mut seen = |uri: &str| reader.seen(uri);
+                let notices: Vec<Value> = (outputs.iter())
+                    .flat_map(|output| told(watched, output, &mut seen))
+                    .collect();
                 if !notices.is_empty() {
                     tell(&notices);
                 }

@@ -1273,3 +1273,85 @@ fn what_plays_is_told_over_http_without_naming_a_private_profile() {
     .json();
     assert_eq!(subscribe["error"]["code"], -32601, "{subscribe}");
 }
+
+/// F-MCP-4, F-PRF-3 over HTTP: a listen is told when what a read of an output names changes without its playback, as
+/// when the profile whose session plays there stops being one a station offers: a read then says `private`.
+#[test]
+fn a_listen_is_told_when_the_owner_of_a_session_stops_being_offered() {
+    let household = HOUSEHOLD.replacen(
+        "    default-profile: family\nprofiles:\n  family: { name: Rodzina, home: stories }\n",
+        "    default-profile: family\n    selectable-profiles: [family, mia]\nprofiles:\n  family: { name: Rodzina, \
+         home: stories }\n  mia: { name: Mia, home: stories }\n",
+        1,
+    );
+    assert!(household.contains("mia: {"), "{household}");
+    let server = serve_files("listen-offered", household);
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read", "control"]));
+    let tab = "jukelet://queries/playback.now-playing?output=browser%2Ftab";
+    let local = |name: &str, body: Value| {
+        let reply = request(
+            at,
+            "POST",
+            &format!("/api/v1/commands/{name}"),
+            &["Content-Type: application/json"],
+            &body.to_string(),
+        );
+        assert_eq!(
+            reply.status,
+            200,
+            "{name}: {}",
+            String::from_utf8_lossy(&reply.body)
+        );
+    };
+    let read = |id: u64| -> Value {
+        let read = call(
+            at,
+            &secret,
+            modern(id, "resources/read", json!({ "uri": tab })),
+        )
+        .json();
+        let text = read["result"]["contents"][0]["text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{read}"));
+        serde_json::from_str(text).unwrap()
+    };
+    // Mia plays, and the station listens as the family again while her session plays on.
+    local(
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "mia" }),
+    );
+    local("surface.press", json!({ "surface": "deck", "key": 1 }));
+    local(
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "family" }),
+    );
+    let before = read(1);
+    assert_eq!(before["now"]["owner"], "mia", "{before}");
+
+    let listen = modern(
+        2,
+        "subscriptions/listen",
+        json!({ "notifications": { "resourceSubscriptions": [tab] } }),
+    );
+    let mut stream = open_listen(at, &secret, &listen);
+    let (head, _) = events(&mut stream, std::time::Duration::from_secs(1));
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    // No station offers Mia any more: her session plays on, and a read names her no more.
+    local(
+        "config.change",
+        json!({ "edits": [{ "set": {
+            "path": ["stations", "demo", "selectable-profiles"],
+            "value": ["family"],
+        } }] }),
+    );
+    let (_, messages) = events(&mut stream, std::time::Duration::from_secs(2));
+    assert!(
+        messages
+            .iter()
+            .any(|message| message["params"]["uri"] == tab),
+        "{messages:?}"
+    );
+    let after = read(3);
+    assert_eq!(after["now"]["owner"], "private", "{after}");
+}

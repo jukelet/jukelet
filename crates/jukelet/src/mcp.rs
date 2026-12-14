@@ -128,9 +128,8 @@ pub fn serve(
                 Some(secret) => Server::with_token(node(node_address, Some(secret.clone()))),
                 None => Server::new(node(node_address, None)),
             };
-            let mut seen = |uri: &str| reader.seen(uri);
             let bearer = bearer.as_ref().map(token::Secret::bearer);
-            watch::follow(node_address, bearer, &watched, &mut seen, &tell, &stop);
+            watch::follow(node_address, bearer, &watched, &mut reader, &tell, &stop);
         });
         let said = answer_lines(&mut server, input, &output);
         stop.store(true, Ordering::SeqCst);
