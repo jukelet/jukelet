@@ -42,6 +42,10 @@ pub const ON_PRIVATE: &str = "Not done: the command acts on a station for its ac
 pub const PLAYS_FOR_PRIVATE: &str = "Not done: the output plays the session of a private profile, which the command \
                                      would act on. Nothing is done for a private profile for an assistant.";
 
+/// Why a key of playback is not pressed: the node did not say whose session the output plays.
+pub const OWNER_UNKNOWN: &str = "Not done: the node did not say whose session the output plays, so the command is not \
+                                 made, as it might act on a private profile's session.";
+
 /// Why a call that names no profile is not asked: it is about a station's active profile, which is private.
 pub const ACTIVE_NOT_ASKED: &str = "Not asked: without a profile, the question is about the station's active profile, \
                                     which is a private profile. An assistant is not told about a private profile.";
@@ -221,10 +225,21 @@ pub fn rule(operation: &str) -> Option<Rule> {
 }
 
 /// Why a key of playback is not pressed on the output whose answer of `playback.now-playing` is `now`: what plays
-/// there is the session of a profile that no station offers.
-pub fn plays_for_unnamed(now: &Value, offer: &Offer) -> Option<&'static str> {
-    let owner = now["now"]["owner"].as_str()?;
-    (!offer.offered.contains(owner)).then_some(PLAYS_FOR_PRIVATE)
+/// there is the session of a profile that no station offers, or the node did not say whose it is. Nothing where the
+/// output plays nothing of Jukelet's, or the session of a profile a station offers.
+pub fn plays_for_unnamed(now: Option<&Value>, offer: &Offer) -> Option<&'static str> {
+    let Some(now) = now.filter(|now| now["state"] != "pending") else {
+        return Some(OWNER_UNKNOWN);
+    };
+    match now.get("now") {
+        Some(Value::Null) => None,
+        Some(playing) => match playing["owner"].as_str() {
+            Some(owner) if offer.offered.contains(owner) => None,
+            Some(_) => Some(PLAYS_FOR_PRIVATE),
+            None => Some(OWNER_UNKNOWN),
+        },
+        None => Some(OWNER_UNKNOWN),
+    }
 }
 
 /// Whether an operation needs to know which profiles the stations offer.
@@ -790,21 +805,31 @@ mod tests {
         };
         // Mia listens in the kitchen, where dad's session is still paused: it is not gone on with.
         assert_eq!(
-            plays_for_unnamed(&now(Some("dad")), &offered()),
+            plays_for_unnamed(Some(&now(Some("dad"))), &offered()),
             Some(PLAYS_FOR_PRIVATE)
         );
         // The household's own profile, which no station offers, counts as private too.
         assert_eq!(
-            plays_for_unnamed(&now(Some("household")), &offered()),
+            plays_for_unnamed(Some(&now(Some("household"))), &offered()),
             Some(PLAYS_FOR_PRIVATE)
         );
-        assert_eq!(plays_for_unnamed(&now(Some("mia")), &offered()), None);
-        // Nothing plays, or someone else plays without an owner: nothing of a profile's.
-        assert_eq!(plays_for_unnamed(&now(None), &offered()), None);
-        assert_eq!(
-            plays_for_unnamed(&json!({ "now": { "state": "playing" } }), &offered()),
-            None
-        );
+        assert_eq!(plays_for_unnamed(Some(&now(Some("mia"))), &offered()), None);
+        // Nothing of Jukelet's plays: nothing of a profile's to guard.
+        assert_eq!(plays_for_unnamed(Some(&now(None)), &offered()), None);
+        // What the node did not say is not taken for nothing: no answer, one still pending, a session without an
+        // owner, an answer without `now`.
+        for unread in [
+            None,
+            Some(json!({ "state": "pending" })),
+            Some(json!({ "now": { "state": "playing" } })),
+            Some(json!({ "output": "speaker" })),
+        ] {
+            assert_eq!(
+                plays_for_unnamed(unread.as_ref(), &offered()),
+                Some(OWNER_UNKNOWN),
+                "{unread:?}"
+            );
+        }
     }
 
     /// A screen as the node words it while the speaker plays the radio: its key and the now-playing key are lit.

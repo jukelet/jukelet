@@ -611,10 +611,18 @@ impl Server {
         if rule == private::Rule::Screen {
             return self.ask_screen(arguments, asked, &offered);
         }
-        if rule == private::Rule::OnPlayback {
-            let output = arguments.get("output").and_then(Value::as_str);
-            let now = self.now_playing(output);
-            if let Some(why) = now.and_then(|now| private::plays_for_unnamed(&now, &offered)) {
+        // Whose session the output plays is read first, and the command is not made where the node does not say: a
+        // call without an output is the node's to refuse.
+        if rule == private::Rule::OnPlayback
+            && let Some(output) = arguments.get("output").and_then(Value::as_str)
+        {
+            let mut fields = Map::new();
+            fields.insert("output".into(), Value::String(output.to_owned()));
+            let now = (catalogue::query_string(&fields).ok()).and_then(|argument| {
+                let query = Asked::Query("playback.now-playing".into(), argument);
+                self.ask_patiently(&query).ok()
+            });
+            if let Some(why) = private::plays_for_unnamed(now.as_ref(), &offered) {
                 return Err(Guarded::Withheld(why));
             }
         }
@@ -1105,13 +1113,19 @@ mod tests {
     }
 
     /// While the speaker plays a private profile's session, though the hall listens as the family, no key of playback
-    /// is pressed on it; once it plays the family's, one is.
+    /// is pressed on it, nor while the node does not say whose session it plays; once it plays the family's, one is.
     #[test]
     fn no_key_of_playback_acts_on_a_private_profile_s_session() {
         let owner = Rc::new(RefCell::new("dad"));
         let playing = owner.clone();
         let (mut server, asked) = serving(move |asked| {
             offering(asked).unwrap_or_else(|| match asked {
+                // Without an owner, the node does not answer what plays.
+                Asked::Query(name, _)
+                    if name == "playback.now-playing" && playing.borrow().is_empty() =>
+                {
+                    Err(refused("permission", "not-shown", "not shown"))
+                }
                 Asked::Query(name, _) if name == "playback.now-playing" => Ok(json!({
                     "output": "speaker",
                     "now": { "state": "paused", "owner": *playing.borrow() },
@@ -1140,8 +1154,12 @@ mod tests {
                 .any(|asked| matches!(asked, Asked::Command(name, _) if name == "playback.resume"))
         };
         assert!(!commanded(&asked.borrow()));
+        // What the node does not answer is not taken for nothing playing.
+        *owner.borrow_mut() = "";
+        assert_eq!(resume(2), (json!(true), json!(private::OWNER_UNKNOWN)));
+        assert!(!commanded(&asked.borrow()));
         *owner.borrow_mut() = "family";
-        assert_eq!(resume(2).0, json!(false));
+        assert_eq!(resume(3).0, json!(false));
         assert!(commanded(&asked.borrow()));
     }
 
