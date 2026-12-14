@@ -1215,3 +1215,46 @@ fn a_screen_made_fixed_is_given_a_variant_for_each_grid() {
     assert!(made.step.is_none());
     assert_eq!(home(&folder), before);
 }
+
+/// A tile that a private profile hides is removed by a member who may edit screens and manage public profiles alone:
+/// taking it out of the profile's list of hidden tiles is part of the removal, and what the member is answered does
+/// not tell of the profile.
+#[test]
+fn a_tile_a_private_profile_hides_is_removed_without_telling_of_it() {
+    let written = WRITTEN.replace(
+        "  leo:\n",
+        "  dad:\n    name: Dad\n    home: music\n    visibility: private\n    screens: [{ screen: music, hidden-placements: [zebra] }]\n  leo:\n",
+    );
+    let folder = folder("private-hides");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let remove = |dry_run: bool| RemoveTile {
+        screen: key("music"),
+        tile: key("zebra"),
+        dry_run,
+        session: None,
+        description: None,
+    };
+    for dry_run in [true, false] {
+        let answer = node.tile_remove(&member, &remove(dry_run)).unwrap();
+        let told = serde_json::to_string(&answer).unwrap();
+        assert!(!told.contains("dad"), "{told}");
+        assert!(answer.patch_withheld, "{told}");
+    }
+    let home = home(&folder);
+    assert!(!home.contains("zebra"), "{home}");
+    assert!(home.contains("    screens: [\"music\"]"), "{home}");
+}

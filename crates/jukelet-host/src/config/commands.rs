@@ -94,6 +94,9 @@ fn taken_below(what: &str, key: &str) -> Error {
 pub struct Compiled {
     pub key: String,
     pub edits: Vec<Edit>,
+    /// Edits that only take away a reference to what the command removes, as a profile's hiding of a removed tile:
+    /// part of the same step, and not checked against what the caller may edit, as they give nothing and tell nothing.
+    pub cleanup: Vec<Edit>,
 }
 
 /// The fields of a placement that say what it stands for: one of them at most.
@@ -608,6 +611,7 @@ pub fn create_screen(
         None => {}
     }
     Ok(Compiled {
+        cleanup: Vec::new(),
         edits: vec![set(&["screens", &key], Value::Object(value))],
         key,
     })
@@ -702,7 +706,11 @@ pub fn update_screen(
             }
         }
     }
-    Ok(Compiled { key, edits })
+    Ok(Compiled {
+        cleanup: Vec::new(),
+        key,
+        edits,
+    })
 }
 
 /// `screen.remove`.
@@ -710,6 +718,7 @@ pub fn remove_screen(written: &Written, command: &RemoveScreen) -> Result<Compil
     let key = command.screen.to_string();
     screen(written, &key)?;
     Ok(Compiled {
+        cleanup: Vec::new(),
         edits: vec![remove(&["screens", &key])],
         key,
     })
@@ -764,7 +773,11 @@ pub fn add_tile(
         Value::Object(tile),
     )];
     placed_edits(&screen_key, &key, &placed, &mut edits);
-    Ok(Compiled { key, edits })
+    Ok(Compiled {
+        cleanup: Vec::new(),
+        key,
+        edits,
+    })
 }
 
 /// `tile.update`.
@@ -845,7 +858,11 @@ pub fn update_tile(
             });
         }
     }
-    Ok(Compiled { key, edits })
+    Ok(Compiled {
+        cleanup: Vec::new(),
+        key,
+        edits,
+    })
 }
 
 /// `tile.move`.
@@ -870,7 +887,11 @@ pub fn move_tile(
         ));
     }
     placed_edits(&screen_key, &key, &placed, &mut edits);
-    Ok(Compiled { key, edits })
+    Ok(Compiled {
+        cleanup: Vec::new(),
+        key,
+        edits,
+    })
 }
 
 /// The edits that take `tile` out of the lists of the profiles that hide it, as a removed tile is no longer there to
@@ -945,8 +966,13 @@ pub fn remove_tile(written: &Written, command: &RemoveTile) -> Result<Compiled, 
             ]));
         }
     }
-    unhidden_everywhere(written, &screen_key, &key, &mut edits);
-    Ok(Compiled { key, edits })
+    let mut cleanup = Vec::new();
+    unhidden_everywhere(written, &screen_key, &key, &mut cleanup);
+    Ok(Compiled {
+        key,
+        edits,
+        cleanup,
+    })
 }
 
 fn gesture_word(gesture: Gesture) -> &'static str {
@@ -985,6 +1011,7 @@ pub fn bind_tile(written: &Written, command: &BindTile) -> Result<Compiled, Erro
         .collect();
     let gesture = gesture_word(command.gesture);
     Ok(Compiled {
+        cleanup: Vec::new(),
         edits: vec![set(
             &[
                 "screens",
@@ -1019,7 +1046,11 @@ pub fn unbind_tile(written: &Written, command: &UnbindTile) -> Result<Compiled, 
         ])],
         false => Vec::new(),
     };
-    Ok(Compiled { key, edits })
+    Ok(Compiled {
+        cleanup: Vec::new(),
+        key,
+        edits,
+    })
 }
 
 /// A profile's list of screens as written, or, for a profile without one, the list of every screen of the library,
@@ -1071,6 +1102,7 @@ pub fn hide_tile(written: &Written, command: &HideTile) -> Result<Compiled, Erro
         .unwrap_or_default();
     if hidden.iter().any(|hidden| hidden.as_str() == Some(&key)) {
         return Ok(Compiled {
+            cleanup: Vec::new(),
             key,
             edits: Vec::new(),
         });
@@ -1078,6 +1110,7 @@ pub fn hide_tile(written: &Written, command: &HideTile) -> Result<Compiled, Erro
     hidden.push(json!(key));
     *entry = json!({ "screen": screen_key, "hidden-placements": hidden });
     Ok(Compiled {
+        cleanup: Vec::new(),
         edits: vec![set(&["profiles", &profile, "screens"], Value::Array(list))],
         key,
     })
@@ -1094,7 +1127,11 @@ pub fn show_tile(written: &Written, command: &ShowTile) -> Result<Compiled, Erro
         (true, Some(list)) => vec![set(&["profiles", &profile, "screens"], Value::Array(list))],
         _ => Vec::new(),
     };
-    Ok(Compiled { key, edits })
+    Ok(Compiled {
+        cleanup: Vec::new(),
+        key,
+        edits,
+    })
 }
 
 /// The keys that lead to a behaviour's value at a place of the cascade (`docs/config-schema.md`, "Behaviours as
@@ -1184,6 +1221,7 @@ pub fn set_behaviour(
 ) -> Result<Compiled, Error> {
     let path = behaviour_path(behaviour, place)?;
     Ok(Compiled {
+        cleanup: Vec::new(),
         key: behaviour.to_owned(),
         edits: vec![Edit::Set {
             path,
@@ -1207,6 +1245,7 @@ pub fn clear_behaviour(
         None => Vec::new(),
     };
     Ok(Compiled {
+        cleanup: Vec::new(),
         key: behaviour.to_owned(),
         edits,
     })
