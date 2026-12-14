@@ -422,7 +422,8 @@ impl Node {
             scopes: &make.scopes,
             profiles: make.profiles.as_deref(),
             expires: at.now.saturating_add(u64::from(days) * 24 * 60 * 60),
-            within: caller.token_limit(),
+            within: (caller.token().zip(caller.token_limit()))
+                .map(|(name, limit)| crate::users::Asking { name, limit }),
         };
         let made = Audited::TokenMade {
             user: user.clone(),

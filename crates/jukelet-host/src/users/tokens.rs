@@ -121,9 +121,16 @@ pub struct Wanted<'a> {
     pub scopes: &'a [Scope],
     pub profiles: Option<&'a [ConfigKey]>,
     pub expires: u64,
-    /// The most the token that asks for this one gives, where a token asks: the new token gives no more (ADR 0023: a
-    /// token cannot grant itself rights).
-    pub within: Option<&'a Grants>,
+    /// The token that asks for this one, where a token asks: the new token gives no more than it, and ends no later
+    /// (ADR 0023: a token cannot grant itself rights, and a token that outlived it would be one).
+    pub within: Option<Asking<'a>>,
+}
+
+/// The token that asks for a new token: its name, of the same user, and the most it gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asking<'a> {
+    pub name: &'a str,
+    pub limit: &'a Grants,
 }
 
 /// A token a request carries, as the node found it: its user as the user is now, its name, and the most it gives.
@@ -199,8 +206,15 @@ impl Users {
                 profiles.as_ref(),
                 &record.own_profiles,
             );
-            if (wanted.within).is_some_and(|asking| !asking.covers(&limit)) {
-                return Err(Refused::TokenGivesMore);
+            if let Some(asking) = wanted.within {
+                // The asking token as it is kept: one that is gone by now gives nothing.
+                let ends = (sessions.tokens.values())
+                    .find(|token| token.user == user && token.name == asking.name)
+                    .filter(|token| token.alive(at.now))
+                    .map(|token| token.expires);
+                if !asking.limit.covers(&limit) || ends.is_none_or(|ends| wanted.expires > ends) {
+                    return Err(Refused::TokenGivesMore);
+                }
             }
             let caller = (record.user(user).caller())
                 .and_then(|caller| caller.with_token(wanted.name, &limit));
