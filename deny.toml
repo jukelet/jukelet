@@ -22,6 +22,10 @@ allow = [
     # HTTPS client brings in (ADR 0031).
     "ISC",
     "MIT",
+    # Permissive; MIT without the condition that the notice be kept, so whatever MIT allows it allows. Needed by
+    # `borrow-or-share`, which the URI parser of `boon` brings into the SDK, whose tests of a plugin's settings
+    # validate with it; no program links it.
+    "MIT-0",
     # Permissive; asks only that the notice travels with the Unicode data tables, as MIT does for code. Needed
     # by `yoke` and `unicode-ident`, which the font libraries of jukelet-render bring in.
     "Unicode-3.0",

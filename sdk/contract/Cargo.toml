@@ -12,5 +12,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# The schema of a plugin's settings and the validator its tests check them with, as the host's tests do.
+boon = { workspace = true }
 jukelet-plugin-api = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1489,7 +1489,10 @@ dependencies = [
 name = "jukelet-sdk"
 version = "0.0.0"
 dependencies = [
+ "boon",
  "jukelet-plugin-api",
+ "schemars",
+ "serde",
  "serde_json",
 ]
 

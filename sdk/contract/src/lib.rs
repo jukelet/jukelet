@@ -9,12 +9,16 @@
 //! unknown device is reported as gone, that transport reports name their request, that an integration asks only
 //! for operations the API has.
 //!
+//! [`settings`] holds the tests of the JSON Schema a plugin declares for its settings against the type it reads them
+//! into.
+//!
 //! [`Recorder`] is the host's side for such tests: a [`HostEvents`] that remembers what a plugin reported.
 //! [`integration::Asking`] is an integration's: a [`HostApi`](jukelet_plugin_api::host_api::HostApi) that numbers and
 //! keeps what the integration asked.
 
 pub mod integration;
 pub mod output;
+pub mod settings;
 pub mod source;
 pub mod surface;
 pub mod tree;
