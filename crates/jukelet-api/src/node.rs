@@ -473,7 +473,8 @@ pub struct DevicePlugin {
     /// The plugin, as the configuration names it.
     pub plugin: String,
     pub found_by: FoundBy,
-    /// Why its devices cannot be searched for, or why the last search failed.
+    /// Why its devices cannot be searched for, or why the last search failed or has not ended; `devices` then lists
+    /// what the last search that did not fail found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// Whether a search for its devices runs now: call again for what it finds.

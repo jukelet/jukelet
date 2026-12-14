@@ -1865,7 +1865,7 @@
             "type": "string"
           },
           "reason": {
-            "description": "Why its devices cannot be searched for, or why the last search failed.",
+            "description": "Why its devices cannot be searched for, or why the last search failed or has not ended; `devices` then lists\nwhat the last search that did not fail found.",
             "type": [
               "string",
               "null"

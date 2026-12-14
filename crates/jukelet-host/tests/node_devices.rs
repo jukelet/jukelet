@@ -537,3 +537,38 @@ fn a_search_that_has_not_ended_is_not_made_again_and_its_late_answer_is_taken() 
         "what the late search found is listed"
     );
 }
+
+#[test]
+fn a_failed_search_keeps_what_the_last_found_and_says_why() {
+    let plugins = Simulators::default();
+    let failing = Arc::new(AtomicBool::new(false));
+    let fails = failing.clone();
+    let search = move || match fails.load(Ordering::SeqCst) {
+        true => Err("SSDP: the network is down".to_owned()),
+        false => Ok(vec![FoundDevice {
+            id: "kitchen".into(),
+            name: "Kitchen".into(),
+            model: None,
+        }]),
+    };
+    plugins.findable.borrow_mut().push(Findable {
+        kind: DeviceKind::Output,
+        plugin: "found-output".parse().unwrap(),
+        finding: Finding::Search(Arc::new(search)),
+    });
+    let (mut node, _plugins) = start(HOUSEHOLD, plugins);
+    settled(&mut node);
+    failing.store(true, Ordering::SeqCst);
+
+    node.advance(Duration::from_secs(60));
+    let seen = settled(&mut node);
+
+    let found = plugin(&seen, "found-output");
+    let ids: Vec<&str> = (found.devices.iter())
+        .map(|device| device.id.as_str())
+        .collect();
+    assert_eq!(
+        (ids, found.reason.as_deref()),
+        (vec!["kitchen"], Some("SSDP: the network is down"))
+    );
+}

@@ -2200,7 +2200,10 @@ export interface components {
             kind: components["schemas"]["DeviceKind"];
             /** @description The plugin, as the configuration names it. */
             plugin: string;
-            /** @description Why its devices cannot be searched for, or why the last search failed. */
+            /**
+             * @description Why its devices cannot be searched for, or why the last search failed or has not ended; `devices` then lists
+             *     what the last search that did not fail found.
+             */
             reason?: string | null;
             /**
              * @description Whether a search for its devices runs now: call again for what it finds.
