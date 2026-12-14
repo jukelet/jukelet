@@ -483,3 +483,38 @@ fn a_tree_out_of_reach_is_listed_as_the_cache_kept_it() {
     assert_eq!(paths(&kept), ["sam/1"]);
     assert!(kept.kept);
 }
+
+/// The ten seconds a tree is waited for count from when the page began to wait, not from when the listing began: a
+/// later page that waits for the source's requests is `pending`, as the first was.
+#[test]
+fn a_later_page_that_waits_is_pending_however_old_the_listing() {
+    let document = HOUSEHOLD.replace(
+        "  catalogue: { plugin: simulated-source }\n",
+        "  catalogue: { plugin: simulated-source, requests-per-second: 1 }\n",
+    );
+    let (mut node, plugins) = start(&document);
+    plugins.changed.set(Some(|| catalogue_with_many(250)));
+    let page = |cursor: &str| ListTree {
+        cursor: Some(cursor.into()),
+        limit: Some(40),
+        ..list("catalogue", Some("many"))
+    };
+    assert_eq!(
+        node.list_tree(&Caller::local(), &page("0")).unwrap().state,
+        TreeState::Pending
+    );
+    node.advance(Duration::from_secs(1));
+    listed(&mut node, &page("0"));
+    node.advance(Duration::from_secs(11));
+    // The budget has a request: the second page of the tree comes at once, and spends it.
+    assert_eq!(listed(&mut node, &page("80")).items[0].path, "many/81");
+    // The third page of the tree waits for the budget, though the listing began twelve seconds ago.
+    let waiting = node.list_tree(&Caller::local(), &page("200")).unwrap();
+    assert_eq!(waiting.state, TreeState::Pending);
+    node.advance(Duration::from_secs(1));
+    let third = listed(&mut node, &page("200"));
+    assert_eq!(
+        (third.items[0].path.as_str(), third.next.as_deref()),
+        ("many/201", Some("240"))
+    );
+}
