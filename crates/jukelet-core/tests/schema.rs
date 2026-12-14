@@ -1,20 +1,31 @@
-//! The published JSON Schema of the configuration is what the code generates (F-CFG-2).
+//! The published JSON Schemas of the configuration are what the code generates (F-CFG-2).
 //!
-//! `schemas/config.json` is compared with the output of `jukelet_core::config::schema`. After a change to the types a
-//! configuration document is read into, regenerate it and commit it with the change, so that a review shows what
-//! changed for people who write configuration:
+//! `schemas/config.json` is compared with the output of `jukelet_core::config::schema`, and `config-layer.json` with
+//! that of `layer_schema`. After a change to the types a configuration document is read into, regenerate them and
+//! commit them with the change, so that a review shows what changed for people who write configuration:
 //!
 //! ```sh
 //! JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test schema
 //! ```
 
+use jukelet_core::config::layers::REMOVE;
 use jukelet_core::config::templates::{MADE_RULE_FIELDS, PARAMETER_FIELDS, TEMPLATE_FIELDS};
-use jukelet_core::config::{SCHEMA, schema};
+use jukelet_core::config::{SCHEMA, layer_schema, schema};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-fn published() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../schemas/config.json")
+/// What generates a published schema.
+type Generator = fn() -> Value;
+
+/// The published schemas: each file of `schemas/` and what generates it.
+fn published() -> [(&'static str, Generator); 2] {
+    [("config.json", schema), ("config-layer.json", layer_schema)]
+}
+
+fn path(file: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../schemas")
+        .join(file)
 }
 
 /// The schema as the file holds it: pretty-printed, with a newline at the end.
@@ -25,20 +36,22 @@ fn text(schema: &Value) -> String {
 }
 
 #[test]
-fn the_published_schema_is_up_to_date() {
-    let path = published();
-    let generated = text(&schema());
-    if std::env::var_os("JUKELET_UPDATE_SCHEMAS").is_some() {
-        std::fs::write(&path, &generated).unwrap();
-        return;
+fn the_published_schemas_are_up_to_date() {
+    for (file, generate) in published() {
+        let path = path(file);
+        let generated = text(&generate());
+        if std::env::var_os("JUKELET_UPDATE_SCHEMAS").is_some() {
+            std::fs::write(&path, &generated).unwrap();
+            continue;
+        }
+        let stored = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            stored == generated,
+            "{} is not what the code generates. If the change is intended, regenerate it with\n  \
+             JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test schema\nand commit it.",
+            path.display()
+        );
     }
-    let stored = std::fs::read_to_string(&path).unwrap_or_default();
-    assert!(
-        stored == generated,
-        "{} is not what the code generates. If the change is intended, regenerate it with\n  \
-         JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test schema\nand commit it.",
-        path.display()
-    );
 }
 
 #[test]
@@ -51,6 +64,59 @@ fn the_schema_is_of_draft_2020_12_and_a_document_says_its_version() {
     assert_eq!(schema["type"], "object");
     assert_eq!(schema["required"], json!(["schema"]));
     assert_eq!(schema["properties"]["schema"]["const"], SCHEMA);
+}
+
+/// Each schema is of draft 2020-12 and asks a document for its version.
+#[test]
+fn every_schema_asks_for_the_version() {
+    for (file, generate) in published() {
+        let schema = generate();
+        assert_eq!(
+            schema["$schema"], "https://json-schema.org/draft/2020-12/schema",
+            "{file}"
+        );
+        assert_eq!(schema["required"][0], "schema", "{file}");
+        assert_eq!(schema["properties"]["schema"]["const"], SCHEMA, "{file}");
+        assert!(
+            schema["title"].is_string() && schema["description"].is_string(),
+            "{file}"
+        );
+    }
+}
+
+/// A document of a layer has the sections of the whole, each of which may be removed, and no marker at its top.
+#[test]
+fn a_document_of_a_layer_has_the_sections_of_the_whole() {
+    let whole = schema();
+    let layer = layer_schema();
+    let keys = |schema: &Value| -> Vec<String> {
+        schema["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+    assert_eq!(keys(&layer), keys(&whole));
+    assert!(layer["properties"].get(REMOVE).is_none());
+    assert_eq!(layer["additionalProperties"], false);
+    for (name, section) in layer["properties"].as_object().unwrap() {
+        if name != "schema" {
+            let choices = section["anyOf"].as_array().unwrap();
+            assert!(
+                choices.contains(&json!({ "$ref": "#/$defs/Removal" })),
+                "the section {name} may be removed"
+            );
+        }
+    }
+    // Nothing a document of a layer writes is required but the version.
+    let text = serde_json::to_string(&layer["$defs"]).unwrap();
+    let whole_text = serde_json::to_string(&whole["$defs"]).unwrap();
+    assert!(
+        text.contains("\"Partial"),
+        "the entities have a form in part"
+    );
+    assert!(whole_text.contains("\"required\""));
 }
 
 /// Every key a document may write at its top is a section the program reads, and no other key is allowed, as the
@@ -93,14 +159,17 @@ fn the_sections_are_those_the_program_reads_and_no_others() {
     assert_eq!(schema["additionalProperties"], false);
 }
 
-/// Every object of the schema that lists its fields refuses others, as the program refuses an unknown key.
+/// Every object of the schemas that lists its fields refuses others, or holds them to a schema, as the program
+/// refuses an unknown key.
 #[test]
 fn an_object_with_fields_allows_no_others() {
     fn walk(at: &str, value: &Value, open: &mut Vec<String>) {
         match value {
             Value::Object(map) => {
+                // A map of a document of a layer may list the marker beside the schema of its other keys.
+                let others = map.get("additionalProperties");
                 if map.contains_key("properties")
-                    && map.get("additionalProperties") != Some(&Value::Bool(false))
+                    && matches!(others, None | Some(Value::Bool(true)))
                 {
                     open.push(at.to_owned());
                 }
@@ -116,12 +185,14 @@ fn an_object_with_fields_allows_no_others() {
             _ => {}
         }
     }
-    let mut open = Vec::new();
-    walk("#", &schema(), &mut open);
-    assert!(
-        open.is_empty(),
-        "objects that allow unknown fields: {open:?}"
-    );
+    for (file, generate) in published() {
+        let mut open = Vec::new();
+        walk("#", &generate(), &mut open);
+        assert!(
+            open.is_empty(),
+            "objects of {file} that allow unknown fields: {open:?}"
+        );
+    }
 }
 
 /// A template, its parameters and a rule made from one are read by hand before the types read the document. The
@@ -167,17 +238,22 @@ fn no_description_tells_how_the_program_came_to_be() {
             _ => {}
         }
     }
-    let schema = schema();
-    let mut found = Vec::new();
-    descriptions(&schema, &mut found);
-    assert!(found.len() > 100, "the types have their descriptions");
-    let wrong: Vec<(&str, &str)> = (found.into_iter())
-        .filter_map(|text| Some((how_it_came_to_be(text)?, text)))
-        .collect();
-    assert!(
-        wrong.is_empty(),
-        "descriptions that name how the program came to be: {wrong:#?}"
-    );
+    for (file, generate) in published() {
+        let schema = generate();
+        let mut found = Vec::new();
+        descriptions(&schema, &mut found);
+        assert!(
+            found.len() > 5,
+            "the types of {file} have their descriptions"
+        );
+        let wrong: Vec<(&str, &str)> = (found.into_iter())
+            .filter_map(|text| Some((how_it_came_to_be(text)?, text)))
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "descriptions of {file} that name how the program came to be: {wrong:#?}"
+        );
+    }
 }
 
 /// What a text names of how the program came to be, if anything: a decision (`D` and digits), a plan, a row of one

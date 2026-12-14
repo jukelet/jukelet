@@ -12,6 +12,13 @@
 //! another, a field that needs another) is not in it, and neither are the values of behaviours and the settings of
 //! plugins, which the node knows only when it runs.
 //! `schemas/config.json` at the root of the repository is this function's output, and a test keeps it in step.
+//!
+//! [`layer_schema`] is made from it for one document of a layer, which may say part of an entity or remove one; it is
+//! in `schemas/` too.
+
+mod layer;
+
+pub use layer::layer_schema;
 
 use super::templates::parameter_types;
 use super::{
