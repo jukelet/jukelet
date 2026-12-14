@@ -1186,6 +1186,51 @@ fn a_token_keeps_a_few_listens_open_over_http() {
     drop(open);
 }
 
+/// A listen of nothing that may be watched is answered at once, as complete, without a stream, and holds no place among
+/// its token's: four listens that watch something are open beside it.
+#[test]
+fn a_listen_of_nothing_watched_is_answered_at_once() {
+    let server = serve_document(Box::leak(household_with_dad().into_boxed_str()));
+    let at = server.address();
+    let secret = token(at, "ada", json!(["read"]));
+    let tab = "jukelet://queries/playback.now-playing?output=browser%2Ftab";
+    let listen = |id: u64, uri: &str| {
+        modern(
+            id,
+            "subscriptions/listen",
+            json!({ "notifications": { "resourceSubscriptions": [uri] } }),
+        )
+    };
+    let wait = std::time::Duration::from_millis(500);
+    let mut idle = Vec::new();
+    for (id, uri) in [
+        (
+            1,
+            "jukelet://queries/playback.now-playing?output=nowhere%2Ftab",
+        ),
+        (2, "jukelet://queries/node.overview"),
+    ] {
+        let mut stream = open_listen(at, &secret, &listen(id, uri));
+        let (head, _) = events(&mut stream, wait);
+        assert!(head.contains("content-type: application/json"), "{head}");
+        let body: Value = serde_json::from_str(head.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(body["id"], id, "{body}");
+        assert_eq!(body["result"]["resultType"], "complete", "{body}");
+        idle.push(stream);
+    }
+    let mut open = Vec::new();
+    for id in 3..=6 {
+        let mut stream = open_listen(at, &secret, &listen(id, tab));
+        let (head, _) = events(&mut stream, wait);
+        assert!(
+            head.contains("content-type: text/event-stream"),
+            "{id}: {head}"
+        );
+        open.push(stream);
+    }
+    drop((idle, open));
+}
+
 /// What came on a listen's connection within `wait`: its head, once, and the messages of its events.
 fn events(stream: &mut std::net::TcpStream, wait: std::time::Duration) -> (String, Vec<Value>) {
     use std::io::Read;

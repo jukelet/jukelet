@@ -199,7 +199,20 @@ pub(super) async fn post(
         server.answer(&text)
     })
     .await;
+    let watches_nothing = |answer: &Value| {
+        (answer["params"]["notifications"]["resourceSubscriptions"].as_array())
+            .is_none_or(Vec::is_empty)
+    };
     match (served, changes) {
+        // A listen of nothing that may be watched, every resource refused or unknown, has nothing to tell: it is
+        // answered at once, as complete, without a stream, and its place among its token's is given back.
+        (Ok(Some(answer)), Some(_))
+            if answer["method"] == ACKNOWLEDGED && watches_nothing(&answer) =>
+        {
+            drop(slot);
+            let id = answer["params"]["_meta"][subscriptions::SUBSCRIPTION_ID].clone();
+            answered(StatusCode::OK, subscriptions::ended(&id))
+        }
         (Ok(Some(answer)), Some(changes)) if answer["method"] == ACKNOWLEDGED => {
             let id = answer["params"]["_meta"][subscriptions::SUBSCRIPTION_ID].clone();
             listen(
@@ -304,14 +317,14 @@ impl Drop for Slot {
 /// How often a listen's stream says it is still open while nothing changes, as MCP asks of a long stream.
 const KEEP_ALIVE: Duration = Duration::from_secs(25);
 
-/// The answer to a listen whose `acknowledgement` the server made: an event stream with it first, then a notice of
-/// each change of what a read of a resource it watches shows, and a comment every [`KEEP_ALIVE`]. The node's changes
-/// are read as the API's stream reads them; each that may change what an output watched plays, or which profiles the
-/// stations offer and so what a read of it names, is followed by a read of its resources under every guard of a read, and only a resource whose read shows other than before is told,
-/// never what changed: a change of a private profile's session that a read shows only as `private` is not told,
-/// beyond its state. The stream ends when the
-/// client closes it, as MCP's cancellation of a listen over HTTP is, and the node ends it with the listen's answer once
-/// the token it was opened with ends, is revoked or makes another caller, as the API's stream is closed then.
+/// The answer to a listen whose `acknowledgement` the server made: an event stream with it first, then a notice of each
+/// change of what a read of a resource it watches shows, and a comment every [`KEEP_ALIVE`]. The node's changes are
+/// read as the API's stream reads them; each that may change what an output watched plays, or which profiles the
+/// stations offer and so what a read of it names, is followed by a read of its resources under every guard of a read,
+/// and only a resource whose read shows other than before is told, never what changed: a change of a private profile's
+/// session that a read shows only as `private` is not told, beyond its state. The stream ends when the client closes
+/// it, as MCP's cancellation of a listen over HTTP is, and the node ends it with the listen's answer once the token it
+/// was opened with ends, is revoked or makes another caller, as the API's stream is closed then.
 fn listen(
     api: Api,
     caller: Caller,
