@@ -545,7 +545,8 @@ impl Withholding {
 
     /// Whether a step that takes the documents from `before` to `after` keeps what is withheld of either as it was:
     /// each entry left out and each value that reads `private`, with where it is written, and each element of a list
-    /// that holds such a value, wherever it stands in its list. Refused otherwise: as at a key in use where an entry
+    /// that holds such a value, wherever it stands in its list; and whether what was withheld before is withheld after,
+    /// as a profile the caller is told of that comes to have a hidden profile's screen would show it. Refused otherwise: as at a key in use where an entry
     /// would change, which tells the caller no more than that something it is not shown has that key; as a value that
     /// holds something the caller is not shown where a value or an element would. `origin` says where a path's value
     /// is written in each.
@@ -558,6 +559,14 @@ impl Withholding {
     ) -> Result<(), Error> {
         let (_, mut hidden) = self.shown(before);
         let (_, also) = self.shown(after);
+        // What was withheld stays withheld, as the same caller would be shown the documents after the step: a step
+        // that lets a profile the caller is told of see a hidden profile's screen, or no longer have a value read
+        // `private`, would show what it hides.
+        let stays = hidden
+            .entries
+            .iter()
+            .all(|entry| also.entries.contains(entry))
+            && hidden.values.iter().all(|path| also.values.contains(path));
         hidden.entries.extend(also.entries.iter().cloned());
         hidden.values.extend(also.values.iter().cloned());
         let lists: BTreeSet<Vec<String>> = (hidden.lists.keys().chain(also.lists.keys()))
@@ -604,6 +613,9 @@ impl Withholding {
             {
                 return Err(withheld_value());
             }
+        }
+        if !stays {
+            return Err(withheld_value());
         }
         Ok(())
     }
