@@ -71,6 +71,7 @@ fn playing() -> Playing {
             stream: None,
             owner: Some("mia".parse().unwrap()),
         }),
+        left_owner: None,
     }
 }
 
@@ -182,8 +183,18 @@ fn now_playing() {
         output: "living-room".parse().unwrap(),
         volume: None,
         now: None,
+        left_owner: None,
     };
     is_written_as(&silent, json!({ "output": "living-room", "now": null }));
+    // What the output let go of while it held it paused is named by its owner.
+    let left = Playing {
+        left_owner: Some("mia".parse().unwrap()),
+        ..silent
+    };
+    is_written_as(
+        &left,
+        json!({ "output": "living-room", "now": null, "left-owner": "mia" }),
+    );
 }
 
 #[test]

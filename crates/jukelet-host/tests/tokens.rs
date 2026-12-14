@@ -886,6 +886,20 @@ rules:
     );
     let pause = jukelet_api::playback::Pause { output: output() };
     assert_eq!(node.pause_playback(&either, &pause), Ok(()));
+    // The output lets go of Leo's paused session: nothing plays, and a going on plays it again for Leo, which Mia's
+    // token is refused too.
+    speaker.borrow_mut().tick();
+    node.pump();
+    speaker.borrow_mut().finish("tab").unwrap();
+    node.pump();
+    let now = NowPlaying { output: output() };
+    let playing = node.now_playing(&local, &now).unwrap();
+    assert_eq!(playing.now, None);
+    let resume = jukelet_api::playback::Resume { output: output() };
+    let refused = node.resume_playback(&mia, &resume).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("token-cannot-act"));
+    assert_eq!(node.now_playing(&local, &now).unwrap().now, None);
+    assert_eq!(node.resume_playback(&either, &resume), Ok(()));
 }
 
 /// The checks of a token's scene look at the scene's own steps, as those of its press look at what the press does:

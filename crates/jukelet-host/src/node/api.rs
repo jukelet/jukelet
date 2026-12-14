@@ -195,10 +195,19 @@ impl Node {
                 {
                     now.owner = Some(PRIVATE.parse().expect("`private` is a valid key"));
                 }
+                // So does the owner of what the output let go of while it held it paused, which a going on plays
+                // again for it.
+                let left_owner = (self.core.left_owner(&query.output))
+                    .filter(|_| now.is_none())
+                    .map(|owner| match self.hidden_from(caller, owner) {
+                        true => PRIVATE.parse().expect("`private` is a valid key"),
+                        false => owner.clone(),
+                    });
                 Ok(Playing {
                     output: query.output.clone(),
                     volume: self.core.volume(&query.output),
                     now,
+                    left_owner,
                 })
             }
             None => Err(Error {
@@ -411,9 +420,12 @@ impl Node {
         if active.is_some_and(|active| !crate::permissions::may_play_as(caller, &active)) {
             return Err(crate::permissions::token_cannot_press(&station));
         }
-        let owner = (self.core.session(output))
-            .filter(|_| on_session)
-            .map(|session| session.owner);
+        // What the output let go of while it held it paused is played again for its owner by a going on.
+        let owner = match self.core.session(output) {
+            Some(session) => Some(session.owner),
+            None => self.core.left_owner(output).cloned(),
+        }
+        .filter(|_| on_session);
         if owner.is_some_and(|owner| !crate::permissions::may_play_as(caller, &owner)) {
             // Not named: it may be a profile the token may not know of.
             return Err(Error {
@@ -3013,10 +3025,12 @@ impl Node {
             let before = self.published.get(&output).cloned().flatten();
             let volume_before = self.published_volumes.get(&output).copied().flatten();
             if now != before || volume != volume_before {
+                // What the output let go of is told in `playback.now-playing` alone.
                 let playing = Playing {
                     output,
                     volume,
                     now,
+                    left_owner: None,
                 };
                 self.changes
                     .push(stream::Event::PlaybackChanged { playing });

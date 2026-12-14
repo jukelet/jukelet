@@ -660,3 +660,103 @@ fn a_token_of_control_alone_is_refused_a_key_of_playback_by_the_node() {
     assert!(said.contains("token-cannot-act"), "{paused}");
     assert_eq!(state(), playing);
 }
+
+/// A going on is not asked over HTTP either where the output let go of a private profile's session while it held it
+/// paused: nothing plays there, but the going on would play the session again for its owner.
+#[test]
+fn no_going_on_brings_back_a_private_session_the_output_let_go_of_over_http() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let document = HOUSEHOLD.replacen(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  dad: { name: Dad, home: stories, visibility: private }\n",
+        1,
+    );
+    let document: &'static str = Box::leak(document.into_boxed_str());
+    // The output plays on with every tick of the node, and lets go of what it holds once the test says.
+    let let_go = Arc::new(AtomicBool::new(false));
+    let letting = let_go.clone();
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    let server = Server::start_with(Listen::at("127.0.0.1:0".parse().unwrap()), move |_media| {
+        let config = jukelet_host::config::parse(document, "home.yaml")
+            .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
+        let plugins = Simulators::default();
+        let mut node = Node::start(&config, &plugins, None)?;
+        node.use_users(users);
+        let tick = move |_: &mut Node| {
+            let output = plugins.output.borrow().clone().unwrap();
+            output.borrow_mut().tick();
+            if letting.swap(false, Ordering::SeqCst) {
+                output.borrow_mut().finish("tab").unwrap();
+            }
+        };
+        Ok((node, Box::new(tick) as Tick))
+    })
+    .expect("the server starts");
+    let at = server.address();
+    let headers = ["Content-Type: application/json"];
+    let command = |name: &str, body: Value| {
+        let reply = request(
+            at,
+            "POST",
+            &format!("/api/v1/commands/{name}"),
+            &headers,
+            &body.to_string(),
+        );
+        assert_eq!(
+            reply.status,
+            200,
+            "{name}: {}",
+            String::from_utf8_lossy(&reply.body)
+        );
+    };
+    let playing = || {
+        request(
+            at,
+            "GET",
+            "/api/v1/queries/playback.now-playing?output=browser/tab",
+            &headers,
+            "",
+        )
+        .json()
+    };
+    let until = |what: &dyn Fn(&Value) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let now = playing();
+            if what(&now) {
+                return now;
+            }
+            assert!(std::time::Instant::now() < deadline, "{now}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    // Dad plays the radio and pauses it, the output lets go of it, and the station goes back to the family.
+    command(
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "dad" }),
+    );
+    command("surface.press", json!({ "surface": "deck", "key": 1 }));
+    until(&|now| now["now"]["state"] == "playing");
+    command("playback.pause", json!({ "output": "browser/tab" }));
+    until(&|now| now["now"]["state"] == "paused");
+    let_go.store(true, Ordering::SeqCst);
+    let left = until(&|now| now["now"].is_null());
+    assert_eq!(left["left-owner"], "dad", "{left}");
+    command(
+        "station.switch-profile",
+        json!({ "station": "demo", "profile": "family" }),
+    );
+
+    let secret = token(at, "ada", json!(["read", "control"]));
+    let resume = json!({ "name": "playback_resume", "arguments": { "output": "browser/tab" } });
+    let resumed = call(at, &secret, modern(1, "tools/call", resume)).json();
+    assert_eq!(resumed["result"]["isError"], true, "{resumed}");
+    let said = resumed["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(said.contains("session of a private profile"), "{resumed}");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(playing()["now"].is_null(), "nothing plays again");
+}
