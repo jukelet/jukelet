@@ -15,6 +15,7 @@ use jukelet_api::rules::{Log, Outcome, RefusedBecause, RuleDid};
 use jukelet_api::search::Search;
 use jukelet_api::series::Finish;
 use jukelet_api::station::{Named, Profile, SwitchProfile};
+use jukelet_api::tree::ListTree;
 use jukelet_domain::id::ConfigKey;
 use jukelet_host::caller::{Caller, Role};
 use jukelet_host::clock::{Clock, WallClock};
@@ -145,6 +146,17 @@ fn explain(profile: Option<&str>) -> Explain {
     }
 }
 
+fn tree(profile: Option<&str>) -> ListTree {
+    ListTree {
+        tree: key("catalogue"),
+        node: None,
+        station: None,
+        profile: profile.map(key),
+        cursor: None,
+        limit: None,
+    }
+}
+
 fn search(profile: Option<&str>) -> Search {
     Search {
         source: key("catalogue"),
@@ -159,7 +171,7 @@ fn search(profile: Option<&str>) -> Search {
 
 /// While a private profile is active, a caller that may not see it is told that the station's profile is private, and
 /// not which: `station.profile` names it `private`, as does `playback.now-playing` for the owner of what it plays, and
-/// `behaviour.explain` and `source.search` that name no profile are refused without naming it. A caller that may see
+/// `behaviour.explain`, `source.search` and `tree.list` that name no profile are refused without naming it. A caller that may see
 /// it, as its owner, is answered about it as before.
 #[test]
 fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
@@ -221,6 +233,24 @@ fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
             (named.kind, named.reason.as_deref()),
             (unknown.kind, unknown.reason.as_deref())
         );
+        let refused = home.node.list_tree(&caller, &tree(None)).unwrap_err();
+        assert!(!refused.message.contains("dad"), "{}", refused.message);
+        assert_eq!(
+            reason(refused),
+            (ErrorKind::Permission, "private-profile".into())
+        );
+        let named = home
+            .node
+            .list_tree(&caller, &tree(Some("dad")))
+            .unwrap_err();
+        assert_eq!(named.reason.as_deref(), unknown.reason.as_deref());
+        assert_eq!(
+            home.node
+                .list_tree(&caller, &tree(Some("mia")))
+                .unwrap()
+                .profile,
+            key("mia")
+        );
         // A profile the station offers is answered as before.
         assert_eq!(
             home.node
@@ -253,6 +283,8 @@ fn the_active_private_profile_is_named_only_to_a_caller_that_may_see_it() {
         // The private profile searches as it acts on the station, which offers it not.
         let found = home.node.search(&caller, &search(None)).unwrap();
         assert_eq!(found.profile, key("dad"));
+        let listed = home.node.list_tree(&caller, &tree(None)).unwrap();
+        assert_eq!(listed.profile, key("dad"));
     }
 }
 

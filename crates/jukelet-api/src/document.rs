@@ -30,6 +30,7 @@ use crate::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile}
 use crate::stream::{Message, Subscribe};
 use crate::surface::{Press, Screen};
 use crate::token::{ListTokens, MakeToken, RevokeToken};
+use crate::tree::ListTree;
 use crate::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
 use crate::{Kind, Operation, Permission, VERSION};
 use alloc::format;
@@ -108,6 +109,7 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<Screen>(schemas),
         describe::<Users>(schemas),
         describe::<Search>(schemas),
+        describe::<ListTree>(schemas),
         describe::<Entries>(schemas),
         describe::<Favourites>(schemas),
         describe::<SetFavourite>(schemas),

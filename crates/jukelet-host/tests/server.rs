@@ -788,6 +788,43 @@ fn a_client_searches_a_source() {
     );
 }
 
+/// A node of a tree over HTTP: the query's fields are parameters of the address, and a mistake is answered as any
+/// other.
+#[test]
+fn a_client_lists_a_node_of_a_tree() {
+    let server = serve();
+    let at = server.address();
+    let listed = get(
+        at,
+        "/api/v1/queries/tree.list?tree=catalogue&node=sam&limit=5",
+    );
+    assert_eq!(listed.status, 200);
+    let page = listed.json();
+    assert_eq!(
+        (
+            &page["state"],
+            &page["tree"],
+            &page["node"],
+            &page["profile"]
+        ),
+        (
+            &json!("listed"),
+            &json!("catalogue"),
+            &json!("sam"),
+            &json!("family")
+        )
+    );
+    assert_eq!(
+        (&page["items"][0]["path"], &page["items"][0]["title"]),
+        (&json!("sam/1"), &json!("Wielki pożar"))
+    );
+    let wrong = get(at, "/api/v1/queries/tree.list?tree=catalogue&cursor=x");
+    assert_eq!(
+        (wrong.status, wrong.json()["reason"].as_str()),
+        (400, Some("malformed"))
+    );
+}
+
 /// The matrix of sources and outputs over HTTP (F-OUT-5): what a running node answers for the household of these
 /// tests is the file that the command line's test prints from, so the two are tested against each other.
 /// `config.schema` answers the schema of the configuration as this node reads it, whole or one section; a section a

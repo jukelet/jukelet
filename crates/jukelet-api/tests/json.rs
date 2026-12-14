@@ -1118,6 +1118,59 @@ fn a_search_of_a_source() {
 }
 
 #[test]
+fn a_node_of_a_tree() {
+    use jukelet_api::search::FoundItem;
+    use jukelet_api::tree::{ListTree, TreeNode, TreePage, TreeState};
+    assert_eq!((ListTree::NAME, ListTree::KIND), ("tree.list", Kind::Query));
+    is_written_as(
+        &ListTree {
+            tree: "music".parse().unwrap(),
+            node: Some("Stories/Sam".into()),
+            station: None,
+            profile: Some("mia".parse().unwrap()),
+            cursor: Some("50".into()),
+            limit: Some(10),
+        },
+        json!({ "tree": "music", "node": "Stories/Sam", "profile": "mia", "cursor": "50", "limit": 10 }),
+    );
+    let item = "itm_72x8ws9vs0ytzn5rbpe61m8ngr".parse().unwrap();
+    is_written_as(
+        &TreePage {
+            state: TreeState::Listed,
+            tree: "music".parse().unwrap(),
+            node: Some("Stories".into()),
+            station: "demo".parse().unwrap(),
+            profile: "mia".parse().unwrap(),
+            accounts: [("spotify".to_owned(), "kids".to_owned())].into(),
+            nodes: vec![TreeNode {
+                key: "Stories/Sam".into(),
+                name: "Sam".into(),
+            }],
+            items: vec![FoundItem {
+                item,
+                source: "music".parse().unwrap(),
+                path: "Stories/1.mp3".into(),
+                title: "One".into(),
+                subtitle: None,
+                item_type: Some("track".into()),
+                opens: false,
+                playable: true,
+                picture: None,
+                denied_by: None,
+                badge: None,
+            }],
+            kept: true,
+            next: Some("60".into()),
+        },
+        json!({ "state": "listed", "tree": "music", "node": "Stories", "station": "demo", "profile": "mia",
+                "accounts": { "spotify": "kids" }, "nodes": [ { "key": "Stories/Sam", "name": "Sam" } ],
+                "items": [ { "item": "itm_72x8ws9vs0ytzn5rbpe61m8ngr", "source": "music", "path": "Stories/1.mp3",
+                             "title": "One", "type": "track", "opens": false, "playable": true } ],
+                "kept": true, "next": "60" }),
+    );
+}
+
+#[test]
 fn the_audit_trail() {
     use jukelet_api::audit::{Audited, Edited, Entry, Log, Trail, Who};
     use jukelet_api::rules::Confidence;

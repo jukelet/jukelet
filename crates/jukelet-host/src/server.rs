@@ -78,6 +78,7 @@ use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchPr
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
 use jukelet_api::surface::{Press, Screen};
 use jukelet_api::token::{ListTokens, MakeToken, RevokeToken};
+use jukelet_api::tree::ListTree;
 use jukelet_api::user::{CreateUser, ListUsers, RemoveUser, SetPassword, SetRole};
 use jukelet_api::{Kind, Operation, VERSION};
 use serde::Serialize;
@@ -157,6 +158,7 @@ enum Call {
     RestartPlugin(RestartPlugin, oneshot::Sender<Result<(), Error>>),
     ClearStateReplaced(oneshot::Sender<Result<(), Error>>),
     Search(Search, oneshot::Sender<Result<serde_json::Value, Error>>),
+    ListTree(ListTree, oneshot::Sender<Result<serde_json::Value, Error>>),
     Favourites(
         Favourites,
         oneshot::Sender<Result<serde_json::Value, Error>>,
@@ -710,6 +712,9 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
             drop(answer.send(node.favourites(caller, &query).map(json)))
         }
         Call::Search(query, answer) => drop(answer.send(node.search(caller, &query).map(json))),
+        Call::ListTree(query, answer) => {
+            drop(answer.send(node.list_tree(caller, &query).map(json)))
+        }
         Call::StepBack(step, answer) => drop(answer.send(node.step_back_series(caller, &step))),
         Call::Restart(restart, answer) => drop(answer.send(node.restart_series(caller, &restart))),
         Call::Refresh(refresh, answer) => drop(answer.send(node.refresh_series(caller, &refresh))),
@@ -1451,6 +1456,10 @@ async fn query(
         },
         Search::NAME => match read::<Search>(&uri) {
             Ok(query) => answer(&api, caller, |reply| Call::Search(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        ListTree::NAME => match read::<ListTree>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::ListTree(query, reply)).await,
             Err(error) => Err(error),
         },
         Entries::NAME => match read::<Entries>(&uri) {

@@ -127,6 +127,7 @@ fn every_operation_has_its_path_and_its_method() {
             "token.list",
             "token.make",
             "token.revoke",
+            "tree.list",
             "user.create",
             "user.list",
             "user.remove",

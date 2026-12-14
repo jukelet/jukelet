@@ -63,6 +63,10 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
     ("station.mode", "which mode is active on a station"),
     ("station.profile", "which profile is active on a station"),
     ("surface.screen", "what a surface shows"),
+    (
+        "tree.list",
+        "a node of a tree, as a person can open one on the device",
+    ),
 ];
 
 /// The queries whose answers are the program's own texts, the same in every household, with nothing from a

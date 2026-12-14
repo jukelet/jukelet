@@ -280,6 +280,7 @@ of its own.
 | `token.list` | signed-in |
 | `token.make` | signed-in |
 | `token.revoke` | administer-or-self |
+| `tree.list` | signed-in |
 | `user.create` | administer |
 | `user.list` | administer |
 | `user.remove` | administer |

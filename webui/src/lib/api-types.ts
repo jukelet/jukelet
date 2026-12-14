@@ -1284,6 +1284,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/tree.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `tree.list`: what a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes first, then its entries, as the device's screen of the node lists them
+         * @description Who may call it: A signed-in caller of any role, a guest too.
+         */
+        get: operations["tree.list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/user.list": {
         parameters: {
             query?: never;
@@ -2400,6 +2420,53 @@ export interface components {
          *     the caller's user, or every user's for a caller that may administer the node.
          */
         ListTokens: Record<string, never>;
+        /**
+         * @description `tree.list`: what a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes
+         *     first, then its entries, as the device's screen of the node lists them. The tree is a source's, or one of the
+         *     configuration's `trees`; without `node`, its top, whose child nodes are the tree's roots. The profile is chosen as
+         *     for `source.search`: one the station offers, or the private profile active there (F-PRF-3). Each source is asked
+         *     with the account `core.account.<source>` names for the profile under the station's active mode.
+         *
+         *     What a device leaves out, the answer leaves out: child nodes that a rule `explore: deny` keeps from the profile,
+         *     and entries that `core.hidden` hides for it; the top of a tree the profile may explore only branches of lists
+         *     those branches. What a rule keeps from playing is listed, marked with the rule, as `source.search` marks it. A node
+         *     of a tree of the configuration lists its own child nodes and items, then the entries of the nodes of sources'
+         *     trees it lists `from`.
+         *
+         *     A source's tree is asked as the device asks it, within the source's requests a second (`requests-per-second`), and
+         *     the node keeps what was listed for a minute, so that each page and each query sent again goes on from there. While
+         *     a tree has not listed as far as the page asked for, the answer is `pending` and the same query is sent again a
+         *     moment later; a tree that has not answered after ten seconds is given up, and the page holds what came. Where a
+         *     tree has not answered or is out of reach, what the node's cache kept of the node is listed in its place, and
+         *     `kept` says so.
+         *
+         *     Refused with `validation` for a tree, a station, a profile or a node of a tree of the configuration that the node
+         *     does not have (`unknown-tree`, `no-such-station`, `no-such-profile`, `no-such-node`; a private profile the caller
+         *     may not see counts as one the node does not have), and for a `limit` of 0 or more than 100 or a cursor that is not
+         *     one (`malformed`); with `permission` when no profile is named and the station's active one is a private profile the
+         *     caller may not see (`private-profile`); with `restriction` when a rule `explore: deny` that binds the profile there
+         *     keeps it from the node (`explore-denied`, naming the rule); and with `unavailable` when the source is not running
+         *     (`unavailable`), has no tree (`not-supported`), needs the account to be signed in (`sign-in-needed`), is held back
+         *     for a wait its service asked for (`rate-limited`, with the seconds in the message), or lists nothing otherwise
+         *     (`failed`).
+         */
+        ListTree: {
+            /** @description Where to go on, as [`TreePage::next`] said; without it, the first page. */
+            cursor?: string | null;
+            /**
+             * Format: uint32
+             * @description How many child nodes and entries a page holds at most together, from 1 to 100; 50 without it.
+             */
+            limit?: number | null;
+            /** @description The key of the node in the tree; without it, the top of the tree. */
+            node?: string | null;
+            /** @description The profile that explores, one that can be chosen on the station; without it, the station's active profile. */
+            profile?: string | null;
+            /** @description The station whose rules and mode bind the exploration; without it, the node's first. */
+            station?: string | null;
+            /** @description The source whose tree is explored, or a tree of the configuration. */
+            tree: string;
+        };
         /** @description `user.list`: every user of the node, in the order of their names. */
         ListUsers: Record<string, never>;
         /**
@@ -3468,6 +3535,40 @@ export interface components {
             /** @constant */
             topic: "mode";
         };
+        /** @description A child node of a node of a tree. */
+        TreeNode: {
+            /** @description Its key in the tree. */
+            key: string;
+            /** @description Its name, as a device labels it. */
+            name: string;
+        };
+        /** @description A page of what a node of a tree holds. */
+        TreePage: {
+            /** @description The account each source was asked for, by the source's key; only sources with accounts. */
+            accounts?: {
+                [key: string]: string;
+            };
+            /** @description The entries on the page, after the child nodes, in the tree's order. Nothing while `pending`. */
+            items: components["schemas"]["FoundItem"][];
+            /**
+             * @description Whether some of what the node holds is listed as the node's cache kept it, for a tree that has not answered or
+             *     is out of reach.
+             */
+            kept?: boolean;
+            /** @description The cursor of the next page; nothing after the last, and while `pending`. */
+            next?: string | null;
+            node?: string | null;
+            /**
+             * @description The child nodes on the page, in the tree's order; each opens as `node` of the same tree, and a placement
+             *     opens it with `explore: <tree>/<key>`. Nothing while `pending`.
+             */
+            nodes: components["schemas"]["TreeNode"][];
+            profile: string;
+            state: components["schemas"]["TreeState"];
+            station: string;
+            tree: string;
+        };
+        TreeState: "pending" | "listed";
         /** @description Items of a source that an output does not play for one reason. */
         Unplayable: {
             because: components["schemas"]["NotPlayableBecause"];
@@ -6709,6 +6810,60 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TokenList"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "tree.list": {
+        parameters: {
+            query: {
+                cursor?: string | null;
+                limit?: number | null;
+                node?: string | null;
+                profile?: string | null;
+                station?: string | null;
+                tree: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TreePage"];
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
