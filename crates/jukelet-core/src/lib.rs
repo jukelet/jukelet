@@ -3574,10 +3574,11 @@ impl Core {
     }
 
     /// What a press with `gesture` on the key `key` of `surface` would reach now, as one value: where the surface is
-    /// and the cell it shows at the key, the key's placement and item, its words as drawn, and what the press and the
-    /// rules it sets off reach ([`press_reaches`](Self::press_reaches)). Two values are equal only where the press
+    /// and the cell it shows at the key, the key's placement and item, what the key is set up as, and what the press and
+    /// the rules it sets off reach ([`press_reaches`](Self::press_reaches)). Two values are equal only where the press
     /// would reach the same at both moments, so that a host that keeps a press to be made later makes it only if it
-    /// still reaches what it reached when it was kept. None for a surface no station has.
+    /// still reaches what it reached when it was kept. What the key shows is left out: a widget's key shows what plays
+    /// or the active profile, which changes while the key does the same. None for a surface no station has.
     pub fn press_target(&self, surface: SurfaceId, key: usize, gesture: Gesture) -> Option<String> {
         let s = (self.surfaces.get(&surface)).and_then(|station| self.station(station))?;
         let navigation = &self.stations[s].navigation;
@@ -3585,7 +3586,7 @@ impl Core {
             "{:?} {:?} {:?} {:?}",
             navigation.shown_at(surface, key),
             navigation.place(surface, key),
-            navigation.tile_name(surface, key),
+            navigation.set_up_as(surface, key),
             self.press_reaches(surface, key, gesture),
         ))
     }

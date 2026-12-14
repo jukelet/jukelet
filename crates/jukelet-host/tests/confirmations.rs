@@ -53,6 +53,11 @@ rules:
 /// The node of [`WITH_A_MODE`] that has every caller sign in or carry a token, as one of the local network must, by
 /// `clock`. Its users are ada, an administrator, and bob, a member.
 fn serve(clock: AccessClock) -> Server {
+    serve_household(WITH_A_MODE.to_owned(), clock)
+}
+
+/// The node of `household`, as [`serve`] serves [`WITH_A_MODE`].
+fn serve_household(household: String, clock: AccessClock) -> Server {
     let users = Users::in_memory();
     users.create_first("ada", "made-up password").unwrap();
     users
@@ -64,7 +69,7 @@ fn serve(clock: AccessClock) -> Server {
         ..Listen::at("127.0.0.1:0".parse().unwrap())
     };
     Server::start_with(listen, move |_media| {
-        let config = jukelet_host::config::parse(WITH_A_MODE, "home.yaml")
+        let config = jukelet_host::config::parse(&household, "home.yaml")
             .map_err(|problems| problems.iter().map(ToString::to_string).collect::<Vec<_>>())?;
         let mut node = Node::start(&config, &Simulators::default(), None)?;
         node.use_users(users);
@@ -411,6 +416,74 @@ fn an_approved_press_is_made_only_while_its_key_reaches_the_same() {
     let told = confirmation(at, &assistant, &id).unwrap();
     assert_eq!(told["state"], "failed");
     assert_eq!(told["error"]["reason"], "changed");
+}
+
+/// A press on a key that shows what plays is made once approved though what plays changed while it waited: the key
+/// shows another title, and does what it did.
+#[test]
+fn an_approved_press_on_a_key_that_shows_what_plays_is_made_after_the_title_changed() {
+    let household = WITH_A_MODE
+        .replacen(
+            "      calm: { order: 10,",
+            "      playing: { order: 5, widget: now-playing, label: Cisza }\n      \
+             radio: { order: 15, item: { source: catalogue, path: trojka }, label: Radio }\n      calm: { order: 10,",
+            1,
+        )
+        .replacen("when: { press: stories/calm }", "when: { press: stories/playing }", 1);
+    let server = serve_household(household, AccessClock::system());
+    let at = server.address();
+    let ada = signed_in(at, "ada");
+    let assistant = bearer(&token(at, &ada, "assistant", json!(["read", "control"])));
+    let surface = query(at, &ada, "node.overview").json()["surfaces"][0]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let screen = format!("surface.screen?surface={surface}");
+    let shown = |label: &Value| {
+        (0..100)
+            .map(|_| {
+                let now = query(at, &ada, &screen).json()["keys"][0]["label"].clone();
+                if now == *label {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                now
+            })
+            .find(|now| now != label)
+    };
+    // The person plays on the deck: calm at key 1, the radio at key 2.
+    let play = |key: u32| {
+        let pressed = command(
+            at,
+            &ada,
+            "surface.press",
+            json!({ "surface": surface, "key": key }),
+        );
+        assert_eq!(
+            pressed.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&pressed.body)
+        );
+    };
+
+    play(1);
+    let first = shown(&json!("Cisza")).expect("the key shows what plays");
+    let id = waiting(&command(
+        at,
+        &assistant,
+        "surface.press",
+        json!({ "surface": surface, "key": 0 }),
+    ));
+    play(2);
+    assert!(shown(&first).is_some(), "the key shows the other title");
+    let approved = command(at, &ada, "confirmation.approve", json!({ "id": id }));
+    assert_eq!(
+        approved.json()["state"],
+        "done",
+        "{}",
+        String::from_utf8_lossy(&approved.body)
+    );
+    assert_eq!(active_mode(at, &ada)["key"], "evening");
 }
 
 /// S-24: a call nobody answers ends after a quarter of an hour, and is then not made.
