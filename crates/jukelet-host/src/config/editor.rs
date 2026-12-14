@@ -608,7 +608,12 @@ impl Editor {
         let journal = self.journal();
         let left = kept && journal.last().ok().flatten().as_ref() == Some(&texts);
         let step = match left {
-            true => self.steps()?.last().map(|step| step.id.clone()),
+            // The journal's newest step left `last/`: those remembered from while the history was off are older.
+            true => (journal.entries().map_err(|error| self.not_kept(&error))?)
+                .into_iter()
+                .filter(|entry| entry.done)
+                .map(|entry| entry.id)
+                .max(),
             false => None,
         };
         Ok(Current {

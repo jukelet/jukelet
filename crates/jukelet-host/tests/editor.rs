@@ -1039,3 +1039,27 @@ fn the_configuration_is_read_with_its_origins_and_without_what_grants_access() {
     let shown = node.config_get(&token, &Get::default()).unwrap();
     assert_eq!(shown.configuration.keys().collect::<Vec<_>>(), ["screens"]);
 }
+
+/// The step `config.get` names is the journal's newest, also where steps remembered from while the history was off
+/// come after it in the history's list.
+#[test]
+fn the_step_that_left_the_documents_is_the_journal_s_newest() {
+    let household = format!(
+        "{}household: {{ configuration-history: false }}\n",
+        written()
+    );
+    let mut home = running("get-step", &household);
+    home.change(&[set(&RADIO, json!("Trójka"))]).unwrap();
+    home.change(&[set(&["household", "configuration-history"], json!(true))])
+        .unwrap();
+    let kept = home.editor.journal().entries().unwrap();
+    let switched_on = kept.last().unwrap().id.clone();
+    let current = home.editor.current(true).unwrap();
+    assert_eq!(current.step, Some(switched_on));
+    // The step made while the history was off is still listed after it.
+    assert_eq!(home.kinds().last(), Some(&StepKind::Change));
+    assert_ne!(
+        home.steps().last().map(|step| step.id.clone()),
+        current.step
+    );
+}
