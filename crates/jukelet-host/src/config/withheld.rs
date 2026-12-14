@@ -57,59 +57,90 @@ pub fn withhold(
     hidden: &BTreeSet<String>,
     withheld: &mut Vec<Vec<String>>,
 ) {
-    let mut path = Vec::new();
+    let mut walk = Walk {
+        path: Vec::new(),
+        hidden,
+        withheld,
+    };
     for (key, value) in document.iter_mut() {
-        path.push(key.clone());
-        walk(value, &mut path, false, hidden, withheld);
-        path.pop();
+        walk.path.push(key.clone());
+        walk.value(value, Within::default());
+        walk.path.pop();
     }
 }
 
-fn walk(
-    value: &mut Value,
-    path: &mut Vec<String>,
+/// What a value is within, as far as the rules need it.
+#[derive(Debug, Clone, Default)]
+struct Within {
+    /// Under a member named as what grants access.
     secret: bool,
-    hidden: &BTreeSet<String>,
-    withheld: &mut Vec<Vec<String>>,
-) {
-    if names_a_secret(value) {
-        return;
+    /// The path of the outermost list it is in: a list is one value to `config.change` and to the origins, so what
+    /// is withheld in it is said of the list.
+    list: Option<Vec<String>>,
+}
+
+struct Walk<'a> {
+    path: Vec<String>,
+    hidden: &'a BTreeSet<String>,
+    withheld: &'a mut Vec<Vec<String>>,
+}
+
+impl Walk<'_> {
+    fn withhold(&mut self, within: &Within) {
+        let path = within.list.clone().unwrap_or_else(|| self.path.clone());
+        if !self.withheld.contains(&path) {
+            self.withheld.push(path);
+        }
     }
-    let header = matches!(path.as_slice(), [requests, _, headers, _]
-        if requests == "http-requests" && headers == "headers");
-    match value {
-        Value::Object(map) => {
-            for (key, value) in map.iter_mut() {
-                let below = secret || credential(key);
-                path.push(key.clone());
-                walk(value, path, below, hidden, withheld);
-                path.pop();
+
+    fn value(&mut self, value: &mut Value, within: Within) {
+        if names_a_secret(value) {
+            return;
+        }
+        let header = matches!(self.path.as_slice(), [requests, _, headers, _]
+            if requests == "http-requests" && headers == "headers");
+        match value {
+            Value::Object(map) => {
+                for (key, value) in map.iter_mut() {
+                    let below = Within {
+                        secret: within.secret || credential(key),
+                        list: within.list.clone(),
+                    };
+                    self.path.push(key.clone());
+                    self.value(value, below);
+                    self.path.pop();
+                }
             }
-        }
-        Value::Array(values) => {
-            for (index, value) in values.iter_mut().enumerate() {
-                path.push(index.to_string());
-                walk(value, path, secret, hidden, withheld);
-                path.pop();
+            Value::Array(values) => {
+                let list = within.list.clone().or_else(|| Some(self.path.clone()));
+                for (index, value) in values.iter_mut().enumerate() {
+                    let below = Within {
+                        list: list.clone(),
+                        ..within.clone()
+                    };
+                    self.path.push(index.to_string());
+                    self.value(value, below);
+                    self.path.pop();
+                }
             }
-        }
-        // Whether something is on grants nothing.
-        Value::Null | Value::Bool(_) => {}
-        Value::String(_) | Value::Number(_) if secret || header => {
-            *value = Value::String(SECRET.into());
-            withheld.push(path.clone());
-        }
-        Value::String(text) => {
-            let shown = match hidden.contains(text.as_str()) {
-                true => PRIVATE.to_owned(),
-                false => log::text(text),
-            };
-            if shown != *text {
-                *text = shown;
-                withheld.push(path.clone());
+            // Whether something is on grants nothing.
+            Value::Null | Value::Bool(_) => {}
+            Value::String(_) | Value::Number(_) if within.secret || header => {
+                *value = Value::String(SECRET.into());
+                self.withhold(&within);
             }
+            Value::String(text) => {
+                let shown = match self.hidden.contains(text.as_str()) {
+                    true => PRIVATE.to_owned(),
+                    false => log::text(text),
+                };
+                if shown != *text {
+                    *text = shown;
+                    self.withhold(&within);
+                }
+            }
+            Value::Number(_) => {}
         }
-        Value::Number(_) => {}
     }
 }
 
@@ -192,8 +223,8 @@ mod tests {
                 "integrations.mqtt.settings.broker",
                 "integrations.mqtt.settings.password",
                 "outputs.kitchen.settings.api_token",
-                "outputs.kitchen.settings.tokens.0",
-                "outputs.kitchen.settings.tokens.1",
+                // A list is one value, as `config.change` edits it.
+                "outputs.kitchen.settings.tokens",
             ]
         );
     }
@@ -207,6 +238,16 @@ mod tests {
         assert_eq!(shown["rules"]["quiet"]["if"]["profile"], PRIVATE);
         assert_eq!(shown["rules"]["loud"]["if"]["profile"], "sam");
         assert_eq!(paths, ["rules.quiet.if.profile"]);
+        // In a list, the list is what is said to be withheld, once, as an editor writes it whole.
+        let (shown, paths) = withheld(
+            json!({ "stations": { "hall": { "selectable-profiles": ["sam", "ola", "ola"] } } }),
+            &["ola"],
+        );
+        assert_eq!(
+            shown["stations"]["hall"]["selectable-profiles"],
+            json!(["sam", PRIVATE, PRIVATE])
+        );
+        assert_eq!(paths, ["stations.hall.selectable-profiles"]);
     }
 
     #[test]
