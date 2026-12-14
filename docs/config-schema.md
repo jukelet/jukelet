@@ -2519,7 +2519,8 @@ rules:
   `when: { inactivity: <after> }` with `playback.stop` and its `fade`, which stops once nobody has pressed for that
   long while something plays; a stop at a time of day is a rule with `when: { time }`.
 - A sleep timer counts the time since someone was at the station's devices. A call of the API that acts on what plays
-  there (`playback.set-volume`, `scene.run`, `surface.press`) is no press: it does not start a `last-press` timer
+  there (`playback.set-volume`, `playback.play`, `playback.pause`, `playback.resume`, `playback.next`,
+  `playback.previous`, `scene.run`, `surface.press`) is no press: it does not start a `last-press` timer
   again, nor the count of a `when: { inactivity }`. It ends a fade that a press would end, since whoever called wants
   what plays now. If the fade was the stop of a sleep timer, that one counts again from the call: the rule of
   inactivity alone, the station's other rules of inactivity counting on, or the `last-press` timer, started again for

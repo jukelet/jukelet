@@ -127,7 +127,9 @@ one of its steps starts and that runs out, are not held to the token: they are t
 whoever pressed or ran the scene. So a token runs a scene that only starts a timer, and the rule that the timer sets off
 may send a request that no key sends or start a mode. A token's `playback.stop` and `playback.set-volume` are not held
 to the profile active on the station, as they play nothing into a history; its volume key and a scene that only sets the
-volume are, as every press and scene of a token is.
+volume are, as every press and scene of a token is. A token's `playback.play`, `playback.pause`, `playback.resume`,
+`playback.next` and `playback.previous` are held as its press on the station's key is: refused while a profile it may
+not act as is active on the station of the output (`token-cannot-act`).
 
 A call with a token is refused (`confirmation-needed`) for what a person confirms first, until the node can ask for a
 confirmation: `user.*` but `user.list`, `token.make`, `token.revoke`, `account.sign-in.*`, `account.sign-out`,
@@ -237,7 +239,12 @@ of its own.
 | `node.clear-state-replaced` | administer |
 | `node.compatibility` | signed-in |
 | `node.overview` | signed-in |
+| `playback.next` | control-playback |
 | `playback.now-playing` | signed-in |
+| `playback.pause` | control-playback |
+| `playback.play` | control-playback |
+| `playback.previous` | control-playback |
+| `playback.resume` | control-playback |
 | `playback.set-volume` | control-playback |
 | `playback.stop` | control-playback |
 | `plugin.restart` | administer |

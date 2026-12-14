@@ -65,7 +65,9 @@ use jukelet_api::config::{
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
-use jukelet_api::playback::{NowPlaying, SetVolume, Stop, VolumeSet};
+use jukelet_api::playback::{
+    Next as NextEntry, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop, VolumeSet,
+};
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
@@ -136,6 +138,11 @@ enum Call {
     Press(Press, oneshot::Sender<Result<(), Error>>),
     Stop(Stop, oneshot::Sender<Result<(), Error>>),
     SetVolume(SetVolume, oneshot::Sender<Result<VolumeSet, Error>>),
+    Play(Play, oneshot::Sender<Result<(), Error>>),
+    Pause(Pause, oneshot::Sender<Result<(), Error>>),
+    Resume(Resume, oneshot::Sender<Result<(), Error>>),
+    Next(NextEntry, oneshot::Sender<Result<(), Error>>),
+    Previous(Previous, oneshot::Sender<Result<(), Error>>),
     RunScene(
         jukelet_api::rules::RunScene,
         oneshot::Sender<Result<(), Error>>,
@@ -683,6 +690,13 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::Press(press, answer) => drop(answer.send(node.press(caller, &press))),
         Call::Stop(stop, answer) => drop(answer.send(node.stop(caller, &stop))),
         Call::SetVolume(set, answer) => drop(answer.send(node.set_output_volume(caller, &set))),
+        Call::Play(play, answer) => drop(answer.send(node.play_item(caller, &play))),
+        Call::Pause(pause, answer) => drop(answer.send(node.pause_playback(caller, &pause))),
+        Call::Resume(resume, answer) => drop(answer.send(node.resume_playback(caller, &resume))),
+        Call::Next(next, answer) => drop(answer.send(node.next_entry(caller, &next))),
+        Call::Previous(previous, answer) => {
+            drop(answer.send(node.previous_entry(caller, &previous)))
+        }
         Call::RunScene(run, answer) => drop(answer.send(node.run_scene(caller, &run))),
         Call::Finish(finish, answer) => drop(answer.send(node.finish_progress(caller, &finish))),
         Call::SetFavourite(set, answer) => drop(answer.send(node.set_favourite(caller, &set))),
@@ -1134,6 +1148,41 @@ async fn command(
         },
         Stop::NAME => match serde_json::from_slice::<Stop>(&body) {
             Ok(stop) => answer(&api, caller, |reply| Call::Stop(stop, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        Play::NAME => match serde_json::from_slice::<Play>(&body) {
+            Ok(play) => answer(&api, caller, |reply| Call::Play(play, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        Pause::NAME => match serde_json::from_slice::<Pause>(&body) {
+            Ok(pause) => answer(&api, caller, |reply| Call::Pause(pause, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        Resume::NAME => match serde_json::from_slice::<Resume>(&body) {
+            Ok(resume) => answer(&api, caller, |reply| Call::Resume(resume, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        NextEntry::NAME => match serde_json::from_slice::<NextEntry>(&body) {
+            Ok(next) => answer(&api, caller, |reply| Call::Next(next, reply))
+                .await
+                .map(json)
+                .into_response_or_error(),
+            Err(error) => failure(ErrorKind::Validation, "malformed", &error.to_string()),
+        },
+        Previous::NAME => match serde_json::from_slice::<Previous>(&body) {
+            Ok(previous) => answer(&api, caller, |reply| Call::Previous(previous, reply))
                 .await
                 .map(json)
                 .into_response_or_error(),

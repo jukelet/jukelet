@@ -264,6 +264,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/commands/playback.next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `playback.next`: the next entry of the list what plays on an output came from, as the station's key of next does: for the session's owner, from where `core.resume` says, past the entries the output does not play
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
+        post: operations["playback.next"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/playback.pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `playback.pause`: pause what plays on an output, Jukelet's or what someone else plays there, as the key of play and pause of the station on the output does; a pause always works
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
+        post: operations["playback.pause"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/playback.play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `playback.play`: play an item on an output as a key of the station that plays on it would: for the station's active profile, which `station.profile` names, into whose history and counts it goes, checked as that key's press is, by the profile's rules and limits, the sign-in of its account, and an account that streams elsewhere
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
+        post: operations["playback.play"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/playback.previous": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `playback.previous`: the entry before in the list what plays on an output came from, as the station's key of previous does: once an item has played 5 seconds, or at the first entry, it plays again from its start
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
+        post: operations["playback.previous"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/commands/playback.resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `playback.resume`: go on with what is paused on an output, Jukelet's or someone else's, as the key of play and pause of the station on the output does, checked as that key's press is for the station's active profile: a rule that denies the item, or everything, now refuses it (`restriction`, `restricted`, naming the rule), and so do the sign-in and an account that streams elsewhere
+         * @description Who may call it: A caller that may control playback: an administrator or a member.
+         */
+        post: operations["playback.resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/commands/playback.set-volume": {
         parameters: {
             query?: never;
@@ -2387,6 +2487,17 @@ export interface components {
             key: string;
             name: string;
         };
+        /**
+         * @description `playback.next`: the next entry of the list what plays on an output came from, as the station's key of next does:
+         *     for the session's owner, from where `core.resume` says, past the entries the output does not play. Refused with
+         *     `conflict` and `nothing-to-skip` where what plays came from no list, as an item played by `playback.play`, or is
+         *     its last entry; with `restriction` where a rule of the station's active profile denies the entry; with
+         *     `no-such-output` and `no-station` as `playback.play` is. An entry the node does not know yet is asked of its source
+         *     first: the answer comes before it plays.
+         */
+        Next: {
+            output: string;
+        };
         /** @description Why an output does not play an item (ADR 0015). */
         NotPlayableBecause: "service-not-supported" | "encoding-not-supported" | "no-accepted-form";
         /** @description One thing to know about an account of a source. */
@@ -2486,6 +2597,17 @@ export interface components {
         Overrides: Record<string, never>;
         /** @description `node.overview`: the surfaces and outputs of the node, for a client that does not know their names yet. */
         Overview: Record<string, never>;
+        /**
+         * @description `playback.pause`: pause what plays on an output, Jukelet's or what someone else plays there, as the key of play and
+         *     pause of the station on the output does; a pause always works. Succeeds and changes nothing where it is paused
+         *     already. The answer comes once the output was asked; whether it paused is told in `playback.now-playing` and in the
+         *     stream. Refused with `conflict` and `nothing-to-pause` where nothing plays or is paused, while what was asked for
+         *     still starts, while an announcement plays over it, and while the output has not answered the last press of play
+         *     and pause; with `no-such-output` and `no-station` as `playback.play` is.
+         */
+        Pause: {
+            output: string;
+        };
         /** @description Where a value of the configuration is written. */
         Place: {
             /** Format: uint64 */
@@ -2499,6 +2621,27 @@ export interface components {
              * @description The line and the column in the document, counted from 1, where they are known.
              */
             line?: number | null;
+        };
+        /**
+         * @description `playback.play`: play an item on an output as a key of the station that plays on it would: for the station's active
+         *     profile, which `station.profile` names, into whose history and counts it goes, checked as that key's press is, by
+         *     the profile's rules and limits, the sign-in of its account, and an account that streams elsewhere. It starts where
+         *     that profile left it, as `core.resume` says, and plays alone, without the entries of a list after it. To play for
+         *     another profile, switch the station to it first. The item is one a key of the station stands for now, as its
+         *     active profile sees the screens (its own and those it opens: a screen's placements, and the entries of a list or a
+         *     series a surface of the station shows); any other is refused with `not-playable` and `unknown-item`, as one the
+         *     household does not have, also one the profile does not see. As a call, it ends a fade a press would end, and a sleep
+         *     timer counts on, as for `playback.set-volume`; a refused call changes nothing. What the output reports is told in
+         *     `playback.now-playing` and in the stream.
+         *
+         *     Refused with `unavailable` and `no-such-output` for an output that is not attached, `validation` and `no-station`
+         *     for one on which no station plays, `restriction` and `restricted` (naming the rule) where a rule denies the item,
+         *     `unavailable` with `offline`, `authorisation-needed` or `account-busy` where its source cannot play it now, and
+         *     `not-playable` where the output cannot play it.
+         */
+        Play: {
+            item: string;
+            output: string;
         };
         /**
          * @description The playback of an output. Only what Jukelet started is reported: a speaker that someone started from a
@@ -2544,6 +2687,14 @@ export interface components {
              */
             key: number;
             surface: string;
+        };
+        /**
+         * @description `playback.previous`: the entry before in the list what plays on an output came from, as the station's key of
+         *     previous does: once an item has played 5 seconds, or at the first entry, it plays again from its start. Refused
+         *     as `playback.next` is.
+         */
+        Previous: {
+            output: string;
         };
         /**
          * @description `station.profile`: which profile is active on a station, and which can be chosen there. A private profile active on
@@ -2639,6 +2790,19 @@ export interface components {
         } | {
             /** @constant */
             command: "resume";
+            output: string;
+        };
+        /**
+         * @description `playback.resume`: go on with what is paused on an output, Jukelet's or someone else's, as the key of play and
+         *     pause of the station on the output does, checked as that key's press is for the station's active profile: a rule
+         *     that denies the item, or everything, now refuses it (`restriction`, `restricted`, naming the rule), and so do the
+         *     sign-in and an account that streams elsewhere. What the output let go of while it was paused plays again from where
+         *     it was left. It never plays again what ended, whatever the key's `replay` says. Succeeds and changes nothing where
+         *     it plays already. Refused with `conflict` and `nothing-to-resume` where nothing is paused, while an announcement
+         *     plays over it, and while the output has not answered the last press of play and pause; with `no-such-output` and
+         *     `no-station` as `playback.play` is.
+         */
+        Resume: {
             output: string;
         };
         /**
@@ -3962,6 +4126,261 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ClearStateReplaced"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "playback.next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Next"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "playback.pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Pause"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "playback.play": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Play"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "playback.previous": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Previous"];
+            };
+        };
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": null;
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "playback.resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Resume"];
             };
         };
         responses: {

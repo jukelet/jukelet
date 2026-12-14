@@ -94,6 +94,13 @@ fn table(name: &str) -> &'static str {
         // What a key of the station does: a guest, who has no grant to control playback, uses the device itself. A
         // token's volume is held to the ceiling, as a key's is, and its scene as its press is, before any step runs.
         "playback.set-volume" | "scene.run" => "yyypay y",
+        // The keys of playback, and an item a key stands for, each as the station's key does it and as a token's press
+        // is held, to the station's active profile.
+        "playback.play"
+        | "playback.pause"
+        | "playback.resume"
+        | "playback.next"
+        | "playback.previous" => "yyypay y",
         // Favourites are read by whoever may mark them: the profile the call names is checked once it is read.
         "favourite.set" | "profile.favourites" => "yyypay y",
         "series.refresh" => "yyypap y",
@@ -318,6 +325,10 @@ fn example(name: &str) -> Value {
         "favourite.set" => json!({ "profile": "family", "item": item, "favourite": true }),
         "playback.now-playing" | "playback.stop" => json!({ "output": "browser/tab" }),
         "playback.set-volume" => json!({ "output": "browser/tab", "percent": 30 }),
+        "playback.play" => json!({ "output": "browser/tab", "item": item }),
+        "playback.pause" | "playback.resume" | "playback.next" | "playback.previous" => {
+            json!({ "output": "browser/tab" })
+        }
         "scene.run" => json!({ "station": "demo", "scene": "evening" }),
         "profile.favourites" | "history.list" | "history.delete" => json!({ "profile": "family" }),
         "progress.finish" => json!({ "profile": "family", "item": item }),
@@ -384,6 +395,11 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "playback.stop" => done(node.stop(caller, &given(name))),
         "plugin.restart" => done(node.restart_plugin(caller, &given(name))),
         "playback.set-volume" => done(node.set_output_volume(caller, &given(name))),
+        "playback.play" => done(node.play_item(caller, &given(name))),
+        "playback.pause" => done(node.pause_playback(caller, &given(name))),
+        "playback.resume" => done(node.resume_playback(caller, &given(name))),
+        "playback.next" => done(node.next_entry(caller, &given(name))),
+        "playback.previous" => done(node.previous_entry(caller, &given(name))),
         "scene.run" => done(node.run_scene(caller, &given(name))),
         "profile.favourites" => done(node.favourites(caller, &given(name))),
         "history.list" => done(node.history_list(caller, &given(name))),

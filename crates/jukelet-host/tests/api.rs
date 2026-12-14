@@ -5,7 +5,10 @@ mod common;
 use common::*;
 use jukelet_api::error::ErrorKind;
 use jukelet_api::node::Described;
-use jukelet_api::playback::{Now, NowPlaying, Playing, SetVolume, State, Stop, VolumeSet};
+use jukelet_api::playback::{
+    Next, Now, NowPlaying, Pause, Play, Playing, Previous, Resume, SetVolume, State, Stop,
+    VolumeSet,
+};
 use jukelet_api::rules::RunScene;
 use jukelet_api::stream::Event;
 use jukelet_api::surface::{Gesture, Live, Press, Screen, Shown};
@@ -397,6 +400,89 @@ fn a_client_sets_the_volume_within_the_ceiling() {
     assert_eq!(
         refused(&mut home, "kitchen/tab", 20),
         (ErrorKind::Validation, "no-station".into())
+    );
+}
+
+/// A client plays an item a key of the station stands for, pauses it and goes on with it, as the station's keys would;
+/// what is refused says why, and a refused call changes nothing.
+#[test]
+fn a_client_plays_pauses_and_goes_on_as_the_station_s_keys_would() {
+    let mut home = household(HOUSEHOLD);
+    home.node.take_changes();
+    let tab = || key("browser/tab");
+    let refused = |answer: Result<(), jukelet_api::error::Error>| {
+        let error = answer.unwrap_err();
+        (error.kind, error.reason.unwrap_or_default())
+    };
+    // Nothing plays: nothing to pause or go on with, and no list to skip through.
+    let pause = Pause { output: tab() };
+    let resume = Resume { output: tab() };
+    assert_eq!(
+        refused(home.node.pause_playback(&Caller::local(), &pause)),
+        (ErrorKind::Conflict, "nothing-to-pause".into())
+    );
+    assert_eq!(
+        refused(home.node.resume_playback(&Caller::local(), &resume)),
+        (ErrorKind::Conflict, "nothing-to-resume".into())
+    );
+
+    let play = |external: &str| Play {
+        output: tab(),
+        item: item(external),
+    };
+    assert_eq!(
+        home.node.play_item(&Caller::local(), &play("trojka")),
+        Ok(())
+    );
+    assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Starting));
+    // The device shows it as a press there would.
+    assert_eq!(screen(&home).keys[1].live, Live::Starting);
+    home.tick();
+    home.tick();
+    assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Playing));
+
+    // A pause, then another, which changes nothing; going on, then again.
+    assert_eq!(home.node.pause_playback(&Caller::local(), &pause), Ok(()));
+    home.tick();
+    assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Paused));
+    assert_eq!(home.node.pause_playback(&Caller::local(), &pause), Ok(()));
+    assert_eq!(home.node.resume_playback(&Caller::local(), &resume), Ok(()));
+    home.tick();
+    assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Playing));
+    assert_eq!(home.node.resume_playback(&Caller::local(), &resume), Ok(()));
+
+    // The radio came from no list: there is no next or previous, and what plays goes on.
+    for answer in [
+        home.node
+            .next_entry(&Caller::local(), &Next { output: tab() }),
+        home.node
+            .previous_entry(&Caller::local(), &Previous { output: tab() }),
+    ] {
+        assert_eq!(
+            refused(answer),
+            (ErrorKind::Conflict, "nothing-to-skip".into())
+        );
+    }
+    // An item no key of the station stands for is refused as one the household does not have, and so is one the
+    // source no longer has; what plays goes on.
+    for external in ["elsewhere", "deleted"] {
+        let (kind, reason) = refused(home.node.play_item(&Caller::local(), &play(external)));
+        assert_eq!(
+            (kind, reason.as_str()),
+            (ErrorKind::NotPlayable, "unknown-item"),
+            "{external}"
+        );
+    }
+    assert_eq!(playing(&home).now, now("trojka", "Trójka", State::Playing));
+    assert_eq!(
+        refused(home.node.play_item(
+            &Caller::local(),
+            &Play {
+                output: key("browser/attic"),
+                item: item("trojka"),
+            }
+        )),
+        (ErrorKind::Unavailable, "no-such-output".into())
     );
 }
 

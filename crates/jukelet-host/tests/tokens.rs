@@ -816,6 +816,39 @@ rules:
         output: "browser/tab".parse().unwrap(),
     };
     assert_eq!(node.stop(&mia, &stop), Ok(()));
+    // The keys of playback act for Leo there, as its press would: each is refused to Mia's token before anything is
+    // done, and asked for a token that may act as Leo.
+    let output = || -> jukelet_domain::id::ConfigKey { "browser/tab".parse().unwrap() };
+    let calls = |node: &mut Node, caller: &Caller| {
+        let reason = |answer: Result<(), jukelet_api::error::Error>| {
+            answer
+                .err()
+                .and_then(|refused| refused.reason)
+                .unwrap_or_default()
+        };
+        // Any item: the token is refused before the item is looked at.
+        let play = jukelet_api::playback::Play {
+            output: output(),
+            item: "itm_00000000000000000000000001".parse().unwrap(),
+        };
+        [
+            reason(node.play_item(caller, &play)),
+            reason(node.pause_playback(caller, &jukelet_api::playback::Pause { output: output() })),
+            reason(
+                node.resume_playback(caller, &jukelet_api::playback::Resume { output: output() }),
+            ),
+            reason(node.next_entry(caller, &jukelet_api::playback::Next { output: output() })),
+            reason(node.previous_entry(
+                caller,
+                &jukelet_api::playback::Previous { output: output() },
+            )),
+        ]
+    };
+    assert_eq!(calls(&mut node, &mia), ["token-cannot-act"; 5]);
+    let either = token(&["mia", "leo"]);
+    for reason in calls(&mut node, &either) {
+        assert_ne!(reason, "token-cannot-act");
+    }
     // The token's user, signed in, runs the rule's scene.
     let user = Caller::user(
         "ada",

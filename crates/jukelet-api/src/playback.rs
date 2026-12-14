@@ -105,6 +105,121 @@ pub struct VolumeSet {
     pub percent: u8,
 }
 
+/// `playback.play`: play an item on an output as a key of the station that plays on it would: for the station's active
+/// profile, which `station.profile` names, into whose history and counts it goes, checked as that key's press is, by
+/// the profile's rules and limits, the sign-in of its account, and an account that streams elsewhere. It starts where
+/// that profile left it, as `core.resume` says, and plays alone, without the entries of a list after it. To play for
+/// another profile, switch the station to it first. The item is one a key of the station stands for now, as its
+/// active profile sees the screens (its own and those it opens: a screen's placements, and the entries of a list or a
+/// series a surface of the station shows); any other is refused with `not-playable` and `unknown-item`, as one the
+/// household does not have, also one the profile does not see. As a call, it ends a fade a press would end, and a sleep
+/// timer counts on, as for `playback.set-volume`; a refused call changes nothing. What the output reports is told in
+/// `playback.now-playing` and in the stream.
+///
+/// Refused with `unavailable` and `no-such-output` for an output that is not attached, `validation` and `no-station`
+/// for one on which no station plays, `restriction` and `restricted` (naming the rule) where a rule denies the item,
+/// `unavailable` with `offline`, `authorisation-needed` or `account-busy` where its source cannot play it now, and
+/// `not-playable` where the output cannot play it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Play {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+    #[schemars(with = "String")]
+    pub item: ItemId,
+}
+
+impl Operation for Play {
+    const NAME: &'static str = "playback.play";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = ();
+}
+
+/// `playback.pause`: pause what plays on an output, Jukelet's or what someone else plays there, as the key of play and
+/// pause of the station on the output does; a pause always works. Succeeds and changes nothing where it is paused
+/// already. The answer comes once the output was asked; whether it paused is told in `playback.now-playing` and in the
+/// stream. Refused with `conflict` and `nothing-to-pause` where nothing plays or is paused, while what was asked for
+/// still starts, while an announcement plays over it, and while the output has not answered the last press of play
+/// and pause; with `no-such-output` and `no-station` as `playback.play` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Pause {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+}
+
+impl Operation for Pause {
+    const NAME: &'static str = "playback.pause";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = ();
+}
+
+/// `playback.resume`: go on with what is paused on an output, Jukelet's or someone else's, as the key of play and
+/// pause of the station on the output does, checked as that key's press is for the station's active profile: a rule
+/// that denies the item, or everything, now refuses it (`restriction`, `restricted`, naming the rule), and so do the
+/// sign-in and an account that streams elsewhere. What the output let go of while it was paused plays again from where
+/// it was left. It never plays again what ended, whatever the key's `replay` says. Succeeds and changes nothing where
+/// it plays already. Refused with `conflict` and `nothing-to-resume` where nothing is paused, while an announcement
+/// plays over it, and while the output has not answered the last press of play and pause; with `no-such-output` and
+/// `no-station` as `playback.play` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Resume {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+}
+
+impl Operation for Resume {
+    const NAME: &'static str = "playback.resume";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = ();
+}
+
+/// `playback.next`: the next entry of the list what plays on an output came from, as the station's key of next does:
+/// for the session's owner, from where `core.resume` says, past the entries the output does not play. Refused with
+/// `conflict` and `nothing-to-skip` where what plays came from no list, as an item played by `playback.play`, or is
+/// its last entry; with `restriction` where a rule of the station's active profile denies the entry; with
+/// `no-such-output` and `no-station` as `playback.play` is. An entry the node does not know yet is asked of its source
+/// first: the answer comes before it plays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Next {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+}
+
+impl Operation for Next {
+    const NAME: &'static str = "playback.next";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = ();
+}
+
+/// `playback.previous`: the entry before in the list what plays on an output came from, as the station's key of
+/// previous does: once an item has played 5 seconds, or at the first entry, it plays again from its start. Refused
+/// as `playback.next` is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct Previous {
+    #[schemars(with = "String")]
+    pub output: ConfigKey,
+}
+
+impl Operation for Previous {
+    const NAME: &'static str = "playback.previous";
+    const KIND: Kind = Kind::Command;
+    const PERMISSION: Permission = Permission::ControlPlayback;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = ();
+}
+
 /// The state of what is playing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
