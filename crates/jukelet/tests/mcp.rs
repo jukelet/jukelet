@@ -1600,6 +1600,115 @@ fn an_assistant_is_told_of_a_station_added_while_it_listens() {
     client.end();
 }
 
+/// A station that goes takes with it what it offered: where it was the last to offer the owner of a session, the
+/// assistant is told that what the tab plays changed, though no other station's profiles did.
+#[test]
+fn an_assistant_is_told_when_the_last_station_to_offer_the_owner_goes() {
+    let with_stations = |demo: &str, kitchen: bool| {
+        let mut household = HOUSEHOLD
+            .replacen(
+                "  family: { name: Family, home: stories }\n",
+                "  family: { name: Family, home: stories }\n  mia: { name: Mia, home: stories }\n",
+                1,
+            )
+            .replacen(
+                "    default-profile: family\n",
+                &format!("    default-profile: family\n    selectable-profiles: [{demo}]\n"),
+                1,
+            )
+            .replacen(
+                "  browser: { plugin: simulated-output }\n",
+                "  browser: { plugin: simulated-output }\n  kitchen: { plugin: simulated-output }\n",
+                1,
+            );
+        if kitchen {
+            household = household.replacen(
+                "profiles:\n",
+                "  kitchen:\n    surfaces:\n      - { plugin: virtual-surface }\n    output: kitchen/tab\n    \
+                 default-profile: family\n    selectable-profiles: [family, mia]\nprofiles:\n",
+                1,
+            );
+        }
+        household
+    };
+    let (household, narrowed, gone) = (
+        with_stations("family, mia", true),
+        with_stations("family", true),
+        with_stations("family", false),
+    );
+    assert!(
+        household.contains("kitchen/tab") && !gone.contains("kitchen/tab"),
+        "{household}"
+    );
+    let stage = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let asked = stage.clone();
+    let server = jukelet_host::server::Server::start("127.0.0.1:0".parse().unwrap(), move |_| {
+        let config = jukelet_host::config::parse(&household, "home.yaml").expect("valid");
+        let node = jukelet_host::node::Node::start(&config, &Simulators, None)?;
+        let narrowed = jukelet_host::config::parse(&narrowed, "home.yaml").expect("valid");
+        let gone = jukelet_host::config::parse(&gone, "home.yaml").expect("valid");
+        let tick = move |node: &mut jukelet_host::node::Node| match asked.swap(0, Ordering::SeqCst)
+        {
+            1 => drop(node.apply(&narrowed, &Simulators).expect("applied")),
+            2 => drop(node.apply(&gone, &Simulators).expect("applied")),
+            _ => {}
+        };
+        Ok((node, Box::new(tick) as jukelet_host::server::Tick))
+    })
+    .expect("the server starts");
+    let node = server.address().to_string();
+    let tab = "jukelet://queries/playback.now-playing?output=browser%2Ftab";
+    for (name, body) in [
+        (
+            "station.switch-profile",
+            json!({ "station": "demo", "profile": "mia" }),
+        ),
+        ("surface.press", json!({ "surface": "deck", "key": 0 })),
+        (
+            "station.switch-profile",
+            json!({ "station": "demo", "profile": "family" }),
+        ),
+    ] {
+        assert!(command(&node, name, &body).contains("200"), "{name}");
+    }
+    let mut client = Open::start(&node);
+    let read = |client: &mut Open, id: u64| -> Value {
+        client.say(&modern(id, "resources/read", json!({ "uri": tab })));
+        let read = loop {
+            let message = client.next();
+            if message["id"] == id {
+                break message;
+            }
+        };
+        let text = read["result"]["contents"][0]["text"].as_str().unwrap();
+        serde_json::from_str(text).unwrap()
+    };
+    assert_eq!(read(&mut client, 1)["now"]["owner"], "mia");
+    let listen = json!({ "notifications": { "resourceSubscriptions": [tab] } });
+    client.say(&modern(2, "subscriptions/listen", listen));
+    assert_eq!(
+        client.next()["method"],
+        "notifications/subscriptions/acknowledged"
+    );
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    let early = client.within(std::time::Duration::from_millis(500));
+    assert!(early.is_empty(), "{early:?}");
+    // `demo` offers Mia no more, `kitchen` still does: nothing to tell.
+    stage.store(1, Ordering::SeqCst);
+    let quiet = client.within(std::time::Duration::from_secs(2));
+    assert!(quiet.is_empty(), "{quiet:?}");
+    // `kitchen` goes, and with it the last station to offer her.
+    stage.store(2, Ordering::SeqCst);
+    let told = client.updated();
+    assert_eq!(told["params"]["uri"], tab, "{told}");
+    assert_eq!(read(&mut client, 3)["now"]["owner"], "private");
+    client.say(
+        &json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 2 } })
+            .to_string(),
+    );
+    client.end();
+}
+
 /// What a node of a test is given so that `config.get` reads the household's documents in its folder.
 struct Kept {
     editor: jukelet_host::config::editor::Editor,
