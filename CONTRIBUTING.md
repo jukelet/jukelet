@@ -66,8 +66,10 @@ with the change; CI does not compare them, as browsers draw text a little differ
 ```
 
 The JSON Schema of the configuration, `schemas/config.json`, is generated from the types in `crates/jukelet-core`
-that a configuration document is read into, with the core's feature `schema`. After a change to them, regenerate it
-and commit it with the change:
+that a configuration document is read into, with the core's feature `schema`, and so are the schemas made from it:
+`config-layer.json`, of one document of a layer, and `pack.json`, of a content pack's documents; `pack-manifest.json`
+is generated from the type a pack's manifest is read into. After a change to them, regenerate the four files and
+commit them with the change:
 
 ```sh
 JUKELET_UPDATE_SCHEMAS=1 cargo test -p jukelet-core --features schema --test schema
@@ -81,7 +83,8 @@ with a grammar, a number it holds to a range and a value it takes without a fiel
 pattern as a constant beside its reader, the range and the default from the constants `validate` checks with, given
 to the field with `schemars(regex(pattern = …))`, `schemars(range(…))` or `schemars(extend("default" = …))`. The tests
 in `crates/jukelet-host/tests/config_schema.rs` feed the same values to the node and to the schema; add the field to
-them.
+them. Those in `crates/jukelet-host/tests/layer_schema.rs` feed documents of a layer and of a pack to the node, to
+`jukelet pack check` and to the schemas made from it.
 
 `cargo test -p jukeletd --test power_cut` kills a running node with SIGKILL at random moments during playback and
 checks that its state database opens and lost at most one interval of progress (NF-REL-2); it prints its seed,
