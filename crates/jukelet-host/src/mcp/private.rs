@@ -490,8 +490,9 @@ pub fn configuration(answer: &mut Value, offer: &Offer, whole: Option<&Value>) {
     withheld::withhold_untold(document, &told, &mut withheld_paths);
     if answer.get("origins").is_some() {
         let mut origins = origins_of(answer);
-        // The bridge does not know the folder of the household's documents, so it judges their file names; the node judged
-        // their paths within it already, asked for an assistant.
+        // The bridge does not know the folder of the household's documents, so it judges their whole paths, also where
+        // the node judged their paths within it already, asked for an assistant: a node that did not judge them is
+        // answered the same.
         withheld::withhold_documents(&mut origins, &gone, &untold_keys, &withheld_paths, None);
         answer["origins"] = json!(origins);
     }
@@ -1179,5 +1180,34 @@ mod tests {
         assert_eq!(failed["keys"][0]["live"], "idle");
         assert_eq!(failed["keys"][1]["text"], "now playing, did not play");
         assert!(!failed.to_string().contains("Made-up Radio"), "{failed}");
+    }
+
+    /// The bridge does not know the folder of the household's documents: it judges each document by its whole path,
+    /// so a folder named after a profile it is not told of is not read, also where the node did not judge it, as an
+    /// older one does not.
+    #[test]
+    fn a_document_in_a_folder_named_after_an_untold_profile_is_withheld() {
+        let origin = |document: &str| json!({ "path": ["screens", "stories"], "layer": "files", "document": document, "line": 3, "column": 1 });
+        let mut answer = json!({
+            "configuration": {
+                "profiles": {
+                    "family": { "name": "Family", "home": "stories", "screens": ["stories"] },
+                },
+                "screens": { "stories": { "name": "Stories", "placements": {} } },
+            },
+            "origins": [
+                origin("/home/x/jukelet/household.yaml"),
+                origin("/home/x/jukelet/profiles/dad/screens.yaml"),
+            ],
+        });
+        configuration(&mut answer, &offered(), None);
+        let origins = answer["origins"].as_array().unwrap();
+        assert_eq!(origins[0]["document"], "/home/x/jukelet/household.yaml");
+        assert_eq!(origins[0]["line"], 3);
+        assert_eq!(
+            origins[1]["document"],
+            crate::config::withheld::WITHHELD_DOCUMENT
+        );
+        assert!(origins[1].get("line").is_none(), "{answer}");
     }
 }
