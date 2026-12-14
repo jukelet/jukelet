@@ -56,6 +56,23 @@ pub fn device_id(description: &Description) -> String {
     }
 }
 
+/// The speakers of the network, found as the plugin finds them, each with its device identifier and its
+/// description: for a program that shows a household its speakers before it has an instance of the plugin. It
+/// subscribes to no speaker's events and sends none a command: it searches, reads each speaker's description and asks
+/// one speaker for the groups, so that a room with several speakers is one. The error says why the search failed
+/// where it found none.
+pub fn look(network: &dyn worker::Network) -> Result<Vec<(String, Description)>, String> {
+    let (found, log) = Searcher::new(Vec::new()).search(network);
+    if found.is_empty()
+        && let Some(failed) = log.into_iter().next()
+    {
+        return Err(failed);
+    }
+    Ok((found.into_iter())
+        .map(|speaker| (device_id(&speaker.description), speaker.description))
+        .collect())
+}
+
 /// An address of the setting `hosts`, as the plugin takes it: an IPv4 address or a host name, without a port, as a
 /// speaker serves on port 1400 only.
 pub fn check_host(text: &str) -> Result<(), String> {
