@@ -92,6 +92,77 @@ impl Operation for Schema {
     type Output = Value;
 }
 
+/// `config.get`: the configuration as the household's documents, the packs and the defaults say it now, merged, whole
+/// or one section, with where each value is written. It is what an editor shows before it calls `config.change`: the
+/// paths of its values are those an edit names, and the rules that templates make are not in it, as no document
+/// writes them. It is read from the documents as they are, which the node runs once they are valid.
+///
+/// A caller is shown the sections it may edit, as `config.change` lets it, and none of a profile it may not be told
+/// of; elsewhere such a profile's key reads `private`. What can grant access is withheld: every text value of a
+/// header of an HTTP request, every value of a member whose name says it holds a password, a token, a secret or a
+/// key, and of every address the name and password before its host, its query and a segment of its path that looks
+/// like a token, as the node's log leaves them out. `{ secret: <name> }` names a secret and is shown. Each value that
+/// differs from what is written is listed in `withheld`, and an editor does not write it back.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigGet")]
+pub struct Get {
+    /// One section of a document, as `rules`. A section the configuration does not have is refused with those it
+    /// has, as `config.schema` refuses it; one the caller may not edit is refused as `config.change` would refuse it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
+}
+
+impl Operation for Get {
+    const NAME: &'static str = "config.get";
+    const KIND: Kind = Kind::Query;
+    const PERMISSION: Permission = Permission::EditAny;
+    const BY_TOKEN: ByToken = ByToken::Allowed;
+    type Output = Current;
+}
+
+/// The configuration as it is now, for an editor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigCurrent")]
+pub struct Current {
+    /// The merge of the layers, shaped as a document of `config.schema` is: the sections the caller is shown, or the
+    /// one it asked for.
+    pub configuration: serde_json::Map<String, Value>,
+    /// Where each value of `configuration` is written, value by value: each value that is not a map, and each empty
+    /// map, in the order of their paths. The layer `files` is the household's own documents, which `config.change`
+    /// edits in place; a value of `packs` or `defaults` is overridden there.
+    pub origins: Vec<Origin>,
+    /// The paths of the values that differ from what is written, as said above.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<Vec<String>>,
+    /// What the household's documents are now, as a digest of their paths and texts: it changes with every change of
+    /// them, a person's edit of a file too, so a client that kept it knows whether what it shows is stale.
+    pub revision: String,
+    /// The step of `config.history` that left the documents as they are now; missing while the node keeps no
+    /// history, and while a person's edit of a file is not yet a step of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<String>,
+}
+
+/// Where one value of the configuration is written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+#[schemars(rename = "ConfigOrigin")]
+pub struct Origin {
+    /// The keys that lead to the value.
+    pub path: Vec<String>,
+    /// The layer: `defaults`, `packs` or `files`.
+    pub layer: String,
+    /// The document: a file's path on the node.
+    pub document: String,
+    /// The line and the column in the document, counted from 1, where they are known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u64>,
+}
+
 /// The overrides of the household's documents.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

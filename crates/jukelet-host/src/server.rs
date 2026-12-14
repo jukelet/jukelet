@@ -58,8 +58,9 @@ use axum::routing::{get, post};
 use jukelet_api::account::{BeginSignIn, CompleteSignIn, FinishSignIn, Notices, SignOut};
 use jukelet_api::behaviour::Explain;
 use jukelet_api::config::{
-    Change, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete, Overrides,
-    Restore as ConfigRestore, Revert as ConfigRevert, Schema as ConfigSchema, Undo as ConfigUndo,
+    Change, Get as ConfigGet, History as ConfigHistory, HistoryDelete as ConfigHistoryDelete,
+    Overrides, Restore as ConfigRestore, Revert as ConfigRevert, Schema as ConfigSchema,
+    Undo as ConfigUndo,
 };
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
@@ -182,6 +183,7 @@ enum Call {
     SignOut(SignOut, oneshot::Sender<Result<serde_json::Value, Error>>),
     AccountNotices(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigChange(Change, oneshot::Sender<Result<(), Error>>),
+    ConfigGet(ConfigGet, oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigOverrides(oneshot::Sender<Result<serde_json::Value, Error>>),
     ConfigHistory(
         ConfigHistory,
@@ -732,6 +734,9 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         Call::AccountNotices(answer) => drop(answer.send(node.account_notices(caller).map(json))),
         Call::ConfigChange(change, answer) => {
             drop(answer.send(node.change_configuration(caller, &change)))
+        }
+        Call::ConfigGet(query, answer) => {
+            drop(answer.send(node.config_get(caller, &query).map(json)))
         }
         Call::ConfigOverrides(answer) => drop(answer.send(node.overrides(caller).map(json))),
         Call::ConfigHistory(query, answer) => {
@@ -1404,6 +1409,10 @@ async fn query(
         },
         Users::NAME => match read::<Users>(&uri) {
             Ok(query) => answer(&api, caller, |reply| Call::Users(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        ConfigGet::NAME => match read::<ConfigGet>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::ConfigGet(query, reply)).await,
             Err(error) => Err(error),
         },
         Overrides::NAME => match read::<Overrides>(&uri) {

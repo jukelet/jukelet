@@ -942,6 +942,12 @@ impl jukelet_host::node::Configuration for Kept {
     ) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error> {
         self.editor.overrides()
     }
+    fn current(
+        &mut self,
+        node: &Node,
+    ) -> Result<jukelet_api::config::Current, jukelet_api::error::Error> {
+        self.editor.current(node.config().configuration_history)
+    }
     fn history(
         &mut self,
         node: &Node,

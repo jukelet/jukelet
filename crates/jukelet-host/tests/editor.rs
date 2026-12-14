@@ -601,6 +601,16 @@ fn the_api_changes_the_configuration_and_keeps_its_history() {
     assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
     assert_eq!(label(at), "Trójka");
     let history = get(at, "/api/v1/queries/config.history").json();
+    // The configuration is read as it is now, by section, with the step that made it so.
+    let current = get(at, "/api/v1/queries/config.get?section=screens").json();
+    assert_eq!(
+        current["configuration"]["screens"]["stories"]["placements"]["radio"]["label"],
+        "Trójka"
+    );
+    assert_eq!(current["step"], history["steps"][1]["id"]);
+    let unknown = get(at, "/api/v1/queries/config.get?section=screen");
+    assert_eq!(unknown.status, 400);
+    assert_eq!(unknown.json()["reason"], "no-such-section");
     assert_eq!(history["kept"], true);
     let step = &history["steps"][1];
     assert_eq!(
@@ -670,6 +680,7 @@ fn a_node_without_files_refuses_changes() {
     for refused in [
         post(at, "/api/v1/commands/config.change", change),
         get(at, "/api/v1/queries/config.overrides"),
+        get(at, "/api/v1/queries/config.get"),
         get(at, "/api/v1/queries/config.history"),
         post(at, "/api/v1/commands/config.undo", json!({})),
     ] {
@@ -873,4 +884,158 @@ fn a_second_press_on_pin_waits_until_the_first_is_answered() {
         (events.iter()).any(|event| matches!(event, jukelet_core::Event::ItemNotPinned { .. }));
     assert!(pinned == 1 && !refused, "{events:?}");
     assert_eq!(deck(&node).0, "@tree/catalogue/sam");
+}
+
+/// The household of `config.get`: a private profile that a rule names, a request with a header that grants access and
+/// one that names a secret, and an integration whose settings hold a password and an address with one.
+fn household_with_secrets() -> String {
+    let mut household = written().replace(
+        "  family: { name: Rodzina, home: stories }\n",
+        "  family: { name: Rodzina, home: stories }\n  ola: { name: Ola, home: stories, visibility: private }\n",
+    );
+    household.push_str(
+        r#"http-requests:
+  lights-off:
+    method: POST
+    url: "https://hub.example/api/webhook/lights?token=made-up-0123456789"
+    headers:
+      Authorization: "Bearer made-up-0123456789"
+      X-Api-Key: { secret: hub-key }
+rules:
+  ola-quiet:
+    scope: { profile: ola }
+    then:
+      - restrict: { play: deny, items: [ { source: catalogue, path: sam/1 } ] }
+"#,
+    );
+    household
+}
+
+/// `config.get` answers the merge of the layers with where each value is written, the revision of the documents and the
+/// step that left them so; a caller is shown the sections it may edit, nothing of a profile it may not be told of, and
+/// nothing that grants access.
+#[test]
+fn the_configuration_is_read_with_its_origins_and_without_what_grants_access() {
+    use jukelet_api::config::Get;
+    use jukelet_api::token::Scope;
+    use jukelet_host::caller::{Grants, Role};
+    use std::collections::BTreeSet;
+
+    let mut home = running("get", &household_with_secrets());
+    home.change(&[set(&RADIO, json!("Trójka"))]).unwrap();
+    let last = home.steps().last().unwrap().id.clone();
+    let (mut node, folder, _) = home.kept();
+    let local = Caller::local();
+    let whole = node.config_get(&local, &Get::default()).unwrap();
+
+    // The whole configuration, as written, with the value just changed; the step that changed it left the documents.
+    let configuration = &whole.configuration;
+    assert_eq!(
+        configuration["screens"]["stories"]["placements"]["radio"]["label"],
+        "Trójka"
+    );
+    assert_eq!(configuration["profiles"]["ola"]["name"], "Ola");
+    assert_eq!(whole.step.as_deref(), Some(last.as_str()));
+    assert_eq!(whole.revision.len(), 32);
+    let radio = (whole.origins.iter())
+        .find(|origin| origin.path == RADIO.map(String::from))
+        .expect("the label has an origin");
+    assert_eq!(radio.layer, "files");
+    assert!(radio.document.ends_with("home.yaml"), "{}", radio.document);
+    assert!(radio.line.is_some());
+    // The rule templates the release brings are written in its defaults.
+    assert!(
+        (whole.origins.iter())
+            .any(|origin| origin.path[0] == "rule-templates" && origin.layer == "defaults")
+    );
+    // Of the request, what grants access is withheld and said, and what names a secret is shown.
+    let request = &configuration["http-requests"]["lights-off"];
+    assert_eq!(request["headers"]["Authorization"], "[secret]");
+    assert_eq!(
+        request["headers"]["X-Api-Key"],
+        json!({ "secret": "hub-key" })
+    );
+    assert_eq!(request["url"], "https://hub.example/api/webhook/lights?…");
+    let withheld: Vec<String> = (whole.withheld.iter()).map(|path| path.join(".")).collect();
+    assert_eq!(
+        withheld,
+        [
+            "http-requests.lights-off.headers.Authorization",
+            "http-requests.lights-off.url"
+        ]
+    );
+    // Nothing of the secrets is in the answer as the API writes it.
+    let answered = serde_json::to_string(&whole).unwrap();
+    assert!(!answered.contains("made-up-0123456789"), "{answered}");
+
+    // A person's edit of the file changes the revision, and is no step until the node applies it.
+    let text = home_yaml(&folder).replace("name: Stories", "name: Tales");
+    std::fs::write(folder.join("home.yaml"), text).unwrap();
+    let edited = node.config_get(&local, &Get::default()).unwrap();
+    assert_ne!(edited.revision, whole.revision);
+    assert_eq!(edited.step, None);
+    assert_eq!(edited.configuration["screens"]["stories"]["name"], "Tales");
+
+    // One section, as `config.schema` takes it.
+    let screens = Get {
+        section: Some("screens".into()),
+    };
+    let section = node.config_get(&local, &screens).unwrap();
+    assert_eq!(
+        section.configuration.keys().collect::<Vec<_>>(),
+        ["screens"]
+    );
+    assert!(
+        section
+            .origins
+            .iter()
+            .all(|origin| origin.path[0] == "screens")
+    );
+    let unknown = Get {
+        section: Some("screen".into()),
+    };
+    let refused = node.config_get(&local, &unknown).unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("no-such-section"));
+    assert!(refused.message.contains("screens"), "{}", refused.message);
+
+    // A member is shown what it may edit: no section of the node's, no private profile, whose key reads `private`
+    // where a section it is shown names it.
+    let member = Caller::user("bob", Role::Member, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    let shown = node.config_get(&member, &Get::default()).unwrap();
+    let sections: Vec<&String> = shown.configuration.keys().collect();
+    assert_eq!(sections, ["profiles", "rule-templates", "rules", "screens"]);
+    assert!(shown.configuration["profiles"].get("ola").is_none());
+    assert!(shown.configuration["profiles"].get("family").is_some());
+    assert_eq!(
+        shown.configuration["rules"]["ola-quiet"]["scope"]["profile"],
+        "private"
+    );
+    assert!(
+        (shown.origins.iter()).all(|origin| origin.path[0] != "http-requests"
+            && origin.path.get(1).is_none_or(|key| key != "ola"))
+    );
+    let node_section = Get {
+        section: Some("http-requests".into()),
+    };
+    let refused = node.config_get(&member, &node_section).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::Permission);
+    // A guest edits nothing, and is shown nothing.
+    let guest = Caller::user("cat", Role::Guest, None, BTreeSet::new(), BTreeSet::new()).unwrap();
+    assert_eq!(
+        node.config_get(&guest, &Get::default()).unwrap_err().kind,
+        ErrorKind::Permission
+    );
+    // A token edits what the surfaces show and what their keys do, and is shown that alone.
+    let administrator = Caller::user(
+        "ada",
+        Role::Administrator,
+        None,
+        BTreeSet::new(),
+        BTreeSet::new(),
+    )
+    .unwrap();
+    let limit = Grants::of_token(&[Scope::Administration], None, &BTreeSet::new());
+    let token = administrator.with_token("panel", &limit).unwrap();
+    let shown = node.config_get(&token, &Get::default()).unwrap();
+    assert_eq!(shown.configuration.keys().collect::<Vec<_>>(), ["screens"]);
 }

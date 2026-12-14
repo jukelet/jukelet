@@ -260,6 +260,13 @@ pub trait Configuration {
         &mut self,
         node: &Node,
     ) -> Result<jukelet_api::config::Overridden, jukelet_api::error::Error>;
+    /// The configuration as the documents say it now, with where each value is written, before what a caller is not
+    /// shown is left out of it ([`crate::config::editor::Editor::current`]). It is given the node, whose configuration
+    /// says whether the history is kept.
+    fn current(
+        &mut self,
+        node: &Node,
+    ) -> Result<jukelet_api::config::Current, jukelet_api::error::Error>;
     /// The steps of the history after the step `after`, oldest first.
     fn history(
         &mut self,

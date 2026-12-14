@@ -75,6 +75,7 @@ fn every_operation_has_its_path_and_its_method() {
             "audit.log",
             "behaviour.explain",
             "config.change",
+            "config.get",
             "config.history",
             "config.history-delete",
             "config.overrides",

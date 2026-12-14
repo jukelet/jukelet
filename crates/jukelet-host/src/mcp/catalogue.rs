@@ -124,6 +124,12 @@ pub const REFUSED: &[(&str, &str)] = &[
         "the audit trail says who changed what on the node, for an administrator to read",
     ),
     (
+        "config.get",
+        "its answer names the household's profiles, private ones among them for a caller that may see them, and an \
+         assistant is not told of those; the configuration is offered to an assistant with the resources the \
+         adapter on the network brings",
+    ),
+    (
         "config.overrides",
         "its answer holds values of the configuration as they are written, which can hold an address with a \
          password",

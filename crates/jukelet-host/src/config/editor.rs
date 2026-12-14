@@ -16,7 +16,8 @@ use super::{Diagnostic, Layers, Running, Written};
 use crate::node::{Author, Node, Plugins, TakeBack};
 use jukelet_api::audit::Who;
 use jukelet_api::config::{
-    Change, Edit, Effect as Told, Overridden, Override as ToldOverride, Place, StepKind, Steps,
+    Change, Current, Edit, Effect as Told, Origin as ToldOrigin, Overridden,
+    Override as ToldOverride, Place, StepKind, Steps,
 };
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_core::config::Config;
@@ -579,6 +580,46 @@ impl Editor {
         })
     }
 
+    /// The configuration as the documents on disk say it now, merged as they are written, with where each value is
+    /// written, what the household's documents are, and the step of the history that left them so if `kept` says the
+    /// node keeps one: what `config.get` answers before the node leaves out what a caller is not shown.
+    pub fn current(&self, kept: bool) -> Result<Current, Error> {
+        let (layers, texts) = self.read()?;
+        let written = layers.written().map_err(|problems| unreadable(&problems))?;
+        let configuration = written.document().clone();
+        let mut leaves = Vec::new();
+        for (key, value) in &configuration {
+            values(vec![key.clone()], value, &mut leaves);
+        }
+        let origins = (leaves.into_iter())
+            // The schema of the merge is the program's, whatever a document says.
+            .filter(|path| path.first().is_some_and(|section| section != "schema"))
+            .filter_map(|path| {
+                let origin = written.origin(&path.join("."))?;
+                Some(ToldOrigin {
+                    layer: origin.layer.name().into(),
+                    document: origin.file,
+                    line: origin.position.map(|(line, _)| line),
+                    column: origin.position.map(|(_, column)| column),
+                    path,
+                })
+            })
+            .collect();
+        let journal = self.journal();
+        let left = kept && journal.last().ok().flatten().as_ref() == Some(&texts);
+        let step = match left {
+            true => self.steps()?.last().map(|step| step.id.clone()),
+            false => None,
+        };
+        Ok(Current {
+            configuration,
+            origins,
+            withheld: Vec::new(),
+            revision: revision(&texts),
+            step,
+        })
+    }
+
     fn not_kept(&self, error: &std::io::Error) -> Error {
         not_kept(&self.folder(), error)
     }
@@ -629,6 +670,37 @@ fn leaves(path: Vec<String>, value: Value, edits: &mut Vec<Edit>) {
         }
         value => edits.push(Edit::Set { path, value }),
     }
+}
+
+/// The paths of the values of a document that are not maps, and of the maps that are empty, in the order of their keys.
+fn values(path: Vec<String>, value: &Value, found: &mut Vec<Vec<String>>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (key, value) in map {
+                let mut deeper = path.clone();
+                deeper.push(key.clone());
+                values(deeper, value, found);
+            }
+        }
+        _ => found.push(path),
+    }
+}
+
+/// What the household's documents are: a digest of their paths and texts, in the order of their paths, as 32
+/// hexadecimal digits. A path and a text each follow their length, so that no two sets of documents are digested
+/// alike.
+fn revision(texts: &Texts) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    for (path, text) in texts {
+        for part in [path.to_string_lossy().as_bytes(), text.as_bytes()] {
+            digest.update((part.len() as u64).to_le_bytes());
+            digest.update(part);
+        }
+    }
+    (digest.finalize().iter().take(16))
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The node cannot read its own documents as they are on disk now.

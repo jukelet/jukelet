@@ -635,6 +635,11 @@ impl Configuration for Changes {
         Ok(listed)
     }
 
+    fn current(&mut self, node: &Node) -> Result<jukelet_api::config::Current, Refused> {
+        let kept = node.config().configuration_history;
+        self.editor.borrow().current(kept)
+    }
+
     fn history(&mut self, node: &Node, after: Option<&str>) -> Result<Steps, Refused> {
         let kept = node.config().configuration_history;
         self.editor.borrow().history(kept, after)

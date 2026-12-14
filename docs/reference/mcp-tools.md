@@ -79,6 +79,7 @@ An assistant that asks for one of these is told why, and the node is not asked.
 | `account_sign-out` | A person signs an account out, with `jukelet accounts sign-out`. |
 | `audit_log` | The audit trail says who changed what on the node, for an administrator to read. |
 | `config_change` | A change of the configuration waits for proposals with a preview and a confirmation outside the conversation. |
+| `config_get` | Its answer names the household's profiles, private ones among them for a caller that may see them, and an assistant is not told of those; the configuration is offered to an assistant with the resources the adapter on the network brings. |
 | `config_history` | Its steps hold values of the configuration as they are written, which can hold an address with a password. |
 | `config_history-delete` | A deletion of the history of the configuration cannot be undone, and a person confirms it outside the conversation. |
 | `config_overrides` | Its answer holds values of the configuration as they are written, which can hold an address with a password. |
