@@ -336,8 +336,11 @@ of its own.
 | `station.start-mode` | override-restrictions |
 | `station.stop-mode` | override-restrictions |
 | `station.switch-profile` | control-playback |
+| `statistics.blocked` | view-profile |
+| `statistics.limits` | view-profile |
 | `statistics.listening` | view-profile |
 | `statistics.top` | view-profile |
+| `statistics.unused` | view-profile |
 | `surface.press` | control-playback |
 | `surface.screen` | signed-in |
 | `token.list` | signed-in |

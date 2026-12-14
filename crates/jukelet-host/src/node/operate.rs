@@ -361,6 +361,15 @@ impl Node {
             (Kind::Query, history::Top::NAME) => {
                 self.statistics_top(caller, &read(input)?).map(json)
             }
+            (Kind::Query, history::Blocked::NAME) => {
+                self.statistics_blocked(caller, &read(input)?).map(json)
+            }
+            (Kind::Query, history::Limits::NAME) => {
+                self.statistics_limits(caller, &read(input)?).map(json)
+            }
+            (Kind::Query, history::Unused::NAME) => {
+                self.statistics_unused(caller, &read(input)?).map(json)
+            }
             (Kind::Query, Notices::NAME) => {
                 read::<Notices>(input)?;
                 self.account_notices(caller).map(json)

@@ -13,12 +13,14 @@
 
 use jukelet_api::history::RankBy;
 use jukelet_api::history::{End, Origin, Play};
-use jukelet_core::history::{self as recorded, Count, Day, Entry, TOTALS_VERSION, What};
+use jukelet_core::history::{
+    self as recorded, Count, Day, Entry, Limit, Switching, TOTALS_VERSION, What,
+};
 use jukelet_core::storage::{Store, StoreError};
 use jukelet_core::time::Date;
-use jukelet_domain::id::{ConfigKey, ItemId, RecordId};
+use jukelet_domain::id::{ConfigKey, ItemId, RecordId, Slug};
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use std::collections::BTreeMap;
 
 /// How many plays one answer gives at most.
@@ -269,9 +271,15 @@ pub(crate) const DAYS_AT_ONCE: i32 = 366;
 /// not a budget, bounds what it reads.
 pub(crate) const TOP_DAYS_AT_ONCE: i32 = 31;
 
-/// How many bytes of records of totals an answer of `statistics.listening` reads at most, past which it answers the
-/// days it read and where to go on: an answer runs on the node's thread, where a press waits for it. A year of days of
-/// a few kilobytes each is one answer; a year of the largest records takes some seven.
+/// How many household dates a period of `statistics.unused` has at most: a month. It reads every day of each profile it
+/// counts, and a placement is unused only where none of those days pressed it, so that its period, not a budget,
+/// bounds what it reads.
+pub(crate) const UNUSED_DAYS_AT_ONCE: i32 = 31;
+
+/// How many bytes of records of totals an answer of `statistics.listening`, `statistics.blocked` or `statistics.limits`
+/// reads at most, past which it answers the days it read and where to go on: an answer runs on the node's thread, where
+/// a press waits for it. A year of days of a few kilobytes each is one answer; a year of the largest records takes
+/// several.
 pub(crate) const LISTENING_BYTES_AT_ONCE: usize = 1_024 * 1_024;
 
 /// How many records of totals are read from the store at once: a day's is up to some 20 KB.
@@ -299,12 +307,59 @@ impl Listened {
     }
 }
 
+/// What a day's totals count of the interaction records past what they name: the presses past
+/// [`PLACEMENTS_A_DAY`](jukelet_core::history::PLACEMENTS_A_DAY) placements and the refused presses past
+/// [`NAMED_A_DAY`](jukelet_core::history::NAMED_A_DAY) rules. The counts of plays beside them are passed over.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) struct OtherInteractions {
+    #[serde(default)]
+    pub(crate) presses: u64,
+    #[serde(default)]
+    pub(crate) blocked: u64,
+}
+
+/// A record of a day's totals as far as `statistics.blocked` needs it: the presses refused by each rule, those of the
+/// rules past the ones it names, and the switching locked.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) struct BlockedDay {
+    version: u32,
+    #[serde(default)]
+    pub(crate) blocked: BTreeMap<ConfigKey, u64>,
+    #[serde(default)]
+    pub(crate) other: OtherInteractions,
+    #[serde(default)]
+    pub(crate) switching: Switching,
+}
+
+/// A record of a day's totals as far as `statistics.limits` needs it: each counter as it was when the day ended.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) struct LimitsDay {
+    version: u32,
+    #[serde(default)]
+    pub(crate) limits: BTreeMap<Slug, Limit>,
+}
+
 /// What a record of totals says of its form.
 pub(crate) trait Versioned {
     fn version(&self) -> u32;
 }
 
 impl Versioned for Listened {
+    fn version(&self) -> u32 {
+        self.version
+    }
+}
+
+impl Versioned for BlockedDay {
+    fn version(&self) -> u32 {
+        self.version
+    }
+}
+
+impl Versioned for LimitsDay {
     fn version(&self) -> u32 {
         self.version
     }
@@ -337,12 +392,38 @@ pub(crate) fn totals<T: DeserializeOwned + Versioned>(
     last: Date,
     budget: usize,
 ) -> Result<Totals<T>, StoreError> {
-    let collection = super::fold::totals(profile);
     let mut read = Totals {
         found: Vec::new(),
         unreadable: Vec::new(),
         stopped_at: None,
     };
+    read.stopped_at =
+        records(
+            store,
+            profile,
+            first,
+            last,
+            budget,
+            |date, value| match serde_json::from_slice::<T>(value) {
+                Ok(day) if day.version() <= TOTALS_VERSION => read.found.push((date, day)),
+                _ => read.unreadable.push(date),
+            },
+        )?;
+    Ok(read)
+}
+
+/// Hands `each` the record of totals of `profile` on each date from `first` to `last` that has one, oldest first, of
+/// at most `budget` bytes of records but at least one record; the last date handed where it stopped at the budget
+/// before `last`.
+fn records(
+    store: &dyn Store,
+    profile: &ConfigKey,
+    first: Date,
+    last: Date,
+    budget: usize,
+    mut each: impl FnMut(Date, &[u8]),
+) -> Result<Option<Date>, StoreError> {
+    let collection = super::fold::totals(profile);
     let mut bytes = 0_usize;
     let mut next = first.to_string();
     loop {
@@ -355,22 +436,74 @@ pub(crate) fn totals<T: DeserializeOwned + Versioned>(
                 continue;
             };
             if date > last {
-                return Ok(read);
+                return Ok(None);
             }
-            match serde_json::from_slice::<T>(&record.value) {
-                Ok(day) if day.version() <= TOTALS_VERSION => read.found.push((date, day)),
-                _ => read.unreadable.push(date),
-            }
+            each(date, &record.value);
             bytes = bytes.saturating_add(record.key.len() + record.value.len());
             if bytes >= budget && date < last {
-                read.stopped_at = Some(date);
-                return Ok(read);
+                return Ok(Some(date));
             }
         }
         if !full {
-            return Ok(read);
+            return Ok(None);
         }
     }
+}
+
+/// A record of a day's totals as far as `statistics.unused` needs it: the placements pressed, by screen, their keys
+/// borrowed from the record and their counts passed over, and the presses past the placements it names. A key the
+/// record writes with an escape, which no key of the configuration needs, makes the record one that cannot be read.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct PressedDay<'a> {
+    version: u32,
+    #[serde(default, borrow)]
+    presses: BTreeMap<&'a str, BTreeMap<&'a str, IgnoredAny>>,
+    #[serde(default)]
+    other: OtherInteractions,
+}
+
+/// What the days of a profile told of its presses, besides the placements pressed.
+#[derive(Debug, Default)]
+pub(crate) struct Presses {
+    /// How many of its days' totals could not be read.
+    pub(crate) unreadable: u64,
+    /// How many of its days counted presses past the placements a day names.
+    pub(crate) past_named: u64,
+}
+
+/// Hands `pressed` the screen and the placement of each placement that `profile`'s totals count presses of on a date
+/// from `first` to `last`, once a date, reading every record of the period: what `statistics.unused` needs of each day,
+/// read without keeping the day's record.
+pub(crate) fn pressed(
+    store: &dyn Store,
+    profile: &ConfigKey,
+    first: Date,
+    last: Date,
+    mut pressed: impl FnMut(&str, &str),
+) -> Result<Presses, StoreError> {
+    let mut read = Presses::default();
+    records(
+        store,
+        profile,
+        first,
+        last,
+        usize::MAX,
+        |_, value| match serde_json::from_slice::<PressedDay>(value) {
+            Ok(day) if day.version <= TOTALS_VERSION => {
+                if day.other.presses > 0 {
+                    read.past_named += 1;
+                }
+                for (screen, placements) in day.presses {
+                    for placement in placements.into_keys() {
+                        pressed(screen, placement);
+                    }
+                }
+            }
+            _ => read.unreadable += 1,
+        },
+    )?;
+    Ok(read)
 }
 
 /// What the totals of a period count, summed over its days.

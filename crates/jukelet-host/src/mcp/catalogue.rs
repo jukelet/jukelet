@@ -76,12 +76,25 @@ pub const OFFERED_QUERIES: &[(&str, &str)] = &[
     ("station.mode", "which mode is active on a station"),
     ("station.profile", "which profile is active on a station"),
     (
+        "statistics.blocked",
+        "how often rules refused a profile's presses, for a profile a station offers: never a private profile's",
+    ),
+    (
+        "statistics.limits",
+        "how far a profile's counters of limits got each day, for a profile a station offers: never a private \
+         profile's",
+    ),
+    (
         "statistics.listening",
         "how long a profile listened each day, for a profile a station offers: never a private profile's",
     ),
     (
         "statistics.top",
         "what a profile played most, for a profile a station offers: never a private profile's",
+    ),
+    (
+        "statistics.unused",
+        "the tiles no profile pressed in a period, of profiles a station offers: never counting a private profile",
     ),
     ("surface.screen", "what a surface shows"),
     (

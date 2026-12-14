@@ -1344,6 +1344,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/queries/statistics.blocked": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `statistics.blocked`: the presses a rule refused a profile in a period, by the rule and day by day, and how often wrong PINs locked a station's switching while it was active (F-STAT-3, ADR 0017)
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
+        get: operations["statistics.blocked"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/statistics.limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `statistics.limits`: how far a profile's counters of limits got on each household date of a period, with the limit a rule compared each with (F-STAT-3, ADR 0017), for a chart of the use of limits
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
+        get: operations["statistics.limits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/queries/statistics.listening": {
         parameters: {
             query?: never;
@@ -1376,6 +1416,26 @@ export interface paths {
          * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
          */
         get: operations["statistics.top"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/queries/statistics.unused": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * `statistics.unused`: the placements of the configuration the node runs that no profile counted pressed in a period (F-STAT-3, S-10), so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a screen before a placement is removed from it
+         * @description Who may call it: A caller that may view the history of the profile named: an administrator, or a member permitted the profile.
+         */
+        get: operations["statistics.unused"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3851,12 +3911,81 @@ export interface components {
             /** @description Its attached surfaces that can be named in the API, in the order of their names. */
             surfaces: string[];
         };
+        /**
+         * @description `statistics.blocked`: the presses a rule refused a profile in a period, by the rule and day by day, and how often
+         *     wrong PINs locked a station's switching while it was active (F-STAT-3, ADR 0017). The period is as for
+         *     `statistics.listening`, of at most 366 dates, and so are the dates given, `kept-from`, the dates marked
+         *     `unreadable` and `more-from`: one answer reads at most a megabyte of records, and the rules and the switching it
+         *     sums are of the dates it gives, so that a dashboard adds the answers of a long period up.
+         *
+         *     The node counts these only while the profile's statistics are counted (`statistics`, as `history.status` says it):
+         *     what the profile did while they were off is not counted, and a profile whose statistics are not counted now answers
+         *     with what was counted before. Nor are the presses of the last quarter of an hour, which the node has not yet added
+         *     to the totals. The totals of a day name at most a hundred rules; the presses of those the day met after them count
+         *     to `other`. Who may ask is as for `statistics.listening`.
+         */
+        StatisticsBlocked: {
+            from: string;
+            profile: string;
+            to: string;
+        };
+        /** @description The presses a rule refused a profile, and the locked switching. */
+        StatisticsBlockedCounted: {
+            /**
+             * @description Each date given, oldest first, with how many presses a rule refused on it; a date whose totals the node could
+             *     not read is marked so, without a number.
+             */
+            days: components["schemas"]["StatisticsBlockedDay"][];
+            /** @description As in `statistics.listening`. */
+            "kept-from"?: string | null;
+            /** @description As in `statistics.listening`. */
+            "more-from"?: string | null;
+            /**
+             * Format: uint64
+             * @description The refused presses of rules a day did not name, past the hundred it names.
+             */
+            other: number;
+            profile: string;
+            /** @description The rules that refused presses on the dates given, most first, the key deciding a tie. */
+            rules: components["schemas"]["StatisticsBlockedRule"][];
+            /** @description Whether the node counts the profile's statistics now, of which these totals are made. */
+            statistics: components["schemas"]["StatisticsCounting"];
+            /** @description The switching locked on the dates given. */
+            switching: components["schemas"]["StatisticsSwitching"];
+            /**
+             * Format: uint64
+             * @description As in `statistics.listening`.
+             */
+            unreadable?: number | null;
+        };
+        /** @description How many presses a rule refused on a household date; none where the node could not read the date's totals. */
+        StatisticsBlockedDay: {
+            /** Format: uint64 */
+            blocked?: number | null;
+            date: string;
+            unreadable?: boolean;
+        };
+        /** @description A rule, by its key, with the presses it refused. */
+        StatisticsBlockedRule: {
+            /** Format: uint64 */
+            presses: number;
+            rule: string;
+        };
         /** @description Plays and how long they were heard, in milliseconds, pauses and announcements left out. */
         StatisticsCount: {
             /** Format: uint64 */
             "heard-ms": number;
             /** Format: uint64 */
             plays: number;
+        };
+        /** @description A counter of limits at the end of a date: its key, its count, whether it counts minutes, and its limit. */
+        StatisticsCounter: {
+            /** Format: uint32 */
+            count: number;
+            counter: string;
+            /** Format: uint32 */
+            limit?: number | null;
+            minutes?: boolean;
         };
         /** @description Whether the node counts a profile's statistics. */
         StatisticsCounting: "counted" | "not-counted";
@@ -3871,6 +4000,47 @@ export interface components {
             /** Format: uint64 */
             plays?: number | null;
             unreadable?: boolean;
+        };
+        /** @description The counters of a household date. */
+        StatisticsLimitDay: {
+            counters: components["schemas"]["StatisticsCounter"][];
+            date: string;
+            unreadable?: boolean;
+        };
+        /** @description How far a profile's counters got, day by day. */
+        StatisticsLimitDays: {
+            /**
+             * @description Each date given, oldest first, with its counters in the order of their keys; none on a date that counted none,
+             *     and a date whose totals the node could not read is marked so.
+             */
+            days: components["schemas"]["StatisticsLimitDay"][];
+            /** @description As in `statistics.listening`. */
+            "kept-from"?: string | null;
+            /** @description As in `statistics.listening`. */
+            "more-from"?: string | null;
+            profile: string;
+            /** @description Whether the node counts the profile's statistics now, of which these totals are made. */
+            statistics: components["schemas"]["StatisticsCounting"];
+            /**
+             * Format: uint64
+             * @description As in `statistics.listening`.
+             */
+            unreadable?: number | null;
+        };
+        /**
+         * @description `statistics.limits`: how far a profile's counters of limits got on each household date of a period, with the limit
+         *     a rule compared each with (F-STAT-3, ADR 0017), for a chart of the use of limits. The period and what the answer
+         *     gives of it, the switch of statistics and who may ask are as for `statistics.blocked`.
+         *
+         *     A counter's count goes to the totals once its date has ended, also where the node was off at midnight, so the
+         *     present date has none; a counter that counted nothing on a date has none there. The count is the
+         *     counter's at the end of the date, in items or in whole minutes; the limit is the least count a rule compared it with
+         *     then, and is missing where no rule did. The totals of a day name at most a hundred counters.
+         */
+        StatisticsLimits: {
+            from: string;
+            profile: string;
+            to: string;
         };
         /** @description How long a profile listened, day by day. */
         StatisticsListened: {
@@ -3988,6 +4158,16 @@ export interface components {
             rows: components["schemas"]["StatisticsRankedOneSeries"][];
         };
         /**
+         * @description How often wrong PINs locked a station's switching to profiles with a PIN while the profile was active (`locked`),
+         *     and how often a press then asked for such a profile while it was locked (`refused`); which profile is not counted.
+         */
+        StatisticsSwitching: {
+            /** Format: uint64 */
+            locked: number;
+            /** Format: uint64 */
+            refused: number;
+        };
+        /**
          * @description `statistics.top`: what a profile played most in a period (F-STAT-3, ADR 0017): its items, the artists of those
          *     items and the series they are entries of, at most `limit` of each (10 without it, from 1 to 100), ranked by plays
          *     or by the time heard (`by`, plays without it). The period is of at most 31 dates, as the answer reads each day's
@@ -4005,6 +4185,68 @@ export interface components {
             limit?: number | null;
             profile: string;
             to: string;
+        };
+        /**
+         * @description `statistics.unused`: the placements of the configuration the node runs that no profile counted pressed in a period
+         *     (F-STAT-3, S-10), so that a dashboard can offer to edit or remove them; `screen.users` says which profiles use a
+         *     screen before a placement is removed from it. The period is of at most 31 dates, as the answer reads every day of
+         *     each profile it counts, and is otherwise as for `statistics.listening`; a longer one is the placements unused in each
+         *     of its parts.
+         *
+         *     It counts the profiles that the caller may view and whose statistics the node counts now, as `history.status` says
+         *     it: the one `profile` names, or without it every such profile, which the answer names (`profiles`); those the caller
+         *     may view whose statistics are not counted are named apart (`not-counted`), as their presses are not recorded. A
+         *     placement is listed where a profile counted sees it, on a screen attached to the profile or of a mode, and not
+         *     hidden for it, and none of those profiles pressed it on a date given; a placement that only a profile not counted
+         *     sees is not listed. A placement added during the period, and one of a profile whose statistics were switched on
+         *     during it, may be listed though it was not there to press before. Presses of the last quarter of an hour are not yet
+         *     counted. A profile's day whose totals the node could not read, or that counted presses past the 500 placements a day
+         *     names, cannot say that a placement was not pressed: the answer counts them (`unreadable`, `past-named`), and a
+         *     placement it lists may have been pressed then. A period with no date given lists no placement.
+         */
+        StatisticsUnused: {
+            from: string;
+            profile?: string | null;
+            to: string;
+        };
+        /**
+         * @description A placement not pressed: its screen and its key, what it reads, as its label or the title of its item where the
+         *     node knows it, and the profiles counted that see it, in the order of their keys.
+         */
+        StatisticsUnusedPlacement: {
+            label?: string | null;
+            placement: string;
+            profiles: string[];
+            screen: string;
+        };
+        /** @description The placements no profile counted pressed. */
+        StatisticsUnusedPlacements: {
+            /**
+             * @description The first and the last date given: those of the period from the first one kept to the last that is not after
+             *     the present date. Missing where the period has none.
+             */
+            first?: string | null;
+            /** @description As in `statistics.listening`. */
+            "kept-from"?: string | null;
+            last?: string | null;
+            /** @description The profiles the caller may view whose statistics are not counted now, in the order of their keys. */
+            "not-counted": string[];
+            /**
+             * Format: uint64
+             * @description How many days of the profiles counted had presses on more placements than a day names; missing where none had.
+             */
+            "past-named"?: number | null;
+            /** @description The placements not pressed, by screen and placement in the order of their keys. */
+            placements: components["schemas"]["StatisticsUnusedPlacement"][];
+            /** @description The profile asked about, where the call named one. */
+            profile?: string | null;
+            /** @description The profiles whose presses are counted, in the order of their keys. */
+            profiles: string[];
+            /**
+             * Format: uint64
+             * @description How many days of the profiles counted the node could not read the totals of; missing where it read every one.
+             */
+            unreadable?: number | null;
         };
         /**
          * @description `series.step-back`: make the last entry of a series' list that a profile finished unfinished and from its start.
@@ -7868,6 +8110,108 @@ export interface operations {
             };
         };
     };
+    "statistics.blocked": {
+        parameters: {
+            query: {
+                from: string;
+                profile: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsBlockedCounted"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "statistics.limits": {
+        parameters: {
+            query: {
+                from: string;
+                profile: string;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsLimitDays"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "statistics.listening": {
         parameters: {
             query: {
@@ -7941,6 +8285,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StatisticsRanked"];
+                };
+            };
+            /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what only a person makes, signed in (`person-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "statistics.unused": {
+        parameters: {
+            query: {
+                from: string;
+                profile?: string | null;
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatisticsUnusedPlacements"];
                 };
             };
             /** @description The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`). */

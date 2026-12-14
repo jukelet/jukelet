@@ -31,10 +31,13 @@ use jukelet_api::config::{
 use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourite, FavouriteList, Favourites, SetFavourite};
 use jukelet_api::history::{
-    Count as StatisticsCount, Counting, DayListened, Delete as HistoryDelete, Deleted, KeepsFrom,
-    Kept, List as HistoryList, Listened, Listening, ListeningDays, RankBy, Ranked, RankedItem,
-    RankedItems, RankedOneSeries, RankedSeries, Recording, Retention, Status as HistoryStatus,
-    Switches, Top,
+    Blocked as StatisticsBlocked, BlockedCounts, Count as StatisticsCount, CounterCounted,
+    Counting, DayBlocked, DayLimits, DayListened, Delete as HistoryDelete, Deleted, KeepsFrom,
+    Kept, LimitDays, Limits as StatisticsLimits, List as HistoryList, Listened, Listening,
+    ListeningDays, RankBy, Ranked, RankedItem, RankedItems, RankedOneSeries, RankedSeries,
+    Recording, Retention, RuleBlocked, Status as HistoryStatus, Switches,
+    Switching as BlockedSwitching, Top, Unused as StatisticsUnused, UnusedPlacement,
+    UnusedPlacements,
 };
 use jukelet_api::node::{
     AccountDetails, Cell, ClearStateReplaced, Compatible, Described, NotPlayableBecause,
@@ -69,7 +72,7 @@ use jukelet_domain::playback::{Form, NotPlayable, Scheme, Transformer};
 use jukelet_domain::tile::{BadgeKind, Icon, Live as TileLive, Tile, Widget};
 use jukelet_plugin_api::surface::{Image, KeyGrid};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// A damaged state database that the node replaced, as an integration is told of it: that it did, whether from a
@@ -1987,6 +1990,263 @@ impl Node {
         })
     }
 
+    /// The totals of `profile` from `first` to `last` read as `T`, at most a megabyte of them, for a query of statistics
+    /// that gives the dates it read and where to go on: the records found, the dates that could not be read, the last
+    /// date given and the date to go on from where the reading stopped before `last`. None read where the period
+    /// holds no date.
+    fn statistics_days<T: serde::de::DeserializeOwned + history_read::Versioned>(
+        &self,
+        profile: &ConfigKey,
+        first: Date,
+        last: Date,
+    ) -> Result<StatisticsDays<T>, Error> {
+        if last < first {
+            return Ok(StatisticsDays {
+                found: Vec::new(),
+                unreadable: Vec::new(),
+                last,
+                more_from: None,
+            });
+        }
+        let read = history_read::totals::<T>(
+            &*self.store,
+            profile,
+            first,
+            last,
+            history_read::LISTENING_BYTES_AT_ONCE,
+        )
+        .map_err(|error| statistics_unavailable(profile, &error))?;
+        Ok(StatisticsDays {
+            found: read.found,
+            unreadable: read.unreadable,
+            last: read.stopped_at.unwrap_or(last),
+            more_from: (read.stopped_at).map(|stopped| Date::from_days(stopped.days() + 1)),
+        })
+    }
+
+    /// `statistics.blocked`: the presses rules refused a profile in a period and the switching locked while it was
+    /// active, from the totals of its interaction records (F-STAT-3, ADR 0017), for whoever may view its history.
+    pub fn statistics_blocked(
+        &mut self,
+        caller: &Caller,
+        query: &StatisticsBlocked,
+    ) -> Result<BlockedCounts, Error> {
+        crate::permissions::check::<StatisticsBlocked>(caller, None)?;
+        let profile = &query.profile;
+        let statistics = counting(self.viewed(caller, profile)?.statistics);
+        let (first, last, kept_from) =
+            self.statistics_period(&query.from, &query.to, history_read::DAYS_AT_ONCE)?;
+        let read = self.statistics_days::<history_read::BlockedDay>(profile, first, last)?;
+        let mut found = read.found.into_iter().peekable();
+        let mut days = Vec::new();
+        let mut rules: BTreeMap<ConfigKey, u64> = BTreeMap::new();
+        let mut other = 0_u64;
+        let mut switching = BlockedSwitching::default();
+        for day in first.days()..=read.last.days() {
+            let date = Date::from_days(day);
+            if read.unreadable.contains(&date) {
+                days.push(DayBlocked {
+                    date: date.to_string(),
+                    blocked: None,
+                    unreadable: true,
+                });
+                continue;
+            }
+            let mut blocked = 0_u64;
+            while let Some((on, kept)) = found.next_if(|(on, _)| *on <= date) {
+                if on != date {
+                    continue;
+                }
+                for (rule, presses) in kept.blocked {
+                    blocked = blocked.saturating_add(presses);
+                    let count = rules.entry(rule).or_default();
+                    *count = count.saturating_add(presses);
+                }
+                blocked = blocked.saturating_add(kept.other.blocked);
+                other = other.saturating_add(kept.other.blocked);
+                switching.locked = switching.locked.saturating_add(kept.switching.locked);
+                switching.refused = switching.refused.saturating_add(kept.switching.refused);
+            }
+            days.push(DayBlocked {
+                date: date.to_string(),
+                blocked: Some(blocked),
+                unreadable: false,
+            });
+        }
+        let mut rules: Vec<RuleBlocked> = (rules.into_iter())
+            .map(|(rule, presses)| RuleBlocked { rule, presses })
+            .collect();
+        // A stable sort keeps the order of the keys among rules that tie.
+        rules.sort_by_key(|rule| std::cmp::Reverse(rule.presses));
+        let unreadable = read.unreadable.len() as u64;
+        Ok(BlockedCounts {
+            profile: profile.clone(),
+            statistics,
+            kept_from: kept_from.map(|date| date.to_string()),
+            days,
+            rules,
+            other,
+            switching,
+            unreadable: (unreadable > 0).then_some(unreadable),
+            more_from: read.more_from.map(|date| date.to_string()),
+        })
+    }
+
+    /// `statistics.limits`: how far a profile's counters of limits got on each date of a period, with their limits,
+    /// from the totals of its interaction records (F-STAT-3, ADR 0017), for whoever may view its history.
+    pub fn statistics_limits(
+        &mut self,
+        caller: &Caller,
+        query: &StatisticsLimits,
+    ) -> Result<LimitDays, Error> {
+        crate::permissions::check::<StatisticsLimits>(caller, None)?;
+        let profile = &query.profile;
+        let statistics = counting(self.viewed(caller, profile)?.statistics);
+        let (first, last, kept_from) =
+            self.statistics_period(&query.from, &query.to, history_read::DAYS_AT_ONCE)?;
+        let read = self.statistics_days::<history_read::LimitsDay>(profile, first, last)?;
+        let mut found = read.found.into_iter().peekable();
+        let mut days = Vec::new();
+        for day in first.days()..=read.last.days() {
+            let date = Date::from_days(day);
+            if read.unreadable.contains(&date) {
+                days.push(DayLimits {
+                    date: date.to_string(),
+                    counters: Vec::new(),
+                    unreadable: true,
+                });
+                continue;
+            }
+            let mut counters = Vec::new();
+            while let Some((on, kept)) = found.next_if(|(on, _)| *on <= date) {
+                if on == date {
+                    counters = (kept.limits.into_iter())
+                        .map(|(counter, kept)| CounterCounted {
+                            counter: counter.to_string(),
+                            count: kept.count,
+                            minutes: kept.minutes,
+                            limit: kept.limit,
+                        })
+                        .collect();
+                }
+            }
+            days.push(DayLimits {
+                date: date.to_string(),
+                counters,
+                unreadable: false,
+            });
+        }
+        let unreadable = read.unreadable.len() as u64;
+        Ok(LimitDays {
+            profile: profile.clone(),
+            statistics,
+            kept_from: kept_from.map(|date| date.to_string()),
+            days,
+            unreadable: (unreadable > 0).then_some(unreadable),
+            more_from: read.more_from.map(|date| date.to_string()),
+        })
+    }
+
+    /// `statistics.unused`: the placements of the configuration the node runs that no profile counted pressed in a
+    /// period, from the totals of their interaction records (F-STAT-3, S-10). It counts the profile asked about, or
+    /// every profile the caller may view, of those whose statistics the node counts now, so that a private profile
+    /// the caller may not view neither counts nor is named; and of the placements, those that a profile counted sees.
+    pub fn statistics_unused(
+        &mut self,
+        caller: &Caller,
+        query: &StatisticsUnused,
+    ) -> Result<UnusedPlacements, Error> {
+        crate::permissions::check::<StatisticsUnused>(caller, None)?;
+        let asked: Vec<ConfigKey> = match &query.profile {
+            Some(profile) => vec![self.viewed(caller, profile)?.key.clone()],
+            None => (self.config.profiles.keys())
+                .filter(|profile| caller.grants().see_profiles.allows(profile))
+                .filter(|profile| self.core.profile(profile).is_some())
+                .cloned()
+                .collect(),
+        };
+        let (first, last, kept_from) =
+            self.statistics_period(&query.from, &query.to, history_read::UNUSED_DAYS_AT_ONCE)?;
+        let (counted, not_counted): (Vec<ConfigKey>, Vec<ConfigKey>) = (asked.into_iter())
+            .partition(|profile| {
+                self.core
+                    .profile(profile)
+                    .is_some_and(|known| known.statistics)
+            });
+        // Each placement a profile counted sees, by screen, with those profiles.
+        let mut seen: BTreeMap<String, BTreeMap<String, Vec<ConfigKey>>> = BTreeMap::new();
+        for profile in &counted {
+            for (screen, placements) in self.core.placements_seen(profile) {
+                let screen = seen.entry(screen.to_string()).or_default();
+                for placement in placements {
+                    (screen.entry(placement.to_string()).or_default()).push(profile.clone());
+                }
+            }
+        }
+        let mut unreadable = 0_u64;
+        let mut past_named = 0_u64;
+        if first <= last {
+            for profile in &counted {
+                let read = history_read::pressed(
+                    &*self.store,
+                    profile,
+                    first,
+                    last,
+                    |screen, placement| {
+                        if let Some(placements) = seen.get_mut(screen) {
+                            placements.remove(placement);
+                        }
+                    },
+                )
+                .map_err(|error| statistics_unavailable(profile, &error))?;
+                unreadable = unreadable.saturating_add(read.unreadable);
+                past_named = past_named.saturating_add(read.past_named);
+            }
+        } else {
+            // A period with no date given says nothing of what was pressed.
+            seen.clear();
+        }
+        let label = |screen: &ConfigKey, placement: &str| {
+            let placement = (self.config.screens.get(screen))?
+                .placements()
+                .iter()
+                .find(|each| each.key.as_str() == placement)?;
+            match placement.label.is_empty() {
+                false => Some(placement.label.clone()),
+                true => placement
+                    .item()
+                    .and_then(|item| self.core.title(item))
+                    .map(str::to_owned),
+            }
+        };
+        let mut placements = Vec::new();
+        for (screen, unpressed) in seen {
+            let Ok(screen) = screen.parse::<ConfigKey>() else {
+                continue;
+            };
+            for (placement, profiles) in unpressed {
+                placements.push(UnusedPlacement {
+                    label: label(&screen, &placement),
+                    placement,
+                    screen: screen.clone(),
+                    profiles,
+                });
+            }
+        }
+        let given = first <= last;
+        Ok(UnusedPlacements {
+            profile: query.profile.clone(),
+            profiles: counted,
+            not_counted,
+            kept_from: kept_from.map(|date| date.to_string()),
+            first: given.then(|| first.to_string()),
+            last: given.then(|| last.to_string()),
+            placements,
+            unreadable: (unreadable > 0).then_some(unreadable),
+            past_named: (past_named > 0).then_some(past_named),
+        })
+    }
+
     /// `history.status`: what the node keeps of a profile's history and statistics, for whoever may view its history
     /// (F-STAT-1, F-STAT-5, F-STAT-6).
     pub fn history_status(
@@ -2017,10 +2277,7 @@ impl Node {
         Ok(Kept {
             profile: profile.clone(),
             history: recording(history),
-            statistics: match statistics {
-                true => Counting::Counted,
-                false => Counting::NotCounted,
-            },
+            statistics: counting(statistics),
             household: Switches {
                 history: settings.history,
                 statistics: settings.statistics,
@@ -4040,6 +4297,26 @@ fn recording(recorded: bool) -> Recording {
         true => Recording::Recorded,
         false => Recording::NotRecorded,
     }
+}
+
+/// Whether a profile's statistics are counted, as a query of statistics says it.
+fn counting(counted: bool) -> Counting {
+    match counted {
+        true => Counting::Counted,
+        false => Counting::NotCounted,
+    }
+}
+
+/// What a query of statistics that gives the dates it read found of them.
+struct StatisticsDays<T> {
+    /// The records of the dates that have them, oldest first.
+    found: Vec<(Date, T)>,
+    /// The dates whose records could not be read.
+    unreadable: Vec<Date>,
+    /// The last date given.
+    last: Date,
+    /// The date to go on from, where the answer stopped before the period's last date.
+    more_from: Option<Date>,
 }
 
 /// The answer to a query of statistics whose totals the store could not read.

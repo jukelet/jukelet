@@ -266,6 +266,18 @@ enum Call {
         jukelet_api::history::Top,
         oneshot::Sender<Result<serde_json::Value, Error>>,
     ),
+    StatisticsBlocked(
+        jukelet_api::history::Blocked,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    StatisticsLimits(
+        jukelet_api::history::Limits,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
+    StatisticsUnused(
+        jukelet_api::history::Unused,
+        oneshot::Sender<Result<serde_json::Value, Error>>,
+    ),
     Screen(Screen, oneshot::Sender<Result<serde_json::Value, Error>>),
     NowPlaying(
         NowPlaying,
@@ -854,6 +866,15 @@ fn perform(node: &mut Node, caller: &Caller, call: Call, position: u64) {
         }
         Call::StatisticsTop(query, answer) => {
             drop(answer.send(node.statistics_top(caller, &query).map(json)))
+        }
+        Call::StatisticsBlocked(query, answer) => {
+            drop(answer.send(node.statistics_blocked(caller, &query).map(json)))
+        }
+        Call::StatisticsLimits(query, answer) => {
+            drop(answer.send(node.statistics_limits(caller, &query).map(json)))
+        }
+        Call::StatisticsUnused(query, answer) => {
+            drop(answer.send(node.statistics_unused(caller, &query).map(json)))
         }
         Call::Screen(query, answer) => drop(answer.send(node.screen(caller, &query).map(json))),
         Call::NowPlaying(query, answer) => {
@@ -1657,6 +1678,18 @@ async fn query(
         }
         jukelet_api::history::Top::NAME => match read::<jukelet_api::history::Top>(&uri) {
             Ok(query) => answer(&api, caller, |reply| Call::StatisticsTop(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        jukelet_api::history::Blocked::NAME => match read::<jukelet_api::history::Blocked>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::StatisticsBlocked(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        jukelet_api::history::Limits::NAME => match read::<jukelet_api::history::Limits>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::StatisticsLimits(query, reply)).await,
+            Err(error) => Err(error),
+        },
+        jukelet_api::history::Unused::NAME => match read::<jukelet_api::history::Unused>(&uri) {
+            Ok(query) => answer(&api, caller, |reply| Call::StatisticsUnused(query, reply)).await,
             Err(error) => Err(error),
         },
         Compatibility::NAME => match read::<Compatibility>(&uri) {
