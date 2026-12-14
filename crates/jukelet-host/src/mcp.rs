@@ -123,7 +123,7 @@ pub enum Asked {
 pub type Ask = Box<dyn FnMut(&Asked) -> Result<Value, Problem>>;
 
 /// Why an operation has no answer.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Problem {
     /// The kind of error the node named with its refusal (ADR 0007); none when the node did not answer.
     pub kind: Option<String>,
@@ -994,9 +994,11 @@ impl Unwatched {
             }
             Unwatched::Unlisted(problem) => unlisted(id, &problem),
             Unwatched::Refused(problem) => {
-                let code = match problem.kind.as_deref() {
-                    Some("validation" | "unavailable") => INVALID_PARAMS,
-                    _ => INTERNAL_ERROR,
+                // A refusal the node gave is of what was asked, as one for a permission the caller lacks; only a
+                // node that did not answer is the server's own error.
+                let code = match problem.kind {
+                    Some(_) => INVALID_PARAMS,
+                    None => INTERNAL_ERROR,
                 };
                 failure(
                     id,
@@ -2200,6 +2202,52 @@ mod tests {
     }
 
     const SPEAKER: &str = "jukelet://queries/playback.now-playing?output=speaker";
+
+    /// A watch the node refuses, for a permission the caller lacks too, is refused as a request with what it asked,
+    /// not as the server's own error; a node that does not answer is.
+    #[test]
+    fn a_watch_refused_by_the_node_is_refused_as_what_was_asked() {
+        for (problem, code) in [
+            (
+                refused("permission", "not-permitted", "not permitted"),
+                INVALID_PARAMS,
+            ),
+            (
+                refused("unavailable", "no-such-output", "no output"),
+                INVALID_PARAMS,
+            ),
+            (
+                Problem {
+                    kind: None,
+                    reason: None,
+                    message: None,
+                    said: "the node did not answer".into(),
+                },
+                INTERNAL_ERROR,
+            ),
+        ] {
+            let answer = move |asked: &Asked| {
+                if let Some(answer) = offering(asked) {
+                    return answer;
+                }
+                match asked {
+                    Asked::Query(query, _) if query == "playback.now-playing" => {
+                        Err(problem.clone())
+                    }
+                    _ => Ok(Value::Null),
+                }
+            };
+            let (server, _) = serving(answer);
+            let mut server = server.watching(subscriptions::Shared::default(), true);
+            let begun = json!({ "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": { "name": "c", "version": "1" } });
+            server.answer(&plain(1, "initialize", begun)).unwrap();
+            let refused = server
+                .answer(&plain(2, "resources/subscribe", json!({ "uri": SPEAKER })))
+                .unwrap();
+            assert_eq!(refused["error"]["code"], code, "{refused}");
+            assert_eq!(refused["error"]["data"]["uri"], SPEAKER, "{refused}");
+        }
+    }
 
     /// F-MCP-4: over a transport that sends notices, what an output plays is watched by the revisions with
     /// `initialize` with `resources/subscribe`, and the capabilities say so; a resource that is not of an output, or of
