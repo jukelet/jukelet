@@ -46,6 +46,8 @@ pub const INTERNAL_ERROR: i64 = -32603;
 /// A resource that is not there, as the revisions before 2026-07-28 say it; that one says it as invalid parameters.
 const LEGACY_RESOURCE_NOT_FOUND: i64 = -32002;
 pub const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
+/// Headers of a request over Streamable HTTP that are missing or say other than its body, in 2026-07-28.
+pub const HEADER_MISMATCH: i64 = -32020;
 
 /// The keys of `_meta` that name a request's revision and the client's capabilities.
 pub const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";

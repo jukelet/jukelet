@@ -292,9 +292,10 @@ pub(super) async fn guard(State(api): State<Api>, mut request: Request, next: Ne
         },
     };
 
-    // Pages and their files are anyone's; the API and media need a caller, found from a token or a session.
+    // Pages and their files are anyone's; the API, MCP and media need a caller, found from a token or a session.
     let path = request.uri().path();
-    let needs_caller = path.starts_with("/api/") || path.starts_with("/media/");
+    let needs_caller =
+        path.starts_with("/api/") || path.starts_with("/media/") || path == super::mcp::PATH;
     let (token, token_user, bearer) = match needs_caller {
         true => match token_caller(&api, request.headers(), from).await {
             Ok(Some((caller, user, secret))) => (Some(caller), Some(user), Some(secret)),
