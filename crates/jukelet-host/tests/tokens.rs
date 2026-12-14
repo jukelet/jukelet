@@ -1849,6 +1849,84 @@ fn a_program_calls_with_its_token_as_its_user_and_each_command_is_traced() {
     );
 }
 
+/// `session.status` says which operations a token may call, so that a program offers only those: what its scopes and
+/// its user's role give, without what a person confirms first.
+#[test]
+fn a_token_is_told_the_operations_it_may_call() {
+    let users = Users::in_memory();
+    users.create_first("ada", "made-up password").unwrap();
+    users
+        .create("bob", Role::Guest, "made-up password")
+        .unwrap();
+    let server = serve(users);
+    let at = server.address();
+    let operations = |person: &str, scopes: Value| {
+        let session = signed_in(at, person);
+        let body = json!({ "name": "assistant", "scopes": scopes });
+        let made = command(at, &session, "token.make", body);
+        assert_eq!(made.status, 200, "{}", String::from_utf8_lossy(&made.body));
+        let token = bearer(made.json()["secret"].as_str().unwrap());
+        let status = query(at, &token, "session.status").json();
+        assert_eq!(status["user"], json!(person));
+        let revoked = command(at, &session, "token.revoke", json!({ "name": "assistant" }));
+        assert_eq!(revoked.status, 200);
+        let operations: BTreeSet<String> = (status["operations"].as_array().unwrap().iter())
+            .map(|operation| operation.as_str().unwrap().to_owned())
+            .collect();
+        operations
+    };
+    let read = operations("ada", json!(["read"]));
+    for operation in [
+        "node.overview",
+        "surface.screen",
+        "history.list",
+        "rules.log",
+    ] {
+        assert!(read.contains(operation), "{operation}: {read:?}");
+    }
+    for operation in [
+        "surface.press",
+        "playback.stop",
+        "config.change",
+        "token.make",
+        "user.list",
+    ] {
+        assert!(!read.contains(operation), "{operation}: {read:?}");
+    }
+    let control = operations("ada", json!(["control"]));
+    for operation in [
+        "surface.press",
+        "playback.stop",
+        "scene.run",
+        "favourite.set",
+    ] {
+        assert!(control.contains(operation), "{operation}: {control:?}");
+    }
+    assert!(!control.contains("rules.log") && !control.contains("station.start-mode"));
+    let administration = operations("ada", json!(["administration"]));
+    assert!(administration.contains("config.change") && administration.contains("user.list"));
+    for confirmed in [
+        "user.create",
+        "token.make",
+        "counters.reset",
+        "station.start-mode",
+    ] {
+        assert!(!administration.contains(confirmed), "{confirmed}");
+    }
+    // A guest's token gives no more than the guest may.
+    let guest = operations("bob", json!(["read", "control", "administration"]));
+    assert!(guest.contains("node.overview") && !guest.contains("surface.press"));
+
+    // A signed-in user is told its own too.
+    let session = query(at, &signed_in(at, "ada"), "session.status").json();
+    assert!(
+        session["operations"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("user.create"))
+    );
+}
+
 #[test]
 fn a_token_whose_user_now_acts_as_a_profile_it_may_not_act_as_is_refused() {
     let folder = folder("acting");

@@ -4320,6 +4320,16 @@
           "caller": {
             "$ref": "#/components/schemas/SessionCaller"
           },
+          "operations": {
+            "description": "The operations the caller may call, by name, in the order of their names, as far as their permission says\nbefore a call is read: what the caller's grants give and, for a call made with a token, what a token may call\nwithout a person's confirmation. One that names a profile, a station or a section of the configuration may\nstill be refused for what it names. Given by `session.status` alone, and not to a caller who has not signed\nin.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "role": {
             "anyOf": [
               {
