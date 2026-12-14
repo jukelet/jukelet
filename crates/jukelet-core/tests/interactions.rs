@@ -591,6 +591,89 @@ fn is_counted(did: &Did) -> bool {
     matches!(did, Did::Counted { .. })
 }
 
+/// Mia's profile is private, kept from the station, with her history and statistics; the family's is the station's.
+fn private_mia() -> Config {
+    let document = json!({
+        "schema": 1,
+        "household": { "history": true, "statistics": true },
+        "outputs": { "speaker": { "plugin": "simulated-output" } },
+        "stations": { "hall": {
+            "output": "speaker/one", "default-profile": "family"
+        } },
+        "profiles": {
+            "family": { "name": "Family", "home": "home" },
+            "mia": {
+                "name": "Mia", "home": "home", "visibility": "private", "history": true,
+                "allow-switch-back-on-device": true
+            }
+        },
+        "screens": { "home": { "name": "Home", "placements": {
+            "wolf": { "order": 1, "item": WOLF },
+            "family": { "order": 2, "action": "profile.switch", "with": { "profile": "family" } }
+        } } },
+        "rules": { "story-limit": {
+            "scope": { "profile": "mia" },
+            "counter": { "name": "stories-today", "window": "day", "counts": { "items": [WOLF, BEAR] } },
+            "if": { "counter": "stories-today", "at-least": 1 },
+            "then": [ { "restrict": { "play": "deny", "items": [WOLF, BEAR] } } ]
+        } }
+    });
+    validate(&serde_json::from_value(document).unwrap()).expect("the document is valid")
+}
+
+/// What a private profile does goes to her records also where she is active nowhere when they are written: the press
+/// that switches the station away from her, and the count of her day, recorded when it ends.
+#[test]
+fn a_private_profile_keeps_what_she_did_after_the_station_left_her() {
+    let config = private_mia();
+    let mut core = Core::new(Setup {
+        stations: vec![StationSetup::new(
+            key("hall"),
+            config.stations[0].profiles.clone(),
+            key("speaker/one"),
+        )],
+        profiles: config.profiles.clone(),
+        screens: config.screens.clone(),
+        items: vec![item(WOLF, "Wolf"), item(BEAR, "Bear")],
+        rules: config.rules.clone(),
+        ..Default::default()
+    });
+    clock(&mut core, NOON);
+    core.step(Input::OutputAttached {
+        output: key("speaker/one"),
+        accepts: Accepts {
+            schemes: vec![Scheme::Http],
+            ..Accepts::default()
+        },
+    });
+    core.step(Input::SurfaceAttached {
+        surface: DECK,
+        grid: Grid::new(1, 2).unwrap(),
+        name: "deck".into(),
+        station: key("hall"),
+    });
+    core.step(Input::SwitchProfile {
+        station: key("hall"),
+        profile: key("mia"),
+    });
+    wolf_counted(&mut core);
+    let outputs = press(&mut core, 1);
+    assert_eq!(
+        core.active_profile(&key("hall")).unwrap().key,
+        key("family"),
+        "the press switched away from her"
+    );
+    assert_eq!(appended(&outputs), [pressed("family")]);
+    let outputs = clock(&mut core, NOON + DAY);
+    assert_eq!(
+        (appended(&outputs).iter())
+            .filter(|did| is_counted(did))
+            .count(),
+        1,
+        "her count is recorded"
+    );
+}
+
 /// A deletion of a profile's history takes the count of the dates it deletes: it is not recorded when the date
 /// ends, which would bring the date's totals back. A deletion of other dates leaves it.
 #[test]
