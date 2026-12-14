@@ -2297,8 +2297,22 @@ mod tests {
                 return answer;
             }
             match asked {
+                // A section alone names a profile without the section of the profiles beside it.
+                Asked::Query(query, argument)
+                    if query == "config.get" && argument.contains("section=rules") =>
+                {
+                    Ok(json!({
+                        "configuration": { "rules": {
+                            "quiet": { "scope": { "profile": "dad" } },
+                            "evenings": { "scope": { "profile": "mia" } },
+                        } },
+                        "origins": [{ "path": ["rules", "quiet", "scope", "profile"], "layer": "files" }],
+                        "revision": "0123",
+                    }))
+                }
                 Asked::Query(query, _) if query == "config.get" => Ok(json!({
                     "configuration": {
+                        "rule-templates": { "back": { "rule": { "then": [{ "with": { "profile": "$profile" } }] } } },
                         "profiles": {
                             "family": { "name": "Family" },
                             "mia": { "name": "Mia" },
@@ -2356,6 +2370,26 @@ mod tests {
                 ["http-requests", "lights", "headers", "Authorization"],
                 ["rules", "quiet", "scope", "profile"]
             ])
+        );
+        let template = &given["configuration"]["rule-templates"]["back"]["rule"]["then"][0];
+        assert_eq!(template["with"]["profile"], "$profile");
+
+        let read = server
+            .answer(&modern(
+                3,
+                "resources/read",
+                json!({ "uri": "jukelet://queries/config.get?section=rules" }),
+            ))
+            .unwrap();
+        let text = read["result"]["contents"][0]["text"].as_str().unwrap();
+        assert!(!text.contains("dad"), "{text}");
+        let given: Value = serde_json::from_str(text).unwrap();
+        let rules = &given["configuration"]["rules"];
+        assert_eq!(rules["quiet"]["scope"]["profile"], "private");
+        assert_eq!(rules["evenings"]["scope"]["profile"], "mia");
+        assert_eq!(
+            given["withheld"],
+            json!([["rules", "quiet", "scope", "profile"]])
         );
     }
 }

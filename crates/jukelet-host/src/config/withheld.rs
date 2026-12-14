@@ -98,9 +98,19 @@ pub fn withhold(
     hidden: &BTreeSet<String>,
     withheld: &mut Vec<Vec<String>>,
 ) {
+    withhold_untold(document, &|key| !hidden.contains(key), withheld);
+}
+
+/// [`withhold`] with the profiles the caller may be told of, `told`, in place of those it may not: every other key
+/// where a profile is named reads `private`. A parameter of a rule's template, as `$profile`, names no profile yet.
+pub fn withhold_untold(
+    document: &mut Map<String, Value>,
+    told: &dyn Fn(&str) -> bool,
+    withheld: &mut Vec<Vec<String>>,
+) {
     let mut walk = Walk {
         path: Vec::new(),
-        hidden,
+        told,
         withheld,
     };
     for (key, value) in document.iter_mut() {
@@ -163,7 +173,7 @@ struct Within {
 
 struct Walk<'a> {
     path: Vec<String>,
-    hidden: &'a BTreeSet<String>,
+    told: &'a dyn Fn(&str) -> bool,
     withheld: &'a mut Vec<Vec<String>>,
 }
 
@@ -216,7 +226,8 @@ impl Walk<'_> {
             Value::String(text) => {
                 let profile = (within.member.as_deref())
                     .is_some_and(|member| NAMES_A_PROFILE.contains(&member));
-                let shown = match profile && self.hidden.contains(text.as_str()) {
+                let untold = text != PRIVATE && !text.starts_with('$') && !(self.told)(text);
+                let shown = match profile && untold {
                     true => PRIVATE.to_owned(),
                     false => log::text(text),
                 };
