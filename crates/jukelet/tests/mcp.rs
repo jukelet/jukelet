@@ -1122,3 +1122,28 @@ fn an_assistant_with_a_token_is_offered_what_its_scopes_allow() {
         }
     }
 }
+
+/// A token's secret goes in plain HTTP; with a node that is not on this machine the program says so on standard error,
+/// without the secret, and serves on.
+#[test]
+fn a_token_sent_off_this_machine_is_warned_of() {
+    let folder = std::env::temp_dir().join(format!("jukelet-mcp-far-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let secret = "jukelet-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let token = token_file(&folder, "token", secret);
+    let spoken = speak_with(
+        "192.0.2.10:7878",
+        Some(&token),
+        &[modern(1, "ping", json!({}))],
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+    assert_eq!(spoken.code, Some(0));
+    assert_eq!(spoken.to(1)["result"]["resultType"], "complete");
+    assert!(
+        spoken.said.contains("is not on this machine") && spoken.said.contains("plain HTTP"),
+        "{}",
+        spoken.said
+    );
+    assert!(!spoken.said.contains(secret));
+}
