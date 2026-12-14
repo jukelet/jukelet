@@ -237,12 +237,14 @@ impl Editor {
     }
 
     /// What of the documents `layers` has the step being made must keep, if it is made for a caller who is not told of
-    /// every profile ([`Node::withholding`]), with the documents merged as they are written.
+    /// every profile ([`Node::withholding`]), with the documents merged as they are written. Nothing is merged for a
+    /// caller from whom nothing is withheld, so that a step that mends documents that cannot be read is made for it;
+    /// for one from whom something may be, such documents refuse the step, as what they withhold cannot be judged.
     fn withholding(node: &Node, layers: &Layers) -> Result<Option<Withheld>, Error> {
-        if !node.steps_for_a_caller() {
+        if !node.steps_for_a_caller() || node.withholds_nothing() {
             return Ok(None);
         }
-        let written = layers.written().map_err(|problems| unreadable(&problems))?;
+        let written = layers.written().map_err(|_| unjudged())?;
         let before = written.document();
         Ok(node
             .withholding(before)
@@ -809,6 +811,18 @@ fn unreadable(problems: &[Diagnostic]) -> Error {
         message: (problems.iter().map(ToString::to_string))
             .collect::<Vec<_>>()
             .join("\n"),
+        reason: Some("unreadable-configuration".into()),
+    }
+}
+
+/// The refusal of a step made for a caller from whom something of the documents may be withheld, where the documents
+/// cannot be read as they are written: what they withhold from it cannot be judged, and what they say is not told.
+fn unjudged() -> Error {
+    Error {
+        kind: ErrorKind::Unavailable,
+        message: "the household's documents cannot be read as they are written, so what of them you are not shown \
+                  cannot be kept; someone who is shown every profile can mend them"
+            .into(),
         reason: Some("unreadable-configuration".into()),
     }
 }
