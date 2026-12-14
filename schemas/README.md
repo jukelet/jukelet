@@ -36,7 +36,11 @@ that (an action, a behaviour, a reference outside the pack, a plugin it does not
 `config.json` has the patterns of times, periods and anchors, the ranges of numbers and several defaults as the node
 reads them. How long a time or a period may be, values that depend on one another and the references between entities
 are checked by the node, not by the schema, and the settings of plugins and the values of behaviours are free-form in
-it. It describes a document as YAML 1.2 reads it, as the node does: a reader of
+it. Each plugin declares the JSON Schema of its settings, generated from the type it reads them into and kept as a
+file of its crate (`plugins/<crate>/schema/<plugin>.json`, the simulators' in `sdk/simulators/schema/`); a node puts
+the schemas of the plugins it has into its answer to `config.schema`, each under an instance that names its plugin,
+and a setting that grants access says `"writeOnly": true` there. This file stays the core's: `jukelet` links no
+plugin. It describes a document as YAML 1.2 reads it, as the node does: a reader of
 YAML 1.1 takes `20:00` written without quotes for the number 1200, so an editor that checks with one refuses a file
 the node reads. Times of day are best written in quotes, as `"20:00"`. The schema's own `description` says so too,
 for a tool that reads only the schema.

@@ -722,6 +722,14 @@ panel:
 external-programs: []
 ```
 
+`configuration-schema` is the JSON Schema, draft 2020-12, of the `settings` of an instance, one for the plugin whatever
+kind of instance names it. As built with milestone 0.6 (row D5 of [`plan-0.6.md`](plan-0.6.md)), no plugin is packaged
+yet, and each linked plugin carries that file in its crate, `schema/<plugin>.json`, generated from the type it reads
+its settings into, which refuses a setting it does not have (`jukelet_plugin_api::settings::read`); the program hands
+the texts to the node, which types the settings of each instance that names one of them in its answer to
+`config.schema`. A setting that grants access says `"writeOnly": true`. The WIT does not carry the schema, so the
+contract's version is unchanged.
+
 ## 13. Compatibility, testing and tooling (F-PLG-2, F-PLG-6)
 
 - **Versioning**: semver on the `jukelet:plugin` package. The host loads plugins built against the current and the

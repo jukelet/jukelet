@@ -70,8 +70,9 @@ To be merged into the next revision of `requirements.md`.
    into; it describes the merge of the layers, and `config-layer.json`, made from it, one document of a layer, which
    may say part of an entity or remove one; `pack.json` and `pack-manifest.json` describe a content pack. They have
    the patterns of times and the ranges of numbers the node reads, but not how long a time may be or the references
-   between entities the node checks, nor the settings of plugins and the values of behaviours, which are free-form in
-   them. A node answers `config.json` to `config.schema`, and `jukelet config schema` prints it. The OpenAPI and
+   between entities the node checks, nor the values of behaviours, which are free-form in them; the settings of
+   plugins are free-form in the files too. A node answers `config.json` to `config.schema` with the settings of the
+   plugins it has typed by the schema each plugin declares, and `jukelet config schema` prints the file. The OpenAPI and
    AsyncAPI documents in `schemas/` are generated from the API's types. `openapi.json` is read by the generator of the
    WebUI's types. CI validates both whenever they change (`.github/workflows/schemas.yml`): `@asyncapi/cli`
    finds `asyncapi.json` valid, and `@redocly/cli` finds `openapi.json` valid under its recommended rules less
