@@ -1088,6 +1088,12 @@ pub struct Node {
     asked: u64,
     /// When the totals of the histories are made, and what a fold under way has left (ADR 0017).
     folding: crate::history::fold::Schedule,
+    /// The writes that may wait, as the interaction records (ADR 0017), and the running time at which the first of
+    /// them came: kept in one batch [`SOON`] after it.
+    soon: Vec<jukelet_core::storage::Write>,
+    soon_since: Duration,
+    /// Whether the log said that a batch of writes that may wait was lost, so that it says it once until one is kept.
+    soon_lost: bool,
     checking: bool,
     waiting: VecDeque<PinJob>,
     /// Whether the node gives the core what it kept before, when a lock that comes back is not a new one.
@@ -1552,6 +1558,9 @@ impl Node {
             speaking: BTreeMap::new(),
             asked: 0,
             folding: Default::default(),
+            soon: Vec::new(),
+            soon_since: Duration::ZERO,
+            soon_lost: false,
             checking: false,
             waiting: VecDeque::new(),
             restoring: false,
@@ -2816,6 +2825,9 @@ impl Node {
             source.plugin.elapse(elapsed);
         }
         self.heed_sources();
+        if !self.soon.is_empty() && self.running.saturating_sub(self.soon_since) >= SOON {
+            self.keep_soon();
+        }
         self.keep_history();
         self.write_token_uses(false);
         match self.accounts_in.checked_sub(elapsed) {
@@ -3649,6 +3661,7 @@ impl Node {
         self.keep_waiting_at_stop();
         self.write_token_uses(true);
         self.step(Input::ShuttingDown);
+        self.keep_soon();
         // The ends that shutting down wrote, and what came before them, go into the totals.
         self.fold_at_stop();
         // The marks kept to send are in memory only: each is given up, and the log says where it stays.
@@ -4922,6 +4935,12 @@ impl Node {
                     self.set_brightness(surface, percent);
                 }
                 CoreOutput::Effect(Effect::Store { batch }) => self.keep(batch, &mut failed),
+                CoreOutput::Effect(Effect::StoreSoon { writes }) => {
+                    if self.soon.is_empty() {
+                        self.soon_since = self.running;
+                    }
+                    self.soon.extend(writes);
+                }
                 CoreOutput::Effect(Effect::CheckPin {
                     profile,
                     pin,
@@ -5967,6 +5986,28 @@ impl Node {
                 self.artwork_urls.remove(&item);
                 self.artwork_refused.remove(&item);
                 self.titles.remove(&item);
+            }
+        }
+    }
+
+    /// Keeps the writes that wait in one batch: those of the interaction records (ADR 0017). A store that does not take
+    /// them loses them, as a power cut within [`SOON`] would, and the log says so once until a batch is kept; the core is
+    /// not told, as it waits for none of them.
+    pub(super) fn keep_soon(&mut self) {
+        let writes = std::mem::take(&mut self.soon);
+        if writes.is_empty() {
+            return;
+        }
+        let records = writes.len();
+        match self.store.apply(writes) {
+            Ok(_) => self.soon_lost = false,
+            Err(error) => {
+                if !std::mem::replace(&mut self.soon_lost, true) {
+                    self.log.push(format!(
+                        "{records} interaction records were not kept: {error}; they are lost, and so are the \
+                         statistics of what they say"
+                    ));
+                }
             }
         }
     }
@@ -7500,6 +7541,10 @@ pub(crate) fn station_output(config: &Config, key: &ConfigKey) -> Option<ConfigK
     let station = config.stations.iter().find(|station| station.key == *key)?;
     output_key(&station.output, &station.device)
 }
+
+/// How long the writes that may wait are kept in memory before they are kept in one batch: a press's interaction
+/// records, so that a child who presses a key a second does not cost a write to the medium for each (ADR 0006).
+const SOON: Duration = Duration::from_secs(2);
 
 /// The journal of the interactions the station blocked (S-09), each entry a [`Journaled`] written as JSON.
 pub(crate) const BLOCKED: &str = "blocked";
