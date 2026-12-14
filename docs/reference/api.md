@@ -186,7 +186,8 @@ Nothing that waits is made otherwise, and nothing is kept across a restart of th
   is dropped.
 - One that was answered or that expired is `not-pending`. The node keeps 64 confirmations at most, a token 8 pending at
   most and all tokens of one user 16 (`too-many-pending`), a body of 64 KiB at most (`too-large-to-keep`), and an
-  answered one for an hour. Only one that is over gives way to a new one; one that waits or is being made does not.
+  answered one for an hour. Only one that is over gives way to a new one; one that waits or is being made does not,
+  nor what a made or failed call came to before its token listed it: a table full of these takes no more calls.
 
 The audit trail has each confirmation asked, approved, denied and expired, with the operation but without its
 arguments. One that nobody answers is written as expired within seconds of its time being up, and its `decided` is the
@@ -228,7 +229,7 @@ again, and is sent what it may see now.
 | 403 | `person-needed` | A token's call of what only a signed-in person makes, as answering a confirmation. |
 | 400 | `no-such-confirmation` | No confirmation of this identifier that the caller may see. |
 | 409 | `not-pending` | The confirmation was answered already, or expired. |
-| 409 | `too-many-pending` | The token has 8 calls that wait for a person, or the node 64. |
+| 409 | `too-many-pending` | The token has 8 calls that wait for a person, its user's tokens 16, or the node 64 that do not give way. |
 | 400 | `too-large-to-keep` | A token's command that a person confirms first, with a body longer than 64 KiB. |
 | 403 | `token-cannot-act` | The token may not act as the acting, the station's active or the asked-for profile, or the owner of the session a call of playback acts on. |
 | 429 | `too-many-attempts` | Too many failed tries; `Retry-After` says how many seconds to wait. |
