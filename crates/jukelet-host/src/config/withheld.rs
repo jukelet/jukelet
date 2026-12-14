@@ -7,8 +7,9 @@
 //! of the household's:
 //!
 //! - a text value of a header of an HTTP request (`http-requests.<key>.headers.<name>`), where credentials go;
-//! - every value of a member of a plugin's settings whose name says it holds a password, a token, a secret, a
-//!   credential or a private or API key, as `password` or `client-secret`, unless it is a map that names a secret.
+//! - every value of a member of a plugin's settings whose name says, by one of its words however they are written, that
+//!   it holds a password, a token, a secret, a credential or a key, as `password`, `client-secret` or `privateKey`,
+//!   unless it is a map that names a secret; `key` alone is the key of something, as a radio station's, and is shown.
 //!   The keys of the household's own maps, as an item `secret-garden`, are names and are not read so;
 //! - of every address in a text, what the node's log leaves out of it ([`jukelet_plugin_api::log::text`]): the name
 //!   and password before its host, its query and fragment, and a segment of its path that looks like a token;
@@ -29,23 +30,60 @@ pub const SECRET: &str = "[secret]";
 /// What stands for the key of a profile the caller may not be told of, as a device shows it.
 pub const PRIVATE: &str = "private";
 
-/// Parts of the name of a member that holds what grants access, in lower case.
-const CREDENTIAL_NAMES: [&str; 9] = [
+/// Words of the name of a member that holds what grants access, in lower case.
+const CREDENTIAL_WORDS: [&str; 14] = [
     "password",
+    "passwords",
     "passwd",
     "passphrase",
+    "pass",
+    "pwd",
     "secret",
+    "secrets",
     "token",
+    "tokens",
     "credential",
-    "api-key",
-    "apikey",
-    "private-key",
+    "credentials",
+    "authorization",
+    "auth",
 ];
 
-/// Whether a member of this name holds what grants access.
+/// The words of a member's name, in lower case: parted at `-`, `_`, `.` and white space, and where a lower-case
+/// letter or a digit is followed by an upper-case one, as `privateKey` is `private` and `key`.
+fn words(name: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut before: Option<char> = None;
+    for c in name.chars() {
+        let boundary = matches!(c, '-' | '_' | '.') || c.is_whitespace();
+        let camel =
+            c.is_uppercase() && before.is_some_and(|b| b.is_lowercase() || b.is_ascii_digit());
+        if (boundary || camel) && !word.is_empty() {
+            words.push(core::mem::take(&mut word));
+        }
+        if !boundary {
+            word.extend(c.to_lowercase());
+        }
+        before = Some(c);
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// Whether a member of this name holds what grants access: one of its words is a credential's, or ends in `key` as
+/// `apikey` does, or it is `key` after another word, as `access-key` and `privateKey` are, a number after it or not. A name that is `key` alone
+/// is the key of something, as a radio station's or a feed's in their plugins' settings, and is shown.
 fn credential(name: &str) -> bool {
-    let name = name.to_ascii_lowercase().replace('_', "-");
-    name == "authorization" || CREDENTIAL_NAMES.iter().any(|part| name.contains(part))
+    let words = words(name);
+    (words.iter().enumerate()).any(|(index, word)| {
+        // A number after a word, as `key2`, is one of several.
+        let word = word.trim_end_matches(|c: char| c.is_ascii_digit());
+        CREDENTIAL_WORDS.contains(&word)
+            || (word.ends_with("key") && word != "key")
+            || (word == "key" && index > 0)
+    })
 }
 
 /// Whether a value names a secret, `{ secret: <name> }`, which is no secret itself.
@@ -292,6 +330,48 @@ mod tests {
             PRIVATE
         );
         assert_eq!(paths, ["collections.hers.smart.favourites-of"]);
+    }
+
+    /// A credential's name is read word by word, however it is written.
+    #[test]
+    fn a_credential_s_name_is_read_by_its_words() {
+        for name in [
+            "password",
+            "privateKey",
+            "private_key",
+            "access-key",
+            "encryption-key",
+            "apiKey",
+            "apikey",
+            "pass",
+            "pwd",
+            "clientSecret",
+            "client-secret",
+            "refresh_token",
+            "authToken",
+            "Authorization",
+            "basic-auth",
+            "credentials",
+            "sshKey2",
+        ] {
+            assert!(credential(name), "{name}");
+        }
+        for name in [
+            "key",
+            "keys",
+            "broker",
+            "user",
+            "passive",
+            "stations",
+            "token-bucket-size",
+            "url",
+            "hosts",
+        ] {
+            let expected = name == "token-bucket-size";
+            assert_eq!(credential(name), expected, "{name}");
+        }
+        assert_eq!(words("sshKey2"), ["ssh", "key2"]);
+        assert_eq!(words("HTTPHeader"), ["httpheader"]);
     }
 
     /// The keys the household gives its entities are names: a credential's name is read only in a plugin's settings.
