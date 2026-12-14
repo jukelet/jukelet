@@ -84,8 +84,8 @@ Jukelet is a home jukebox. A surface (a Stream Deck, or the virtual one in the W
 press on a key plays what it shows on its station's output, opens a screen or does what the key is for, as a press \
 on the device does. node_overview names the surfaces, the outputs and the stations; surface_screen says what a \
 surface shows, key by key; surface_press presses a key; playback_now-playing says what an output plays; \
-source_search searches the catalogue of a source; config_schema gives the shape of the configuration with its \
-options, whole or one section. Changes of the configuration, users, sign-ins, modes, switching \
+source_search searches the catalogue of a source; tree_list lists what a node of a tree holds, as the device \
+opens it; config_schema gives the shape of the configuration with its options, whole or one section. Changes of the configuration, users, sign-ins, modes, switching \
 profiles without their PIN and lifting limits are not offered here, and no key of a screen that asks for a PIN is \
 pressed: a person does them. A private profile is called `private`, and what it plays is not said, not even as a \
 surface shows it; while a station listens as one, its surfaces are not read or pressed and nothing is asked for its \

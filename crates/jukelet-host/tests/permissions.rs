@@ -86,6 +86,7 @@ fn table(name: &str) -> &'static str {
         | "station.mode"
         | "behaviour.explain"
         | "source.search"
+        | "tree.list"
         // The program's own schema of the configuration, which names nothing of the household.
         | "config.schema" => "yyyyay y",
         // The profile the call names is checked once it is read.
@@ -341,6 +342,7 @@ fn example(name: &str) -> Value {
             json!({ "code": "0000-0000", "name": "eve", "password": "made-up password" })
         }
         "source.search" => json!({ "source": "catalogue", "query": "sam" }),
+        "tree.list" => json!({ "tree": "catalogue" }),
         "station.blocked" | "station.mode" | "station.profile" | "station.stop-mode" => {
             json!({ "station": "demo" })
         }
@@ -416,6 +418,7 @@ fn call(node: &mut Node, caller: &Caller, name: &str) -> Result<(), Error> {
         "setup.show-code" => done(node.show_setup_code(caller)),
         "setup.status" => done(node.setup_status(caller)),
         "source.search" => done(node.search(caller, &given(name))),
+        "tree.list" => done(node.list_tree(caller, &given(name))),
         "station.blocked" => done(node.station_blocked(caller, &given(name))),
         "station.mode" => done(node.station_mode(caller, &given(name))),
         "station.profile" => done(node.station_profile(caller, &given(name))),

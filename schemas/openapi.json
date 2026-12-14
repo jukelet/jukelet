@@ -2698,6 +2698,57 @@
         "description": "`token.list`: the tokens the caller may see that have not ended, in the order of their users and names: those of\nthe caller's user, or every user's for a caller that may administer the node.",
         "type": "object"
       },
+      "ListTree": {
+        "additionalProperties": false,
+        "description": "`tree.list`: what a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes\nfirst, then its entries, as the device's screen of the node lists them. The tree is a source's, or one of the\nconfiguration's `trees`; without `node`, its top, whose child nodes are the tree's roots. The profile is chosen as\nfor `source.search`: one the station offers, or the private profile active there (F-PRF-3). Each source is asked\nwith the account `core.account.<source>` names for the profile under the station's active mode.\n\nWhat a device leaves out, the answer leaves out: child nodes that a rule `explore: deny` keeps from the profile,\nand entries that `core.hidden` hides for it; the top of a tree the profile may explore only branches of lists\nthose branches. What a rule keeps from playing is listed, marked with the rule, as `source.search` marks it. A node\nof a tree of the configuration lists its own child nodes and items, then the entries of the nodes of sources'\ntrees it lists `from`.\n\nA source's tree is asked as the device asks it, within the source's requests a second (`requests-per-second`), and\nthe node keeps what was listed for a minute, so that each page and each query sent again goes on from there. While\na tree has not listed as far as the page asked for, the answer is `pending` and the same query is sent again a\nmoment later; a tree that has not answered after ten seconds is given up, and the page holds what came. Where a\ntree has not answered or is out of reach, what the node's cache kept of the node is listed in its place, and\n`kept` says so.\n\nRefused with `validation` for a tree, a station, a profile or a node of a tree of the configuration that the node\ndoes not have (`unknown-tree`, `no-such-station`, `no-such-profile`, `no-such-node`; a private profile the caller\nmay not see counts as one the node does not have), and for a `limit` of 0 or more than 100 or a cursor that is not\none (`malformed`); with `permission` when no profile is named and the station's active one is a private profile the\ncaller may not see (`private-profile`); with `restriction` when a rule `explore: deny` that binds the profile there\nkeeps it from the node (`explore-denied`, naming the rule); and with `unavailable` when the source is not running\n(`unavailable`), has no tree (`not-supported`), needs the account to be signed in (`sign-in-needed`), is held back\nfor a wait its service asked for (`rate-limited`, with the seconds in the message), or lists nothing otherwise\n(`failed`).",
+        "properties": {
+          "cursor": {
+            "description": "Where to go on, as [`TreePage::next`] said; without it, the first page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "How many child nodes and entries a page holds at most together, from 1 to 100; 50 without it.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "node": {
+            "description": "The key of the node in the tree; without it, the top of the tree.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "profile": {
+            "description": "The profile that explores, one that can be chosen on the station; without it, the station's active profile.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "station": {
+            "description": "The station whose rules and mode bind the exploration; without it, the node's first.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tree": {
+            "description": "The source whose tree is explored, or a tree of the configuration.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tree"
+        ],
+        "type": "object"
+      },
       "ListUsers": {
         "additionalProperties": false,
         "description": "`user.list`: every user of the node, in the order of their names.",
@@ -5372,6 +5423,104 @@
               "station"
             ],
             "type": "object"
+          }
+        ]
+      },
+      "TreeNode": {
+        "additionalProperties": false,
+        "description": "A child node of a node of a tree.",
+        "properties": {
+          "key": {
+            "description": "Its key in the tree.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name, as a device labels it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "type": "object"
+      },
+      "TreePage": {
+        "additionalProperties": false,
+        "description": "A page of what a node of a tree holds.",
+        "properties": {
+          "accounts": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The account each source was asked for, by the source's key; only sources with accounts.",
+            "type": "object"
+          },
+          "items": {
+            "description": "The entries on the page, after the child nodes, in the tree's order. Nothing while `pending`.",
+            "items": {
+              "$ref": "#/components/schemas/FoundItem"
+            },
+            "type": "array"
+          },
+          "kept": {
+            "description": "Whether some of what the node holds is listed as the node's cache kept it, for a tree that has not answered or\nis out of reach.",
+            "type": "boolean"
+          },
+          "next": {
+            "description": "The cursor of the next page; nothing after the last, and while `pending`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "node": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodes": {
+            "description": "The child nodes on the page, in the tree's order; each opens as `node` of the same tree, and a placement\nopens it with `explore: <tree>/<key>`. Nothing while `pending`.",
+            "items": {
+              "$ref": "#/components/schemas/TreeNode"
+            },
+            "type": "array"
+          },
+          "profile": {
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/TreeState"
+          },
+          "station": {
+            "type": "string"
+          },
+          "tree": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "tree",
+          "station",
+          "profile",
+          "nodes",
+          "items"
+        ],
+        "type": "object"
+      },
+      "TreeState": {
+        "oneOf": [
+          {
+            "const": "pending",
+            "description": "The trees are asked, or their sources' requests are spent for now: the same query is sent again.",
+            "type": "string"
+          },
+          {
+            "const": "listed",
+            "description": "The page is there.",
+            "type": "string"
           }
         ]
       },
@@ -10110,6 +10259,137 @@
           }
         ],
         "summary": "`token.list`: the tokens the caller may see that have not ended, in the order of their users and names: those of the caller's user, or every user's for a caller that may administer the node",
+        "x-permission": "signed-in"
+      }
+    },
+    "/api/v1/queries/tree.list": {
+      "get": {
+        "description": "Who may call it: A signed-in caller of any role, a guest too.",
+        "operationId": "tree.list",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "description": "Where to go on, as [`TreePage::next`] said; without it, the first page.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "description": "How many child nodes and entries a page holds at most together, from 1 to 100; 50 without it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "node",
+            "required": false,
+            "schema": {
+              "description": "The key of the node in the tree; without it, the top of the tree.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "profile",
+            "required": false,
+            "schema": {
+              "description": "The profile that explores, one that can be chosen on the station; without it, the station's active profile.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "station",
+            "required": false,
+            "schema": {
+              "description": "The station whose rules and mode bind the exploration; without it, the node's first.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "in": "query",
+            "name": "tree",
+            "required": true,
+            "schema": {
+              "description": "The source whose tree is explored, or a tree of the configuration.",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TreePage"
+                }
+              }
+            },
+            "description": "The answer."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller has not signed in, and the operation is not open to a caller who has not (`authentication`, `not-signed-in`); or the request carries a token that is no token, has ended or was revoked (`authentication`, `token-not-valid`)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The caller may not do this (`permission`, with the permission it lacks as the reason, as `administration-needed`); or the request was refused before it was read: it did not come from this machine or its local network (`not-local`), a proxy passed it on (`forwarded`), it names a host that is not a local one or comes from a page of another site (`foreign-origin`), or a command of a session lacks the session's anti-forgery token (`anti-forgery`). A call made with a token is refused for what a person confirms first (`confirmation-needed`), and when its user acts as a profile the token may not act as (`token-cannot-act`)."
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "The operation was not carried out. The kind of the error decides the status: validation 400, authentication 401, permission and restriction 403, not-playable 422, conflict 409, throttled 429, confirmation-pending 202, unavailable 503."
+          }
+        },
+        "security": [
+          {
+            "session": []
+          },
+          {
+            "token": []
+          }
+        ],
+        "summary": "`tree.list`: what a node of a tree holds, a page at a time, for a profile as it acts on a station: its child nodes first, then its entries, as the device's screen of the node lists them",
         "x-permission": "signed-in"
       }
     },

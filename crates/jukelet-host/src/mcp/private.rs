@@ -149,6 +149,7 @@ pub const RULES: &[(&str, Rule)] = &[
     ),
     ("station.profile", Rule::ActiveProfile),
     ("surface.screen", Rule::Screen),
+    ("tree.list", Rule::AboutActive),
     ("surface.press", Rule::Press),
     (
         "playback.stop",

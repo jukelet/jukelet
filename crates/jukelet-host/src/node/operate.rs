@@ -23,6 +23,7 @@ use jukelet_api::search::Search;
 use jukelet_api::series::{Entries, Finish, Refresh, Restart, StepBack};
 use jukelet_api::station::{Blocked, Mode, Profile, StartMode, StopMode, SwitchProfile};
 use jukelet_api::surface::{Press, Screen};
+use jukelet_api::tree::ListTree;
 use jukelet_api::{Kind, Operation};
 use jukelet_domain::id::ConfigKey;
 use jukelet_domain::screen::ScreenId;
@@ -318,6 +319,7 @@ impl Node {
             (Kind::Query, Blocked::NAME) => self.station_blocked(caller, &read(input)?).map(json),
             (Kind::Query, Favourites::NAME) => self.favourites(caller, &read(input)?).map(json),
             (Kind::Query, Search::NAME) => self.search(caller, &read(input)?).map(json),
+            (Kind::Query, ListTree::NAME) => self.list_tree(caller, &read(input)?).map(json),
             (Kind::Query, Entries::NAME) => self.series_entries(caller, &read(input)?).map(json),
             (Kind::Query, Users::NAME) => self.screen_users(caller, &read(input)?).map(json),
             (Kind::Query, ConfigGet::NAME) => self.config_get(caller, &read(input)?).map(json),

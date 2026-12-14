@@ -2125,6 +2125,39 @@ impl Node {
         })
     }
 
+    /// The station a query of the API acts on, the node's first without one, and the profile that acts there: the one
+    /// named, which the station offers or which is the private profile active there, or else the station's active
+    /// profile. A profile the caller may not be told of is answered as one the station does not offer, and without a
+    /// profile named, an active one the caller may not be told of is refused.
+    pub(super) fn acting(
+        &self,
+        caller: &Caller,
+        station: Option<&ConfigKey>,
+        profile: Option<&ConfigKey>,
+    ) -> Result<(ConfigKey, ConfigKey), Error> {
+        let station = (station.cloned()).unwrap_or_else(|| self.config.stations[0].key.clone());
+        self.station(&station)?;
+        if profile.is_none() {
+            self.unhidden_active(caller, &station)?;
+        }
+        let active = (self.core.active_profile(&station))
+            .map(|active| active.key.clone())
+            .expect("the core has an active profile for each station it runs");
+        let profile = (profile.cloned()).unwrap_or_else(|| active.clone());
+        let offered =
+            (self.core.profiles(&station)).is_some_and(|profiles| profiles.get(&profile).is_some());
+        if !(offered || profile == active) || self.hidden_from(caller, &profile) {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!(
+                    "the profile '{profile}' cannot be chosen on the station '{station}'"
+                ),
+                reason: Some("no-such-profile".into()),
+            });
+        }
+        Ok((station, profile))
+    }
+
     /// `source.search`: what a source's catalogue has for words a person typed, for a profile as it acts on a station,
     /// with the account it hears the source with and within the rules that bind it there. The source is asked within
     /// its requests a second, as for a page of its tree; what it found is not kept, and is not known to the node until
@@ -2143,26 +2176,8 @@ impl Node {
             message,
             reason: Some(reason.into()),
         };
-        let station =
-            (query.station.clone()).unwrap_or_else(|| self.config.stations[0].key.clone());
-        self.station(&station)?;
-        if query.profile.is_none() {
-            self.unhidden_active(caller, &station)?;
-        }
-        let active = (self.core.active_profile(&station))
-            .map(|active| active.key.clone())
-            .expect("the core has an active profile for each station it runs");
-        let profile = (query.profile.clone()).unwrap_or_else(|| active.clone());
-        // A profile acts on a station when the station offers it, or when it is the private profile active there. One
-        // the caller may not be told of is answered as one the station does not offer.
-        let offered =
-            (self.core.profiles(&station)).is_some_and(|profiles| profiles.get(&profile).is_some());
-        if !(offered || profile == active) || self.hidden_from(caller, &profile) {
-            return Err(invalid(
-                "no-such-profile",
-                format!("the profile '{profile}' cannot be chosen on the station '{station}'"),
-            ));
-        }
+        let (station, profile) =
+            self.acting(caller, query.station.as_ref(), query.profile.as_ref())?;
         let source = &query.source;
         if !self.config.sources.contains_key(source) {
             return Err(invalid(
@@ -3498,7 +3513,7 @@ mod moments {
 }
 
 /// What a plugin's error says, in words for a person.
-fn said_of(error: &jukelet_plugin_api::types::Error) -> String {
+pub(super) fn said_of(error: &jukelet_plugin_api::types::Error) -> String {
     use jukelet_plugin_api::types::Error as PluginError;
     match error {
         PluginError::Unreachable(said) => format!("its service cannot be reached: {said}"),
