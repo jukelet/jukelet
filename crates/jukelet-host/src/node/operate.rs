@@ -16,7 +16,7 @@ use jukelet_api::error::{Error, ErrorKind};
 use jukelet_api::favourite::{Favourites, SetFavourite};
 use jukelet_api::history;
 use jukelet_api::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
-use jukelet_api::playback::{NowPlaying, SetVolume, Stop};
+use jukelet_api::playback::{Next, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop};
 use jukelet_api::rules;
 use jukelet_api::screen::Users;
 use jukelet_api::search::Search;
@@ -30,14 +30,20 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-/// The operations an integration may ask: a press on a surface that does not ask for a PIN, playback control and its
-/// volume, a scene run as a key runs it, a switch between public profiles that ask for no PIN, and the queries of a
+/// The operations an integration may ask: a press on a surface that does not ask for a PIN, playback control as the
+/// station's keys control it (an item a key stands for, play and pause, next and previous, the volume), a scene run as
+/// a key runs it, a switch between public profiles that ask for no PIN, and the queries of a
 /// station's state, which show nothing of a private profile. Whoever reaches an integration's service reaches these,
 /// as anyone with access to a home automation system's broker; every other name, an operation of the API or not, also
 /// one added later, is refused to an integration until it is added here.
-const FOR_INTEGRATIONS: [(Kind, &str); 9] = [
+const FOR_INTEGRATIONS: [(Kind, &str); 14] = [
     (Kind::Command, Press::NAME),
     (Kind::Command, Stop::NAME),
+    (Kind::Command, Play::NAME),
+    (Kind::Command, Pause::NAME),
+    (Kind::Command, Resume::NAME),
+    (Kind::Command, Next::NAME),
+    (Kind::Command, Previous::NAME),
     (Kind::Command, SetVolume::NAME),
     (Kind::Command, rules::RunScene::NAME),
     (Kind::Command, SwitchProfile::NAME),
@@ -46,6 +52,13 @@ const FOR_INTEGRATIONS: [(Kind, &str); 9] = [
     (Kind::Query, Mode::NAME),
     (Kind::Query, NowPlaying::NAME),
 ];
+
+/// The output a command of playback acts on, read from its input whatever else it names, so that the integration's
+/// guard sees it before the operation reads the rest.
+#[derive(serde::Deserialize)]
+struct OnOutput {
+    output: ConfigKey,
+}
 
 /// The refusal of what an integration may not ask.
 fn not_for_integrations(message: String) -> Error {
@@ -147,6 +160,23 @@ impl Node {
                 }
                 self.set_output_volume(&caller, &set).map(json)
             }
+            (
+                Kind::Command,
+                Play::NAME | Pause::NAME | Resume::NAME | Next::NAME | Previous::NAME,
+            ) => {
+                let output: OnOutput = read(input)?;
+                // Each acts for the station's active profile on what plays there, as a key of the station does, and is
+                // not made where a press would not be: while a private profile listens there, or its session plays on
+                // the output.
+                let shown = (self.core.station_of_output(&output.output).cloned())
+                    .is_none_or(|station| self.station_shown(&station));
+                if let Some(now) = self.playing.get(&output.output)
+                    && !(shown && self.playback_shown(&output.output, now.as_ref()))
+                {
+                    return Err(not_shown());
+                }
+                self.operate(&caller, kind, name, input)
+            }
             (Kind::Command, rules::RunScene::NAME) => {
                 let run: rules::RunScene = read(input)?;
                 self.station(&run.station)?;
@@ -217,6 +247,11 @@ impl Node {
             (Kind::Command, SetVolume::NAME) => {
                 self.set_output_volume(caller, &read(input)?).map(json)
             }
+            (Kind::Command, Play::NAME) => self.play_item(caller, &read(input)?).map(json),
+            (Kind::Command, Pause::NAME) => self.pause_playback(caller, &read(input)?).map(json),
+            (Kind::Command, Resume::NAME) => self.resume_playback(caller, &read(input)?).map(json),
+            (Kind::Command, Next::NAME) => self.next_entry(caller, &read(input)?).map(json),
+            (Kind::Command, Previous::NAME) => self.previous_entry(caller, &read(input)?).map(json),
             (Kind::Command, rules::RunScene::NAME) => {
                 self.run_scene(caller, &read(input)?).map(json)
             }

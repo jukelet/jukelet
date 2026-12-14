@@ -4693,6 +4693,9 @@ impl Node {
                              and none of its steps ran",
                             step + 1
                         )),
+                        Event::CallRefused { output } => self.log.push(format!(
+                            "a call of the API on the playback of '{output}' was refused, and changed nothing"
+                        )),
                         Event::TimeWentBack {
                             by_ms,
                             since_trusted: false,

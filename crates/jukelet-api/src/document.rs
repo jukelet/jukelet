@@ -19,7 +19,7 @@ use crate::favourite::{Favourites, SetFavourite};
 use crate::history;
 use crate::node::{ClearStateReplaced, Compatibility, Overview, RestartPlugin};
 use crate::permission::ByToken;
-use crate::playback::{NowPlaying, SetVolume, Stop};
+use crate::playback::{Next, NowPlaying, Pause, Play, Previous, Resume, SetVolume, Stop};
 use crate::rules;
 use crate::screen::Users;
 use crate::search::Search;
@@ -91,6 +91,11 @@ pub fn operations(schemas: &mut SchemaGenerator) -> Vec<Described> {
         describe::<ClearStateReplaced>(schemas),
         describe::<NowPlaying>(schemas),
         describe::<Stop>(schemas),
+        describe::<Play>(schemas),
+        describe::<Pause>(schemas),
+        describe::<Resume>(schemas),
+        describe::<Next>(schemas),
+        describe::<Previous>(schemas),
         describe::<SetVolume>(schemas),
         describe::<rules::RunScene>(schemas),
         describe::<Profile>(schemas),

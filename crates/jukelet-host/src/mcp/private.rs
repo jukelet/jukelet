@@ -76,9 +76,10 @@ pub enum Rule {
     /// only while a given profile is active, which the API does not have.
     Press,
     /// A command on the station its field `station` names, or on the one that plays on the output its field `output`
-    /// names: `scene.run`, whose steps act for the station's active profile, and `playback.set-volume`, which the
-    /// ceiling of that profile bounds. It is not made while that is a private profile, as a press is not, and its
-    /// answer names nothing.
+    /// names: `scene.run`, whose steps act for the station's active profile, `playback.set-volume`, which the ceiling
+    /// of that profile bounds, and the keys of playback (`playback.play`, `playback.pause`, `playback.resume`,
+    /// `playback.next`, `playback.previous`), which act for that profile as the station's keys do. It is not made while
+    /// that is a private profile, as a press is not, and its answer names nothing.
     OnStation,
     /// `surface.screen`: the keys of a surface. While its station listens as a private profile, which the surface
     /// shows the screens of, it is not asked. While the station's output plays a private profile's session, the keys
@@ -142,6 +143,11 @@ pub const RULES: &[(&str, Rule)] = &[
     ("favourite.set", Rule::AboutProfile),
     ("playback.set-volume", Rule::OnStation),
     ("scene.run", Rule::OnStation),
+    ("playback.play", Rule::OnStation),
+    ("playback.pause", Rule::OnStation),
+    ("playback.resume", Rule::OnStation),
+    ("playback.next", Rule::OnStation),
+    ("playback.previous", Rule::OnStation),
 ];
 
 /// Which profiles the stations offer, and which of the profiles active on a station none offers.

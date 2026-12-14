@@ -111,27 +111,32 @@ each tool needs. It reads what the node can tell: what each output plays, what e
 log, favourites, series, searches of the sources, and the [history](history.md) of what each profile listened to where
 the household keeps it, so that it can answer "what did Mia listen to this week?". It reads the shape of the
 configuration, the JSON Schema with every option, whole or one section, to say what a setting does or how one is
-written. What it reads goes to the assistant's model, wherever that runs. It presses keys, stops what an output plays,
-sets an output's volume, runs the household's scenes, and marks favourites.
+written. What it reads goes to the assistant's model, wherever that runs. It presses keys, plays on an output an item
+that a key of its station stands for, pauses and goes on, skips to the next or the previous of a list, stops what an
+output plays, sets an output's volume, runs the household's scenes, and marks favourites.
 
 Rules and limits refuse a press as they refuse a finger's, and a scene's steps as they would refuse them from a key of
-the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. A PIN is for a
-person: while a surface shows the screen that asks for a profile's PIN, none of its keys is pressed for an assistant,
-which is told why. The screen is looked at just before each press, so a person who opens the PIN screen in that moment
-is not seen. A sleep timer counts the time since someone pressed a key on the station's device, so what an assistant
-does there does not put it off; while the music fades out, a press, a volume or a scene ends the fade, and the sleep
-timer counts its whole time again from then. A stop at a set time of day whose fade is ended that way, or by a press on
-the device, does not come back: the music plays on until something else stops it.
+the station: if one would be refused, none runs. A volume goes no higher than the station's ceiling. Playing, going on,
+next and previous act for the station's active profile and are refused where that key of the station would be. What
+plays is one of the items the station shows that profile, on its screens or in a list one of its devices has open, and
+plays alone, without the rest of its list; an item found in a search plays once a person has placed it on a screen. A
+pause always works. A PIN is for a person: while a surface shows the screen that asks for a profile's PIN, none of its
+keys is pressed for an assistant, which is told why. The screen is looked at just before each press, so a person who
+opens the PIN screen in that moment is not seen. A sleep timer counts the time since someone pressed a key on the
+station's device, so what an assistant does there does not put it off; while the music fades out, a press, a volume, a
+scene, a play, a pause, going on or a skip ends the fade, and the sleep timer counts its whole time again from then. A
+stop at a set time of day whose fade is ended that way, or by a press on the device, does not come back: the music plays
+on until something else stops it.
 
-A private profile stays private. An assistant is told `private` where the node names one, and of what it plays only
-that it plays or is paused, on the keys of a surface too. It is told nothing about a profile that no station offers,
-its history included, in the same words whether the profile is private or the household has none of that name. While
-a station listens as a private profile, an assistant does not act as it: the station's surfaces are neither read nor
-pressed for it, nor its volume set or a scene run there, and nothing is asked that the node would do as the station's
-profile, such as a search that names no profile. The household's own profile, where no station offers it, and a
-profile the household no longer has, whose session plays on, count as private too. So the assistant is told only that
-something plays while a rule of the household plays for the household's own profile, as a rule at a time of day does
-that names no profile.
+A private profile stays private. An assistant is told `private` where the node names one, and of what it plays only that
+it plays or is paused, on the keys of a surface too. It is told nothing about a profile that no station offers, its
+history included, in the same words whether the profile is private or the household has none of that name. While a
+station listens as a private profile, an assistant does not act as it: the station's surfaces are neither read nor
+pressed for it, nor anything played, paused, gone on with or skipped, its volume set or a scene run there, and nothing
+is asked that the node would do as the station's profile, such as a search that names no profile. The household's own
+profile, where no station offers it, and a profile the household no longer has, whose session plays on, count as private
+too. So the assistant is told only that something plays while a rule of the household plays for the household's own
+profile, as a rule at a time of day does that names no profile.
 
 The rest is not offered, whatever the token may: changing the configuration, reading what it overrides, setting the
 node up, managing or listing users, reading the audit trail, signing accounts in, switching modes, resetting a limit.

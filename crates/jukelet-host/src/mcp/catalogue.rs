@@ -99,6 +99,31 @@ pub const OFFERED_COMMANDS: &[(&str, &str)] = &[
         "a key on the device runs the household's scenes, each step checked as that key's are; a scene that starts or \
          stops a mode, or switches to a profile with a PIN, is refused",
     ),
+    (
+        "playback.play",
+        "a key on the device plays the item it stands for, for the station's active profile, and rules and limits \
+         refuse it as they refuse that key; only an item a key of the station stands for plays, and a stop or another \
+         play undoes it",
+    ),
+    (
+        "playback.pause",
+        "the play and pause key on the device pauses what plays, and a pause always works and is undone by going on",
+    ),
+    (
+        "playback.resume",
+        "the play and pause key on the device goes on with what is paused, refused as that key is by rules and limits, \
+         and a pause undoes it",
+    ),
+    (
+        "playback.next",
+        "the next key on the device goes on through the list what plays came from, checked as that key is, and the \
+         previous key goes back",
+    ),
+    (
+        "playback.previous",
+        "the previous key on the device goes back through the list what plays came from, checked as that key is, and \
+         the next key goes on again",
+    ),
 ];
 
 /// The operations an assistant is not offered, each with the reason it is told when it asks for one.
@@ -646,6 +671,11 @@ mod tests {
             commands,
             [
                 "favourite.set",
+                "playback.next",
+                "playback.pause",
+                "playback.play",
+                "playback.previous",
+                "playback.resume",
                 "playback.set-volume",
                 "playback.stop",
                 "scene.run",

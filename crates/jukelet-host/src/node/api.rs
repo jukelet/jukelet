@@ -37,7 +37,10 @@ use jukelet_api::node::{
     OutputAccepts, Plays, PurgeOwed, SnapshotFailed, SourceDetails, SourceOffers, SourceRequests,
     StateReplaced, StationDetails, Unplayable,
 };
-use jukelet_api::playback::{Now, NowPlaying, Playing, SetVolume, State, Stop, VolumeSet};
+use jukelet_api::playback::{
+    Next, Now, NowPlaying, Pause, Play, Playing, Previous, Resume, SetVolume, State, Stop,
+    VolumeSet,
+};
 use jukelet_api::rules::{self, LogEntry, Logged, RuleDid, RunScene};
 use jukelet_api::screen::{Used, Users};
 use jukelet_api::search::{FoundItem, SEARCH_LIMIT, SEARCH_PAGE, Search, SearchPage, SearchState};
@@ -368,6 +371,164 @@ impl Node {
             }
             None => Ok(()),
         }
+    }
+
+    /// The station that plays on `output`, for a call of playback that acts there as a key of that station would: an
+    /// output that is not attached is refused with `no-such-output`, one on which no station plays with `no-station`,
+    /// and a token that may not act as the station's active profile with `token-cannot-act`, as its press there is
+    /// (ADR 0023).
+    fn station_called(&self, caller: &Caller, output: &ConfigKey) -> Result<ConfigKey, Error> {
+        if !self.playing.contains_key(output) {
+            return Err(Error {
+                kind: ErrorKind::Unavailable,
+                message: format!("there is no output '{output}'"),
+                reason: Some("no-such-output".into()),
+            });
+        }
+        let Some(station) = self.core.station_of_output(output).cloned() else {
+            return Err(Error {
+                kind: ErrorKind::Validation,
+                message: format!("no station plays on the output '{output}'"),
+                reason: Some("no-station".into()),
+            });
+        };
+        let active = (self.core.active_profile(&station)).map(|profile| profile.key.clone());
+        if active.is_some_and(|active| !crate::permissions::may_play_as(caller, &active)) {
+            return Err(crate::permissions::token_cannot_press(&station));
+        }
+        Ok(station)
+    }
+
+    /// Hands the core `input`, a call of playback on `output`, and answers with its refusal where the core refused it
+    /// ([`Event::CallRefused`]), which comes first among the step's events: a refused play in the API's words, a rule
+    /// that keeps what someone else paused from going on, and `refused` for play and pause or next and previous that
+    /// had nothing to act on.
+    fn call_playback(
+        &mut self,
+        output: &ConfigKey,
+        input: Input,
+        refused: impl Fn(&ConfigKey) -> Error,
+    ) -> Result<(), Error> {
+        let before = self.events.len();
+        self.step(input);
+        self.pump();
+        let events = &self.events[before.min(self.events.len())..];
+        let called =
+            |event: &Event| matches!(event, Event::CallRefused { output: on } if on == output);
+        if !events.iter().any(called) {
+            return Ok(());
+        }
+        let refusal = (events.iter()).find_map(|event| match event {
+            Event::PlayRefused { reason, .. } => {
+                let (kind, message) = step_refusal(event)?;
+                let because = serde_json::to_value(key_refusal(reason).because)
+                    .ok()
+                    .and_then(|because| because.as_str().map(str::to_owned));
+                Some(Error {
+                    kind,
+                    message,
+                    reason: because,
+                })
+            }
+            Event::ResumeRefused { rule, .. } => Some(Error {
+                kind: ErrorKind::Restriction,
+                message: format!(
+                    "what someone else paused on '{output}' was not resumed: the rule '{rule}' denies everything now"
+                ),
+                reason: Some("restricted".into()),
+            }),
+            Event::PlayPauseRefused { .. } | Event::SkipRefused { .. } => Some(refused(output)),
+            _ => None,
+        });
+        Err(refusal.unwrap_or_else(|| refused(output)))
+    }
+
+    /// `playback.play`: plays an item on an output as a key of the station on the output that stands for it does
+    /// (F-MCP-2): for the station's active profile, checked as that key's press is (ADR 0009), and only an item such a
+    /// key stands for. A user of the remote is named in the session the play starts.
+    pub fn play_item(&mut self, caller: &Caller, play: &Play) -> Result<(), Error> {
+        crate::permissions::check::<Play>(caller, None)?;
+        self.station_called(caller, &play.output)?;
+        let input = Input::Play {
+            output: play.output.clone(),
+            item: play.item,
+            user: caller.user_name().map(str::to_owned),
+        };
+        self.call_playback(&play.output, input, |output| Error {
+            kind: ErrorKind::Conflict,
+            message: format!("the item was not played on '{output}'"),
+            reason: None,
+        })
+    }
+
+    /// `playback.pause`: pauses what plays on an output as the key of play and pause of the station on it does.
+    pub fn pause_playback(&mut self, caller: &Caller, pause: &Pause) -> Result<(), Error> {
+        crate::permissions::check::<Pause>(caller, None)?;
+        self.station_called(caller, &pause.output)?;
+        let input = Input::Pause {
+            output: pause.output.clone(),
+        };
+        self.call_playback(&pause.output, input, |output| Error {
+            kind: ErrorKind::Conflict,
+            message: format!(
+                "nothing plays on '{output}' that can be paused now: nothing plays, what was asked for still starts, \
+                 an announcement plays over it, or the output has not answered the last play and pause"
+            ),
+            reason: Some("nothing-to-pause".into()),
+        })
+    }
+
+    /// `playback.resume`: goes on with what is paused on an output as the key of play and pause of the station on it
+    /// does, checked as that key's press is.
+    pub fn resume_playback(&mut self, caller: &Caller, resume: &Resume) -> Result<(), Error> {
+        crate::permissions::check::<Resume>(caller, None)?;
+        self.station_called(caller, &resume.output)?;
+        let input = Input::Resume {
+            output: resume.output.clone(),
+            user: caller.user_name().map(str::to_owned),
+        };
+        self.call_playback(&resume.output, input, |output| Error {
+            kind: ErrorKind::Conflict,
+            message: format!(
+                "nothing is paused on '{output}' that can go on now: nothing is paused, an announcement plays over \
+                 it, or the output has not answered the last play and pause"
+            ),
+            reason: Some("nothing-to-resume".into()),
+        })
+    }
+
+    /// `playback.next`: the next entry of the list what plays on an output came from, as the station's key does.
+    pub fn next_entry(&mut self, caller: &Caller, next: &Next) -> Result<(), Error> {
+        crate::permissions::check::<Next>(caller, None)?;
+        self.skip_entry(caller, &next.output, true)
+    }
+
+    /// `playback.previous`: the entry before in the list what plays on an output came from, as the station's key does.
+    pub fn previous_entry(&mut self, caller: &Caller, previous: &Previous) -> Result<(), Error> {
+        crate::permissions::check::<Previous>(caller, None)?;
+        self.skip_entry(caller, &previous.output, false)
+    }
+
+    /// Next (`forward`) or previous on `output`, as the key of the station on it does.
+    fn skip_entry(
+        &mut self,
+        caller: &Caller,
+        output: &ConfigKey,
+        forward: bool,
+    ) -> Result<(), Error> {
+        self.station_called(caller, output)?;
+        let input = Input::Skip {
+            output: output.clone(),
+            forward,
+        };
+        let which = if forward { "next" } else { "previous" };
+        self.call_playback(output, input, |output| Error {
+            kind: ErrorKind::Conflict,
+            message: format!(
+                "there is no {which} entry for what plays on '{output}': it came from no list, or is at that end of it"
+            ),
+            reason: Some("nothing-to-skip".into()),
+        })
     }
 
     /// The household's profile where the household has one of its own, named by `household.profile` or keyed

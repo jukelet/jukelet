@@ -5,7 +5,10 @@ use jukelet_api::node::{
     Cell, Compatibility, Compatible, Described, NotPlayableBecause, OutputAccepts, Overview, Plays,
     SourceOffers, Unplayable,
 };
-use jukelet_api::playback::{Now, NowPlaying, Playing, SetVolume, State, Stop, VolumeSet};
+use jukelet_api::playback::{
+    Next, Now, NowPlaying, Pause, Play, Playing, Previous, Resume, SetVolume, State, Stop,
+    VolumeSet,
+};
 use jukelet_api::rules::RefusedBecause;
 use jukelet_api::station::{Modes, Named};
 use jukelet_api::stream::{Event, Message, Subscribe, Topic};
@@ -194,6 +197,48 @@ fn a_volume_and_what_was_set() {
     );
     // A ceiling of 45 held it back: the answer says so.
     is_written_as(&VolumeSet { percent: 45 }, json!({ "percent": 45 }));
+}
+
+#[test]
+fn a_play_and_the_keys_of_playback() {
+    is_written_as(
+        &Play {
+            output: "living-room".parse().unwrap(),
+            item: "itm_00000000000000000000000001".parse().unwrap(),
+        },
+        json!({ "output": "living-room", "item": "itm_00000000000000000000000001" }),
+    );
+    let output = json!({ "output": "living-room" });
+    let living_room = || "living-room".parse().unwrap();
+    is_written_as(
+        &Pause {
+            output: living_room(),
+        },
+        output.clone(),
+    );
+    is_written_as(
+        &Resume {
+            output: living_room(),
+        },
+        output.clone(),
+    );
+    is_written_as(
+        &Next {
+            output: living_room(),
+        },
+        output.clone(),
+    );
+    is_written_as(
+        &Previous {
+            output: living_room(),
+        },
+        output,
+    );
+    // A field the operation does not have is refused, as a name written wrongly would be.
+    assert!(
+        serde_json::from_value::<Pause>(json!({ "output": "living-room", "station": "hall" }))
+            .is_err()
+    );
 }
 
 #[test]

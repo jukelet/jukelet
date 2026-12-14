@@ -1647,7 +1647,12 @@ fn every_operation_of_the_api_is_performed_by_its_name() {
         allowed,
         [
             "node.overview",
+            "playback.next",
             "playback.now-playing",
+            "playback.pause",
+            "playback.play",
+            "playback.previous",
+            "playback.resume",
             "playback.set-volume",
             "playback.stop",
             "scene.run",
@@ -1780,6 +1785,12 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
         ask(Kind::Command, "scene.run", scene).map_err(|(_, reason, _)| reason),
         Err("no-such-scene".to_string())
     );
+    // The keys of playback act on a public profile's station: with nothing playing, a pause has nothing to pause.
+    let on_output = r#"{"output":"room/speaker"}"#;
+    assert_eq!(
+        ask(Kind::Command, "playback.pause", on_output).map_err(|(_, reason, _)| reason),
+        Err("nothing-to-pause".to_string())
+    );
     // While the private profile is active, which no user owns, the station's profile and what its output plays are
     // not shown, the station is not switched out of it, and each is answered alike.
     let secret = jukelet_api::station::SwitchProfile {
@@ -1817,6 +1828,17 @@ fn an_integration_is_refused_what_a_household_keeps_to_itself() {
     // Its volume, which a private profile's ceiling would bound, and a scene, which would act for it, alike.
     assert_eq!(ask(Kind::Command, "playback.set-volume", volume), not_shown);
     assert_eq!(ask(Kind::Command, "scene.run", scene), not_shown);
+    // So are the keys of playback, which would act for it, and the item it would play.
+    for name in [
+        "playback.pause",
+        "playback.resume",
+        "playback.next",
+        "playback.previous",
+    ] {
+        assert_eq!(ask(Kind::Command, name, on_output), not_shown, "{name}");
+    }
+    let item = r#"{"output":"room/speaker","item":"itm_00000000000000000000000001"}"#;
+    assert_eq!(ask(Kind::Command, "playback.play", item), not_shown);
     assert!(ask(Kind::Query, "station.mode", r#"{"station":"home"}"#).is_ok());
     let query = jukelet_api::station::Profile {
         station: "home".parse().unwrap(),
