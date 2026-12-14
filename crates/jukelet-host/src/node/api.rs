@@ -1529,6 +1529,15 @@ impl Node {
         (written_private, profiles, hidden)
     }
 
+    /// Whether the caller of the step being made is told of every profile, whatever the documents say, so that
+    /// [`Self::withholding`] has nothing for it: one that may see every profile.
+    #[cfg(feature = "native")]
+    pub(crate) fn withholds_nothing(&self) -> bool {
+        (self.tracing.as_ref()).is_none_or(|tracing| {
+            tracing.caller.grants().see_profiles == crate::caller::Access::Every
+        })
+    }
+
     /// Whether the step being made is a caller's, which [`Self::withholding`] is asked about.
     #[cfg(feature = "native")]
     pub(crate) fn steps_for_a_caller(&self) -> bool {

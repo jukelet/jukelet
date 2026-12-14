@@ -395,6 +395,58 @@ fn steps_are_undone_reverted_and_restored() {
     let _ = after_both;
 }
 
+/// A person's edit that leaves a document that cannot be read is taken back by the household's administrator, who is
+/// shown every profile: nothing withheld from the caller needs the documents read first. A member, from whom something
+/// may be withheld, is refused a step meanwhile, without being told what the documents say.
+#[test]
+fn an_administrator_reverts_an_edit_that_broke_a_document() {
+    let (mut node, folder, _) = running("revert-broken", &written()).kept();
+    let administrator = Caller::user(
+        "ada",
+        jukelet_host::caller::Role::Administrator,
+        None,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let local = Caller::local();
+    std::fs::write(
+        folder.join("home.yaml"),
+        format!("{}\nscreens: [unclosed\n", written()),
+    )
+    .unwrap();
+    // The next step records the person's edit as one of its own first; this one fails on what it cannot read.
+    let label = set(&["screens", "stories", "name"], json!("Bedtime"));
+    let _ = node.change_configuration(&local, &change(&[label]));
+    let history = node
+        .config_history(&local, &History { after: None })
+        .unwrap();
+    let broken = history.steps.last().unwrap().id.clone();
+    // A member, from whom a private profile may be withheld, is refused a step while the documents cannot be read, and
+    // is not told what they say.
+    let member = Caller::user(
+        "bob",
+        jukelet_host::caller::Role::Member,
+        None,
+        Default::default(),
+        Default::default(),
+    )
+    .unwrap();
+    let label = set(&["screens", "stories", "name"], json!("Bedtime"));
+    let refused = node
+        .change_configuration(&member, &change(&[label]))
+        .unwrap_err();
+    assert_eq!(refused.reason.as_deref(), Some("unreadable-configuration"));
+    assert_eq!(
+        refused.message,
+        "the household's documents cannot be read as they are written, so what of them you are not shown cannot be \
+         kept; someone who is shown every profile can mend them"
+    );
+    node.config_revert(&administrator, &Revert { step: broken })
+        .unwrap();
+    assert_eq!(home_yaml(&folder), written());
+}
+
 /// A person's edit is a step of its own, and a step whose lines a person changed since is not taken back.
 #[test]
 fn a_step_whose_lines_were_changed_since_is_not_taken_back() {
