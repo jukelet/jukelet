@@ -1665,3 +1665,55 @@ fn a_refusal_does_not_tell_of_a_private_tile() {
     assert_eq!(key_taken.message, "this key is in use; choose another");
     assert_eq!(home(&folder), written);
 }
+
+/// A member's token removes a tile a private profile hides, as a person confirmed it, and takes the step back: the
+/// profile's list of hidden tiles, which the removal changed without asking for the profile, comes back the same way.
+#[test]
+fn a_removal_of_a_tile_a_private_profile_hides_is_undone() {
+    let written = WRITTEN.replace(
+        "  leo:\n",
+        "  dad:\n    name: Dad\n    home: music\n    visibility: private\n    screens: [{ screen: music, hidden-placements: [zebra] }]\n  leo:\n",
+    );
+    let folder = folder("private-hides-undone");
+    std::fs::write(folder.join("home.yaml"), &written).unwrap();
+    let config = Layers::read(&folder).unwrap().config().unwrap();
+    let plugins = Simulators::default();
+    let mut node = Node::start(&config, &plugins, None).expect("the node starts");
+    let mut editor = Editor::new(&folder);
+    editor.start(config.configuration_history).unwrap();
+    node.set_configuration(Box::new(Kept { editor, plugins }));
+    let member = Caller::user(
+        "ada",
+        Role::Member,
+        None,
+        BTreeSet::new(),
+        ["family", "leo"].map(key).into_iter().collect(),
+    )
+    .unwrap();
+    let token = member
+        .clone()
+        .with_token(
+            "assistant",
+            &Grants::of_token(
+                &[Scope::Read, Scope::Control, Scope::Administration],
+                None,
+                &BTreeSet::new(),
+            ),
+        )
+        .unwrap();
+    let arguments = json!({ "screen": "music", "tile": "zebra" });
+    let target = node.target(&token, "tile.remove", &arguments);
+    let confirmed = (token.clone().confirmed_by(&member).unwrap()).confirming(target);
+    let remove = RemoveTile {
+        screen: key("music"),
+        tile: key("zebra"),
+        dry_run: false,
+        session: None,
+        description: None,
+    };
+    node.tile_remove(&confirmed, &remove).unwrap();
+    assert!(!home(&folder).contains("zebra"), "{}", home(&folder));
+
+    node.config_undo(&token, &Undo { session: None }).unwrap();
+    assert_eq!(home(&folder), written);
+}
