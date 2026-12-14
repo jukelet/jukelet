@@ -929,3 +929,93 @@ fn a_node_of_a_tree_of_the_configuration_that_lists_only_denied_nodes_is_refused
         "{pressed:?}"
     );
 }
+
+/// Without a surface, as a client of the API explores: a node is opened as from the library unless a way to it is
+/// known, and a node reached through an allowed branch is allowed whatever its key, as on a device. The top of a tree
+/// limited to branches lists those branches, and denied child nodes are not listed. Another profile is not bound.
+#[test]
+fn a_node_explored_without_a_surface_is_bound_by_the_ways_to_it() {
+    use jukelet_core::TreeOpening;
+    let core = start(&config(only_children()));
+    let (hall, mia, dad) = (key("hall"), key("mia"), key("dad"));
+    let refused = |opening: Option<TreeOpening>| match opening {
+        Some(TreeOpening::Refused(denial)) => Some(denial.rule.to_string()),
+        _ => None,
+    };
+    let station = node_at("radio/station/123");
+    // From the library, a station of the radio is in no allowed branch.
+    assert_eq!(
+        refused(core.tree_opening(&hall, &mia, &station, &[])),
+        Some("children-only".to_owned())
+    );
+    // Reached through the branch of children, it is allowed; one of the ways is enough.
+    let through_children = vec![node_at("radio/tag/children")];
+    let through_rock = vec![node_at("radio/tag/rock")];
+    assert_eq!(
+        core.tree_opening(
+            &hall,
+            &mia,
+            &station,
+            &[through_rock.clone(), through_children]
+        ),
+        Some(TreeOpening::Open {
+            from: vec![station.clone()]
+        })
+    );
+    assert!(refused(core.tree_opening(&hall, &mia, &station, &[through_rock])).is_some());
+    assert_eq!(refused(core.tree_opening(&hall, &dad, &station, &[])), None);
+
+    // The top shows the allowed branch without asking the tree.
+    let top = node_at("radio");
+    assert_eq!(
+        core.tree_opening(&hall, &mia, &top, &[]),
+        Some(TreeOpening::Open { from: Vec::new() })
+    );
+    let (nodes, entries) = core
+        .tree_branch(
+            &hall,
+            &mia,
+            &top,
+            &[],
+            Vec::new(),
+            Vec::new(),
+            &Default::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            nodes
+                .iter()
+                .map(|node| node.key.as_str())
+                .collect::<Vec<_>>(),
+            entries.len()
+        ),
+        (vec!["tag/children"], 0)
+    );
+    // Below the branch of children, its child nodes are listed; below the top as the tree lists it for Dad, all are.
+    let children = node_at("radio/tag/children");
+    let (nodes, entries) = core
+        .tree_branch(
+            &hall,
+            &mia,
+            &children,
+            &[],
+            vec![child("station/1", "One")],
+            vec![song()],
+            &Default::default(),
+        )
+        .unwrap();
+    assert_eq!((nodes.len(), entries.len()), (1, 1));
+    let (nodes, _) = core
+        .tree_branch(
+            &hall,
+            &dad,
+            &top,
+            &[],
+            vec![child("tag/children", "Children"), child("tag/rock", "Rock")],
+            Vec::new(),
+            &Default::default(),
+        )
+        .unwrap();
+    assert_eq!(nodes.len(), 2);
+}
