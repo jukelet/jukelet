@@ -116,7 +116,9 @@ impl Node {
             grids: &grids,
         };
         let compiled = compile_named(name, arguments, &written.merged, &context)?.ok()?;
-        Some(fingerprint(&compiled.edits, &written.merged))
+        let mut edits = compiled.edits;
+        edits.extend(compiled.cleanup);
+        Some(fingerprint(&edits, &written.merged))
     }
 
     /// Makes a command that `compile` makes into edits, as `config.change` makes its own, or with `dry-run` says
@@ -139,7 +141,13 @@ impl Node {
             below: &written.below,
             grids: &grids,
         };
-        let Compiled { key, edits } = compile(&written.merged, &context)?;
+        let Compiled {
+            key,
+            edits: checked,
+            cleanup,
+        } = compile(&written.merged, &context)?;
+        let mut edits = checked.clone();
+        edits.extend(cleanup);
         // A call a person approved is made only while it does what it did when it was kept for the person (D584).
         if caller.confirmed()
             && caller.confirmed_target() != Some(fingerprint(&edits, &written.merged).as_str())
@@ -154,7 +162,10 @@ impl Node {
                 reason: Some("changed".into()),
             });
         }
-        crate::permissions::may_edit(caller, &edits, self.private_for(caller))?;
+        // What the caller may edit, of the edits the command is made of; those that only take a reference to what it
+        // removes away are not asked, as they give nothing, and a refusal of them would tell of a profile the caller
+        // may not see.
+        crate::permissions::may_edit(caller, &checked, self.private_for(caller))?;
         if caller.token().is_some()
             && !caller.confirmed()
             && let Some(action) = guarded_action(&edits)
@@ -171,7 +182,10 @@ impl Node {
                 key: key.clone(),
                 made,
                 step,
-                edits: edits.clone(),
+                edits: (edits.iter())
+                    .filter(|edit| !names_hidden(edit, &hidden))
+                    .cloned()
+                    .collect(),
                 patch,
                 patch_withheld,
                 profiles,
@@ -457,6 +471,21 @@ fn guarded_action(edits: &[Edit]) -> Option<&'static str> {
         Edit::Set { value, .. } => walk(value),
         Edit::Drop { .. } => None,
     })
+}
+
+/// Whether an edit names a profile `hidden` says the caller may not be told of, by its path or its value.
+fn names_hidden(edit: &Edit, hidden: &BTreeSet<String>) -> bool {
+    let (Edit::Set { path, .. } | Edit::Drop { path }) = edit;
+    let mut named = BTreeSet::new();
+    if let Some(at) = path.iter().position(|key| key == "profiles")
+        && let Some(profile) = path.get(at + 1)
+    {
+        named.insert(profile.clone());
+    }
+    if let Edit::Set { value, .. } = edit {
+        profiles_named(value, &mut named);
+    }
+    named.iter().any(|profile| hidden.contains(profile))
 }
 
 /// The profiles a change names: those its edits' values name and those the household's documents name in what the
